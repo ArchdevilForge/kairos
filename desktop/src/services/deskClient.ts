@@ -8,6 +8,17 @@ import type {
   ReplayStateResponse,
   StatsPayload,
   Timeframe,
+  TrainBlockSummary,
+  TrainCommitRequest,
+  TrainDecision,
+  TrainDrillPayload,
+  TrainPackManifest,
+  TrainRevealResult,
+  TrainRiskPreview,
+  TrainSessionConfig,
+  TrainSessionSummary,
+  TrainStage1Submission,
+  TrainStage2Submission,
   UpdateDrawingRequest,
   UpdateSettingsRequest,
   WsEvent,
@@ -390,6 +401,95 @@ export class DeskClient {
     return this.request<{ ok: boolean }>('/api/v1/system/wake', {
       method: 'POST',
       timeoutMs: 45_000,
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Double-Blind K-Line Trainer API
+  // ---------------------------------------------------------------------------
+
+  async listTrainPacks(): Promise<TrainPackManifest[]> {
+    const res = await this.request<TrainPackManifest[]>('/api/v1/train/packs');
+    return Array.isArray(res) ? res : [];
+  }
+
+  async bootstrapTrainPack(req?: { pack_id?: string; source?: string }): Promise<TrainPackManifest> {
+    return this.request<TrainPackManifest>('/api/v1/train/packs/bootstrap', {
+      method: 'POST',
+      body: JSON.stringify(req ?? {}),
+      timeoutMs: 60_000,
+    });
+  }
+
+  async createTrainSession(cfg: TrainSessionConfig): Promise<TrainSessionSummary> {
+    return this.request<TrainSessionSummary>('/api/v1/train/session', {
+      method: 'POST',
+      body: JSON.stringify(cfg),
+    });
+  }
+
+  async getTrainSession(sessionId: string): Promise<TrainSessionSummary> {
+    return this.request<TrainSessionSummary>(`/api/v1/train/session/${encodeURIComponent(sessionId)}`);
+  }
+
+  async nextTrainDrill(sessionId: string): Promise<TrainDrillPayload> {
+    return this.request<TrainDrillPayload>('/api/v1/train/next', {
+      method: 'POST',
+      body: JSON.stringify({ session_id: sessionId }),
+    });
+  }
+
+  async submitTrainStage1(attemptId: string, stage1: TrainStage1Submission): Promise<TrainDrillPayload> {
+    return this.request<TrainDrillPayload>('/api/v1/train/stage', {
+      method: 'POST',
+      body: JSON.stringify({ attempt_id: attemptId, stage: 'context', stage1 }),
+    });
+  }
+
+  async submitTrainStage2(attemptId: string, stage2: TrainStage2Submission): Promise<TrainDrillPayload> {
+    return this.request<TrainDrillPayload>('/api/v1/train/stage', {
+      method: 'POST',
+      body: JSON.stringify({ attempt_id: attemptId, stage: 'setup', stage2 }),
+    });
+  }
+
+  async previewTrainRisk(req: {
+    attempt_id: string;
+    decision: TrainDecision;
+    stop_price_blind: number;
+    target_price_blind: number;
+    risk_usd: number;
+  }): Promise<TrainRiskPreview> {
+    return this.request<TrainRiskPreview>('/api/v1/train/risk-preview', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    });
+  }
+
+  async commitTrainDrill(req: TrainCommitRequest): Promise<TrainDrillPayload> {
+    return this.request<TrainDrillPayload>('/api/v1/train/commit', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    });
+  }
+
+  async revealTrainDrill(attemptId: string): Promise<TrainRevealResult> {
+    return this.request<TrainRevealResult>('/api/v1/train/reveal', {
+      method: 'POST',
+      body: JSON.stringify({ attempt_id: attemptId }),
+    });
+  }
+
+  async flagTrainContaminated(attemptId: string, contaminated: boolean): Promise<{ ok: boolean }> {
+    return this.request<{ ok: boolean }>('/api/v1/train/flag', {
+      method: 'POST',
+      body: JSON.stringify({ attempt_id: attemptId, contaminated }),
+    });
+  }
+
+  async getTrainBlockSummary(sessionId: string): Promise<TrainBlockSummary> {
+    return this.request<TrainBlockSummary>('/api/v1/train/block/summary', {
+      params: { session_id: sessionId },
     });
   }
 

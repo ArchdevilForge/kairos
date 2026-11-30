@@ -18,6 +18,7 @@ import (
 	"github.com/ArchdevilForge/kairos/internal/engine"
 	"github.com/ArchdevilForge/kairos/internal/exchange"
 	"github.com/ArchdevilForge/kairos/internal/storage"
+	"github.com/ArchdevilForge/kairos/internal/trainer"
 	"github.com/ArchdevilForge/kairos/internal/types"
 )
 
@@ -67,6 +68,8 @@ type Server struct {
 	barsFetchMu sync.Mutex
 	barsFetchAt map[string]time.Time
 	barsWarming map[string]bool
+
+	trainer *trainer.Service
 }
 
 type cachedCycle struct {
@@ -110,6 +113,7 @@ func NewServer(pipeline *engine.Pipeline, cacheStore *cache.Store, token string)
 		cycleWarming:         make(map[string]bool),
 		barsFetchAt:          make(map[string]time.Time),
 		barsWarming:          make(map[string]bool),
+		trainer:              trainer.NewService(trainer.NewPackStore(""), cacheStore),
 	}
 	s.wsHub = newWSHub(s)
 	return s
@@ -386,6 +390,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/settings", s.handleUpdateSettings)
 	mux.HandleFunc("POST /api/v1/system/wake", s.handleSystemWake)
 	mux.HandleFunc("GET /api/v1/ws", s.handleWS)
+	s.registerTrainRoutes(mux)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
@@ -1210,7 +1215,7 @@ func (s *Server) getNonBlockingCycle(ctx context.Context, symbol string, nowUnix
 }
 
 func (s *Server) computeCycleMap(ctx context.Context, symbol string, asOfUnix int64, strictCacheOnly bool) (types.CycleMap, bool) {
-	tfs := []string{"1d", "4h", "15m", "5m"}
+	tfs := []string{"1d", "4h", "1h", "15m", "5m"}
 	var series []cycle.Series
 	var maxClose int64
 	for _, tf := range tfs {

@@ -95,7 +95,7 @@ func aggregateHTFBars(bars []Bar, barPeriodSec, htfPeriodSec int64) []htfBar {
 	for _, bOpen := range keys {
 		grp := buckets[bOpen]
 		closeTS := bOpen + htfPeriodSec
-		if grp[len(grp)-1].TS+barPeriodSec < closeTS {
+		if len(grp) == 0 || grp[0].TS > bOpen || grp[len(grp)-1].TS+barPeriodSec < closeTS {
 			continue
 		}
 		o := grp[0].Open

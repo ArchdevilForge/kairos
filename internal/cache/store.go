@@ -185,6 +185,36 @@ func (s *Store) initSchema(ctx context.Context) error {
 			asset TEXT NOT NULL,
 			time_ms INTEGER NOT NULL
 		);`,
+		`CREATE TABLE IF NOT EXISTS trainer_sessions (
+			id TEXT PRIMARY KEY,
+			pack_id TEXT NOT NULL,
+			mode TEXT NOT NULL,
+			focus_bucket TEXT NOT NULL DEFAULT '',
+			batch_size INTEGER NOT NULL DEFAULT 10,
+			bankroll_usd REAL NOT NULL DEFAULT 100,
+			default_risk_usd REAL NOT NULL DEFAULT 3,
+			consecutive_a_miss INTEGER NOT NULL DEFAULT 0,
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		);`,
+		`CREATE TABLE IF NOT EXISTS trainer_attempts (
+			id TEXT PRIMARY KEY,
+			session_id TEXT NOT NULL,
+			seq_no INTEGER NOT NULL,
+			scenario_id TEXT NOT NULL,
+			bucket TEXT NOT NULL,
+			stage TEXT NOT NULL,
+			blind_profile_json TEXT NOT NULL,
+			stage1_json TEXT NOT NULL DEFAULT '',
+			stage2_json TEXT NOT NULL DEFAULT '',
+			commit_json TEXT NOT NULL DEFAULT '',
+			process_json TEXT NOT NULL DEFAULT '',
+			reveal_json TEXT NOT NULL DEFAULT '',
+			contaminated INTEGER NOT NULL DEFAULT 0,
+			started_at_ms INTEGER NOT NULL,
+			committed_at_ms INTEGER NOT NULL DEFAULT 0,
+			revealed_at_ms INTEGER NOT NULL DEFAULT 0
+		);`,
 	}
 	for _, stmt := range createStmts {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
@@ -207,6 +237,8 @@ func (s *Store) initSchema(ctx context.Context) error {
 		`CREATE INDEX IF NOT EXISTS idx_chart_drawings_symbol ON chart_drawings(symbol);`,
 		`CREATE INDEX IF NOT EXISTS idx_account_income_sym_time ON account_income(symbol, time_ms);`,
 		`CREATE INDEX IF NOT EXISTS idx_account_income_ex_sym_time ON account_income(exchange, symbol, time_ms);`,
+		`CREATE INDEX IF NOT EXISTS idx_trainer_attempts_session_seq ON trainer_attempts(session_id, seq_no);`,
+		`CREATE INDEX IF NOT EXISTS idx_trainer_attempts_scenario ON trainer_attempts(scenario_id, started_at_ms);`,
 	}
 	for _, stmt := range indexStmts {
 		if _, err := s.db.ExecContext(ctx, stmt); err != nil {

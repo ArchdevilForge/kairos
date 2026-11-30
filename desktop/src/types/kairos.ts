@@ -884,6 +884,264 @@ export interface StatsWorkspaceProps {
   onSyncAccount?: () => Promise<AccountSyncResponse | undefined>;
 }
 
+// -----------------------------------------------------------------------------
+// Double-Blind K-Line Trainer types (mirror internal/trainer/types.go)
+// -----------------------------------------------------------------------------
+
+export type TrainDrillMode = 'kairos' | 'naked';
+export type TrainDrillStage = 'context' | 'setup' | 'trigger' | 'committed' | 'revealed';
+export type TrainDecision = 'pass' | 'long' | 'short';
+export type TrainQuadrant = 'CLEAN_WIN' | 'RIGHTEOUS_LOSS' | 'TOXIC_WIN' | 'FATAL_LOSS';
+export type TrainScenarioBucket =
+  | 'chop_pass'
+  | 'trend_continuation'
+  | 'leader_pullback'
+  | 'fakeout_trap'
+  | 'liquidation_wick'
+  | 'own_trade_probe';
+
+export interface TrainPackManifest {
+  pack_id: string;
+  version: string;
+  created_at: number;
+  source: string;
+  symbols: string[];
+  months?: string[];
+  scenario_count: number;
+  bucket_counts: Record<string, number>;
+  sha256: string;
+}
+
+export interface TrainPeerSnapshot {
+  alias: string;
+  change_15m_pct: number;
+  change_1h_pct: number;
+  change_4h_pct: number;
+  series?: number[];
+}
+
+export interface TrainBenchmarkStrip {
+  up_breadth: number;
+  down_breadth: number;
+  median_return_1h: number;
+  benchmark_series?: number[];
+  rs_series?: number[];
+  relative_str_pct: number;
+  intraday_clock: string;
+  funding_hint: 'positive' | 'negative' | 'neutral' | string;
+  peers?: TrainPeerSnapshot[];
+}
+
+export interface TrainStage1Submission {
+  direction: CycleDirection;
+  phase: WavePhase;
+  tradeable: boolean;
+  elapsed_ms: number;
+  submitted_at?: number;
+}
+
+export interface TrainStage2Submission {
+  relative_role: 'leader' | 'neutral' | 'laggard';
+  hold_quality: 'strong_hold' | 'average' | 'weak_fade';
+  elapsed_ms: number;
+  submitted_at?: number;
+}
+
+export interface TrainCommitRequest {
+  attempt_id: string;
+  decision: TrainDecision;
+  stop_price_blind: number;
+  target_price_blind: number;
+  risk_usd: number;
+  reason_codes: string[];
+  stop_basis: string;
+  confidence: number;
+  elapsed_ms: number;
+  stop_widened?: boolean;
+}
+
+export interface TrainRiskPreview {
+  entry_price_blind: number;
+  stop_price_blind: number;
+  target_price_blind?: number;
+  stop_pct: number;
+  target_r?: number;
+  risk_usd: number;
+  notional_usd: number;
+  implied_leverage: number;
+  max_leverage: number;
+  fee_r: number;
+  funding_r: number;
+  liq_distance_pct: number;
+  hard_violations: string[];
+  warnings: string[];
+}
+
+export interface TrainProcessSubScores {
+  seq: number;
+  stop: number;
+  size: number;
+  exit: number;
+  patience: number;
+  review: number;
+}
+
+export interface TrainProcessScore {
+  stage: 'pre_reveal' | 'post_reveal' | string;
+  p0_failed: boolean;
+  p0_codes: string[];
+  total_score: number;
+  sub_scores: TrainProcessSubScores;
+  warnings: string[];
+  pass_verdict?: string;
+  pass_note?: string;
+  frozen_note?: string;
+}
+
+export interface TrainDrillPayload {
+  attempt_id: string;
+  session_id: string;
+  seq_no: number;
+  mode: TrainDrillMode;
+  stage: TrainDrillStage;
+  asset_alias: string;
+  price_decimals: number;
+  current_price: number;
+  unlocked_tfs: Timeframe[];
+  bars_by_tf: Record<string, Bar[]>;
+  benchmark?: TrainBenchmarkStrip | null;
+  stage1?: TrainStage1Submission | null;
+  stage2?: TrainStage2Submission | null;
+  process_pre_reveal?: TrainProcessScore | null;
+  risk_preview?: TrainRiskPreview | null;
+  contaminated: boolean;
+  block_progress: number;
+  block_size: number;
+}
+
+export interface TrainSessionConfig {
+  pack_id: string;
+  mode: TrainDrillMode;
+  focus_bucket?: TrainScenarioBucket | '';
+  batch_size: number;
+  bankroll_usd: number;
+  default_risk_usd: number;
+}
+
+export interface TrainSessionSummary {
+  id: string;
+  pack_id: string;
+  mode: TrainDrillMode;
+  focus_bucket?: string;
+  batch_size: number;
+  bankroll_usd: number;
+  default_risk_usd: number;
+  completed_drills: number;
+  consecutive_a_miss: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface TrainClusterMeanStat {
+  n: number;
+  n_clusters: number;
+  mean: number;
+  cluster_se: number;
+  t_stat: number;
+  ci95_low: number;
+  ci95_high: number;
+}
+
+export interface TrainMachineGroundTruth {
+  actual_symbol: string;
+  actual_cursor_ts: number;
+  bucket: TrainScenarioBucket | string;
+  is_own_trade?: boolean;
+  own_trade_note?: string;
+  market_cycle: CycleMap;
+  symbol_cycle: CycleMap;
+  legacy_climate: string;
+  legacy_climate_display_only: boolean;
+  playbook_grade: string;
+  playbook_matched: boolean;
+  playbook_direction: CycleDirection;
+  playbook_trade_class: TradeClass;
+  doctrine_failures: string[];
+  data_missing_failures: string[];
+  playbook_reasons: string[];
+  playbook_warnings: string[];
+  mechanical_net_r: number;
+  policy_wave_net_r: number;
+  user_plan_net_r: number;
+  mfe_pct: number;
+  mae_pct: number;
+  max_realizable_r: number;
+  stop_hit_first: boolean;
+  target_hit_first: boolean;
+  machine_false_negative: boolean;
+}
+
+export interface TrainRevealResult {
+  attempt_id: string;
+  decision: TrainDecision;
+  quadrant: TrainQuadrant;
+  reward_frozen: boolean;
+  hide_single_net_r: boolean;
+  net_r: number;
+  toxic_violation_ci?: TrainClusterMeanStat | null;
+  process_score: TrainProcessScore;
+  future_bars_5m: Bar[];
+  ground_truth: TrainMachineGroundTruth;
+  block_ready: boolean;
+  block_progress: number;
+  block_size: number;
+}
+
+export interface TrainBlockEquityPoint {
+  seq_no: number;
+  attempt_id: string;
+  decision: string;
+  quadrant: TrainQuadrant;
+  process_score: number;
+  net_r: number;
+  cum_net_r: number;
+  reward_frozen: boolean;
+}
+
+export interface TrainBlockSummary {
+  session_id: string;
+  block_index: number;
+  total_drills: number;
+  valid_drills: number;
+  contaminated_count: number;
+  quadrants: Record<string, number>;
+  mean_process_score: number;
+  cumulative_net_r: number;
+  effective_net_r: number;
+  frozen_toxic_net_r: number;
+  pass_count: number;
+  pass_correct_rate: number;
+  fear_index: number;
+  aversion_bias: number;
+  attribution: {
+    pool_mean_mech: number;
+    selection_alpha: number;
+    timing_alpha: number;
+    management_alpha: number;
+    total_net_r: number;
+    residual: number;
+  };
+  machine_divergence_by_code: Record<string, number>;
+  machine_false_negative_rate: number;
+  equity_curve: TrainBlockEquityPoint[];
+  calibration_ece: number;
+}
+
+export interface TrainWorkspaceProps {
+  client: DeskClient;
+  bootstrap: BootstrapPayload;
+}
+
 export interface KairosDesktopBridge {
   getConfig: () => Promise<{ url: string; wsUrl: string; token: string }>;
   syncNow: () => Promise<void>;

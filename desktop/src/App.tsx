@@ -25,6 +25,9 @@ const ReviewWorkspace = lazy(() =>
 const StatsWorkspace = lazy(() =>
   import('./views/StatsWorkspace').then((m) => ({ default: m.StatsWorkspace })),
 );
+const TrainWorkspace = lazy(() =>
+  import('./views/TrainWorkspace').then((m) => ({ default: m.TrainWorkspace })),
+);
 const CommandPalette = lazy(() =>
   import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette })),
 );
@@ -974,6 +977,26 @@ function AppShell() {
                   syncingAccount={syncingAccount}
                   onSyncAccount={handleSyncAccount}
                 />
+              </Suspense>
+            </div>
+          ) : null}
+
+          {activeView === 'train' ? (
+            <div key="view-train" className="kairos-animate-view h-full w-full">
+              <Suspense
+                fallback={
+                  <div
+                    className="flex h-full w-full items-center justify-center text-xs"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    <RefreshCw
+                      className="mr-2 h-4 w-4 animate-spin"
+                      style={{ color: 'var(--accent-brand)' }}
+                    />
+                  </div>
+                }
+              >
+                <TrainWorkspace client={client} bootstrap={bootstrap} />
               </Suspense>
             </div>
           ) : null}

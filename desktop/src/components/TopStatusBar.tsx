@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import {
   Activity,
   BarChart3,
+  Crosshair,
   Eye,
   History,
   Keyboard,
@@ -20,7 +21,7 @@ import {
 } from '../utils/doctrine';
 import { SegmentedControl, type SegmentedOption } from './SegmentedControl';
 
-export type WorkspaceTab = 'watch' | 'review' | 'stats';
+export type WorkspaceTab = 'watch' | 'review' | 'stats' | 'train';
 
 export interface TopStatusBarProps {
   activeView: WorkspaceTab;
@@ -107,6 +108,15 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
           <>
             <BarChart3 className="hidden h-3 w-3 sm:inline-block" />
             <span>{t('top.tab.stats')}</span>
+          </>
+        ),
+      },
+      {
+        value: 'train',
+        label: (
+          <>
+            <Crosshair className="hidden h-3 w-3 sm:inline-block" />
+            <span>{t('top.tab.train')}</span>
           </>
         ),
       },

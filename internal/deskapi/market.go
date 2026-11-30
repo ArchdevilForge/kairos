@@ -128,15 +128,20 @@ func (s *Server) handleReplayState(w http.ResponseWriter, r *http.Request) {
 	}
 	exName := s.activeExchange()
 	var all1m []types.Candle
-	if s.cache != nil {
-		// Load enough 1m bars up to cursorTS to cover forming higher-TF candles (and 1m fallback).
+	maxClosed1mOpen := cursorTS - 60
+	if s.cache != nil && maxClosed1mOpen >= 0 {
+		// Strictly closed 1m bars only: open_sec + 60 <= cursorTS (zero lookahead).
 		minFrom := (cursorTS/maxTFSec)*maxTFSec - maxTFSec*2
 		if minFrom < 0 {
 			minFrom = 0
 		}
-		all1m, _ = s.cache.GetKlinesUpToForSource(ctx, sym, "1m", exName, cursorTS, maxInt(limit*2, 1500))
-		if len(all1m) == 0 && minFrom > 0 {
-			all1m, _ = s.cache.GetKlinesRangeForSource(ctx, sym, "1m", exName, minFrom, cursorTS)
+		need1m := maxInt(limit*2, int(maxTFSec/60)+16)
+		if need1m < 1500 {
+			need1m = 1500
+		}
+		all1m, _ = s.cache.GetKlinesUpToForSource(ctx, sym, "1m", exName, maxClosed1mOpen, need1m)
+		if len(all1m) == 0 && minFrom >= 0 && minFrom <= maxClosed1mOpen {
+			all1m, _ = s.cache.GetKlinesRangeForSource(ctx, sym, "1m", exName, minFrom, maxClosed1mOpen)
 		}
 	}
 
@@ -251,13 +256,23 @@ func (s *Server) handleReplayState(w http.ResponseWriter, r *http.Request) {
 func (s *Server) replayCandlesForTF(ctx context.Context, sym, tf string, cursorTS int64, limit int, all1m []types.Candle) []types.Candle {
 	exName := s.activeExchange()
 	if tf == "1m" {
+		maxClosed1mOpen := cursorTS - 60
+		if maxClosed1mOpen < 0 {
+			return nil
+		}
 		if len(all1m) == 0 && s.cache != nil {
-			all1m, _ = s.cache.GetKlinesUpToForSource(ctx, sym, "1m", exName, cursorTS, limit)
+			all1m, _ = s.cache.GetKlinesUpToForSource(ctx, sym, "1m", exName, maxClosed1mOpen, limit)
 		}
-		if len(all1m) > limit {
-			return all1m[len(all1m)-limit:]
+		filtered := make([]types.Candle, 0, len(all1m))
+		for _, b := range all1m {
+			if b.Timestamp+60 <= cursorTS {
+				filtered = append(filtered, b)
+			}
 		}
-		return all1m
+		if len(filtered) > limit {
+			return filtered[len(filtered)-limit:]
+		}
+		return filtered
 	}
 
 	tfSec := tfDurationSec(tf)
@@ -268,12 +283,13 @@ func (s *Server) replayCandlesForTF(ctx context.Context, sym, tf string, cursorT
 	if s.cache != nil && maxClosedOpen >= 0 {
 		closed, _ = s.cache.GetKlinesUpToForSource(ctx, sym, tf, exName, maxClosedOpen, limit)
 	}
-	// If higher-TF klines were not cached (e.g. only 1m bars seeded), synthesize closed bars from 1m <= cursorTS.
+	// If higher-TF klines were not cached (e.g. only 1m bars seeded), synthesize closed bars from closed 1m bars.
 	if len(closed) == 0 && len(all1m) > 0 {
 		closed = synthesizeBarsFrom1m(all1m, tfSec, maxClosedOpen, cursorTS)
 	}
 
-	// Synthesize strictly in-progress bar [floorTS, cursorTS] from 1m bars <= cursorTS.
+	// Synthesize strictly in-progress bar [floorTS, cursorTS) from strictly closed 1m bars (open + 60 <= cursorTS).
+	// When cursorTS == floorTS there are no closed 1m bars in the new bucket yet, so no phantom bar is emitted.
 	if forming, ok := synthesizeSingleBar(all1m, floorTS, cursorTS); ok {
 		closed = append(closed, forming)
 	}
@@ -291,7 +307,7 @@ func synthesizeBarsFrom1m(bars1m []types.Candle, tfSec, maxOpenTS, cursorTS int6
 	buckets := make(map[int64][]types.Candle)
 	var keys []int64
 	for _, b := range bars1m {
-		if b.Timestamp > cursorTS {
+		if b.Timestamp+60 > cursorTS {
 			continue
 		}
 		fl := (b.Timestamp / tfSec) * tfSec
@@ -306,7 +322,13 @@ func synthesizeBarsFrom1m(bars1m []types.Candle, tfSec, maxOpenTS, cursorTS int6
 	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
 	out := make([]types.Candle, 0, len(keys))
 	for _, k := range keys {
-		if c, ok := aggregateCandles(k, buckets[k]); ok {
+		grp := buckets[k]
+		sort.Slice(grp, func(i, j int) bool { return grp[i].Timestamp < grp[j].Timestamp })
+		// Require intact left & right bucket boundaries to prevent silent Open/Close distortion.
+		if len(grp) == 0 || grp[0].Timestamp != k || grp[len(grp)-1].Timestamp+60 < k+tfSec {
+			continue
+		}
+		if c, ok := aggregateCandles(k, grp); ok {
 			out = append(out, c)
 		}
 	}
@@ -314,11 +336,22 @@ func synthesizeBarsFrom1m(bars1m []types.Candle, tfSec, maxOpenTS, cursorTS int6
 }
 
 func synthesizeSingleBar(bars1m []types.Candle, floorTS, cursorTS int64) (types.Candle, bool) {
+	if cursorTS <= floorTS {
+		return types.Candle{}, false
+	}
 	var slice []types.Candle
 	for _, b := range bars1m {
-		if b.Timestamp >= floorTS && b.Timestamp <= cursorTS {
+		if b.Timestamp >= floorTS && b.Timestamp+60 <= cursorTS {
 			slice = append(slice, b)
 		}
+	}
+	if len(slice) == 0 {
+		return types.Candle{}, false
+	}
+	sort.Slice(slice, func(i, j int) bool { return slice[i].Timestamp < slice[j].Timestamp })
+	// Reject left-gap buckets so Open is never fabricated from a later minute.
+	if slice[0].Timestamp != floorTS {
+		return types.Candle{}, false
 	}
 	return aggregateCandles(floorTS, slice)
 }

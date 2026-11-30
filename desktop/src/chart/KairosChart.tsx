@@ -161,6 +161,13 @@ export interface KairosChartProps {
   onToggleHideFuture?: () => void;
   futureCount?: { shown: number; total: number } | null;
 
+  // Double-blind training overrides
+  tickFormatterOverride?: (time: Time, tickMarkType: TickMarkType) => string;
+  timeFormatterOverride?: (time: Time) => string;
+  priceFormatterOverride?: (price: number) => string;
+  disableAutoShiftRight?: boolean;
+  onChartPriceClick?: (price: number) => void;
+
   // Callbacks
   onTimeframeChange?: (tf: Timeframe) => void;
   onLoadMoreHistory?: (oldestTimeSec: number) => void;
@@ -324,7 +331,18 @@ function buildChartMarkers(
   return { markers, notesByTime };
 }
 
-function toChartOptions(theme: AnthropicChartTheme, locale: Locale) {
+interface ChartFormatOverrides {
+  tickFormatter?: (time: Time, tickMarkType: TickMarkType) => string;
+  timeFormatter?: (time: Time) => string;
+  priceFormatter?: (price: number) => string;
+  disableAutoShiftRight?: boolean;
+}
+
+function toChartOptions(
+  theme: AnthropicChartTheme,
+  locale: Locale,
+  overrides?: ChartFormatOverrides,
+) {
   return {
     layout: {
       background: { type: ColorType.Solid, color: theme.bgCanvas },
@@ -363,14 +381,20 @@ function toChartOptions(theme: AnthropicChartTheme, locale: Locale) {
       rightOffset: 6,
       barSpacing: 8,
       minBarSpacing: 1.5,
-      shiftVisibleRangeOnNewBar: true,
+      shiftVisibleRangeOnNewBar: !overrides?.disableAutoShiftRight,
       tickMarkFormatter: (time: Time, tickMarkType: TickMarkType) =>
-        fmtChartTickUtc8(time, tickMarkType),
+        overrides?.tickFormatter
+          ? overrides.tickFormatter(time, tickMarkType)
+          : fmtChartTickUtc8(time, tickMarkType),
     },
     localization: {
       locale: locale === 'en' ? 'en-US' : 'zh-CN',
-      priceFormatter: (price: number) => fmtPrice(price),
-      timeFormatter: (time: Time) => fmtChartCrosshairUtc8(time),
+      priceFormatter: (price: number) =>
+        overrides?.priceFormatter ? overrides.priceFormatter(price) : fmtPrice(price),
+      timeFormatter: (time: Time) =>
+        overrides?.timeFormatter
+          ? overrides.timeFormatter(time)
+          : fmtChartCrosshairUtc8(time),
     },
   };
 }
@@ -411,6 +435,11 @@ export default function KairosChart({
   hideFuture = false,
   onToggleHideFuture,
   futureCount = null,
+  tickFormatterOverride,
+  timeFormatterOverride,
+  priceFormatterOverride,
+  disableAutoShiftRight = false,
+  onChartPriceClick,
   onTimeframeChange,
   onLoadMoreHistory,
   onClosePane,
@@ -424,6 +453,21 @@ export default function KairosChart({
   const { t, locale } = useI18n();
   const localeRef = useRef<Locale>(locale);
   localeRef.current = locale;
+
+  const formatOverridesRef = useRef<ChartFormatOverrides>({
+    tickFormatter: tickFormatterOverride,
+    timeFormatter: timeFormatterOverride,
+    priceFormatter: priceFormatterOverride,
+    disableAutoShiftRight,
+  });
+  formatOverridesRef.current = {
+    tickFormatter: tickFormatterOverride,
+    timeFormatter: timeFormatterOverride,
+    priceFormatter: priceFormatterOverride,
+    disableAutoShiftRight,
+  };
+  const onChartPriceClickRef = useRef(onChartPriceClick);
+  onChartPriceClickRef.current = onChartPriceClick;
 
   const shellRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -903,7 +947,7 @@ export default function KairosChart({
 
     const currentTheme = themeRef.current;
     const chart = createChart(el, {
-      ...toChartOptions(currentTheme, localeRef.current),
+      ...toChartOptions(currentTheme, localeRef.current, formatOverridesRef.current),
       width: Math.max(1, el.clientWidth),
       height: Math.max(1, el.clientHeight),
     });
@@ -941,6 +985,15 @@ export default function KairosChart({
     const markerApi = createSeriesMarkers(candleSeries, []);
     const primitive = new KairosOverlayPrimitive();
     candleSeries.attachPrimitive(primitive);
+
+    const onChartClick = (param: MouseEventParams<Time>) => {
+      if (!onChartPriceClickRef.current || !param.point) return;
+      const px = candleSeries.coordinateToPrice(param.point.y);
+      if (px != null && Number.isFinite(px) && px > 0) {
+        onChartPriceClickRef.current(px);
+      }
+    };
+    chart.subscribeClick(onChartClick);
 
     bundleRef.current = {
       chart,
@@ -1057,6 +1110,7 @@ export default function KairosChart({
       onChartReady?.(null);
       ro.disconnect();
       chart.unsubscribeCrosshairMove(onCrosshairMove);
+      chart.unsubscribeClick(onChartClick);
       chart.timeScale().unsubscribeVisibleTimeRangeChange(onVisibleRangeChange);
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(onLogicalRangeChange);
       try {
@@ -1069,11 +1123,18 @@ export default function KairosChart({
     };
   }, [chartId, followLatest, onChartReady, schedulePaintOverlay]);
 
-  // Apply theme & locale updates live without recreating chart
+  // Apply theme, locale & blind formatter updates live without recreating chart
   useEffect(() => {
     const bundle = bundleRef.current;
     if (!bundle) return;
-    bundle.chart.applyOptions(toChartOptions(theme, locale));
+    bundle.chart.applyOptions(
+      toChartOptions(theme, locale, {
+        tickFormatter: tickFormatterOverride,
+        timeFormatter: timeFormatterOverride,
+        priceFormatter: priceFormatterOverride,
+        disableAutoShiftRight,
+      }),
+    );
     bundle.candleSeries.applyOptions({
       upColor: theme.candleBull,
       downColor: theme.candleBear,
@@ -1084,7 +1145,14 @@ export default function KairosChart({
     });
     bundle.primitive.refreshTheme(theme);
     paintOverlayRef.current();
-  }, [theme, locale]);
+  }, [
+    theme,
+    locale,
+    tickFormatterOverride,
+    timeFormatterOverride,
+    priceFormatterOverride,
+    disableAutoShiftRight,
+  ]);
 
   // Refresh OHLC legend immediately when locale changes
   useEffect(() => {
