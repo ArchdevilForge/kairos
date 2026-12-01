@@ -193,6 +193,9 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
 
   const stageStartedAtRef = useRef<number>(Date.now());
   const syncHandlesRef = useRef<Map<string, SyncChartHandle>>(new Map());
+  const syncCallbacksRef = useRef<Map<string, (handle: SyncChartHandle | null) => void>>(
+    new Map(),
+  );
   const syncDisposeRef = useRef<(() => void) | null>(null);
 
   const resyncCharts = useCallback(() => {
@@ -213,6 +216,7 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
         syncDisposeRef.current = null;
       }
       syncHandlesRef.current.clear();
+      syncCallbacksRef.current.clear();
     };
   }, []);
 
@@ -713,6 +717,40 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
     return lines;
   }, [decision, drill, isZh, stopPriceInput, targetPriceInput]);
 
+  const { stopValidationErr, targetValidationErr } = useMemo(() => {
+    if (!drill || decision === 'pass') {
+      return { stopValidationErr: null as string | null, targetValidationErr: null as string | null };
+    }
+    const stopTrim = stopPriceInput.trim();
+    const targetTrim = targetPriceInput.trim();
+    const stopVal = Number.parseFloat(stopTrim);
+    const targetVal = Number.parseFloat(targetTrim);
+
+    let stopErr: string | null = null;
+    if (stopTrim !== '') {
+      if (!Number.isFinite(stopVal) || stopVal <= 0) {
+        stopErr = isZh ? '失效位须为正数' : 'Stop must be > 0';
+      } else if (decision === 'long' && stopVal >= drill.current_price) {
+        stopErr = isZh ? '做多失效位须低于当前价' : 'Long stop must be below entry';
+      } else if (decision === 'short' && stopVal <= drill.current_price) {
+        stopErr = isZh ? '做空失效位须高于当前价' : 'Short stop must be above entry';
+      }
+    }
+
+    let targetErr: string | null = null;
+    if (targetTrim !== '') {
+      if (!Number.isFinite(targetVal) || targetVal <= 0) {
+        targetErr = isZh ? '目标位须为正数' : 'Target must be > 0';
+      } else if (decision === 'long' && targetVal <= drill.current_price) {
+        targetErr = isZh ? '做多目标须高于当前价' : 'Long target must be above entry';
+      } else if (decision === 'short' && targetVal >= drill.current_price) {
+        targetErr = isZh ? '做空目标须低于当前价' : 'Short target must be below entry';
+      }
+    }
+
+    return { stopValidationErr: stopErr, targetValidationErr: targetErr };
+  }, [decision, drill, isZh, stopPriceInput, targetPriceInput]);
+
   const handleDragLine = useCallback(
     (id: string, price: number) => {
       const dec = drill?.price_decimals ?? 2;
@@ -723,10 +761,17 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
   );
 
   const registerSync = useCallback(
-    (id: string) => (handle: SyncChartHandle | null) => {
-      if (handle) syncHandlesRef.current.set(id, handle);
-      else syncHandlesRef.current.delete(id);
-      resyncCharts();
+    (id: string) => {
+      let cb = syncCallbacksRef.current.get(id);
+      if (!cb) {
+        cb = (handle: SyncChartHandle | null) => {
+          if (handle) syncHandlesRef.current.set(id, handle);
+          else syncHandlesRef.current.delete(id);
+          resyncCharts();
+        };
+        syncCallbacksRef.current.set(id, cb);
+      }
+      return cb;
     },
     [resyncCharts],
   );
@@ -1301,12 +1346,26 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
               {(['1d', '4h', '1h', '15m', '5m'] as Timeframe[]).map((tf, idx) => {
                 const unlocked = drill.unlocked_tfs.includes(tf);
                 const active = focusedTf === tf;
+                const tfHotkeysActive = drill.stage !== 'trigger';
                 return (
                   <button
                     key={tf}
                     type="button"
                     disabled={!unlocked}
                     onClick={() => setFocusedTf(active ? null : tf)}
+                    title={
+                      !unlocked
+                        ? isZh
+                          ? '当前阶段未解锁'
+                          : 'Locked in current stage'
+                        : tfHotkeysActive
+                          ? isZh
+                            ? `聚焦 ${tf} (快捷键 ${idx + 1})`
+                            : `Focus ${tf} (Key ${idx + 1})`
+                          : isZh
+                            ? `点击聚焦 ${tf}（Trigger 阶段 1–6 为理由码快捷键）`
+                            : `Click to focus ${tf} (Keys 1–6 toggle Reason Codes in Trigger)`
+                    }
                     className="flex items-center gap-1 rounded px-1.5 py-0.5 font-mono"
                     style={{
                       backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
@@ -1319,9 +1378,7 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
                     }}
                   >
                     {!unlocked ? <Lock className="h-2.5 w-2.5" /> : <Unlock className="h-2.5 w-2.5" />}
-                    <span>
-                      {tf} ({idx + 1})
-                    </span>
+                    <span>{tfHotkeysActive ? `${tf} (${idx + 1})` : tf}</span>
                   </button>
                 );
               })}
@@ -1348,7 +1405,7 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
               return (
                 <div
                   key={`${drill.attempt_id}-${tf}`}
-                  className={`min-h-0 min-w-0 overflow-hidden ${spanFullRight ? 'col-span-2' : ''}`}
+                  className={`flex flex-col min-h-0 min-w-0 overflow-hidden ${spanFullRight ? 'col-span-2' : ''}`}
                   style={{ backgroundColor: 'var(--bg-canvas)' }}
                 >
                   <KairosChart
@@ -1649,7 +1706,7 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
                         className="w-full rounded border px-2 py-1 font-mono text-xs tabular-nums"
                         style={{
                           backgroundColor: 'var(--bg-surface)',
-                          borderColor: 'var(--border-hairline)',
+                          borderColor: stopValidationErr ? 'var(--candle-bear)' : 'var(--border-hairline)',
                           color: 'var(--text-primary)',
                         }}
                       />
@@ -1686,7 +1743,7 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
                         className="w-full rounded border px-2 py-1 font-mono text-xs tabular-nums"
                         style={{
                           backgroundColor: 'var(--bg-surface)',
-                          borderColor: 'var(--border-hairline)',
+                          borderColor: targetValidationErr ? 'var(--state-warn)' : 'var(--border-hairline)',
                           color: 'var(--text-primary)',
                         }}
                       />
@@ -1708,6 +1765,17 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
                       />
                     </label>
                   </div>
+
+                  {stopValidationErr ? (
+                    <div className="text-[10px]" style={{ color: 'var(--pnl-neg)' }}>
+                      {stopValidationErr}
+                    </div>
+                  ) : null}
+                  {targetValidationErr ? (
+                    <div className="text-[10px]" style={{ color: 'var(--state-warn)' }}>
+                      {targetValidationErr}
+                    </div>
+                  ) : null}
 
                   {/* Read-only Auto-Computed Risk HUD */}
                   {riskPreview ? (

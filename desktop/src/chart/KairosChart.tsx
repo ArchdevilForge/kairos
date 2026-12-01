@@ -468,6 +468,10 @@ export default function KairosChart({
   };
   const onChartPriceClickRef = useRef(onChartPriceClick);
   onChartPriceClickRef.current = onChartPriceClick;
+  const onChartReadyRef = useRef(onChartReady);
+  onChartReadyRef.current = onChartReady;
+  const overlayHandledPointerRef = useRef(false);
+  const suppressChartClickUntilRef = useRef(0);
 
   const shellRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -988,6 +992,17 @@ export default function KairosChart({
 
     const onChartClick = (param: MouseEventParams<Time>) => {
       if (!onChartPriceClickRef.current || !param.point) return;
+      if (
+        drawModeRef.current !== 'none' ||
+        dragLineRef.current != null ||
+        editDragRef.current != null ||
+        quickRulerActiveRef.current ||
+        cursorDragRef.current ||
+        overlayHandledPointerRef.current ||
+        performance.now() < suppressChartClickUntilRef.current
+      ) {
+        return;
+      }
       const px = candleSeries.coordinateToPrice(param.point.y);
       if (px != null && Number.isFinite(px) && px > 0) {
         onChartPriceClickRef.current(px);
@@ -1089,7 +1104,7 @@ export default function KairosChart({
     });
     ro.observe(el);
 
-    onChartReady?.({
+    onChartReadyRef.current?.({
       id: chartId,
       chart,
       series: candleSeries,
@@ -1107,7 +1122,7 @@ export default function KairosChart({
         cancelAnimationFrame(rafPaintRef.current);
         rafPaintRef.current = null;
       }
-      onChartReady?.(null);
+      onChartReadyRef.current?.(null);
       ro.disconnect();
       chart.unsubscribeCrosshairMove(onCrosshairMove);
       chart.unsubscribeClick(onChartClick);
@@ -1121,7 +1136,7 @@ export default function KairosChart({
       chart.remove();
       bundleRef.current = null;
     };
-  }, [chartId, followLatest, onChartReady, schedulePaintOverlay]);
+  }, [chartId, followLatest, schedulePaintOverlay]);
 
   // Apply theme, locale & blind formatter updates live without recreating chart
   useEffect(() => {
@@ -1551,8 +1566,11 @@ export default function KairosChart({
 
       const mode = drawModeRef.current;
       const useMagnet = magnetRef.current !== (e.ctrlKey || e.metaKey);
+      overlayHandledPointerRef.current = false;
 
       if (mode !== 'none') {
+        overlayHandledPointerRef.current = true;
+        suppressChartClickUntilRef.current = performance.now() + 200;
         const allowAngle = e.shiftKey && (mode === 'trend' || mode === 'ray');
         const pt = xToContinuousPoint(x, y, {
           forceMagnet: useMagnet,
@@ -1598,6 +1616,8 @@ export default function KairosChart({
       if (e.shiftKey) {
         const pt = xToContinuousPoint(x, y, { forceMagnet: useMagnet });
         if (!pt) return;
+        overlayHandledPointerRef.current = true;
+        suppressChartClickUntilRef.current = performance.now() + 200;
         quickRulerActiveRef.current = true;
         quickRulerStartRef.current = { x, y };
         rulerCornerRef.current = pt;
@@ -1611,6 +1631,8 @@ export default function KairosChart({
       // Replay vertical cursor drag (priority within ±6px)
       const cx = getCursorX();
       if (cx != null && Math.abs(x - cx) <= 6) {
+        overlayHandledPointerRef.current = true;
+        suppressChartClickUntilRef.current = performance.now() + 200;
         cursorDragRef.current = true;
         e.preventDefault();
         e.stopPropagation();
@@ -1622,6 +1644,8 @@ export default function KairosChart({
       if (line) {
         const price = bundle.candleSeries.coordinateToPrice(y) as number | null;
         if (price == null || !Number.isFinite(price)) return;
+        overlayHandledPointerRef.current = true;
+        suppressChartClickUntilRef.current = performance.now() + 200;
         dragLineRef.current = {
           id: line.id,
           title: line.title,
@@ -1645,6 +1669,8 @@ export default function KairosChart({
         selectedDrawingIdRef.current,
       );
       if (hit) {
+        overlayHandledPointerRef.current = true;
+        suppressChartClickUntilRef.current = performance.now() + 200;
         selectedDrawingIdRef.current = hit.drawing.id;
         setSelectedDrawingId(hit.drawing.id);
         const origPts = hit.drawing.points.map((p) => ({
@@ -1900,6 +1926,18 @@ export default function KairosChart({
       const y = e.clientY - rect.top;
       const useMagnet = magnetRef.current !== (e.ctrlKey || e.metaKey);
 
+      if (
+        overlayHandledPointerRef.current ||
+        cursorDragRef.current ||
+        dragLineRef.current != null ||
+        editDragRef.current != null ||
+        quickRulerActiveRef.current ||
+        drawPressStartRef.current != null
+      ) {
+        suppressChartClickUntilRef.current = performance.now() + 200;
+        overlayHandledPointerRef.current = false;
+      }
+
       if (cursorDragRef.current) {
         cursorDragRef.current = false;
         return;
@@ -1969,6 +2007,7 @@ export default function KairosChart({
     };
 
     const onPointerCancel = () => {
+      overlayHandledPointerRef.current = false;
       if (
         cursorDragRef.current ||
         dragLineRef.current ||
@@ -2294,13 +2333,13 @@ export default function KairosChart({
           {headerBadge && !symbolSlot ? (
             <>
               <span
-                className="font-mono text-xs font-semibold tracking-tight tabular-nums"
+                className="shrink-0 whitespace-nowrap font-mono text-xs font-semibold tracking-tight tabular-nums"
                 style={{ color: 'var(--text-primary)' }}
               >
                 {displaySymbol}
               </span>
               <span
-                className="rounded px-1.5 py-0.5 text-[11px] font-medium"
+                className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium"
                 style={{
                   backgroundColor: 'var(--bg-elevated)',
                   color: 'var(--text-secondary)',
@@ -2311,7 +2350,7 @@ export default function KairosChart({
             </>
           ) : headerBadge ? (
             <span
-              className="rounded px-1.5 py-0.5 text-[11px] font-medium"
+              className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium"
               style={{
                 backgroundColor: 'var(--bg-elevated)',
                 color: 'var(--text-secondary)',
@@ -2331,7 +2370,7 @@ export default function KairosChart({
             />
           ) : (
             <span
-              className="font-mono text-xs tabular-nums"
+              className="shrink-0 whitespace-nowrap font-mono text-xs tabular-nums"
               style={{ color: 'var(--text-secondary)' }}
             >
               {timeframe}
