@@ -140,6 +140,27 @@ func (s *Store) UpsertTrainerAttempt(ctx context.Context, row TrainerAttemptRow)
 	return err
 }
 
+// UpdateTrainerAttemptContaminated atomically toggles the contaminated flag on an attempt row
+// without overwriting stage or JSON payload columns.
+func (s *Store) UpdateTrainerAttemptContaminated(ctx context.Context, id string, contaminated bool) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	contam := 0
+	if contaminated {
+		contam = 1
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE trainer_attempts SET contaminated = ? WHERE id = ?`, contam, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		return fmt.Errorf("attempt %q not found", id)
+	}
+	return nil
+}
+
 // GetTrainerAttempt fetches one attempt by ID.
 func (s *Store) GetTrainerAttempt(ctx context.Context, id string) (TrainerAttemptRow, bool, error) {
 	if s == nil || s.db == nil {

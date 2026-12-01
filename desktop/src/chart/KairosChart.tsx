@@ -2188,11 +2188,23 @@ export default function KairosChart({
         }
       }
     };
+    const onPointerDownOutside = (e: PointerEvent) => {
+      if (selectedDrawingIdRef.current == null) return;
+      const root = containerRef.current;
+      const target = e.target;
+      if (root && target instanceof Node && !root.contains(target)) {
+        selectedDrawingIdRef.current = null;
+        setSelectedDrawingId(null);
+        paintOverlayRef.current();
+      }
+    };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('pointerdown', onPointerDownOutside, { capture: true });
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('pointerdown', onPointerDownOutside, { capture: true });
     };
   }, [clearTransientRuler, refreshMagnetPreview]);
 

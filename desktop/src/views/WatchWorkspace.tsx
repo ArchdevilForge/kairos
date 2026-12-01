@@ -1006,6 +1006,7 @@ export function WatchWorkspace({
       getGuard: () => HistoryLoadGuard,
       setGuard: (next: HistoryLoadGuard) => void,
       setter: SliceUpdater,
+      isCurrent: () => boolean,
       limit = 800,
     ) => {
       const key = `${sym}|${tf}`;
@@ -1028,6 +1029,7 @@ export function WatchWorkspace({
           if (older.length < 2) {
             getGuard().exhausted = true;
           }
+          if (!isCurrent()) return;
           setter((prev) => {
             const nextBars = older.length > 0 ? mergeBarsAscending(older, prev.bars) : prev.bars;
             writeBarCache(key, {
@@ -1043,6 +1045,7 @@ export function WatchWorkspace({
           });
         })
         .catch(() => {
+          if (!isCurrent()) return;
           setter((prev) => ({ ...prev, loadingMore: false }));
         })
         .finally(() => {
@@ -1066,6 +1069,10 @@ export function WatchWorkspace({
           primaryHistoryRef.current = next;
         },
         setPrimarySlice,
+        () =>
+          !paneRef.current.multiTfMode &&
+          sameSymbol(paneRef.current.activeSymbol, activeSymbol) &&
+          paneRef.current.activeTf === activeTf,
       );
     },
     [loadOlderWithGuard, activeSymbol, activeTf],
@@ -1083,6 +1090,11 @@ export function WatchWorkspace({
           compareHistoryRef.current = next;
         },
         setCompareSlice,
+        () =>
+          !paneRef.current.multiTfMode &&
+          paneRef.current.splitMode &&
+          sameSymbol(paneRef.current.compareSymbol, compareSymbol) &&
+          paneRef.current.compareTf === compareTf,
       );
     },
     [loadOlderWithGuard, splitMode, compareSymbol, compareTf],
@@ -1100,6 +1112,10 @@ export function WatchWorkspace({
           multiHistoryMapRef.current.set(key, next);
         },
         makeMultiSetter(tf),
+        () =>
+          paneRef.current.multiTfMode &&
+          sameSymbol(paneRef.current.activeSymbol, activeSymbol) &&
+          paneRef.current.uniqueMultiTfs.includes(tf),
         500,
       );
     },
@@ -1373,6 +1389,13 @@ export function WatchWorkspace({
     refreshLatestFor,
     makeMultiSetter,
   ]);
+
+  // Clear WS kline subscriptions when WatchWorkspace unmounts (switching to Review/Stats/Train).
+  useEffect(() => {
+    return () => {
+      client.subscribeMany([]);
+    };
+  }, [client]);
 
   // Refresh active panes immediately when proxy_url setting changes
   const prevProxyUrlRef = useRef<string | undefined>(bootstrap.status.proxy_url);
@@ -2165,7 +2188,7 @@ export function WatchWorkspace({
             </div>
 
             <div
-              className="grid min-h-0 flex-1 grid-cols-1 gap-px md:grid-cols-2 md:grid-rows-2"
+              className="grid min-h-0 flex-1 grid-cols-1 gap-px overflow-y-auto md:grid-cols-2 md:grid-rows-2 md:overflow-hidden"
               style={{ backgroundColor: 'var(--border-hairline)' }}
             >
               {multiTfs.map((tf, slotIdx) => {
@@ -2175,7 +2198,7 @@ export function WatchWorkspace({
                 return (
                   <div
                     key={`multi-slot-${slotIdx}`}
-                    className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+                    className="flex min-h-[260px] min-w-0 flex-col overflow-hidden md:min-h-0"
                     style={{ backgroundColor: 'var(--bg-canvas)' }}
                   >
                     <KairosChart

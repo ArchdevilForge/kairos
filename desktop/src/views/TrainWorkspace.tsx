@@ -61,6 +61,13 @@ const BUCKET_OPTIONS: ReadonlyArray<{ value: TrainScenarioBucket | ''; labelKey:
 
 const VIRTUAL_MONDAY_EPOCH = 946857600; // 2000-01-03 00:00:00 UTC
 
+function parseStrictFloat(raw: string): number {
+  const trimmed = raw.trim();
+  if (!trimmed) return Number.NaN;
+  const n = Number(trimmed);
+  return Number.isFinite(n) ? n : Number.NaN;
+}
+
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (target.isContentEditable) return true;
@@ -192,6 +199,7 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
   const [riskPreview, setRiskPreview] = useState<TrainRiskPreview | null>(null);
 
   const stageStartedAtRef = useRef<number>(Date.now());
+  const riskPreviewReqIdRef = useRef<number>(0);
   const syncHandlesRef = useRef<Map<string, SyncChartHandle>>(new Map());
   const syncCallbacksRef = useRef<Map<string, (handle: SyncChartHandle | null) => void>>(
     new Map(),
@@ -371,13 +379,14 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
 
   // Live debounced Risk Preview whenever stop/target/$R/direction changes.
   useEffect(() => {
+    const reqId = ++riskPreviewReqIdRef.current;
     if (!drill || drill.stage !== 'trigger') return;
     if (decision === 'pass') {
       setRiskPreview(null);
       return;
     }
-    const stopNum = Number.parseFloat(stopPriceInput);
-    const targetNum = Number.parseFloat(targetPriceInput);
+    const stopNum = parseStrictFloat(stopPriceInput);
+    const targetNum = parseStrictFloat(targetPriceInput);
     if (!Number.isFinite(stopNum) || stopNum <= 0) {
       setRiskPreview(null);
       return;
@@ -391,7 +400,11 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
           target_price_blind: Number.isFinite(targetNum) && targetNum > 0 ? targetNum : 0,
           risk_usd: riskUsdInput,
         })
-        .then(setRiskPreview)
+        .then((res) => {
+          if (riskPreviewReqIdRef.current === reqId) {
+            setRiskPreview(res);
+          }
+        })
         .catch(() => {
           // Non-fatal preview error
         });
@@ -399,14 +412,52 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
     return () => window.clearTimeout(timer);
   }, [client, decision, drill, riskUsdInput, stopPriceInput, targetPriceInput]);
 
+  const { stopValidationErr, targetValidationErr } = useMemo(() => {
+    if (!drill || decision === 'pass') {
+      return { stopValidationErr: null as string | null, targetValidationErr: null as string | null };
+    }
+    const stopTrim = stopPriceInput.trim();
+    const targetTrim = targetPriceInput.trim();
+    const stopVal = parseStrictFloat(stopTrim);
+    const targetVal = parseStrictFloat(targetTrim);
+
+    let stopErr: string | null = null;
+    if (stopTrim !== '') {
+      if (!Number.isFinite(stopVal) || stopVal <= 0) {
+        stopErr = t('train.err.stopInvalid');
+      } else if (decision === 'long' && stopVal >= drill.current_price) {
+        stopErr = t('train.err.stopLongSide');
+      } else if (decision === 'short' && stopVal <= drill.current_price) {
+        stopErr = t('train.err.stopShortSide');
+      }
+    }
+
+    let targetErr: string | null = null;
+    if (targetTrim !== '') {
+      if (!Number.isFinite(targetVal) || targetVal <= 0) {
+        targetErr = t('train.err.targetInvalid');
+      } else if (decision === 'long' && targetVal <= drill.current_price) {
+        targetErr = t('train.err.targetLongSide');
+      } else if (decision === 'short' && targetVal >= drill.current_price) {
+        targetErr = t('train.err.targetShortSide');
+      }
+    }
+
+    return { stopValidationErr: stopErr, targetValidationErr: targetErr };
+  }, [decision, drill, stopPriceInput, t, targetPriceInput]);
+
   const handleCommit = useCallback(async () => {
     if (!drill) return;
     if (drill.stage !== 'trigger' && !(drill.stage === 'setup' && decision === 'pass')) return;
+    if (decision !== 'pass' && (stopValidationErr || targetValidationErr)) {
+      setErrorMsg(stopValidationErr ?? targetValidationErr);
+      return;
+    }
     setBusy(true);
     setErrorMsg(null);
     try {
-      const stopNum = Number.parseFloat(stopPriceInput);
-      const targetNum = Number.parseFloat(targetPriceInput);
+      const stopNum = parseStrictFloat(stopPriceInput);
+      const targetNum = parseStrictFloat(targetPriceInput);
       const elapsed = Math.max(100, Date.now() - stageStartedAtRef.current);
       const committed = await client.commitTrainDrill({
         attempt_id: drill.attempt_id,
@@ -434,7 +485,9 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
     riskUsdInput,
     stopBasis,
     stopPriceInput,
+    stopValidationErr,
     targetPriceInput,
+    targetValidationErr,
   ]);
 
   const handleReveal = useCallback(async () => {
@@ -692,7 +745,7 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
         dashed: true,
       },
     ];
-    const stopPx = Number.parseFloat(stopPriceInput);
+    const stopPx = parseStrictFloat(stopPriceInput);
     if (Number.isFinite(stopPx) && stopPx > 0) {
       lines.push({
         id: 'train-stop',
@@ -703,7 +756,7 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
         draggable: drill.stage === 'trigger',
       });
     }
-    const tgtPx = Number.parseFloat(targetPriceInput);
+    const tgtPx = parseStrictFloat(targetPriceInput);
     if (Number.isFinite(tgtPx) && tgtPx > 0) {
       lines.push({
         id: 'train-target',
@@ -715,40 +768,6 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
       });
     }
     return lines;
-  }, [decision, drill, isZh, stopPriceInput, targetPriceInput]);
-
-  const { stopValidationErr, targetValidationErr } = useMemo(() => {
-    if (!drill || decision === 'pass') {
-      return { stopValidationErr: null as string | null, targetValidationErr: null as string | null };
-    }
-    const stopTrim = stopPriceInput.trim();
-    const targetTrim = targetPriceInput.trim();
-    const stopVal = Number.parseFloat(stopTrim);
-    const targetVal = Number.parseFloat(targetTrim);
-
-    let stopErr: string | null = null;
-    if (stopTrim !== '') {
-      if (!Number.isFinite(stopVal) || stopVal <= 0) {
-        stopErr = isZh ? '失效位须为正数' : 'Stop must be > 0';
-      } else if (decision === 'long' && stopVal >= drill.current_price) {
-        stopErr = isZh ? '做多失效位须低于当前价' : 'Long stop must be below entry';
-      } else if (decision === 'short' && stopVal <= drill.current_price) {
-        stopErr = isZh ? '做空失效位须高于当前价' : 'Short stop must be above entry';
-      }
-    }
-
-    let targetErr: string | null = null;
-    if (targetTrim !== '') {
-      if (!Number.isFinite(targetVal) || targetVal <= 0) {
-        targetErr = isZh ? '目标位须为正数' : 'Target must be > 0';
-      } else if (decision === 'long' && targetVal <= drill.current_price) {
-        targetErr = isZh ? '做多目标须高于当前价' : 'Long target must be above entry';
-      } else if (decision === 'short' && targetVal >= drill.current_price) {
-        targetErr = isZh ? '做空目标须低于当前价' : 'Short target must be below entry';
-      }
-    }
-
-    return { stopValidationErr: stopErr, targetValidationErr: targetErr };
   }, [decision, drill, isZh, stopPriceInput, targetPriceInput]);
 
   const handleDragLine = useCallback(
@@ -1884,7 +1903,7 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
 
               <button
                 type="button"
-                disabled={busy}
+                disabled={busy || (decision !== 'pass' && Boolean(stopValidationErr || targetValidationErr))}
                 onClick={() => void handleCommit()}
                 className="kairos-press w-full rounded-lg py-2.5 text-xs font-semibold"
                 style={{ backgroundColor: 'var(--accent-brand)', color: 'var(--bg-canvas)' }}

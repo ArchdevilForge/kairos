@@ -10,6 +10,7 @@ import (
 
 	"github.com/ArchdevilForge/kairos/internal/cache"
 	"github.com/ArchdevilForge/kairos/internal/exchange"
+	"github.com/ArchdevilForge/kairos/internal/storage"
 	"github.com/ArchdevilForge/kairos/internal/types"
 )
 
@@ -22,7 +23,15 @@ func (s *Server) handleMarketBars(w http.ResponseWriter, r *http.Request) {
 	tf := normalizeTF(r.URL.Query().Get("tf"))
 	limit := parseLimit(r.URL.Query().Get("limit"), 800, 1500)
 	beforeTS, _ := strconv.ParseInt(r.URL.Query().Get("before_ts"), 10, 64)
-	cursorTS, _ := strconv.ParseInt(r.URL.Query().Get("cursor_ts"), 10, 64)
+	var cursorTS int64
+	if rawCursor := strings.TrimSpace(r.URL.Query().Get("cursor_ts")); rawCursor != "" {
+		parsedCursor, parseErr := strconv.ParseInt(rawCursor, 10, 64)
+		if parseErr != nil || parsedCursor <= 0 {
+			writeError(w, http.StatusBadRequest, "invalid cursor_ts: must be a positive integer", "INVALID_CURSOR_TS")
+			return
+		}
+		cursorTS = parsedCursor
+	}
 
 	exName := s.activeExchange()
 	resolvedSym, ok := s.resolveMarketSymbol(ctx, exName, sym)
@@ -103,9 +112,21 @@ func (s *Server) resolveMarketSymbol(ctx context.Context, exName, sym string) (s
 		if resolved, ok := exchange.ResolveTradableSymbol(catalog, sym); ok && allow[resolved] {
 			return resolved, true
 		}
-		return sym, s.isAccountSymbol(ctx, exName, sym)
+		return sym, s.isAccountSymbol(ctx, exName, sym) || s.isCachedSymbol(ctx, exName, sym)
 	}
 	return sym, true
+}
+
+func (s *Server) isCachedSymbol(ctx context.Context, exName, sym string) bool {
+	if s.cache == nil || sym == "" {
+		return false
+	}
+	for _, tf := range []string{"1m", "5m", "15m", "1h", "4h", "1d"} {
+		if ts, err := s.cache.LatestKlineTimeForSource(ctx, sym, tf, exName); err == nil && ts > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // isAccountSymbol reports whether sym exists in the user's synced trade history or
@@ -245,10 +266,14 @@ func (s *Server) handleReplayState(w http.ResponseWriter, r *http.Request) {
 		if b.Ticket.Symbol != sym || b.Ticket.CreatedAt > cursorTS {
 			continue
 		}
+		if b.Ticket.EntryTriggeredAt > cursorTS {
+			b.Ticket.EntryTriggeredAt = 0
+		}
 		if b.Ticket.ClosedAt > cursorTS {
 			b.Ticket.ClosedAt = 0
 			b.Ticket.ExitPrice = 0
 			b.Ticket.ExitReason = ""
+			b.Ticket.RealizedFundingUSD = 0
 			b.Ticket.Status = types.TicketStatusAccepted
 		}
 		if b.Decision != nil && b.Decision.DecidedAt > cursorTS {
@@ -258,30 +283,17 @@ func (s *Server) handleReplayState(w http.ResponseWriter, r *http.Request) {
 		if b.Outcome != nil && b.Outcome.AsOfUnix > cursorTS {
 			b.Outcome = nil
 		}
-		if b.LinkedTrade != nil {
-			cursorMs := cursorTS * 1000
-			if b.LinkedTrade.EntryTimeMs > cursorMs {
-				b.LinkedTrade = nil
-			} else if b.LinkedTrade.ExitTimeMs > cursorMs {
-				tr := *b.LinkedTrade
-				tr.ExitPrice = 0
-				tr.ExitTimeMs = 0
-				tr.RealizedPnL = 0
-				tr.FeeUSD = 0
-				tr.FundingUSD = 0
-				tr.NetPnL = 0
-				tr.Status = "open"
-				if len(tr.Fills) > 0 {
-					var kept []cache.TradeFill
-					for _, f := range tr.Fills {
-						if f.TimeMs <= cursorMs {
-							kept = append(kept, f)
-						}
-					}
-					tr.Fills = kept
+		if len(b.Annotations) > 0 {
+			filteredAnns := make([]storage.GateAnnotation, 0, len(b.Annotations))
+			for _, a := range b.Annotations {
+				if a.At <= cursorTS {
+					filteredAnns = append(filteredAnns, a)
 				}
-				b.LinkedTrade = &tr
 			}
+			b.Annotations = filteredAnns
+		}
+		if b.LinkedTrade != nil {
+			b.LinkedTrade = redactLinkedTradeAtCursor(b.LinkedTrade, b.Fills, cursorTS*1000)
 		}
 		var filteredFills []cache.TradeFill
 		for _, f := range b.Fills {
@@ -695,4 +707,83 @@ func maxInt64(a, b int64) int64 {
 		return a
 	}
 	return b
+}
+
+func redactLinkedTradeAtCursor(lt *cache.SyncedTrade, bundleFills []cache.TradeFill, cursorMs int64) *cache.SyncedTrade {
+	if lt == nil || lt.EntryTimeMs > cursorMs {
+		return nil
+	}
+	tr := *lt
+	isOpenAtCursor := tr.ExitTimeMs == 0 || tr.ExitTimeMs > cursorMs || strings.EqualFold(tr.Status, "open")
+	rawFills := lt.Fills
+	if len(rawFills) == 0 && len(bundleFills) > 0 {
+		rawFills = bundleFills
+	}
+	if len(rawFills) > 0 {
+		kept := make([]cache.TradeFill, 0, len(rawFills))
+		for _, f := range rawFills {
+			if f.TimeMs <= cursorMs {
+				kept = append(kept, f)
+			}
+		}
+		sort.SliceStable(kept, func(i, j int) bool {
+			return kept[i].TimeMs < kept[j].TimeMs
+		})
+		if len(lt.Fills) > 0 {
+			tr.Fills = kept
+		}
+
+		if isOpenAtCursor {
+			type fifoLot struct {
+				qty   float64
+				price float64
+			}
+			var lots []fifoLot
+			openSide := "buy"
+			if strings.EqualFold(tr.Direction, "short") {
+				openSide = "sell"
+			}
+			for _, f := range kept {
+				if strings.EqualFold(f.Side, openSide) {
+					if f.Qty > 0 {
+						lots = append(lots, fifoLot{qty: f.Qty, price: f.Price})
+					}
+					continue
+				}
+				rem := f.Qty
+				for rem > 1e-12 && len(lots) > 0 {
+					if lots[0].qty <= rem+1e-12 {
+						rem -= lots[0].qty
+						lots = lots[1:]
+					} else {
+						lots[0].qty -= rem
+						rem = 0
+					}
+				}
+			}
+			var remQty, remNotional float64
+			for _, lot := range lots {
+				remQty += lot.qty
+				remNotional += lot.qty * lot.price
+			}
+			if remQty > 0 {
+				tr.Qty = remQty
+				tr.EntryPrice = remNotional / remQty
+				if tr.Leverage > 0 {
+					tr.Margin = (tr.EntryPrice * remQty) / tr.Leverage
+				}
+			}
+		}
+	}
+	if isOpenAtCursor {
+		tr.ExitPrice = 0
+		tr.ExitTimeMs = 0
+		tr.RealizedPnL = 0
+		tr.FeeUSD = 0
+		tr.FundingUSD = 0
+		tr.NetPnL = 0
+		tr.LiqPrice = 0
+		tr.Status = "open"
+	}
+	return &tr
 }

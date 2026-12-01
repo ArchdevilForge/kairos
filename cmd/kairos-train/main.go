@@ -64,14 +64,24 @@ Usage:
 }
 
 func defaultCacheDBPath() string {
-	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
-		return filepath.Join(xdg, "kairos", "desktop-cache.db")
-	}
 	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return filepath.Join(".", "data", "desktop-cache.db")
+	homeDB := ""
+	if err == nil && home != "" {
+		homeDB = filepath.Join(home, ".local", "share", "kairos", "desktop-cache.db")
 	}
-	return filepath.Join(home, ".local", "share", "kairos", "desktop-cache.db")
+	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
+		xdgDB := filepath.Join(xdg, "kairos", "desktop-cache.db")
+		if _, statErr := os.Stat(xdgDB); statErr == nil || homeDB == "" {
+			return xdgDB
+		}
+		if _, statErr := os.Stat(homeDB); statErr != nil {
+			return xdgDB
+		}
+	}
+	if homeDB != "" {
+		return homeDB
+	}
+	return filepath.Join(".", "data", "desktop-cache.db")
 }
 
 func runSeed(args []string) error {

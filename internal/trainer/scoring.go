@@ -175,15 +175,18 @@ func EvaluatePreReveal(
 			p0 = append(p0, GateStopWidened)
 		}
 
-		// Kairos counter-cycle P0 check: cannot trade opposite to aligned Context without counter-trend reason.
+		// Kairos counter-cycle P0 check: no_trade regime is never exempted by counter_trend;
+		// trading opposite an aligned directional Context requires counter_trend reason.
 		if mode == DrillModeKairos {
 			wantDir := types.CycleDirectionUp
 			if commit.Decision == DecisionShort {
 				wantDir = types.CycleDirectionDown
 			}
-			ctxForbids := symCycle.Alignment == types.AlignmentNoTrade ||
-				(symCycle.PrimaryDirection != "" && symCycle.PrimaryDirection != types.CycleDirectionNeutral && symCycle.PrimaryDirection != wantDir)
-			if ctxForbids && !hasCode(commit.ReasonCodes, "counter_trend") {
+			noTradeCtx := symCycle.Alignment == types.AlignmentNoTrade
+			counterDir := symCycle.PrimaryDirection != "" &&
+				symCycle.PrimaryDirection != types.CycleDirectionNeutral &&
+				symCycle.PrimaryDirection != wantDir
+			if noTradeCtx || (counterDir && !hasCode(commit.ReasonCodes, "counter_trend")) {
 				p0 = append(p0, decision.GateCounterCycle)
 			}
 		}
@@ -267,6 +270,7 @@ func EvaluateReveal(
 
 	entryReal := p.RefPrice
 	stopDist := math.Max(entryReal*0.008, entryReal*(sc.ATR15mPct/100.0)*1.8)
+	pullbackStr, reboundWeak := estimatePullbackStrengths(sc.BarsByTF["15m"], entryReal)
 	pb := &playbook.LeaderPullback{}
 	pbMatch := pb.MatchInput(playbook.LeaderPullbackInput{
 		PlaybookContext: types.PlaybookContext{
@@ -278,6 +282,8 @@ func EvaluateReveal(
 				Symbol:           sc.Symbol,
 				RelativeStrength: sc.Benchmark.RelativeStrPct,
 				RelativeWeakness: sc.Benchmark.RelativeWeakPct,
+				PullbackStrength: pullbackStr,
+				ReboundWeakness:  reboundWeak,
 				LiquidityOK:      true,
 				SpreadOK:         false, // historical L2 spread cannot be reconstructed -> tagged data_missing
 			},
@@ -309,6 +315,8 @@ func EvaluateReveal(
 				Symbol:           sc.Symbol,
 				RelativeStrength: sc.Benchmark.RelativeStrPct,
 				RelativeWeakness: sc.Benchmark.RelativeWeakPct,
+				PullbackStrength: pullbackStr,
+				ReboundWeakness:  reboundWeak,
 				LiquidityOK:      true,
 				SpreadOK:         true,
 			},
@@ -423,7 +431,11 @@ func EvaluateReveal(
 		// Hand-guard priority: passing bad setups gets full positive credit;
 		// single missed winner does NOT deduct process score (tracked in FearIndex);
 		// only >=3 consecutive missed complete Grade A triggers PASS_PARALYSIS deduction.
-		bestSideR := math.Max(sc.LongMechR, sc.ShortMechR)
+		longR, shortR := sc.LongMechR, sc.ShortMechR
+		if sc.Bucket == BucketOwnTradeProbe && longR == 0 && shortR == 0 && len(revealFuture) > 0 {
+			longR, shortR = computeLongShortMechR(sc.Symbol, entryReal, sc.ATR15mPct, revealFuture)
+		}
+		bestSideR := math.Max(longR, shortR)
 		if mechOut.NetR <= -0.5 || mechOut.StopHitFirst || bestSideR < 0.3 {
 			postScore.PassVerdict = PassVerdictCorrectDodge
 			postScore.SubScores.Patience = 1.0
@@ -788,4 +800,35 @@ func meanFloat(vals []float64) float64 {
 		sum += v
 	}
 	return sum / float64(len(vals))
+}
+
+func estimatePullbackStrengths(bars15m []types.Candle, entryPrice float64) (float64, float64) {
+	if len(bars15m) == 0 || entryPrice <= 0 {
+		return 0, 0
+	}
+	start := 0
+	if len(bars15m) > 24 {
+		start = len(bars15m) - 24
+	}
+	hi := bars15m[start].High
+	lo := bars15m[start].Low
+	for _, b := range bars15m[start+1:] {
+		if b.High > hi {
+			hi = b.High
+		}
+		if b.Low < lo {
+			lo = b.Low
+		}
+	}
+	pullbackDepthPct := 0.0
+	if hi > 0 && entryPrice <= hi {
+		pullbackDepthPct = (hi - entryPrice) / hi * 100.0
+	}
+	reboundPct := 0.0
+	if lo > 0 && entryPrice >= lo {
+		reboundPct = (entryPrice - lo) / lo * 100.0
+	}
+	pbScore := math.Max(0, 2.0-pullbackDepthPct/5.0)
+	rbScore := math.Max(0, 2.0-reboundPct/5.0)
+	return roundTo(pbScore, 2), roundTo(rbScore, 2)
 }

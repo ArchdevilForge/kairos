@@ -20,6 +20,7 @@ type Service struct {
 	packs *PackStore
 	store *cache.Store
 
+	opMu        sync.Mutex
 	mu          sync.Mutex
 	rng         *rand.Rand
 	packCache   map[string][]Scenario
@@ -142,7 +143,10 @@ func (s *Service) GetSession(ctx context.Context, sessionID string) (SessionSumm
 	if !ok {
 		return SessionSummary{}, fmt.Errorf("session %q not found", sessionID)
 	}
-	attempts, _ := s.listAttempts(ctx, sessionID)
+	attempts, err := s.listAttempts(ctx, sessionID)
+	if err != nil {
+		return SessionSummary{}, err
+	}
 	completed := 0
 	for _, a := range attempts {
 		if a.Stage == string(StageRevealed) {
@@ -155,6 +159,9 @@ func (s *Service) GetSession(ctx context.Context, sessionID string) (SessionSumm
 // NextDrill samples the next anonymized scenario according to bucket weights + 14-day dedup
 // and returns ONLY Stage 1 (Context 1d+4h in Kairos mode, or 1d+4h+1h+15m+5m in Naked mode).
 func (s *Service) NextDrill(ctx context.Context, sessionID string) (DrillPayload, error) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+
 	sess, ok, err := s.getSession(ctx, sessionID)
 	if err != nil {
 		return DrillPayload{}, err
@@ -168,7 +175,10 @@ func (s *Service) NextDrill(ctx context.Context, sessionID string) (DrillPayload
 		return DrillPayload{}, fmt.Errorf("pack %q has no scenarios", sess.PackID)
 	}
 
-	attempts, _ := s.listAttempts(ctx, sessionID)
+	attempts, err := s.listAttempts(ctx, sessionID)
+	if err != nil {
+		return DrillPayload{}, err
+	}
 	revealedCount := countRevealed(attempts)
 	// Resume an unfinished attempt if one exists (anti-cherry-picking: cannot skip unseen drill).
 	for i := len(attempts) - 1; i >= 0; i-- {
@@ -243,6 +253,9 @@ func (s *Service) NextDrill(ctx context.Context, sessionID string) (DrillPayload
 
 // SubmitStage1 locks Context (1d+4h) reading and physically unlocks Stage 2 Setup (1h+15m + Peers).
 func (s *Service) SubmitStage1(ctx context.Context, attemptID string, sub Stage1Submission) (DrillPayload, error) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+
 	att, ok, err := s.getAttempt(ctx, attemptID)
 	if err != nil || !ok {
 		return DrillPayload{}, fmt.Errorf("attempt %q not found", attemptID)
@@ -264,12 +277,18 @@ func (s *Service) SubmitStage1(ctx context.Context, attemptID string, sub Stage1
 	if err := s.saveAttempt(ctx, att); err != nil {
 		return DrillPayload{}, err
 	}
-	attempts, _ := s.listAttempts(ctx, sess.ID)
+	attempts, err := s.listAttempts(ctx, sess.ID)
+	if err != nil {
+		return DrillPayload{}, err
+	}
 	return s.buildDrillPayload(sess, att, blockProgressBeforeReveal(countRevealed(attempts), sess.BatchSize))
 }
 
 // SubmitStage2 locks Setup (1h+15m + Peers) reading and physically unlocks Stage 3 Trigger (5m).
 func (s *Service) SubmitStage2(ctx context.Context, attemptID string, sub Stage2Submission) (DrillPayload, error) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+
 	att, ok, err := s.getAttempt(ctx, attemptID)
 	if err != nil || !ok {
 		return DrillPayload{}, fmt.Errorf("attempt %q not found", attemptID)
@@ -291,12 +310,18 @@ func (s *Service) SubmitStage2(ctx context.Context, attemptID string, sub Stage2
 	if err := s.saveAttempt(ctx, att); err != nil {
 		return DrillPayload{}, err
 	}
-	attempts, _ := s.listAttempts(ctx, sess.ID)
+	attempts, err := s.listAttempts(ctx, sess.ID)
+	if err != nil {
+		return DrillPayload{}, err
+	}
 	return s.buildDrillPayload(sess, att, blockProgressBeforeReveal(countRevealed(attempts), sess.BatchSize))
 }
 
 // PreviewRisk calculates real-time R-sizing HUD values (Invalidation -> $R -> read-only Leverage & Fee_R).
 func (s *Service) PreviewRisk(ctx context.Context, attemptID string, dir DrillDecision, stopBlind, targetBlind, riskUSD float64) (RiskPreview, error) {
+	if !isValidDecision(dir) {
+		return RiskPreview{}, fmt.Errorf("invalid decision %q: must be pass, long, or short", dir)
+	}
 	att, ok, err := s.getAttempt(ctx, attemptID)
 	if err != nil || !ok {
 		return RiskPreview{}, fmt.Errorf("attempt %q not found", attemptID)
@@ -320,6 +345,12 @@ func (s *Service) PreviewRisk(ctx context.Context, attemptID string, dir DrillDe
 // Commit locks the user's final trade/pass decision and computes Pre-Reveal ProcessScore
 // BEFORE any future K-line is revealed.
 func (s *Service) Commit(ctx context.Context, req CommitRequest) (DrillPayload, error) {
+	if !isValidDecision(req.Decision) {
+		return DrillPayload{}, fmt.Errorf("invalid decision %q: must be pass, long, or short", req.Decision)
+	}
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+
 	att, ok, err := s.getAttempt(ctx, req.AttemptID)
 	if err != nil || !ok {
 		return DrillPayload{}, fmt.Errorf("attempt %q not found", req.AttemptID)
@@ -362,17 +393,25 @@ func (s *Service) Commit(ctx context.Context, req CommitRequest) (DrillPayload, 
 		}
 	}
 
-	if (req.Decision == DecisionLong || req.Decision == DecisionShort) && req.TargetPriceBlind > 0 {
-		refBlind := RealToBlindPrice(profile.RefPrice, profile)
-		if (req.Decision == DecisionLong && req.TargetPriceBlind <= refBlind) || (req.Decision == DecisionShort && req.TargetPriceBlind >= refBlind) {
-			return DrillPayload{}, errors.New("target_price_blind must be above entry for long and below entry for short")
+	if req.Decision == DecisionLong || req.Decision == DecisionShort {
+		if req.TargetPriceBlind < 0 {
+			return DrillPayload{}, errors.New("target_price_blind must be positive")
+		}
+		if req.TargetPriceBlind > 0 {
+			refBlind := RealToBlindPrice(profile.RefPrice, profile)
+			if (req.Decision == DecisionLong && req.TargetPriceBlind <= refBlind) || (req.Decision == DecisionShort && req.TargetPriceBlind >= refBlind) {
+				return DrillPayload{}, errors.New("target_price_blind must be above entry for long and below entry for short")
+			}
 		}
 	}
 	if req.Confidence < 1 || req.Confidence > 5 {
 		req.Confidence = 3
 	}
 
-	attempts, _ := s.listAttempts(ctx, sess.ID)
+	attempts, err := s.listAttempts(ctx, sess.ID)
+	if err != nil {
+		return DrillPayload{}, err
+	}
 	medRisk := medianRecentRisk(attempts)
 
 	preScore, _ := EvaluatePreReveal(DrillMode(sess.Mode), sc, profile, st1, st2, req, sess.BankrollUSD, medRisk)
@@ -392,6 +431,9 @@ func (s *Service) Commit(ctx context.Context, req CommitRequest) (DrillPayload, 
 
 // Reveal unlocks future K-lines, Machine Ground Truth, 4-quadrant verdict, and Toxic Win freezing.
 func (s *Service) Reveal(ctx context.Context, attemptID string) (RevealResult, error) {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+
 	att, ok, err := s.getAttempt(ctx, attemptID)
 	if err != nil || !ok {
 		return RevealResult{}, fmt.Errorf("attempt %q not found", attemptID)
@@ -430,7 +472,10 @@ func (s *Service) Reveal(ctx context.Context, attemptID string) (RevealResult, e
 	refBlind := RealToBlindPrice(profile.RefPrice, profile)
 	preview := ComputeRiskPreview(sc.Symbol, commit.Decision, refBlind, commit.StopPriceBlind, commit.TargetPriceBlind, commit.RiskUSD, sess.BankrollUSD, sc.FundingRate, profile)
 
-	attempts, _ := s.listAttempts(ctx, sess.ID)
+	attempts, err := s.listAttempts(ctx, sess.ID)
+	if err != nil {
+		return RevealResult{}, err
+	}
 	priorViol := collectPriorViolationObs(attempts)
 	revealedSoFar := countRevealed(attempts) + 1
 	blockProgress := blockProgressAfterReveal(revealedSoFar, sess.BatchSize)
@@ -468,6 +513,12 @@ func (s *Service) Reveal(ctx context.Context, attemptID string) (RevealResult, e
 
 // FlagContaminated marks an attempt as recognized ("疑似认出此图") so it is excluded from skill metrics.
 func (s *Service) FlagContaminated(ctx context.Context, attemptID string, contaminated bool) error {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+
+	if s.store != nil {
+		return s.store.UpdateTrainerAttemptContaminated(ctx, attemptID, contaminated)
+	}
 	att, ok, err := s.getAttempt(ctx, attemptID)
 	if err != nil || !ok {
 		return fmt.Errorf("attempt %q not found", attemptID)
@@ -784,6 +835,10 @@ func sessionRowToSummary(r cache.TrainerSessionRow, completed int) SessionSummar
 		CreatedAt:        r.CreatedAt,
 		UpdatedAt:        r.UpdatedAt,
 	}
+}
+
+func isValidDecision(d DrillDecision) bool {
+	return d == DecisionPass || d == DecisionLong || d == DecisionShort
 }
 
 func isValidBucket(b ScenarioBucket) bool {

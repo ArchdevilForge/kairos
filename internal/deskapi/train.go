@@ -237,6 +237,10 @@ func (s *Server) handleTrainReveal(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error(), "TRAIN_REVEAL_ERROR")
 		return
 	}
+	if res.HideSingleNetR {
+		res.NetR = 0
+		res.GroundTruth.UserPlanNetR = 0
+	}
 	writeJSON(w, http.StatusOK, res)
 }
 

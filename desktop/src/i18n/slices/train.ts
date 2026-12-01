@@ -50,6 +50,12 @@ export const trainZh = {
   'train.legacyClimateWarn': 'LegacyClimate 仅展示，绝不授予方向权限（Winter ≠ 做空）',
   'train.blockSummaryTitle': 'Block 结算报告（铁血双账本）',
   'train.backToDrill': '继续训练',
+  'train.err.stopInvalid': '失效位须为正数',
+  'train.err.stopLongSide': '做多失效位须低于当前价',
+  'train.err.stopShortSide': '做空失效位须高于当前价',
+  'train.err.targetInvalid': '目标位须为正数',
+  'train.err.targetLongSide': '做多目标须高于当前价',
+  'train.err.targetShortSide': '做空目标须低于当前价',
 } as const;
 
 export const trainEn: Record<keyof typeof trainZh, string> = {
@@ -104,4 +110,10 @@ export const trainEn: Record<keyof typeof trainZh, string> = {
   'train.legacyClimateWarn': 'LegacyClimate is display-only and NEVER grants directional permission',
   'train.blockSummaryTitle': 'Block Settlement Report (Dual Ledger)',
   'train.backToDrill': 'Continue Training',
+  'train.err.stopInvalid': 'Stop must be > 0',
+  'train.err.stopLongSide': 'Long stop must be below entry',
+  'train.err.stopShortSide': 'Short stop must be above entry',
+  'train.err.targetInvalid': 'Target must be > 0',
+  'train.err.targetLongSide': 'Long target must be above entry',
+  'train.err.targetShortSide': 'Short target must be below entry',
 };

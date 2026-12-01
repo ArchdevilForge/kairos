@@ -164,8 +164,15 @@ export function syncChartGroup(
         for (const target of handles) {
           if (target.id === source.id) continue;
           const targetBars = target.getBars();
-          const bar = findBarByTime(targetBars, timeSec, false);
-          if (!bar) {
+          const targetTfSec = target.getTimeframeSec();
+          const outOfRange =
+            targetBars.length === 0 ||
+            timeSec < targetBars[0].time ||
+            timeSec > targetBars[targetBars.length - 1].time + targetTfSec - 1;
+          const bar = outOfRange ? null : findBarByTime(targetBars, timeSec, false);
+          const inMissingGap =
+            bar != null && targetTfSec > 0 && timeSec - bar.time >= targetTfSec;
+          if (!bar || inMissingGap) {
             try {
               target.chart.clearCrosshairPosition();
             } catch {
