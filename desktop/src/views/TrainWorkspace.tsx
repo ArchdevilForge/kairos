@@ -63,7 +63,7 @@ const VIRTUAL_MONDAY_EPOCH = 946857600; // 2000-01-03 00:00:00 UTC
 
 function parseStrictFloat(raw: string): number {
   const trimmed = raw.trim();
-  if (!trimmed) return Number.NaN;
+  if (!trimmed || !/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(trimmed)) return Number.NaN;
   const n = Number(trimmed);
   return Number.isFinite(n) ? n : Number.NaN;
 }
@@ -380,15 +380,14 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
   // Live debounced Risk Preview whenever stop/target/$R/direction changes.
   useEffect(() => {
     const reqId = ++riskPreviewReqIdRef.current;
+    setRiskPreview(null);
     if (!drill || drill.stage !== 'trigger') return;
     if (decision === 'pass') {
-      setRiskPreview(null);
       return;
     }
     const stopNum = parseStrictFloat(stopPriceInput);
     const targetNum = parseStrictFloat(targetPriceInput);
     if (!Number.isFinite(stopNum) || stopNum <= 0) {
-      setRiskPreview(null);
       return;
     }
     const timer = window.setTimeout(() => {
@@ -406,7 +405,9 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
           }
         })
         .catch(() => {
-          // Non-fatal preview error
+          if (riskPreviewReqIdRef.current === reqId) {
+            setRiskPreview(null);
+          }
         });
     }, 120);
     return () => window.clearTimeout(timer);
@@ -449,8 +450,8 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
   const handleCommit = useCallback(async () => {
     if (!drill) return;
     if (drill.stage !== 'trigger' && !(drill.stage === 'setup' && decision === 'pass')) return;
-    if (decision !== 'pass' && (stopValidationErr || targetValidationErr)) {
-      setErrorMsg(stopValidationErr ?? targetValidationErr);
+    if (decision !== 'pass' && (stopPriceInput.trim() === '' || stopValidationErr || targetValidationErr)) {
+      setErrorMsg(stopValidationErr ?? targetValidationErr ?? t('train.stopPriceHint'));
       return;
     }
     setBusy(true);
@@ -486,6 +487,7 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
     stopBasis,
     stopPriceInput,
     stopValidationErr,
+    t,
     targetPriceInput,
     targetValidationErr,
   ]);
@@ -1903,7 +1905,11 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
 
               <button
                 type="button"
-                disabled={busy || (decision !== 'pass' && Boolean(stopValidationErr || targetValidationErr))}
+                disabled={
+                  busy ||
+                  (decision !== 'pass' &&
+                    (stopPriceInput.trim() === '' || Boolean(stopValidationErr || targetValidationErr)))
+                }
                 onClick={() => void handleCommit()}
                 className="kairos-press w-full rounded-lg py-2.5 text-xs font-semibold"
                 style={{ backgroundColor: 'var(--accent-brand)', color: 'var(--bg-canvas)' }}

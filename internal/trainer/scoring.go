@@ -433,7 +433,7 @@ func EvaluateReveal(
 		// only >=3 consecutive missed complete Grade A triggers PASS_PARALYSIS deduction.
 		longR, shortR := sc.LongMechR, sc.ShortMechR
 		if sc.Bucket == BucketOwnTradeProbe && longR == 0 && shortR == 0 && len(revealFuture) > 0 {
-			longR, shortR = computeLongShortMechR(sc.Symbol, entryReal, sc.ATR15mPct, revealFuture)
+			longR, shortR = computeLongShortMechR(sc.Symbol, entryReal, sc.ATR15mPct/100.0, revealFuture)
 		}
 		bestSideR := math.Max(longR, shortR)
 		if mechOut.NetR <= -0.5 || mechOut.StopHitFirst || bestSideR < 0.3 {

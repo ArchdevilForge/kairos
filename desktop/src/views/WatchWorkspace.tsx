@@ -1024,10 +1024,10 @@ export function WatchWorkspace({
       client
         .getMarketBars({ symbol: sym, tf, limit, beforeTs: oldestTimeSec })
         .then((res) => {
-          if (getGuard().key !== key) return;
+          if (getGuard() !== guard) return;
           const older = (res.bars ?? []).filter((b) => b.time < oldestTimeSec);
           if (older.length < 2) {
-            getGuard().exhausted = true;
+            guard.exhausted = true;
           }
           if (!isCurrent()) return;
           setter((prev) => {
@@ -1045,13 +1045,12 @@ export function WatchWorkspace({
           });
         })
         .catch(() => {
-          if (!isCurrent()) return;
+          if (getGuard() !== guard || !isCurrent()) return;
           setter((prev) => ({ ...prev, loadingMore: false }));
         })
         .finally(() => {
-          const cur = getGuard();
-          if (cur.key === key) {
-            cur.inFlight = false;
+          if (getGuard() === guard) {
+            guard.inFlight = false;
           }
         });
     },

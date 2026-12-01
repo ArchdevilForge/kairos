@@ -281,5 +281,18 @@ func (s *Server) handleTrainBlockSummary(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusNotFound, err.Error(), "NOT_FOUND")
 		return
 	}
+	if sess, sErr := s.trainer.GetSession(r.Context(), sessionID); sErr == nil && sess.BatchSize > 0 && summary.TotalDrills < sess.BatchSize {
+		summary.CumulativeNetR = 0
+		summary.EffectiveNetR = 0
+		summary.FrozenToxicNetR = 0
+		summary.Attribution = trainer.AttributionBlock{}
+		masked := make([]trainer.BlockEquityPoint, len(summary.EquityCurve))
+		copy(masked, summary.EquityCurve)
+		for i := range masked {
+			masked[i].NetR = 0
+			masked[i].CumNetR = 0
+		}
+		summary.EquityCurve = masked
+	}
 	writeJSON(w, http.StatusOK, summary)
 }

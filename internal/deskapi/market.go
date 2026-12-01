@@ -269,19 +269,41 @@ func (s *Server) handleReplayState(w http.ResponseWriter, r *http.Request) {
 		if b.Ticket.EntryTriggeredAt > cursorTS {
 			b.Ticket.EntryTriggeredAt = 0
 		}
-		if b.Ticket.ClosedAt > cursorTS {
+		closedAfterCursor := b.Ticket.ClosedAt > cursorTS
+		if closedAfterCursor {
 			b.Ticket.ClosedAt = 0
 			b.Ticket.ExitPrice = 0
 			b.Ticket.ExitReason = ""
 			b.Ticket.RealizedFundingUSD = 0
 			b.Ticket.Status = types.TicketStatusAccepted
 		}
-		if b.Decision != nil && b.Decision.DecidedAt > cursorTS {
-			b.Decision = nil
-			b.Ticket.Status = types.TicketStatusOpen
+		if b.Decision != nil {
+			if b.Decision.DecidedAt > cursorTS {
+				b.Decision = nil
+				b.Ticket.Status = types.TicketStatusOpen
+			} else if b.Decision.ClosedAt > cursorTS || closedAfterCursor {
+				d := *b.Decision
+				d.ClosedAt = 0
+				d.ExitPrice = 0
+				d.ExitReason = ""
+				d.RealizedFundingUSD = 0
+				d.TouchedPresetStop = false
+				d.FakeoutConfirmed = false
+				b.Decision = &d
+			}
 		}
-		if b.Outcome != nil && b.Outcome.AsOfUnix > cursorTS {
-			b.Outcome = nil
+		if b.Outcome != nil {
+			if b.Outcome.AsOfUnix > cursorTS || b.Outcome.PathEndUnix > cursorTS {
+				b.Outcome = nil
+			} else if closedAfterCursor {
+				o := *b.Outcome
+				o.ExitPrice = 0
+				o.ExitReason = ""
+				o.RealizedFundingUSD = 0
+				o.TouchedPresetStop = false
+				o.FakeoutConfirmed = false
+				b.Outcome = &o
+			}
 		}
 		if len(b.Annotations) > 0 {
 			filteredAnns := make([]storage.GateAnnotation, 0, len(b.Annotations))
@@ -772,6 +794,10 @@ func redactLinkedTradeAtCursor(lt *cache.SyncedTrade, bundleFills []cache.TradeF
 				if tr.Leverage > 0 {
 					tr.Margin = (tr.EntryPrice * remQty) / tr.Leverage
 				}
+			} else if len(kept) > 0 {
+				tr.Qty = 0
+				tr.EntryPrice = 0
+				tr.Margin = 0
 			}
 		}
 	}
@@ -783,6 +809,7 @@ func redactLinkedTradeAtCursor(lt *cache.SyncedTrade, bundleFills []cache.TradeF
 		tr.FundingUSD = 0
 		tr.NetPnL = 0
 		tr.LiqPrice = 0
+		tr.GateCode = ""
 		tr.Status = "open"
 	}
 	return &tr
