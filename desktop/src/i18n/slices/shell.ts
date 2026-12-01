@@ -18,7 +18,7 @@ export const shellZh = {
   'top.tab.watch': '看盘',
   'top.tab.review': '复盘',
   'top.tab.stats': '统计',
-  'top.tab.train': '双盲训练',
+  'top.tab.train': '训练',
   'top.commandPaletteTitle': '切换标的或快捷指令 (Ctrl/Cmd+K)',
   'top.pulse.lockedText': '24h 锁仓冷却',
   'top.pulse.lockedTitle': '24h 刚性锁仓: {symbols}',
