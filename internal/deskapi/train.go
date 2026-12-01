@@ -276,12 +276,17 @@ func (s *Server) handleTrainBlockSummary(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "session_id is required", "INVALID_SESSION")
 		return
 	}
+	sess, sErr := s.trainer.GetSession(r.Context(), sessionID)
+	if sErr != nil {
+		writeError(w, http.StatusNotFound, sErr.Error(), "NOT_FOUND")
+		return
+	}
 	summary, err := s.trainer.BlockSummary(r.Context(), sessionID)
 	if err != nil {
 		writeError(w, http.StatusNotFound, err.Error(), "NOT_FOUND")
 		return
 	}
-	if sess, sErr := s.trainer.GetSession(r.Context(), sessionID); sErr == nil && sess.BatchSize > 0 && summary.TotalDrills < sess.BatchSize {
+	if sess.BatchSize > 0 && summary.TotalDrills < sess.BatchSize {
 		summary.CumulativeNetR = 0
 		summary.EffectiveNetR = 0
 		summary.FrozenToxicNetR = 0

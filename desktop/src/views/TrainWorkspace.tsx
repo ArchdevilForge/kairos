@@ -196,7 +196,19 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
   const [reasonCodes, setReasonCodes] = useState<string[]>([]);
   const [stopBasis, setStopBasis] = useState<string>('5m_structure_hl_lh');
   const [confidence, setConfidence] = useState<number>(3);
-  const [riskPreview, setRiskPreview] = useState<TrainRiskPreview | null>(null);
+  const [riskPreviewState, setRiskPreviewState] = useState<{
+    key: string;
+    preview: TrainRiskPreview;
+  } | null>(null);
+  const currentRiskKey = drill
+    ? `${drill.attempt_id}|${decision}|${stopPriceInput}|${targetPriceInput}|${riskUsdInput}`
+    : '';
+  const riskPreview: TrainRiskPreview | null =
+    riskPreviewState && riskPreviewState.key === currentRiskKey
+      ? riskPreviewState.preview
+      : drill && (drill.stage === 'committed' || drill.stage === 'revealed')
+        ? (drill.risk_preview ?? null)
+        : null;
 
   const stageStartedAtRef = useRef<number>(Date.now());
   const riskPreviewReqIdRef = useRef<number>(0);
@@ -264,7 +276,14 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
       setReasonCodes([]);
       setStopBasis('5m_structure_hl_lh');
       setConfidence(3);
-      setRiskPreview(nextDrill.risk_preview ?? null);
+      setRiskPreviewState(
+        nextDrill.risk_preview
+          ? {
+              key: `${nextDrill.attempt_id}|pass|||${session?.default_risk_usd || defaultRiskUsd}`,
+              preview: nextDrill.risk_preview,
+            }
+          : null,
+      );
       stageStartedAtRef.current = Date.now();
     },
     [defaultRiskUsd, session?.default_risk_usd],
@@ -380,16 +399,17 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
   // Live debounced Risk Preview whenever stop/target/$R/direction changes.
   useEffect(() => {
     const reqId = ++riskPreviewReqIdRef.current;
-    setRiskPreview(null);
-    if (!drill || drill.stage !== 'trigger') return;
-    if (decision === 'pass') {
+    if (!drill || drill.stage !== 'trigger' || decision === 'pass') {
+      setRiskPreviewState(null);
       return;
     }
     const stopNum = parseStrictFloat(stopPriceInput);
     const targetNum = parseStrictFloat(targetPriceInput);
     if (!Number.isFinite(stopNum) || stopNum <= 0) {
+      setRiskPreviewState(null);
       return;
     }
+    const reqKey = currentRiskKey;
     const timer = window.setTimeout(() => {
       void client
         .previewTrainRisk({
@@ -401,17 +421,17 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
         })
         .then((res) => {
           if (riskPreviewReqIdRef.current === reqId) {
-            setRiskPreview(res);
+            setRiskPreviewState({ key: reqKey, preview: res });
           }
         })
         .catch(() => {
           if (riskPreviewReqIdRef.current === reqId) {
-            setRiskPreview(null);
+            setRiskPreviewState(null);
           }
         });
     }, 120);
     return () => window.clearTimeout(timer);
-  }, [client, decision, drill, riskUsdInput, stopPriceInput, targetPriceInput]);
+  }, [client, currentRiskKey, decision, drill, riskUsdInput, stopPriceInput, targetPriceInput]);
 
   const { stopValidationErr, targetValidationErr } = useMemo(() => {
     if (!drill || decision === 'pass') {

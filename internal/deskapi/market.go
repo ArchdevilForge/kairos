@@ -269,8 +269,9 @@ func (s *Server) handleReplayState(w http.ResponseWriter, r *http.Request) {
 		if b.Ticket.EntryTriggeredAt > cursorTS {
 			b.Ticket.EntryTriggeredAt = 0
 		}
-		closedAfterCursor := b.Ticket.ClosedAt > cursorTS
-		if closedAfterCursor {
+		decisionClosedAfterCursor := b.Decision != nil && b.Decision.ClosedAt > cursorTS
+		closedAfterCursor := b.Ticket.ClosedAt > cursorTS || decisionClosedAfterCursor
+		if b.Ticket.ClosedAt > cursorTS {
 			b.Ticket.ClosedAt = 0
 			b.Ticket.ExitPrice = 0
 			b.Ticket.ExitReason = ""
@@ -281,7 +282,7 @@ func (s *Server) handleReplayState(w http.ResponseWriter, r *http.Request) {
 			if b.Decision.DecidedAt > cursorTS {
 				b.Decision = nil
 				b.Ticket.Status = types.TicketStatusOpen
-			} else if b.Decision.ClosedAt > cursorTS || closedAfterCursor {
+			} else if closedAfterCursor {
 				d := *b.Decision
 				d.ClosedAt = 0
 				d.ExitPrice = 0
@@ -315,7 +316,7 @@ func (s *Server) handleReplayState(w http.ResponseWriter, r *http.Request) {
 			b.Annotations = filteredAnns
 		}
 		if b.LinkedTrade != nil {
-			b.LinkedTrade = redactLinkedTradeAtCursor(b.LinkedTrade, b.Fills, cursorTS*1000)
+			b.LinkedTrade = redactLinkedTradeAtCursor(b.LinkedTrade, b.Fills, cursorTS*1000, closedAfterCursor)
 		}
 		var filteredFills []cache.TradeFill
 		for _, f := range b.Fills {
@@ -731,7 +732,7 @@ func maxInt64(a, b int64) int64 {
 	return b
 }
 
-func redactLinkedTradeAtCursor(lt *cache.SyncedTrade, bundleFills []cache.TradeFill, cursorMs int64) *cache.SyncedTrade {
+func redactLinkedTradeAtCursor(lt *cache.SyncedTrade, bundleFills []cache.TradeFill, cursorMs int64, clearGateCode bool) *cache.SyncedTrade {
 	if lt == nil || lt.EntryTimeMs > cursorMs {
 		return nil
 	}
@@ -794,12 +795,16 @@ func redactLinkedTradeAtCursor(lt *cache.SyncedTrade, bundleFills []cache.TradeF
 				if tr.Leverage > 0 {
 					tr.Margin = (tr.EntryPrice * remQty) / tr.Leverage
 				}
-			} else if len(kept) > 0 {
+			} else {
 				tr.Qty = 0
 				tr.EntryPrice = 0
 				tr.Margin = 0
 			}
 		}
+	} else if isOpenAtCursor {
+		tr.Qty = 0
+		tr.EntryPrice = 0
+		tr.Margin = 0
 	}
 	if isOpenAtCursor {
 		tr.ExitPrice = 0
@@ -811,6 +816,8 @@ func redactLinkedTradeAtCursor(lt *cache.SyncedTrade, bundleFills []cache.TradeF
 		tr.LiqPrice = 0
 		tr.GateCode = ""
 		tr.Status = "open"
+	} else if clearGateCode {
+		tr.GateCode = ""
 	}
 	return &tr
 }
