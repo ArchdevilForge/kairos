@@ -201,15 +201,31 @@ func SeedFromLocalCache(ctx context.Context, packStore *PackStore, cacheStore *c
 		return PackManifest{}, fmt.Errorf("no cached klines found in local SQLite cache")
 	}
 
+	nowSec := time.Now().Unix()
 	series5m := make(map[string][]types.Candle)
+	htfSeries := make(map[string]map[string][]types.Candle)
 	var loadedSyms []string
 	for _, sym := range syms {
-		bars, err := cacheStore.GetKlinesRangeForSource(ctx, sym, "5m", source, 0, time.Now().Unix())
-		if err != nil || len(bars) < 120 {
+		chosenSrc, bars5m := loadBest5mSeriesFromCache(ctx, cacheStore, sym, source, nowSec)
+		if len(bars5m) < 120 {
 			continue
 		}
-		series5m[sym] = dedupeCandles(bars)
+		series5m[sym] = bars5m
 		loadedSyms = append(loadedSyms, sym)
+
+		tfMap := make(map[string][]types.Candle, 4)
+		for _, tf := range []string{"15m", "1h", "4h", "1d"} {
+			htfBars, err := cacheStore.GetKlinesRangeForSource(ctx, sym, tf, chosenSrc, 0, nowSec)
+			if (err != nil || len(htfBars) == 0) && chosenSrc != "" {
+				htfBars, err = cacheStore.GetKlinesRangeForSource(ctx, sym, tf, "", 0, nowSec)
+			}
+			if err == nil && len(htfBars) > 0 {
+				tfMap[tf] = dedupeCandles(htfBars)
+			}
+		}
+		if len(tfMap) > 0 {
+			htfSeries[sym] = tfMap
+		}
 	}
 	if len(series5m) == 0 {
 		return PackManifest{}, fmt.Errorf("insufficient 5m cached bars (need >= 120 bars per symbol)")
@@ -226,6 +242,7 @@ func SeedFromLocalCache(ctx context.Context, packStore *PackStore, cacheStore *c
 		MinSpacingBars:     24,
 		MaxPerSymbolBucket: 25,
 		OwnTrades:          ownTrades,
+		HTFSeries:          htfSeries,
 	})
 	if len(scenarios) == 0 {
 		return PackManifest{}, fmt.Errorf("mined 0 scenarios from local cache (%d symbols)", len(loadedSyms))
@@ -236,6 +253,36 @@ func SeedFromLocalCache(ctx context.Context, packStore *PackStore, cacheStore *c
 		Source:  "local_cache",
 		Symbols: loadedSyms,
 	}, scenarios)
+}
+
+// loadBest5mSeriesFromCache selects the single exchange source with the longest
+// 5m history when source is empty, avoiding mixed-exchange 5m bars while falling
+// back to a wildcard query if no preferred source meets the 120-bar minimum.
+func loadBest5mSeriesFromCache(ctx context.Context, cacheStore *cache.Store, sym, source string, nowSec int64) (string, []types.Candle) {
+	if source != "" {
+		bars, err := cacheStore.GetKlinesRangeForSource(ctx, sym, "5m", source, 0, nowSec)
+		if err != nil {
+			return source, nil
+		}
+		return source, dedupeCandles(bars)
+	}
+	bestSrc := ""
+	var bestBars []types.Candle
+	for _, cand := range []string{"bybit", "binance"} {
+		bars, err := cacheStore.GetKlinesRangeForSource(ctx, sym, "5m", cand, 0, nowSec)
+		if err == nil && len(bars) > len(bestBars) {
+			bestSrc = cand
+			bestBars = bars
+		}
+	}
+	if len(bestBars) >= 120 {
+		return bestSrc, dedupeCandles(bestBars)
+	}
+	bars, err := cacheStore.GetKlinesRangeForSource(ctx, sym, "5m", "", 0, nowSec)
+	if err != nil {
+		return "", nil
+	}
+	return "", dedupeCandles(bars)
 }
 
 func mergeUniqueStrings(a, b []string) []string {

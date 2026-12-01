@@ -225,7 +225,7 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
     }
     const handles = Array.from(syncHandlesRef.current.values());
     if (handles.length >= 2) {
-      syncDisposeRef.current = syncChartGroup(handles);
+      syncDisposeRef.current = syncChartGroup(handles, { syncRange: false });
     }
   }, []);
 
@@ -289,19 +289,22 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
     [defaultRiskUsd, session?.default_risk_usd],
   );
 
-  const handleBootstrapLocal = useCallback(async () => {
-    setBootstrapping(true);
-    setErrorMsg(null);
-    try {
-      const manifest = await client.bootstrapTrainPack();
-      await refreshPacks();
-      setSelectedPackId(manifest.pack_id);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBootstrapping(false);
-    }
-  }, [client, refreshPacks]);
+  const handleBootstrapLocal = useCallback(
+    async (packId?: string) => {
+      setBootstrapping(true);
+      setErrorMsg(null);
+      try {
+        const manifest = await client.bootstrapTrainPack(packId ? { pack_id: packId } : undefined);
+        await refreshPacks();
+        setSelectedPackId(manifest.pack_id);
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      } finally {
+        setBootstrapping(false);
+      }
+    },
+    [client, refreshPacks],
+  );
 
   const handleStartSession = useCallback(async () => {
     if (!selectedPackId) return;
@@ -492,6 +495,19 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
         elapsed_ms: elapsed,
       });
       setDrill(committed);
+
+      const res = await client.revealTrainDrill(drill.attempt_id);
+      setReveal(res);
+      setDrill({
+        ...committed,
+        stage: 'revealed',
+        block_progress: res.block_progress,
+        process_pre_reveal: res.process_score,
+      });
+      if (session && res.block_ready) {
+        const bs = await client.getTrainBlockSummary(session.id);
+        setBlockSummary(bs);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -504,6 +520,7 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
     drill,
     reasonCodes,
     riskUsdInput,
+    session,
     stopBasis,
     stopPriceInput,
     stopValidationErr,
@@ -740,7 +757,9 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
     if (drill.stage === 'setup') {
       return drill.unlocked_tfs.filter((tf) => tf === '4h' || tf === '1h' || tf === '15m');
     }
-    return drill.unlocked_tfs.filter((tf) => tf === '1h' || tf === '15m' || tf === '5m');
+    return (['4h', '1h', '15m', '5m'] as Timeframe[]).filter((tf) =>
+      drill.unlocked_tfs.includes(tf),
+    );
   }, [drill, focusedTf]);
 
   // Append revealed future bars ONLY to 5m chart after reveal.
@@ -883,20 +902,31 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
                 <span>{t('train.packLabel')}</span>
               </div>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleBootstrapLocal()}
-                  disabled={bootstrapping}
-                  className="kairos-press flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium"
-                  style={{
-                    backgroundColor: 'var(--bg-elevated)',
-                    borderColor: 'var(--border-hairline)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  <Sparkles className="h-3 w-3" style={{ color: 'var(--accent-brand)' }} />
-                  <span>{bootstrapping ? t('train.bootstrapping') : t('train.bootstrapLocal')}</span>
-                </button>
+                {(() => {
+                  const hasLocalV1 = packs.some((p) => p.pack_id === 'local-cache-v1');
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => void handleBootstrapLocal(hasLocalV1 ? 'local-cache-v1' : undefined)}
+                      disabled={bootstrapping}
+                      className="kairos-press flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-medium"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        borderColor: 'var(--border-hairline)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <Sparkles className="h-3 w-3" style={{ color: 'var(--accent-brand)' }} />
+                      <span>
+                        {bootstrapping
+                          ? t('train.bootstrapping')
+                          : hasLocalV1
+                            ? t('train.refreshLocalPack')
+                            : t('train.bootstrapLocal')}
+                      </span>
+                    </button>
+                  );
+                })()}
                 <button
                   type="button"
                   onClick={() => void refreshPacks()}
@@ -1142,12 +1172,12 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
       className="flex h-full w-full flex-col overflow-hidden"
       style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
     >
-      {/* Top Sandbox Status & Stage Progress Bar */}
+      {/* Single Compact Top Bar (~38px): Identity, TF Focus Chips, Kairos Stage Pills, & Actions */}
       <div
-        className="flex shrink-0 items-center justify-between gap-3 border-b px-3 py-1.5 text-[11px]"
+        className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1 text-[11px]"
         style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
       >
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           <span
             className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold"
             style={{
@@ -1155,7 +1185,7 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
               color: 'var(--state-warn)',
             }}
           >
-            {t('train.sandboxBadge')}
+            {isZh ? '沙盒' : 'SANDBOX'}
           </span>
           <span className="font-mono font-semibold">{drill.asset_alias}</span>
           <span style={{ color: 'var(--text-muted)' }}>·</span>
@@ -1170,26 +1200,82 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
           </span>
         </div>
 
-        {/* Stage Pills (physical unlock indicator) */}
-        <div className="hidden items-center gap-1 md:flex">
-          {(['context', 'setup', 'trigger', 'committed', 'revealed'] as const).map((st) => {
-            const active = drill.stage === st;
+        {/* Inline TF Focus Chips */}
+        <div className="flex items-center gap-1 text-[10px]">
+          <Layers className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+          <button
+            type="button"
+            onClick={() => setFocusedTf(null)}
+            className="rounded px-1.5 py-0.5 font-mono"
+            style={{
+              backgroundColor: focusedTf === null ? 'var(--bg-elevated)' : 'transparent',
+              color: focusedTf === null ? 'var(--accent-brand)' : 'var(--text-muted)',
+            }}
+          >
+            {t('train.multi4')}
+          </button>
+          {(['1d', '4h', '1h', '15m', '5m'] as Timeframe[]).map((tf, idx) => {
+            const unlocked = drill.unlocked_tfs.includes(tf);
+            const active = focusedTf === tf;
+            const tfHotkeysActive = drill.stage !== 'trigger';
             return (
-              <span
-                key={st}
-                className="rounded px-2 py-0.5 text-[10px] font-medium"
+              <button
+                key={tf}
+                type="button"
+                disabled={!unlocked}
+                onClick={() => setFocusedTf(active ? null : tf)}
+                title={
+                  !unlocked
+                    ? isZh
+                      ? '当前阶段未解锁'
+                      : 'Locked in current stage'
+                    : tfHotkeysActive
+                      ? isZh
+                        ? `聚焦 ${tf} (快捷键 ${idx + 1})`
+                        : `Focus ${tf} (Key ${idx + 1})`
+                      : isZh
+                        ? `点击聚焦 ${tf}（Trigger 阶段 1–6 为理由码快捷键）`
+                        : `Click to focus ${tf} (Keys 1–6 toggle Reason Codes in Trigger)`
+                }
+                className="flex items-center gap-0.5 rounded px-1.5 py-0.5 font-mono"
                 style={{
-                  backgroundColor: active ? 'var(--accent-brand)' : 'var(--bg-elevated)',
-                  color: active ? 'var(--bg-canvas)' : 'var(--text-muted)',
+                  backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
+                  color: unlocked
+                    ? active
+                      ? 'var(--accent-brand)'
+                      : 'var(--text-secondary)'
+                    : 'var(--text-muted)',
+                  opacity: unlocked ? 1 : 0.45,
                 }}
               >
-                {t(`train.stage.${st}` as Parameters<typeof t>[0])}
-              </span>
+                {!unlocked ? <Lock className="h-2.5 w-2.5" /> : <Unlock className="h-2.5 w-2.5" />}
+                <span>{tfHotkeysActive ? `${tf}(${idx + 1})` : tf}</span>
+              </button>
             );
           })}
         </div>
 
-        <div className="flex items-center gap-2">
+        {/* Kairos Stage Pills (hidden in naked mode) + Actions */}
+        <div className="flex items-center gap-1.5">
+          {drill.mode === 'kairos' ? (
+            <div className="hidden items-center gap-1 xl:flex">
+              {(['context', 'setup', 'trigger', 'revealed'] as const).map((st) => {
+                const active = drill.stage === st || (drill.stage === 'committed' && st === 'trigger');
+                return (
+                  <span
+                    key={st}
+                    className="rounded px-1.5 py-0.5 text-[10px] font-medium"
+                    style={{
+                      backgroundColor: active ? 'var(--accent-brand)' : 'var(--bg-elevated)',
+                      color: active ? 'var(--bg-canvas)' : 'var(--text-muted)',
+                    }}
+                  >
+                    {t(`train.stage.${st}` as Parameters<typeof t>[0])}
+                  </span>
+                );
+              })}
+            </div>
+          ) : null}
           <button
             type="button"
             onClick={() => void handleToggleContaminated()}
@@ -1237,32 +1323,20 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
         </div>
       </div>
 
-      {/* Anonymous Benchmark Strip (72px, Kairos mode only) */}
+      {/* Slim Anonymous Benchmark Strip (Kairos mode only) */}
       {drill.mode === 'kairos' && bench ? (
         <div
-          className="flex shrink-0 items-center justify-between gap-4 border-b px-3 py-2 text-[11px]"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b px-3 py-1 text-[10px]"
           style={{
-            height: 68,
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-hairline)',
           }}
         >
           {/* Breadth meter */}
-          <div className="min-w-[160px] space-y-1">
-            <div className="flex items-center justify-between text-[10px]">
-              <span style={{ color: 'var(--text-secondary)' }}>{t('train.benchmark.breadth')}</span>
-              <span className="font-mono tabular-nums">
-                <span style={{ color: 'var(--candle-bull)' }}>
-                  {(bench.up_breadth * 100).toFixed(0)}%
-                </span>
-                {' / '}
-                <span style={{ color: 'var(--candle-bear)' }}>
-                  {(bench.down_breadth * 100).toFixed(0)}%
-                </span>
-              </span>
-            </div>
+          <div className="flex min-w-[180px] items-center gap-2">
+            <span style={{ color: 'var(--text-secondary)' }}>{t('train.benchmark.breadth')}</span>
             <div
-              className="flex h-2 w-full overflow-hidden rounded-full"
+              className="flex h-1.5 w-16 overflow-hidden rounded-full"
               style={{ backgroundColor: 'var(--bg-elevated)' }}
             >
               <div
@@ -1278,40 +1352,39 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
                 }}
               />
             </div>
-            <div
-              className="flex items-center justify-between font-mono text-[10px] tabular-nums"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              <span>
-                {t('train.benchmark.median1h')}: {bench.median_return_1h >= 0 ? '+' : ''}
-                {bench.median_return_1h.toFixed(2)}%
+            <span className="font-mono tabular-nums">
+              <span style={{ color: 'var(--candle-bull)' }}>
+                {(bench.up_breadth * 100).toFixed(0)}%
               </span>
-              <span>{bench.intraday_clock}</span>
-            </div>
+              {' / '}
+              <span style={{ color: 'var(--candle-bear)' }}>
+                {(bench.down_breadth * 100).toFixed(0)}%
+              </span>
+            </span>
+            <span className="font-mono tabular-nums" style={{ color: 'var(--text-muted)' }}>
+              · {t('train.benchmark.median1h')} {bench.median_return_1h >= 0 ? '+' : ''}
+              {bench.median_return_1h.toFixed(2)}% · {bench.intraday_clock}
+            </span>
           </div>
 
           {/* Normalized Benchmark & RS Sparklines */}
-          <div className="flex items-center gap-4">
-            <div className="space-y-0.5">
-              <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                {isZh ? '匿名大盘基准 (4h)' : 'Anon Index (4h)'}
-              </div>
+          <div className="flex items-center gap-3">
+            <div className="flex items-center gap-1.5">
+              <span style={{ color: 'var(--text-muted)' }}>{isZh ? '基准(4h)' : 'Idx(4h)'}</span>
               <MiniSparkline values={bench.benchmark_series} color="var(--accent-info)" baseline={100} />
             </div>
-            <div className="space-y-0.5">
-              <div className="flex items-center justify-between gap-2 text-[10px]">
-                <span style={{ color: 'var(--text-muted)' }}>{t('train.benchmark.rs')}</span>
-                <span
-                  className="font-mono tabular-nums font-semibold"
-                  style={{
-                    color:
-                      bench.relative_str_pct >= 0 ? 'var(--candle-bull)' : 'var(--candle-bear)',
-                  }}
-                >
-                  {bench.relative_str_pct >= 0 ? '+' : ''}
-                  {bench.relative_str_pct.toFixed(2)}%
-                </span>
-              </div>
+            <div className="flex items-center gap-1.5">
+              <span style={{ color: 'var(--text-muted)' }}>{t('train.benchmark.rs')}</span>
+              <span
+                className="font-mono tabular-nums font-semibold"
+                style={{
+                  color:
+                    bench.relative_str_pct >= 0 ? 'var(--candle-bull)' : 'var(--candle-bear)',
+                }}
+              >
+                {bench.relative_str_pct >= 0 ? '+' : ''}
+                {bench.relative_str_pct.toFixed(2)}%
+              </span>
               <MiniSparkline
                 values={bench.rs_series}
                 color={bench.relative_str_pct >= 0 ? 'var(--candle-bull)' : 'var(--candle-bear)'}
@@ -1321,114 +1394,49 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
           </div>
 
           {/* Anonymous Peers (physically unlocked at Stage 2+) */}
-          <div className="hidden items-center gap-2 lg:flex">
+          <div className="hidden items-center gap-1.5 lg:flex">
             {bench.peers && bench.peers.length > 0 ? (
               bench.peers.map((peer) => (
-                <div
+                <span
                   key={peer.alias}
-                  className="rounded border px-2 py-1 font-mono text-[10px] tabular-nums"
+                  className="rounded border px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
                   style={{
                     backgroundColor: 'var(--bg-canvas)',
                     borderColor: 'var(--border-hairline)',
                   }}
                 >
-                  <div className="font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                    {peer.alias}
-                  </div>
-                  <div
+                  <span style={{ color: 'var(--text-secondary)' }}>{peer.alias} </span>
+                  <span
                     style={{
                       color: peer.change_1h_pct >= 0 ? 'var(--candle-bull)' : 'var(--candle-bear)',
                     }}
                   >
-                    1h {peer.change_1h_pct >= 0 ? '+' : ''}
+                    {peer.change_1h_pct >= 0 ? '+' : ''}
                     {peer.change_1h_pct.toFixed(1)}%
-                  </div>
-                </div>
+                  </span>
+                </span>
               ))
             ) : (
-              <div
-                className="flex items-center gap-1 rounded border px-2.5 py-1.5 text-[10px]"
+              <span
+                className="flex items-center gap-1 rounded border px-2 py-0.5 text-[10px]"
                 style={{
                   backgroundColor: 'var(--bg-canvas)',
                   borderColor: 'var(--border-hairline)',
                   color: 'var(--text-muted)',
                 }}
               >
-                <Lock className="h-3 w-3" />
-                <span>{isZh ? '同行 P1–P3 随 Stage 2 解锁' : 'Peers unlock at Stage 2'}</span>
-              </div>
+                <Lock className="h-2.5 w-2.5" />
+                <span>{isZh ? '同行 Stage 2 解锁' : 'Peers @ Stage 2'}</span>
+              </span>
             )}
           </div>
         </div>
       ) : null}
 
-      {/* Main Content: Left Multi-TF Synced Charts + Right 320px Decision HUD */}
+      {/* Main Content: Left Multi-TF Synced Charts + Right 280px Decision HUD */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Left Chart Grid */}
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          {/* Quick TF focus selector bar */}
-          <div
-            className="flex shrink-0 items-center justify-between border-b px-3 py-1 text-[10px]"
-            style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-          >
-            <div className="flex items-center gap-1">
-              <Layers className="h-3 w-3" style={{ color: 'var(--text-muted)' }} />
-              <button
-                type="button"
-                onClick={() => setFocusedTf(null)}
-                className="rounded px-1.5 py-0.5 font-mono"
-                style={{
-                  backgroundColor: focusedTf === null ? 'var(--bg-elevated)' : 'transparent',
-                  color: focusedTf === null ? 'var(--accent-brand)' : 'var(--text-muted)',
-                }}
-              >
-                {isZh ? '多图联动 (0)' : 'Multi (0)'}
-              </button>
-              {(['1d', '4h', '1h', '15m', '5m'] as Timeframe[]).map((tf, idx) => {
-                const unlocked = drill.unlocked_tfs.includes(tf);
-                const active = focusedTf === tf;
-                const tfHotkeysActive = drill.stage !== 'trigger';
-                return (
-                  <button
-                    key={tf}
-                    type="button"
-                    disabled={!unlocked}
-                    onClick={() => setFocusedTf(active ? null : tf)}
-                    title={
-                      !unlocked
-                        ? isZh
-                          ? '当前阶段未解锁'
-                          : 'Locked in current stage'
-                        : tfHotkeysActive
-                          ? isZh
-                            ? `聚焦 ${tf} (快捷键 ${idx + 1})`
-                            : `Focus ${tf} (Key ${idx + 1})`
-                          : isZh
-                            ? `点击聚焦 ${tf}（Trigger 阶段 1–6 为理由码快捷键）`
-                            : `Click to focus ${tf} (Keys 1–6 toggle Reason Codes in Trigger)`
-                    }
-                    className="flex items-center gap-1 rounded px-1.5 py-0.5 font-mono"
-                    style={{
-                      backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
-                      color: unlocked
-                        ? active
-                          ? 'var(--accent-brand)'
-                          : 'var(--text-secondary)'
-                        : 'var(--text-muted)',
-                      opacity: unlocked ? 1 : 0.45,
-                    }}
-                  >
-                    {!unlocked ? <Lock className="h-2.5 w-2.5" /> : <Unlock className="h-2.5 w-2.5" />}
-                    <span>{tfHotkeysActive ? `${tf} (${idx + 1})` : tf}</span>
-                  </button>
-                );
-              })}
-            </div>
-            {drill.stage === 'trigger' ? (
-              <span style={{ color: 'var(--accent-info)' }}>{t('train.stopPriceHint')}</span>
-            ) : null}
-          </div>
-
           {/* Synchronized Chart Panes */}
           <div
             className={`grid min-h-0 flex-1 gap-px ${
@@ -1478,9 +1486,9 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
           </div>
         </div>
 
-        {/* Right 320px Keyboard-First Decision & Risk HUD Panel */}
+        {/* Right 280px Keyboard-First Decision & Risk HUD Panel */}
         <aside
-          className="flex w-[320px] shrink-0 flex-col overflow-y-auto border-l p-3 space-y-3"
+          className="flex w-[280px] shrink-0 flex-col overflow-y-auto border-l p-2.5 space-y-2.5"
           style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
         >
           {errorMsg ? (
@@ -1730,6 +1738,9 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
                   className="space-y-2 rounded-lg border p-2.5"
                   style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
                 >
+                  <div className="text-[10px]" style={{ color: 'var(--accent-info)' }}>
+                    {t('train.stopPriceHint')}
+                  </div>
                   <div className="grid grid-cols-2 gap-2">
                     <label className="space-y-0.5">
                       <span className="text-[10px]" style={{ color: 'var(--candle-bear)' }}>
@@ -1997,29 +2008,29 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
             </div>
           ) : null}
 
-          {/* REVEALED (HUMAN VS MACHINE GROUND TRUTH) */}
+          {/* REVEALED (SIMPLIFIED VERDICT + 2x2 CORE CONTRAST + COLLAPSIBLE DIAGNOSTICS) */}
           {drill.stage === 'revealed' && reveal ? (
-            <div className="space-y-3">
-              {/* 4-Quadrant Verdict Banner */}
+            <div className="space-y-2.5">
+              {/* Verdict Card */}
               <div
-                className="rounded-lg border p-3 space-y-1.5"
+                className="rounded-lg border p-2.5 space-y-1.5"
                 style={{
                   backgroundColor: 'var(--bg-canvas)',
                   borderColor: quadColor(reveal.quadrant),
                 }}
               >
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <span
                     className="font-mono text-xs font-bold"
                     style={{ color: quadColor(reveal.quadrant) }}
                   >
-                    {reveal.quadrant}
+                    {t(`train.quad.${reveal.quadrant}` as Parameters<typeof t>[0])}
                   </span>
-                  <span className="font-mono text-xs tabular-nums font-semibold">
-                    Process {reveal.process_score.total_score.toFixed(0)}/100
+                  <span className="font-mono text-[11px] tabular-nums font-semibold">
+                    {reveal.process_score.total_score.toFixed(0)}/100
                   </span>
                 </div>
-                <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                <p className="text-[11px] leading-snug" style={{ color: 'var(--text-secondary)' }}>
                   {reveal.quadrant === 'TOXIC_WIN'
                     ? t('train.toxicBanner')
                     : reveal.quadrant === 'RIGHTEOUS_LOSS'
@@ -2028,42 +2039,16 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
                         ? t('train.cleanWinBanner')
                         : t('train.fatalLossBanner')}
                 </p>
-                {reveal.process_score.pass_note ? (
-                  <p className="text-[11px]" style={{ color: 'var(--accent-info)' }}>
-                    {reveal.process_score.pass_note}
-                  </p>
-                ) : null}
-                {reveal.toxic_violation_ci ? (
-                  <p className="font-mono text-[10px] tabular-nums" style={{ color: 'var(--state-warn)' }}>
-                    History EV (n={reveal.toxic_violation_ci.n}): {reveal.toxic_violation_ci.mean.toFixed(2)}R [
-                    {reveal.toxic_violation_ci.ci95_low.toFixed(2)}, {reveal.toxic_violation_ci.ci95_high.toFixed(2)}]
-                  </p>
-                ) : null}
-                {reveal.hide_single_net_r ? (
-                  <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                    {isZh
-                      ? `单题净 R 已隐藏以防结果偏误（每 ${reveal.block_size} 题 Block 统一结算）`
-                      : `Single-drill NetR masked until block settlement (${reveal.block_progress}/${reveal.block_size})`}
-                  </div>
-                ) : null}
-              </div>
-
-              {/* Ground Truth Identity & Human vs Machine Panel */}
-              <div
-                className="rounded-lg border p-2.5 space-y-2 text-[11px]"
-                style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-              >
-                <div className="flex items-center justify-between font-mono text-xs font-semibold">
-                  <span>{reveal.ground_truth.actual_symbol}</span>
-                  <span
-                    className="rounded px-1.5 py-0.5 text-[10px]"
-                    style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}
-                  >
-                    {reveal.ground_truth.bucket}
+                <div
+                  className="flex items-center justify-between border-t pt-1.5 font-mono text-[10px] tabular-nums"
+                  style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }}
+                >
+                  <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    {reveal.ground_truth.actual_symbol}
                   </span>
-                </div>
-                <div className="font-mono text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                  {new Date(reveal.ground_truth.actual_cursor_ts * 1000).toISOString().slice(0, 16)} UTC
+                  <span>
+                    {new Date(reveal.ground_truth.actual_cursor_ts * 1000).toISOString().slice(0, 16)}Z
+                  </span>
                 </div>
                 {reveal.ground_truth.is_own_trade && reveal.ground_truth.own_trade_note ? (
                   <div
@@ -2073,53 +2058,118 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
                     {reveal.ground_truth.own_trade_note}
                   </div>
                 ) : null}
-
-                <div className="grid grid-cols-2 gap-1.5 border-t pt-2 font-mono text-[10px] tabular-nums" style={{ borderColor: 'var(--border-hairline)' }}>
-                  <span>
-                    Cycle: {reveal.ground_truth.symbol_cycle.primary_direction || 'neutral'} (
-                    {reveal.ground_truth.symbol_cycle.alignment})
-                  </span>
-                  <span>
-                    Playbook: Grade <strong>{reveal.ground_truth.playbook_grade || 'D'}</strong>
-                  </span>
-                  <span>PolicyWave: {reveal.ground_truth.policy_wave_net_r.toFixed(2)}R</span>
-                  <span>MaxR: {reveal.ground_truth.max_realizable_r.toFixed(2)}R</span>
-                  <span>MFE: {reveal.ground_truth.mfe_pct.toFixed(2)}%</span>
-                  <span>MAE: {reveal.ground_truth.mae_pct.toFixed(2)}%</span>
-                </div>
-
-                {/* LegacyClimate display-only reminder */}
-                <div
-                  className="rounded px-2 py-1 text-[10px]"
-                  style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--text-muted)' }}
-                >
-                  LegacyClimate: <strong>{reveal.ground_truth.legacy_climate}</strong> —{' '}
-                  {t('train.legacyClimateWarn')}
-                </div>
-
-                {reveal.ground_truth.doctrine_failures?.length > 0 ? (
-                  <div className="space-y-0.5 text-[10px]" style={{ color: 'var(--pnl-neg)' }}>
-                    <div>Doctrine Fails: {reveal.ground_truth.doctrine_failures.join(', ')}</div>
-                  </div>
-                ) : null}
-                {reveal.ground_truth.data_missing_failures?.length > 0 ? (
-                  <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                    Data Missing (non-doctrine): {reveal.ground_truth.data_missing_failures.join(', ')}
-                  </div>
-                ) : null}
-                {reveal.ground_truth.machine_false_negative ? (
-                  <div className="text-[10px]" style={{ color: 'var(--accent-info)' }}>
-                    ★ Machine False-Negative detected (Grade D but PolicyWave ≥ +1.5R)
-                  </div>
-                ) : null}
               </div>
+
+              {/* 2x2 Core Comparison Grid */}
+              <div
+                className="grid grid-cols-2 gap-1.5 rounded-lg border p-2 font-mono text-[10px] tabular-nums"
+                style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+              >
+                <div className="rounded px-1.5 py-1" style={{ backgroundColor: 'var(--bg-surface)' }}>
+                  <div style={{ color: 'var(--text-muted)' }}>{isZh ? '你的决策' : 'Your Call'}</div>
+                  <div className="font-semibold uppercase" style={{ color: 'var(--text-primary)' }}>
+                    {decision === 'pass'
+                      ? 'PASS'
+                      : `${decision.toUpperCase()} · $${riskUsdInput.toFixed(0)}R`}
+                  </div>
+                </div>
+                <div className="rounded px-1.5 py-1" style={{ backgroundColor: 'var(--bg-surface)' }}>
+                  <div style={{ color: 'var(--text-muted)' }}>{isZh ? '机器评级' : 'Playbook'}</div>
+                  <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    {reveal.ground_truth.playbook_grade || 'D'} ·{' '}
+                    {reveal.ground_truth.symbol_cycle.primary_direction || 'neutral'}
+                  </div>
+                </div>
+                <div className="rounded px-1.5 py-1" style={{ backgroundColor: 'var(--bg-surface)' }}>
+                  <div style={{ color: 'var(--text-muted)' }}>PolicyWave R</div>
+                  <div
+                    className="font-semibold"
+                    style={{
+                      color:
+                        reveal.ground_truth.policy_wave_net_r > 0
+                          ? 'var(--candle-bull)'
+                          : reveal.ground_truth.policy_wave_net_r < 0
+                            ? 'var(--candle-bear)'
+                            : 'var(--text-primary)',
+                    }}
+                  >
+                    {reveal.ground_truth.policy_wave_net_r >= 0 ? '+' : ''}
+                    {reveal.ground_truth.policy_wave_net_r.toFixed(2)}R
+                  </div>
+                </div>
+                <div className="rounded px-1.5 py-1" style={{ backgroundColor: 'var(--bg-surface)' }}>
+                  <div style={{ color: 'var(--text-muted)' }}>Max Realizable R</div>
+                  <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    {reveal.ground_truth.max_realizable_r >= 0 ? '+' : ''}
+                    {reveal.ground_truth.max_realizable_r.toFixed(2)}R
+                  </div>
+                </div>
+              </div>
+
+              {/* Collapsed Secondary Diagnostics */}
+              <details
+                className="rounded-lg border px-2.5 py-1.5 text-[10px]"
+                style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+              >
+                <summary
+                  className="cursor-pointer select-none font-medium"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {t('train.detailsToggle')}
+                  {reveal.ground_truth.doctrine_failures?.length > 0
+                    ? ` (${reveal.ground_truth.doctrine_failures.length})`
+                    : ''}
+                </summary>
+                <div className="mt-2 space-y-1.5 border-t pt-2" style={{ borderColor: 'var(--border-hairline)' }}>
+                  <div className="flex items-center justify-between font-mono tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                    <span>MFE: {reveal.ground_truth.mfe_pct.toFixed(2)}%</span>
+                    <span>MAE: {reveal.ground_truth.mae_pct.toFixed(2)}%</span>
+                    <span>{reveal.ground_truth.bucket}</span>
+                  </div>
+                  {reveal.process_score.pass_note ? (
+                    <div style={{ color: 'var(--accent-info)' }}>{reveal.process_score.pass_note}</div>
+                  ) : null}
+                  {reveal.toxic_violation_ci ? (
+                    <div className="font-mono tabular-nums" style={{ color: 'var(--state-warn)' }}>
+                      History EV (n={reveal.toxic_violation_ci.n}): {reveal.toxic_violation_ci.mean.toFixed(2)}R [
+                      {reveal.toxic_violation_ci.ci95_low.toFixed(2)}, {reveal.toxic_violation_ci.ci95_high.toFixed(2)}]
+                    </div>
+                  ) : null}
+                  <div style={{ color: 'var(--text-muted)' }}>
+                    Cycle Align: {reveal.ground_truth.symbol_cycle.alignment} · LegacyClimate:{' '}
+                    {reveal.ground_truth.legacy_climate}
+                  </div>
+                  {reveal.ground_truth.doctrine_failures?.length > 0 ? (
+                    <div style={{ color: 'var(--pnl-neg)' }}>
+                      Doctrine Fails: {reveal.ground_truth.doctrine_failures.join(', ')}
+                    </div>
+                  ) : null}
+                  {reveal.ground_truth.data_missing_failures?.length > 0 ? (
+                    <div style={{ color: 'var(--text-muted)' }}>
+                      Data Missing: {reveal.ground_truth.data_missing_failures.join(', ')}
+                    </div>
+                  ) : null}
+                  {reveal.ground_truth.machine_false_negative ? (
+                    <div style={{ color: 'var(--accent-info)' }}>
+                      Machine False-Negative (Grade D, PolicyWave ≥ +1.5R)
+                    </div>
+                  ) : null}
+                  {reveal.hide_single_net_r ? (
+                    <div style={{ color: 'var(--text-muted)' }}>
+                      {isZh
+                        ? `单题净 R 隐藏至每 ${reveal.block_size} 题 Block 结算`
+                        : `Single NetR masked until ${reveal.block_size}-drill settlement`}
+                    </div>
+                  ) : null}
+                </div>
+              </details>
 
               <div className="space-y-1.5">
                 {reveal.block_ready ? (
                   <button
                     type="button"
                     onClick={() => void handleOpenBlockSummary()}
-                    className="kairos-press flex w-full items-center justify-center gap-1.5 rounded-lg py-2.5 text-xs font-semibold"
+                    className="kairos-press flex w-full items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold"
                     style={{ backgroundColor: 'var(--accent-info)', color: 'var(--bg-canvas)' }}
                   >
                     <Award className="h-3.5 w-3.5" />

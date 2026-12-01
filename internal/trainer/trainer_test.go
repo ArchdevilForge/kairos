@@ -590,3 +590,116 @@ func TestOwnTradeProbeMechRSessionValidationAndMultiBlock(t *testing.T) {
 		t.Fatalf("expected block 2 summary scoped to 2 drills, got block=%d total=%d", bs2.BlockIndex, bs2.TotalDrills)
 	}
 }
+
+func TestSeedFromLocalCacheMergesHTFHistoryZeroLookahead(t *testing.T) {
+	ctx := context.Background()
+	db, err := cache.Open(filepath.Join(t.TempDir(), "cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+
+	// Anchor 65 days before 5m window so 5m-only aggregation could produce at most 1 daily bar.
+	baseDay := int64(1704067200) // 2024-01-01 00:00:00 UTC
+	start5m := baseDay + 65*86400
+
+	synthHTF := func(startTS, stepSec int64, count int, basePx float64) []types.Candle {
+		out := make([]types.Candle, count)
+		px := basePx
+		for i := 0; i < count; i++ {
+			ts := startTS + int64(i)*stepSec
+			out[i] = types.Candle{
+				Timestamp: ts,
+				Open:      px,
+				High:      px * 1.005,
+				Low:       px * 0.995,
+				Close:     px * 1.001,
+				Volume:    100,
+			}
+			px *= 1.001
+		}
+		return out
+	}
+
+	btc5m := synthTrendAndChopSeries(start5m, 420, 50000, "up")
+	eth5m := synthTrendAndChopSeries(start5m, 420, 2500, "down")
+	if err := db.UpsertKlines(ctx, "BTC/USDT:USDT", "5m", "bybit", btc5m); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertKlines(ctx, "ETH/USDT:USDT", "5m", "bybit", eth5m); err != nil {
+		t.Fatal(err)
+	}
+
+	// BTC has cached HTF on bybit; ETH has 4h/1h/15m on bybit and 1d on binance fallback.
+	if err := db.UpsertKlines(ctx, "BTC/USDT:USDT", "1d", "bybit", synthHTF(baseDay, 86400, 70, 46000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpsertKlines(ctx, "ETH/USDT:USDT", "1d", "binance", synthHTF(baseDay, 86400, 70, 2300)); err != nil {
+		t.Fatal(err)
+	}
+	for sym, basePx := range map[string]float64{"BTC/USDT:USDT": 46000, "ETH/USDT:USDT": 2300} {
+		if err := db.UpsertKlines(ctx, sym, "4h", "bybit", synthHTF(start5m-100*14400, 14400, 120, basePx)); err != nil {
+			t.Fatal(err)
+		}
+		h1Bars := synthHTF(start5m-120*3600, 3600, 140, basePx)
+		// Poison a 1h bar that overlaps the closed 5m window; closed 5m aggregation must overwrite it.
+		for idx := range h1Bars {
+			if h1Bars[idx].Timestamp == start5m+3600 {
+				h1Bars[idx].Close = 999999
+			}
+		}
+		if err := db.UpsertKlines(ctx, sym, "1h", "bybit", h1Bars); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.UpsertKlines(ctx, sym, "15m", "bybit", synthHTF(start5m-140*900, 900, 200, basePx)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	ps := NewPackStore(filepath.Join(t.TempDir(), "packs"))
+	manifest, err := SeedFromLocalCache(ctx, ps, db, "local-cache-htf-test", "")
+	if err != nil {
+		t.Fatalf("SeedFromLocalCache failed: %v", err)
+	}
+	if manifest.ScenarioCount == 0 {
+		t.Fatalf("expected mined scenarios > 0")
+	}
+
+	scenarios, err := ps.LoadScenarios("local-cache-htf-test")
+	if err != nil {
+		t.Fatalf("LoadScenarios failed: %v", err)
+	}
+	for _, sc := range scenarios {
+		if got := len(sc.BarsByTF["5m"]); got != 240 {
+			t.Fatalf("%s expected 240 5m bars, got %d", sc.ID, got)
+		}
+		if got := len(sc.BarsByTF["1d"]); got < 50 {
+			t.Fatalf("%s expected >=50 1d bars from merged cache history, got %d", sc.ID, got)
+		}
+		if got := len(sc.BarsByTF["4h"]); got < 80 {
+			t.Fatalf("%s expected >=80 4h bars, got %d", sc.ID, got)
+		}
+		if got := len(sc.BarsByTF["1h"]); got < 80 {
+			t.Fatalf("%s expected >=80 1h bars, got %d", sc.ID, got)
+		}
+		if got := len(sc.BarsByTF["15m"]); got < 80 {
+			t.Fatalf("%s expected >=80 15m bars, got %d", sc.ID, got)
+		}
+		for tf, bars := range sc.BarsByTF {
+			tfSec := tfDurationSec(tf)
+			var prevTS int64
+			for _, b := range bars {
+				if b.Timestamp <= prevTS {
+					t.Fatalf("%s tf=%s non-increasing timestamp %d <= %d", sc.ID, tf, b.Timestamp, prevTS)
+				}
+				prevTS = b.Timestamp
+				if b.Timestamp+tfSec > sc.CursorTS {
+					t.Fatalf("%s tf=%s lookahead leak: bar open=%d close=%d > cursor=%d", sc.ID, tf, b.Timestamp, b.Timestamp+tfSec, sc.CursorTS)
+				}
+				if tf == "1h" && b.Timestamp == start5m+3600 && b.Close == 999999 {
+					t.Fatalf("%s tf=1h overlapping cached bar was not overwritten by closed 5m aggregation", sc.ID)
+				}
+			}
+		}
+	}
+}

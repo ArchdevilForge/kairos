@@ -268,7 +268,7 @@ export function ReviewWorkspace({
   const { t } = useI18n();
   const [selectorOpen, setSelectorOpen] = useState(false);
   const [selectorTab, setSelectorTab] = useState<SelectorTab>('all');
-  const [detailExpanded, setDetailExpanded] = useState(true);
+  const [detailExpanded, setDetailExpanded] = useState(false);
   const selectorToggleBtnRef = useRef<HTMLButtonElement | null>(null);
   const selectorCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const selectorDrawerRef = useRef<HTMLElement | null>(null);
@@ -1669,7 +1669,32 @@ export function ReviewWorkspace({
                             />
                           ) : null}
                         </div>
-                      ) : null}
+                      ) : (
+                        <div className="ml-1 flex flex-wrap items-center gap-x-2 font-mono text-[11px] tabular-nums">
+                          <span
+                            className="font-semibold"
+                            style={{
+                              color: pos.unrealized_pnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                            }}
+                          >
+                            {fmtUsd(pos.unrealized_pnl, true)}
+                            {roe != null ? ` (${fmtPctPoints(roe, 1)})` : ''}
+                          </span>
+                          <span style={{ color: 'var(--text-muted)' }}>·</span>
+                          <span style={{ color: 'var(--text-secondary)' }}>
+                            {fmtPrice(pos.entry_price)}
+                            {pos.mark_price > 0 ? ` → ${fmtPrice(pos.mark_price)}` : ''}
+                          </span>
+                          {holdSec != null ? (
+                            <>
+                              <span style={{ color: 'var(--text-muted)' }}>·</span>
+                              <span style={{ color: 'var(--text-muted)' }}>
+                                {fmtDurationSec(holdSec)}
+                              </span>
+                            </>
+                          ) : null}
+                        </div>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -1805,7 +1830,37 @@ export function ReviewWorkspace({
                             />
                           ) : null}
                         </div>
-                      ) : null}
+                      ) : (
+                        <div className="ml-1 flex flex-wrap items-center gap-x-2 font-mono text-[11px] tabular-nums">
+                          <span
+                            className="font-semibold"
+                            style={{
+                              color:
+                                tr.net_pnl > 0
+                                  ? 'var(--pnl-pos)'
+                                  : tr.net_pnl < 0
+                                    ? 'var(--pnl-neg)'
+                                    : 'var(--text-primary)',
+                            }}
+                          >
+                            {fmtUsd(tr.net_pnl, true)}
+                            {roe != null ? ` (${fmtPctPoints(roe, 1)})` : ''}
+                          </span>
+                          <span style={{ color: 'var(--text-muted)' }}>·</span>
+                          <span style={{ color: 'var(--text-secondary)' }}>
+                            {fmtPrice(tr.entry_price)}
+                            {tr.exit_price > 0 ? ` → ${fmtPrice(tr.exit_price)}` : ''}
+                          </span>
+                          {holdSec != null ? (
+                            <>
+                              <span style={{ color: 'var(--text-muted)' }}>·</span>
+                              <span style={{ color: 'var(--text-muted)' }}>
+                                {fmtDurationSec(holdSec)}
+                              </span>
+                            </>
+                          ) : null}
+                        </div>
+                      )}
                     </div>
                     <button
                       type="button"

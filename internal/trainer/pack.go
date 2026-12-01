@@ -297,8 +297,11 @@ type MineOptions struct {
 	MinSpacingBars       int // min 5m spacing between scenarios per symbol (default 36 = 3h)
 	MaxPerSymbolBucket   int // cap per (symbol, bucket) to prevent one trend dominating (default 18)
 	ForwardHorizonBars5m int // future 5m bars stored for reveal & counterfactual (default 48 = 4h)
-	HistoryBars5m        int // pre-cursor 5m bars stored per scenario (default 160)
+	HistoryBars5m        int // pre-cursor 5m bars stored per scenario (default 240)
 	OwnTrades            []cache.SyncedTrade
+	// HTFSeries supplies optional pre-cached higher-timeframe candles (keyed by symbol -> tf)
+	// that predate the 5m window so 15m/1h/4h/1d charts retain full historical context.
+	HTFSeries map[string]map[string][]types.Candle
 }
 
 // MineScenariosFromSeries runs a two-pass causal feature + outcome scan over multi-symbol 5m series
@@ -314,7 +317,7 @@ func MineScenariosFromSeries(series5m map[string][]types.Candle, opts MineOption
 		opts.ForwardHorizonBars5m = 48
 	}
 	if opts.HistoryBars5m <= 0 {
-		opts.HistoryBars5m = 160
+		opts.HistoryBars5m = 240
 	}
 	if opts.Source == "" {
 		opts.Source = "binance_vision"
@@ -342,15 +345,17 @@ func MineScenariosFromSeries(series5m map[string][]types.Candle, opts MineOption
 		bySymTS[sym] = m
 	}
 
-	// Pre-aggregate higher timeframes strictly from closed 5m bars.
+	// Pre-aggregate higher timeframes strictly from closed 5m bars, merging any pre-cached
+	// HTF history so long-range context is preserved (closed 5m aggregations win on overlap).
 	htfBySym := make(map[string]map[string][]types.Candle, len(symbols))
 	for _, sym := range symbols {
 		bars := series5m[sym]
+		extra := opts.HTFSeries[sym]
 		htfBySym[sym] = map[string][]types.Candle{
-			"15m": AggregateClosedCandles(bars, 300, 900),
-			"1h":  AggregateClosedCandles(bars, 300, 3600),
-			"4h":  AggregateClosedCandles(bars, 300, 14400),
-			"1d":  AggregateClosedCandles(bars, 300, 86400),
+			"15m": mergeHTFCandles(extra["15m"], AggregateClosedCandles(bars, 300, 900)),
+			"1h":  mergeHTFCandles(extra["1h"], AggregateClosedCandles(bars, 300, 3600)),
+			"4h":  mergeHTFCandles(extra["4h"], AggregateClosedCandles(bars, 300, 14400)),
+			"1d":  mergeHTFCandles(extra["1d"], AggregateClosedCandles(bars, 300, 86400)),
 		}
 	}
 
@@ -509,9 +514,9 @@ func buildScenarioSlice(
 	slice5m := append([]types.Candle(nil), bars5m[start5m:idx5m+1]...)
 	barsByTF := map[string][]types.Candle{
 		"5m":  slice5m,
-		"15m": sliceClosedUpTo(htfMap["15m"], 900, cursorTS, 120),
-		"1h":  sliceClosedUpTo(htfMap["1h"], 3600, cursorTS, 120),
-		"4h":  sliceClosedUpTo(htfMap["4h"], 14400, cursorTS, 100),
+		"15m": sliceClosedUpTo(htfMap["15m"], 900, cursorTS, 160),
+		"1h":  sliceClosedUpTo(htfMap["1h"], 3600, cursorTS, 140),
+		"4h":  sliceClosedUpTo(htfMap["4h"], 14400, cursorTS, 120),
 		"1d":  sliceClosedUpTo(htfMap["1d"], 86400, cursorTS, 90),
 	}
 
@@ -746,6 +751,32 @@ func AggregateClosedCandles(base []types.Candle, baseSec, targetSec int64) []typ
 		}
 		out = append(out, agg)
 	}
+	return out
+}
+
+// mergeHTFCandles combines pre-cached historical HTF bars with closed 5m-aggregated
+// candles in ascending timestamp order. Aggregated bars take precedence on timestamp
+// collisions so only settled closed candles appear at the drill boundary.
+func mergeHTFCandles(cached, agg []types.Candle) []types.Candle {
+	if len(cached) == 0 {
+		return agg
+	}
+	byTS := make(map[int64]types.Candle, len(cached)+len(agg))
+	for _, c := range cached {
+		if c.Timestamp > 0 && c.Close > 0 {
+			byTS[c.Timestamp] = c
+		}
+	}
+	for _, c := range agg {
+		if c.Timestamp > 0 && c.Close > 0 {
+			byTS[c.Timestamp] = c
+		}
+	}
+	out := make([]types.Candle, 0, len(byTS))
+	for _, c := range byTS {
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Timestamp < out[j].Timestamp })
 	return out
 }
 
