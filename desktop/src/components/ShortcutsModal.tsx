@@ -53,6 +53,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose })
       rows: [
         { keys: ['1', '…', '5'], label: t('shortcuts.item.timeframes') },
         { keys: ['S'], label: t('shortcuts.item.split') },
+        { keys: ['M'], label: t('shortcuts.item.multiTf') },
         { keys: ['J', 'K'], label: t('shortcuts.item.queueNav') },
       ],
     },

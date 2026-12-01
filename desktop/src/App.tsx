@@ -41,6 +41,7 @@ const ShortcutsModal = lazy(() =>
 const THEME_STORAGE_KEY = 'kairos.desk.theme';
 const CHIME_STORAGE_KEY = 'kairos.desk.chime';
 const SYMBOL_STORAGE_KEY = 'kairos.desk.symbol';
+const MULTI_TF_MODE_STORAGE_KEY = 'kairos.desk.watch.multiTfMode';
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -167,6 +168,13 @@ function AppShell() {
     }
   });
   const [splitMode, setSplitMode] = useState(false);
+  const [multiTfMode, setMultiTfMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(MULTI_TF_MODE_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [activeTf, setActiveTf] = useState<Timeframe>('15m');
 
   const [reviewTarget, setReviewTarget] = useState<{
@@ -237,6 +245,14 @@ function AppShell() {
       // ignore storage errors
     }
   }, [activeSymbol]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(MULTI_TF_MODE_STORAGE_KEY, String(multiTfMode));
+    } catch {
+      // ignore storage errors
+    }
+  }, [multiTfMode]);
 
   const selectTradeableSymbol = useCallback((sym: string) => {
     setActiveSymbol((prev) => sanitizeSymbol(sym, prev || 'BTC/USDT:USDT'));
@@ -668,7 +684,7 @@ function AppShell() {
           key === 'Delete' ||
           key === 'Backspace' ||
           (key >= '1' && key <= '5') ||
-          ['s', 'j', 'k', 'a', 'n'].includes(key.toLowerCase())
+          ['s', 'm', 'j', 'k', 'a', 'n'].includes(key.toLowerCase())
         ) {
           const target = e.target;
           if (!isEditableElement(target)) {
@@ -734,7 +750,13 @@ function AppShell() {
   }, []);
 
   const handleToggleSplit = useCallback(() => {
+    setMultiTfMode(false);
     setSplitMode((prev) => !prev);
+  }, []);
+
+  const handleToggleMultiTf = useCallback(() => {
+    setSplitMode(false);
+    setMultiTfMode((prev) => !prev);
   }, []);
 
   const handleOpenPalette = useCallback(() => {
@@ -917,6 +939,8 @@ function AppShell() {
                 onSelectSymbol={selectTradeableSymbol}
                 splitMode={splitMode}
                 onToggleSplit={handleToggleSplit}
+                multiTfMode={multiTfMode}
+                onToggleMultiTf={handleToggleMultiTf}
                 activeTf={activeTf}
                 onSelectTf={setActiveTf}
               />

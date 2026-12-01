@@ -1,11 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, Columns2, GripHorizontal, Search, X } from 'lucide-react';
+import {
+  ChevronDown,
+  Columns2,
+  GripHorizontal,
+  LayoutGrid,
+  Link2,
+  Maximize2,
+  Search,
+  X,
+} from 'lucide-react';
 import KairosChart from '../chart/KairosChart';
 import { syncChartGroup, type SyncChartHandle } from '../chart/syncCharts';
 import { SegmentedControl, type SegmentedOption } from '../components/SegmentedControl';
 import { useToast } from '../components/ToastViewport';
 import {
+  TIMEFRAMES,
   type AnomalyItem,
   type Bar,
   type ChartDrawingItem,
@@ -26,6 +36,59 @@ import { TIMEFRAME_SECONDS, fmtDateTimeSec, fmtIsoUtc8, fmtPctPoints } from '../
 type WatchTranslate = ReturnType<typeof useI18n>['t'];
 
 const HOTKEY_TFS: readonly Timeframe[] = ['1m', '5m', '15m', '1h', '4h'];
+const ALL_WATCH_TFS: readonly Timeframe[] = TIMEFRAMES;
+const DEFAULT_MULTI_TFS: readonly [Timeframe, Timeframe, Timeframe, Timeframe] = [
+  '4h',
+  '1h',
+  '15m',
+  '5m',
+];
+const MULTI_TFS_STORAGE_KEY = 'kairos.desk.watch.multiTfs';
+const MULTI_SYNC_STORAGE_KEY = 'kairos.desk.watch.multiSync';
+
+interface MultiTfPreset {
+  id: 'doctrine' | 'trend' | 'scalp';
+  labelKey: 'watch.multi.presetDoctrine' | 'watch.multi.presetTrend' | 'watch.multi.presetScalp';
+  tfs: readonly [Timeframe, Timeframe, Timeframe, Timeframe];
+}
+
+const MULTI_TF_PRESETS: readonly MultiTfPreset[] = [
+  { id: 'doctrine', labelKey: 'watch.multi.presetDoctrine', tfs: ['4h', '1h', '15m', '5m'] },
+  { id: 'trend', labelKey: 'watch.multi.presetTrend', tfs: ['1d', '4h', '1h', '15m'] },
+  { id: 'scalp', labelKey: 'watch.multi.presetScalp', tfs: ['1h', '15m', '5m', '1m'] },
+];
+
+function isValidTimeframe(raw: unknown): raw is Timeframe {
+  return typeof raw === 'string' && (TIMEFRAMES as readonly string[]).includes(raw);
+}
+
+function readInitialMultiTfs(): [Timeframe, Timeframe, Timeframe, Timeframe] {
+  try {
+    const raw = localStorage.getItem(MULTI_TFS_STORAGE_KEY);
+    if (!raw) return [...DEFAULT_MULTI_TFS];
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length === 4 && parsed.every(isValidTimeframe)) {
+      return [parsed[0], parsed[1], parsed[2], parsed[3]];
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return [...DEFAULT_MULTI_TFS];
+}
+
+function readInitialMultiSync(): boolean {
+  try {
+    return localStorage.getItem(MULTI_SYNC_STORAGE_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+function tfRoleLabel(tf: Timeframe, t: WatchTranslate): string {
+  if (tf === '1d' || tf === '4h') return t('watch.multi.roleContext');
+  if (tf === '1h' || tf === '15m') return t('watch.multi.roleSetup');
+  return t('watch.multi.roleTrigger');
+}
 
 type QueueTab = 'all' | 'pulse' | 'major';
 
@@ -306,6 +369,8 @@ export function WatchWorkspace({
   onSelectSymbol,
   splitMode,
   onToggleSplit,
+  multiTfMode,
+  onToggleMultiTf,
   activeTf,
   onSelectTf,
 }: WatchWorkspaceProps) {
@@ -467,33 +532,79 @@ export function WatchWorkspace({
   );
   const [compareTf, setCompareTf] = useState<Timeframe>(activeTf);
 
+  // 4-pane multi-timeframe layout & crosshair sync
+  const [multiTfs, setMultiTfs] = useState<[Timeframe, Timeframe, Timeframe, Timeframe]>(
+    readInitialMultiTfs,
+  );
+  const [crosshairSync, setCrosshairSync] = useState<boolean>(readInitialMultiSync);
+  useEffect(() => {
+    try {
+      localStorage.setItem(MULTI_TFS_STORAGE_KEY, JSON.stringify(multiTfs));
+    } catch {
+      // ignore storage errors
+    }
+  }, [multiTfs]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(MULTI_SYNC_STORAGE_KEY, String(crosshairSync));
+    } catch {
+      // ignore storage errors
+    }
+  }, [crosshairSync]);
+
+  const uniqueMultiTfs = useMemo(() => Array.from(new Set(multiTfs)), [multiTfs]);
+  const uniqueMultiTfsKey = uniqueMultiTfs.join(',');
+
   // Chart data slices
   const [primarySlice, setPrimarySlice] = useState<ChartSliceState>(EMPTY_SLICE);
   const [compareSlice, setCompareSlice] = useState<ChartSliceState>(EMPTY_SLICE);
+  const [multiSlices, setMultiSlices] = useState<Partial<Record<Timeframe, ChartSliceState>>>({});
   const [drawings, setDrawings] = useState<ChartDrawingItem[]>([]);
   const [compareDrawings, setCompareDrawings] = useState<ChartDrawingItem[]>([]);
 
   // Per-pane infinite scroll guards & in-memory K-line slice cache
   const primaryHistoryRef = useRef<HistoryLoadGuard>({ key: '', inFlight: false, exhausted: false });
   const compareHistoryRef = useRef<HistoryLoadGuard>({ key: '', inFlight: false, exhausted: false });
+  const multiHistoryMapRef = useRef<Map<string, HistoryLoadGuard>>(new Map());
   const primaryLastTimeRef = useRef<number>(0);
   primaryLastTimeRef.current = primarySlice.bars[primarySlice.bars.length - 1]?.time ?? 0;
   const compareLastTimeRef = useRef<number>(0);
   compareLastTimeRef.current = compareSlice.bars[compareSlice.bars.length - 1]?.time ?? 0;
+  const multiLastTimeRef = useRef<Partial<Record<Timeframe, number>>>({});
+  for (const tf of uniqueMultiTfs) {
+    const bars = multiSlices[tf]?.bars;
+    multiLastTimeRef.current[tf] = bars && bars.length > 0 ? bars[bars.length - 1].time : 0;
+  }
   const refreshGuardRef = useRef<Map<string, { inFlight: boolean; lastAt: number }>>(new Map());
   const pendingGapBarRef = useRef<
     Map<
       string,
       {
         bar: Bar;
-        setter: React.Dispatch<React.SetStateAction<ChartSliceState>>;
+        setter: (updater: (prev: ChartSliceState) => ChartSliceState) => void;
         isCurrent: () => boolean;
       }
     >
   >(new Map());
   const gapFallbackAnchorRef = useRef<Map<string, number>>(new Map());
-  const paneRef = useRef({ activeSymbol, activeTf, splitMode, compareSymbol, compareTf });
-  paneRef.current = { activeSymbol, activeTf, splitMode, compareSymbol, compareTf };
+  const paneRef = useRef({
+    activeSymbol,
+    activeTf,
+    splitMode,
+    compareSymbol,
+    compareTf,
+    multiTfMode,
+    uniqueMultiTfs,
+  });
+  paneRef.current = {
+    activeSymbol,
+    activeTf,
+    splitMode,
+    compareSymbol,
+    compareTf,
+    multiTfMode,
+    uniqueMultiTfs,
+  };
   const barCacheRef = useRef<
     Map<string, { bars: Bar[]; marketCycle: CycleMap | null; symbolCycle: CycleMap | null }>
   >(new Map());
@@ -508,7 +619,7 @@ export function WatchWorkspace({
         cache.delete(key);
       }
       cache.set(key, entry);
-      while (cache.size > 16) {
+      while (cache.size > 24) {
         const oldest = cache.keys().next().value;
         if (oldest === undefined) break;
         cache.delete(oldest);
@@ -517,9 +628,29 @@ export function WatchWorkspace({
     [],
   );
 
-  // Sync handles for Top/Bottom dual chart
+  // Sync handles for Top/Bottom dual chart and 4-pane multi-TF grid
   const [primaryHandle, setPrimaryHandle] = useState<SyncChartHandle | null>(null);
   const [compareHandle, setCompareHandle] = useState<SyncChartHandle | null>(null);
+  const multiHandlesRef = useRef<Map<number, SyncChartHandle>>(new Map());
+  const multiSyncCallbacksRef = useRef<Map<number, (handle: SyncChartHandle | null) => void>>(
+    new Map(),
+  );
+  const [multiHandleRev, setMultiHandleRev] = useState(0);
+  const getMultiChartReady = useCallback((slotIdx: number) => {
+    let cb = multiSyncCallbacksRef.current.get(slotIdx);
+    if (!cb) {
+      cb = (handle: SyncChartHandle | null) => {
+        if (handle) {
+          multiHandlesRef.current.set(slotIdx, handle);
+        } else {
+          multiHandlesRef.current.delete(slotIdx);
+        }
+        setMultiHandleRev((v) => v + 1);
+      };
+      multiSyncCallbacksRef.current.set(slotIdx, cb);
+    }
+    return cb;
+  }, []);
 
   // Queue items (All | Pulse | Major)
   const queueItems = useMemo<QueueItem[]>(() => {
@@ -555,6 +686,7 @@ export function WatchWorkspace({
 
   // Load primary chart bars whenever activeSymbol or activeTf changes (0ms instant from cache)
   useEffect(() => {
+    if (multiTfMode) return;
     let cancelled = false;
     const ac = new AbortController();
     const key = `${activeSymbol}|${activeTf}`;
@@ -632,7 +764,107 @@ export function WatchWorkspace({
       cancelled = true;
       ac.abort();
     };
-  }, [client, activeSymbol, activeTf, writeBarCache, onSelectSymbol]);
+  }, [client, activeSymbol, activeTf, multiTfMode, writeBarCache, onSelectSymbol]);
+
+  // Load all unique multi-timeframe slices when multiTfMode is active
+  useEffect(() => {
+    if (!multiTfMode) return;
+    let cancelled = false;
+    let canonicalNotified = false;
+    const ac = new AbortController();
+
+    const initial: Partial<Record<Timeframe, ChartSliceState>> = {};
+    for (const tf of uniqueMultiTfs) {
+      const key = `${activeSymbol}|${tf}`;
+      multiHistoryMapRef.current.set(key, { key, inFlight: false, exhausted: false });
+      const cached = barCacheRef.current.get(key);
+      if (cached && cached.bars.length > 0) {
+        initial[tf] = {
+          bars: cached.bars,
+          metrics: [],
+          marketCycle: cached.marketCycle,
+          symbolCycle: cached.symbolCycle,
+          loading: false,
+          loadingMore: false,
+          error: null,
+          errorKey: null,
+        };
+      } else {
+        initial[tf] = { ...EMPTY_SLICE, loading: true };
+      }
+    }
+    setMultiSlices((prev) => ({ ...prev, ...initial }));
+
+    for (const tf of uniqueMultiTfs) {
+      const key = `${activeSymbol}|${tf}`;
+      client
+        .getMarketBars({ symbol: activeSymbol, tf, limit: 500, signal: ac.signal })
+        .then((res) => {
+          if (cancelled) return;
+          const loaded = res.bars ?? [];
+          const resolvedSym = res.symbol?.trim();
+          const canonicalChanged = Boolean(resolvedSym && !sameSymbol(resolvedSym, activeSymbol));
+          const guard = multiHistoryMapRef.current.get(key);
+          if (guard && loaded.length < 2) {
+            guard.exhausted = true;
+          }
+          const prevCached = barCacheRef.current.get(key);
+          const mergedBars = mergeLatestBars(
+            prevCached?.bars,
+            loaded,
+            TIMEFRAME_SECONDS[tf] ?? 300,
+          );
+          const marketCycle = res.market_cycle ?? prevCached?.marketCycle ?? null;
+          const symbolCycle = res.symbol_cycle ?? prevCached?.symbolCycle ?? null;
+          writeBarCache(key, {
+            bars: mergedBars,
+            marketCycle,
+            symbolCycle,
+          });
+          if (canonicalChanged && resolvedSym) {
+            writeBarCache(`${resolvedSym}|${tf}`, {
+              bars: mergedBars,
+              marketCycle,
+              symbolCycle,
+            });
+            if (!canonicalNotified) {
+              canonicalNotified = true;
+              onSelectSymbol(resolvedSym);
+            }
+          }
+          setMultiSlices((prev) => ({
+            ...prev,
+            [tf]: {
+              bars: mergedBars,
+              metrics: res.metrics ?? [],
+              marketCycle,
+              symbolCycle,
+              loading: false,
+              loadingMore: false,
+              error: null,
+              errorKey: null,
+            },
+          }));
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setMultiSlices((prev) => ({
+            ...prev,
+            [tf]: {
+              ...(prev[tf] ?? EMPTY_SLICE),
+              loading: false,
+              error: err instanceof Error ? err.message : null,
+              errorKey: err instanceof Error ? null : 'watch.error.loadBars',
+            },
+          }));
+        });
+    }
+
+    return () => {
+      cancelled = true;
+      ac.abort();
+    };
+  }, [client, activeSymbol, multiTfMode, uniqueMultiTfsKey, writeBarCache, onSelectSymbol]);
 
   // Load primary symbol drawings only when activeSymbol changes (never on timeframe switch)
   useEffect(() => {
@@ -753,31 +985,48 @@ export function WatchWorkspace({
     };
   }, [client, splitMode, compareSymbol]);
 
-  const loadOlderFor = useCallback(
+  type SliceUpdater = (updater: (prev: ChartSliceState) => ChartSliceState) => void;
+
+  const makeMultiSetter = useCallback(
+    (tf: Timeframe): SliceUpdater =>
+      (updater) => {
+        setMultiSlices((prev) => ({
+          ...prev,
+          [tf]: updater(prev[tf] ?? EMPTY_SLICE),
+        }));
+      },
+    [],
+  );
+
+  const loadOlderWithGuard = useCallback(
     (
       sym: string,
       tf: Timeframe,
       oldestTimeSec: number,
-      guardRef: React.MutableRefObject<HistoryLoadGuard>,
-      setter: React.Dispatch<React.SetStateAction<ChartSliceState>>,
+      getGuard: () => HistoryLoadGuard,
+      setGuard: (next: HistoryLoadGuard) => void,
+      setter: SliceUpdater,
+      limit = 800,
     ) => {
       const key = `${sym}|${tf}`;
-      if (guardRef.current.key !== key) {
-        guardRef.current = { key, inFlight: false, exhausted: false };
+      let guard = getGuard();
+      if (guard.key !== key) {
+        guard = { key, inFlight: false, exhausted: false };
+        setGuard(guard);
       }
-      if (guardRef.current.inFlight || guardRef.current.exhausted || oldestTimeSec <= 0) {
+      if (guard.inFlight || guard.exhausted || oldestTimeSec <= 0) {
         return;
       }
-      guardRef.current.inFlight = true;
+      guard.inFlight = true;
       setter((prev) => ({ ...prev, loadingMore: true }));
 
       client
-        .getMarketBars({ symbol: sym, tf, limit: 800, beforeTs: oldestTimeSec })
+        .getMarketBars({ symbol: sym, tf, limit, beforeTs: oldestTimeSec })
         .then((res) => {
-          if (guardRef.current.key !== key) return;
+          if (getGuard().key !== key) return;
           const older = (res.bars ?? []).filter((b) => b.time < oldestTimeSec);
           if (older.length < 2) {
-            guardRef.current.exhausted = true;
+            getGuard().exhausted = true;
           }
           setter((prev) => {
             const nextBars = older.length > 0 ? mergeBarsAscending(older, prev.bars) : prev.bars;
@@ -797,8 +1046,9 @@ export function WatchWorkspace({
           setter((prev) => ({ ...prev, loadingMore: false }));
         })
         .finally(() => {
-          if (guardRef.current.key === key) {
-            guardRef.current.inFlight = false;
+          const cur = getGuard();
+          if (cur.key === key) {
+            cur.inFlight = false;
           }
         });
     },
@@ -807,26 +1057,63 @@ export function WatchWorkspace({
 
   const loadMorePrimary = useCallback(
     (oldestTimeSec: number) => {
-      loadOlderFor(activeSymbol, activeTf, oldestTimeSec, primaryHistoryRef, setPrimarySlice);
+      loadOlderWithGuard(
+        activeSymbol,
+        activeTf,
+        oldestTimeSec,
+        () => primaryHistoryRef.current,
+        (next) => {
+          primaryHistoryRef.current = next;
+        },
+        setPrimarySlice,
+      );
     },
-    [loadOlderFor, activeSymbol, activeTf],
+    [loadOlderWithGuard, activeSymbol, activeTf],
   );
 
   const loadMoreCompare = useCallback(
     (oldestTimeSec: number) => {
       if (!splitMode) return;
-      loadOlderFor(compareSymbol, compareTf, oldestTimeSec, compareHistoryRef, setCompareSlice);
+      loadOlderWithGuard(
+        compareSymbol,
+        compareTf,
+        oldestTimeSec,
+        () => compareHistoryRef.current,
+        (next) => {
+          compareHistoryRef.current = next;
+        },
+        setCompareSlice,
+      );
     },
-    [loadOlderFor, splitMode, compareSymbol, compareTf],
+    [loadOlderWithGuard, splitMode, compareSymbol, compareTf],
+  );
+
+  const loadMoreMultiTf = useCallback(
+    (tf: Timeframe, oldestTimeSec: number) => {
+      const key = `${activeSymbol}|${tf}`;
+      loadOlderWithGuard(
+        activeSymbol,
+        tf,
+        oldestTimeSec,
+        () => multiHistoryMapRef.current.get(key) ?? { key, inFlight: false, exhausted: false },
+        (next) => {
+          multiHistoryMapRef.current.set(key, next);
+        },
+        makeMultiSetter(tf),
+        500,
+      );
+    },
+    [loadOlderWithGuard, activeSymbol, makeMultiSetter],
   );
 
   const refreshLatestFor = useCallback(
     (
       sym: string,
       tf: Timeframe,
-      setter: React.Dispatch<React.SetStateAction<ChartSliceState>>,
+      setter: SliceUpdater,
       isCurrentPane: () => boolean,
       force = false,
+      limit = 800,
     ): 'started' | 'in_flight' | 'throttled' => {
       const key = `${sym}|${tf}`;
       const guard = refreshGuardRef.current.get(key);
@@ -837,7 +1124,7 @@ export function WatchWorkspace({
       refreshGuardRef.current.set(key, { inFlight: true, lastAt: now });
       let refreshedLastTime = 0;
       client
-        .getMarketBars({ symbol: sym, tf, limit: 800 })
+        .getMarketBars({ symbol: sym, tf, limit })
         .then((res) => {
           const loaded = res.bars ?? [];
           if (loaded.length === 0) return;
@@ -905,12 +1192,12 @@ export function WatchWorkspace({
     [client, writeBarCache],
   );
 
-  // Subscribe WebSocket to primary (+ optional compare) symbol & timeframe
+  // Subscribe WebSocket to primary (+ optional compare or 4-pane multi-TF) symbol & timeframes
   useEffect(() => {
-    const subs: Array<{ symbol: string; tfs: Timeframe[] }> = [
-      { symbol: activeSymbol, tfs: [activeTf] },
-    ];
-    if (splitMode && compareSymbol) {
+    const subs: Array<{ symbol: string; tfs: Timeframe[] }> = multiTfMode
+      ? [{ symbol: activeSymbol, tfs: uniqueMultiTfs }]
+      : [{ symbol: activeSymbol, tfs: [activeTf] }];
+    if (!multiTfMode && splitMode && compareSymbol) {
       if (sameSymbol(compareSymbol, activeSymbol)) {
         if (compareTf !== activeTf) {
           subs[0].tfs.push(compareTf);
@@ -924,12 +1211,18 @@ export function WatchWorkspace({
     const primaryTfSec = TIMEFRAME_SECONDS[activeTf] ?? 300;
     const compareTfSec = TIMEFRAME_SECONDS[compareTf] ?? 300;
     const isPrimaryCurrent = () =>
+      !paneRef.current.multiTfMode &&
       sameSymbol(paneRef.current.activeSymbol, activeSymbol) &&
       paneRef.current.activeTf === activeTf;
     const isCompareCurrent = () =>
+      !paneRef.current.multiTfMode &&
       paneRef.current.splitMode &&
       sameSymbol(paneRef.current.compareSymbol, compareSymbol) &&
       paneRef.current.compareTf === compareTf;
+    const isMultiCurrent = (tf: Timeframe) =>
+      paneRef.current.multiTfMode &&
+      sameSymbol(paneRef.current.activeSymbol, activeSymbol) &&
+      paneRef.current.uniqueMultiTfs.includes(tf);
 
     const applyWsKline = (
       sym: string,
@@ -937,7 +1230,7 @@ export function WatchWorkspace({
       tfSec: number,
       lastTime: number,
       bar: Bar,
-      setter: React.Dispatch<React.SetStateAction<ChartSliceState>>,
+      setter: SliceUpdater,
       isCurrent: () => boolean,
     ) => {
       const key = `${sym}|${tf}`;
@@ -947,7 +1240,7 @@ export function WatchWorkspace({
           allowGap = true;
         } else {
           pendingGapBarRef.current.set(key, { bar, setter, isCurrent });
-          const status = refreshLatestFor(sym, tf, setter, isCurrent);
+          const status = refreshLatestFor(sym, tf, setter, isCurrent, false, multiTfMode ? 500 : 800);
           if (status !== 'throttled') {
             return;
           }
@@ -971,6 +1264,20 @@ export function WatchWorkspace({
 
     const unsub = client.onWsEvent((evt) => {
       if (evt.type !== 'kline') return;
+      if (multiTfMode) {
+        if (sameSymbol(evt.symbol, activeSymbol) && uniqueMultiTfs.includes(evt.tf)) {
+          applyWsKline(
+            activeSymbol,
+            evt.tf,
+            TIMEFRAME_SECONDS[evt.tf] ?? 300,
+            multiLastTimeRef.current[evt.tf] ?? 0,
+            evt.bar,
+            makeMultiSetter(evt.tf),
+            () => isMultiCurrent(evt.tf),
+          );
+        }
+        return;
+      }
       if (sameSymbol(evt.symbol, activeSymbol) && evt.tf === activeTf) {
         applyWsKline(
           activeSymbol,
@@ -1003,6 +1310,13 @@ export function WatchWorkspace({
       }
       if (!wasDisconnected) return;
       wasDisconnected = false;
+      if (multiTfMode) {
+        for (const tf of uniqueMultiTfs) {
+          gapFallbackAnchorRef.current.delete(`${activeSymbol}|${tf}`);
+          refreshLatestFor(activeSymbol, tf, makeMultiSetter(tf), () => isMultiCurrent(tf), true, 500);
+        }
+        return;
+      }
       gapFallbackAnchorRef.current.delete(`${activeSymbol}|${activeTf}`);
       refreshLatestFor(activeSymbol, activeTf, setPrimarySlice, isPrimaryCurrent, true);
       if (splitMode && compareSymbol) {
@@ -1014,6 +1328,17 @@ export function WatchWorkspace({
     const onVisibilityChange = () => {
       if (document.visibilityState !== 'visible') return;
       const nowSec = Math.floor(Date.now() / 1000);
+      if (multiTfMode) {
+        for (const tf of uniqueMultiTfs) {
+          const tfSec = TIMEFRAME_SECONDS[tf] ?? 300;
+          const lastT = multiLastTimeRef.current[tf] ?? 0;
+          if (lastT > 0 && nowSec - lastT >= tfSec) {
+            gapFallbackAnchorRef.current.delete(`${activeSymbol}|${tf}`);
+            refreshLatestFor(activeSymbol, tf, makeMultiSetter(tf), () => isMultiCurrent(tf), false, 500);
+          }
+        }
+        return;
+      }
       if (primaryLastTimeRef.current > 0 && nowSec - primaryLastTimeRef.current >= primaryTfSec) {
         gapFallbackAnchorRef.current.delete(`${activeSymbol}|${activeTf}`);
         refreshLatestFor(activeSymbol, activeTf, setPrimarySlice, isPrimaryCurrent);
@@ -1042,8 +1367,11 @@ export function WatchWorkspace({
     splitMode,
     compareSymbol,
     compareTf,
+    multiTfMode,
+    uniqueMultiTfsKey,
     writeBarCache,
     refreshLatestFor,
+    makeMultiSetter,
   ]);
 
   // Refresh active panes immediately when proxy_url setting changes
@@ -1054,11 +1382,28 @@ export function WatchWorkspace({
     prevProxyUrlRef.current = nextProxy;
     gapFallbackAnchorRef.current.clear();
     const p = paneRef.current;
+    if (p.multiTfMode) {
+      for (const tf of p.uniqueMultiTfs) {
+        refreshLatestFor(
+          p.activeSymbol,
+          tf,
+          makeMultiSetter(tf),
+          () =>
+            paneRef.current.multiTfMode &&
+            sameSymbol(paneRef.current.activeSymbol, p.activeSymbol) &&
+            paneRef.current.uniqueMultiTfs.includes(tf),
+          true,
+          500,
+        );
+      }
+      return;
+    }
     refreshLatestFor(
       p.activeSymbol,
       p.activeTf,
       setPrimarySlice,
       () =>
+        !paneRef.current.multiTfMode &&
         sameSymbol(paneRef.current.activeSymbol, p.activeSymbol) &&
         paneRef.current.activeTf === p.activeTf,
       true,
@@ -1069,26 +1414,45 @@ export function WatchWorkspace({
         p.compareTf,
         setCompareSlice,
         () =>
+          !paneRef.current.multiTfMode &&
           paneRef.current.splitMode &&
           sameSymbol(paneRef.current.compareSymbol, p.compareSymbol) &&
           paneRef.current.compareTf === p.compareTf,
         true,
       );
     }
-  }, [bootstrap.status.proxy_url, refreshLatestFor]);
+  }, [bootstrap.status.proxy_url, refreshLatestFor, makeMultiSetter]);
 
   // Synchronize Top/Bottom dual charts (re-attaches cleanly once both have bars)
   useEffect(() => {
-    if (!splitMode || !primaryHandle || !compareHandle) return;
+    if (multiTfMode || !splitMode || !primaryHandle || !compareHandle) return;
     if (primarySlice.bars.length === 0 || compareSlice.bars.length === 0) return;
     return syncChartGroup([primaryHandle, compareHandle]);
   }, [
+    multiTfMode,
     splitMode,
     primaryHandle,
     compareHandle,
     primarySlice.bars.length > 0,
     compareSlice.bars.length > 0,
   ]);
+
+  // Synchronize crosshair across 4-pane multi-timeframe charts (independent zoom per TF)
+  const multiHasBarsKey = multiTfs
+    .map((tf) => ((multiSlices[tf]?.bars.length ?? 0) > 0 ? '1' : '0'))
+    .join('');
+  useEffect(() => {
+    if (!multiTfMode || !crosshairSync) return;
+    const handles: SyncChartHandle[] = [];
+    for (let i = 0; i < 4; i++) {
+      const h = multiHandlesRef.current.get(i);
+      if (h && h.getBars().length > 0) {
+        handles.push(h);
+      }
+    }
+    if (handles.length < 2) return;
+    return syncChartGroup(handles, { syncRange: false });
+  }, [multiTfMode, crosshairSync, multiHandleRev, uniqueMultiTfsKey, multiHasBarsKey]);
 
   // Drawing persistence handlers (0ms optimistic updates)
   const handleUserDrawing = useCallback(
@@ -1244,7 +1608,9 @@ export function WatchWorkspace({
     selectQueueItem,
     onSelectTf,
     onToggleSplit,
+    onToggleMultiTf,
     splitMode,
+    multiTfMode,
     drawerOpen,
   });
   hotkeyRef.current = {
@@ -1253,11 +1619,13 @@ export function WatchWorkspace({
     selectQueueItem,
     onSelectTf,
     onToggleSplit,
+    onToggleMultiTf,
     splitMode,
+    multiTfMode,
     drawerOpen,
   };
 
-  // Keyboard shortcuts (1-5 TFs, s split, j/k nav, Esc close queue drawer)
+  // Keyboard shortcuts (1-5 TFs, s split, m multi-TF, j/k nav, Esc close queue drawer)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -1272,6 +1640,7 @@ export function WatchWorkspace({
       const h = hotkeyRef.current;
 
       if (e.key >= '1' && e.key <= '5') {
+        if (h.multiTfMode) return;
         const tf = HOTKEY_TFS[Number(e.key) - 1];
         if (tf) {
           e.preventDefault();
@@ -1284,6 +1653,11 @@ export function WatchWorkspace({
       if (lower === 's') {
         e.preventDefault();
         h.onToggleSplit();
+        return;
+      }
+      if (lower === 'm') {
+        e.preventDefault();
+        h.onToggleMultiTf();
         return;
       }
       if ((lower === 'j' || lower === 'k') && h.drawerOpen && h.queueItems.length > 0) {
@@ -1319,8 +1693,15 @@ export function WatchWorkspace({
   );
 
   // Quiet inline CycleMap hint text
+  const multiSymbolCycle = useMemo(() => {
+    for (const tf of multiTfs) {
+      const cyc = multiSlices[tf]?.symbolCycle;
+      if (cyc) return cyc;
+    }
+    return null;
+  }, [multiTfs, multiSlices]);
   const symbolCycle =
-    primarySlice.symbolCycle ??
+    (multiTfMode ? multiSymbolCycle : primarySlice.symbolCycle) ??
     bootstrap.status.market_cycle ??
     null;
   const cycleHintText = useMemo(() => {
@@ -1328,6 +1709,14 @@ export function WatchWorkspace({
     const setupHint = shortNodeHint('15m', pickNode(symbolCycle, ['15m', '1h']), t);
     return [contextHint, setupHint].filter(Boolean).join(' · ');
   }, [symbolCycle, t, locale]);
+
+  const updateMultiSlotTf = useCallback((slotIdx: number, nextTf: Timeframe) => {
+    setMultiTfs((prev) => {
+      const copy: [Timeframe, Timeframe, Timeframe, Timeframe] = [...prev];
+      copy[slotIdx] = nextTf;
+      return copy;
+    });
+  }, []);
 
   const marketAllLabel = t('watch.marketAll');
   const primaryError =
@@ -1362,6 +1751,7 @@ export function WatchWorkspace({
         type="button"
         onClick={onToggleSplit}
         title={t('watch.split.tooltip')}
+        aria-pressed={splitMode}
         className="kairos-btn flex items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-[11px] font-medium"
         style={{
           backgroundColor: splitMode ? 'var(--accent-brand-soft)' : 'transparent',
@@ -1371,6 +1761,22 @@ export function WatchWorkspace({
       >
         <Columns2 className="h-3 w-3" />
         <span>{t('watch.split.label')}</span>
+      </button>
+
+      <button
+        type="button"
+        onClick={onToggleMultiTf}
+        title={t('watch.multi.tooltip')}
+        aria-pressed={multiTfMode}
+        className="kairos-btn flex items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-[11px] font-medium"
+        style={{
+          backgroundColor: multiTfMode ? 'var(--accent-brand-soft)' : 'transparent',
+          borderColor: multiTfMode ? 'var(--accent-brand)' : 'var(--border-hairline)',
+          color: multiTfMode ? 'var(--accent-brand)' : 'var(--text-secondary)',
+        }}
+      >
+        <LayoutGrid className="h-3 w-3" />
+        <span>{t('watch.multi.label')}</span>
       </button>
 
       <button
@@ -1700,7 +2106,125 @@ export function WatchWorkspace({
 
       {/* Main 100% Full-Bleed Chart Stage */}
       <section className="flex min-w-0 flex-1 flex-col">
-        {splitMode ? (
+        {multiTfMode ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div
+              className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-2.5"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-hairline)',
+              }}
+            >
+              <div className="flex min-w-0 items-center gap-2">
+                <span
+                  className="shrink-0 font-mono text-xs font-semibold tabular-nums"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  {cleanSymbol(activeSymbol, marketAllLabel)}
+                </span>
+                <div className="flex items-center gap-1">
+                  {MULTI_TF_PRESETS.map((preset) => {
+                    const active = preset.tfs.every((tf, idx) => multiTfs[idx] === tf);
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => setMultiTfs([...preset.tfs])}
+                        className="kairos-btn whitespace-nowrap rounded-[5px] border px-2 py-0.5 text-[11px] font-medium"
+                        style={{
+                          backgroundColor: active ? 'var(--accent-brand-soft)' : 'transparent',
+                          borderColor: active ? 'var(--accent-brand)' : 'var(--border-hairline)',
+                          color: active ? 'var(--accent-brand)' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {t(preset.labelKey)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setCrosshairSync((v) => !v)}
+                  title={t('watch.multi.crosshairSyncTitle')}
+                  aria-pressed={crosshairSync}
+                  className="kairos-btn flex items-center gap-1 whitespace-nowrap rounded-[5px] border px-1.5 py-0.5 text-[11px] font-medium"
+                  style={{
+                    backgroundColor: crosshairSync ? 'var(--accent-brand-soft)' : 'transparent',
+                    borderColor: crosshairSync ? 'var(--accent-brand)' : 'var(--border-hairline)',
+                    color: crosshairSync ? 'var(--accent-brand)' : 'var(--text-secondary)',
+                  }}
+                >
+                  <Link2 className="h-3 w-3" />
+                  <span>{t('watch.multi.crosshairSync')}</span>
+                </button>
+                {chartControls}
+              </div>
+            </div>
+
+            <div
+              className="grid min-h-0 flex-1 grid-cols-1 gap-px md:grid-cols-2 md:grid-rows-2"
+              style={{ backgroundColor: 'var(--border-hairline)' }}
+            >
+              {multiTfs.map((tf, slotIdx) => {
+                const slice = multiSlices[tf] ?? EMPTY_SLICE;
+                const slotError =
+                  slice.error ?? (slice.errorKey ? t(slice.errorKey) : null);
+                return (
+                  <div
+                    key={`multi-slot-${slotIdx}`}
+                    className="flex min-h-0 min-w-0 flex-col overflow-hidden"
+                    style={{ backgroundColor: 'var(--bg-canvas)' }}
+                  >
+                    <KairosChart
+                      chartId={`watch-multi-${slotIdx}`}
+                      symbol={activeSymbol}
+                      timeframe={tf}
+                      availableTimeframes={ALL_WATCH_TFS}
+                      onTimeframeChange={(nextTf) => updateMultiSlotTf(slotIdx, nextTf)}
+                      headerBadge={tfRoleLabel(tf, t)}
+                      statusSlot={
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectTf(tf);
+                            onToggleMultiTf();
+                          }}
+                          title={t('watch.multi.maximizeTitle')}
+                          aria-label={t('watch.multi.maximizeTitle')}
+                          className="kairos-btn flex items-center justify-center rounded-[5px] border p-1"
+                          style={{
+                            borderColor: 'var(--border-hairline)',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          <Maximize2 className="h-3 w-3" />
+                        </button>
+                      }
+                      bars={slice.bars}
+                      metrics={slice.metrics}
+                      anomalies={drawerOpen ? symbolAnomalies : []}
+                      notices={drawerOpen ? visibleSymbolNotices : []}
+                      drawings={drawings}
+                      loading={slice.loading}
+                      loadingMore={Boolean(slice.loadingMore)}
+                      error={slotError}
+                      followLatest
+                      onLoadMoreHistory={(oldestTs) => loadMoreMultiTf(tf, oldestTs)}
+                      onUserDrawing={handleUserDrawing}
+                      onUpdateDrawing={handleUpdateDrawing}
+                      onDeleteDrawing={handleDeleteDrawing}
+                      onEraseDrawings={handleEraseDrawings}
+                      onChartReady={getMultiChartReady(slotIdx)}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : splitMode ? (
           <div
             ref={splitContainerRef}
             className={`flex min-h-0 flex-1 flex-col ${draggingSplit ? 'select-none' : ''}`}
@@ -1713,7 +2237,7 @@ export function WatchWorkspace({
                 chartId="watch-primary"
                 symbol={activeSymbol}
                 timeframe={activeTf}
-                availableTimeframes={HOTKEY_TFS}
+                availableTimeframes={ALL_WATCH_TFS}
                 onTimeframeChange={onSelectTf}
                 headerBadge={t('watch.split.primaryBadge')}
                 statusSlot={chartControls}
@@ -1793,7 +2317,7 @@ export function WatchWorkspace({
                 chartId="watch-compare"
                 symbol={compareSymbol}
                 timeframe={compareTf}
-                availableTimeframes={HOTKEY_TFS}
+                availableTimeframes={ALL_WATCH_TFS}
                 onTimeframeChange={setCompareTf}
                 symbolSlot={
                   <CompareSymbolPicker
@@ -1829,7 +2353,7 @@ export function WatchWorkspace({
             chartId="watch-single"
             symbol={activeSymbol}
             timeframe={activeTf}
-            availableTimeframes={HOTKEY_TFS}
+            availableTimeframes={ALL_WATCH_TFS}
             onTimeframeChange={onSelectTf}
             statusSlot={chartControls}
             bars={primarySlice.bars}

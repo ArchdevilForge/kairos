@@ -852,6 +852,8 @@ export interface WatchWorkspaceProps {
   onSelectSymbol: (sym: string) => void;
   splitMode: boolean;
   onToggleSplit: () => void;
+  multiTfMode: boolean;
+  onToggleMultiTf: () => void;
   activeTf: Timeframe;
   onSelectTf: (tf: Timeframe) => void;
 }

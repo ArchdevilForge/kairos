@@ -68,15 +68,23 @@ export function timestampToLogical(
   return idx + (tsSec - bars[idx].time) / span;
 }
 
+export interface SyncChartGroupOptions {
+  syncRange?: boolean;
+}
+
 /**
  * Synchronize visible time range (via fractional logical <-> timestamp mapping so
  * whitespace and cross-timeframe ratios remain locked) and crosshair across charts.
  */
-export function syncChartGroup(handles: SyncChartHandle[]): () => void {
+export function syncChartGroup(
+  handles: SyncChartHandle[],
+  options: SyncChartGroupOptions = {},
+): () => void {
   if (handles.length < 2) {
     return () => {};
   }
 
+  const syncRange = options.syncRange ?? true;
   let activeSourceId: string | null = null;
   const cleanups: Array<() => void> = [];
 
@@ -180,14 +188,18 @@ export function syncChartGroup(handles: SyncChartHandle[]): () => void {
       }
     };
 
-    source.chart.timeScale().subscribeVisibleLogicalRangeChange(onVisibleLogicalRangeChange);
+    if (syncRange) {
+      source.chart.timeScale().subscribeVisibleLogicalRangeChange(onVisibleLogicalRangeChange);
+    }
     source.chart.subscribeCrosshairMove(onCrosshairMove);
 
     cleanups.push(() => {
       try {
-        source.chart
-          .timeScale()
-          .unsubscribeVisibleLogicalRangeChange(onVisibleLogicalRangeChange);
+        if (syncRange) {
+          source.chart
+            .timeScale()
+            .unsubscribeVisibleLogicalRangeChange(onVisibleLogicalRangeChange);
+        }
         source.chart.unsubscribeCrosshairMove(onCrosshairMove);
       } catch {
         // Chart already disposed.
@@ -195,8 +207,10 @@ export function syncChartGroup(handles: SyncChartHandle[]): () => void {
     });
   }
 
-  // Align comparison chart immediately to the primary chart on mount.
-  propagateRange(handles[0]);
+  if (syncRange) {
+    // Align comparison chart immediately to the primary chart on mount.
+    propagateRange(handles[0]);
+  }
 
   return () => {
     for (const fn of cleanups) fn();
