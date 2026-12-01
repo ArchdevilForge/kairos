@@ -47,6 +47,9 @@ func DefaultVisionSymbols() []string {
 
 // DefaultPacksDir returns the canonical directory where offline packs are stored.
 func DefaultPacksDir() string {
+	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
+		return filepath.Join(xdg, "kairos", "train-packs")
+	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return filepath.Join(".", "data", "train-packs")
@@ -390,35 +393,10 @@ func MineScenariosFromSeries(series5m map[string][]types.Candle, opts MineOption
 
 			// Compute forward LongR and ShortR via Kairos's own counterfactual engine.
 			fwd := bars[i+1 : i+1+opts.ForwardHorizonBars5m]
-			evalBars := candlesToEvalBars(fwd)
-			stopDist := math.Max(cur.Close*0.008, cur.Close*atrPct*1.8)
-
-			longOut := evaluation.ComputeOutcome(evaluation.PathInput{
-				Symbol:          sym,
-				Direction:       types.CycleDirectionUp,
-				Decision:        types.DecisionAccepted,
-				Bars:            evalBars,
-				Entry:           cur.Close,
-				Stop:            cur.Close - stopDist,
-				Target:          cur.Close + stopDist*2.2,
-				UseFullFriction: true,
-				BarPeriodSec:    300,
-			}, evaluation.DefaultHorizons())
-
-			shortOut := evaluation.ComputeOutcome(evaluation.PathInput{
-				Symbol:          sym,
-				Direction:       types.CycleDirectionDown,
-				Decision:        types.DecisionAccepted,
-				Bars:            evalBars,
-				Entry:           cur.Close,
-				Stop:            cur.Close + stopDist,
-				Target:          cur.Close - stopDist*2.2,
-				UseFullFriction: true,
-				BarPeriodSec:    300,
-			}, evaluation.DefaultHorizons())
+			longR, shortR := computeLongShortMechR(sym, cur.Close, atrPct, fwd)
 
 			// Classify bucket objectively from structure + forward R distribution.
-			bucket, ok := classifyCandidateBucket(bars, i, atrPct, longOut.NetR, shortOut.NetR)
+			bucket, ok := classifyCandidateBucket(bars, i, atrPct, longR, shortR)
 			if !ok {
 				continue
 			}
@@ -430,7 +408,7 @@ func MineScenariosFromSeries(series5m map[string][]types.Candle, opts MineOption
 			}
 
 			bench := buildBenchmarkAt(sym, benchSym, symbols, series5m, bySymTS, cur.Timestamp)
-			sc := buildScenarioSlice(sym, opts.Source, cursorTS, bucket, bars, i, htfBySym[sym], fwd, bench, atrPct, longOut.NetR, shortOut.NetR, opts.HistoryBars5m)
+			sc := buildScenarioSlice(sym, opts.Source, cursorTS, bucket, bars, i, htfBySym[sym], fwd, bench, atrPct, longR, shortR, opts.HistoryBars5m)
 			mined = append(mined, sc)
 
 			countByBucket[bucket]++
@@ -462,11 +440,15 @@ func MineScenariosFromSeries(series5m map[string][]types.Candle, opts MineOption
 				continue
 			}
 			cur := bars[candIdx]
+			if cur.Close <= 0 {
+				continue
+			}
 			cursorTS := cur.Timestamp + 300
 			atrPct := rollingATRPct(bars, candIdx, 14)
 			fwd := bars[candIdx+1 : candIdx+1+opts.ForwardHorizonBars5m]
+			longR, shortR := computeLongShortMechR(sym, cur.Close, atrPct, fwd)
 			bench := buildBenchmarkAt(sym, benchSym, symbols, series5m, bySymTS, cur.Timestamp)
-			sc := buildScenarioSlice(sym, opts.Source, cursorTS, BucketOwnTradeProbe, bars, candIdx, htfBySym[sym], fwd, bench, atrPct, 0, 0, opts.HistoryBars5m)
+			sc := buildScenarioSlice(sym, opts.Source, cursorTS, BucketOwnTradeProbe, bars, candIdx, htfBySym[sym], fwd, bench, atrPct, longR, shortR, opts.HistoryBars5m)
 			sc.ID = fmt.Sprintf("own_%s_v%d", tr.ID, vIdx)
 			sc.IsOwnTrade = true
 			sc.OwnTradeNote = fmt.Sprintf("自有历史实盘探针 (%s %s, NetPnL %.2f USDT, Gate: %s)", tr.Direction, tr.Status, tr.NetPnL, tr.GateCode)
@@ -475,6 +457,37 @@ func MineScenariosFromSeries(series5m map[string][]types.Candle, opts MineOption
 	}
 
 	return mined
+}
+
+func computeLongShortMechR(sym string, entryPrice, atrPct float64, fwd []types.Candle) (float64, float64) {
+	if entryPrice <= 0 || len(fwd) == 0 {
+		return 0, 0
+	}
+	evalBars := candlesToEvalBars(fwd)
+	stopDist := math.Max(entryPrice*0.008, entryPrice*atrPct*1.8)
+	longOut := evaluation.ComputeOutcome(evaluation.PathInput{
+		Symbol:          sym,
+		Direction:       types.CycleDirectionUp,
+		Decision:        types.DecisionAccepted,
+		Bars:            evalBars,
+		Entry:           entryPrice,
+		Stop:            entryPrice - stopDist,
+		Target:          entryPrice + stopDist*2.2,
+		UseFullFriction: true,
+		BarPeriodSec:    300,
+	}, evaluation.DefaultHorizons())
+	shortOut := evaluation.ComputeOutcome(evaluation.PathInput{
+		Symbol:          sym,
+		Direction:       types.CycleDirectionDown,
+		Decision:        types.DecisionAccepted,
+		Bars:            evalBars,
+		Entry:           entryPrice,
+		Stop:            entryPrice + stopDist,
+		Target:          entryPrice - stopDist*2.2,
+		UseFullFriction: true,
+		BarPeriodSec:    300,
+	}, evaluation.DefaultHorizons())
+	return longOut.NetR, shortOut.NetR
 }
 
 func buildScenarioSlice(

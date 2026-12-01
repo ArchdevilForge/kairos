@@ -22,22 +22,50 @@ func (s *Server) handleMarketBars(w http.ResponseWriter, r *http.Request) {
 	tf := normalizeTF(r.URL.Query().Get("tf"))
 	limit := parseLimit(r.URL.Query().Get("limit"), 800, 1500)
 	beforeTS, _ := strconv.ParseInt(r.URL.Query().Get("before_ts"), 10, 64)
+	cursorTS, _ := strconv.ParseInt(r.URL.Query().Get("cursor_ts"), 10, 64)
 
 	exName := s.activeExchange()
-	if catalog, allow, err := exchange.FetchTradablePerpCatalog(ctx, exName); err == nil && len(allow) > 0 && !allow[sym] {
-		if resolved, ok := exchange.ResolveTradableSymbol(catalog, sym); ok && allow[resolved] {
-			sym = resolved
-		} else if !s.isAccountSymbol(ctx, exName, sym) {
-			writeError(w, http.StatusBadRequest, "不支持的永续合约: "+sym, "UNSUPPORTED_SYMBOL")
-			return
+	resolvedSym, ok := s.resolveMarketSymbol(ctx, exName, sym)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "不支持的永续合约: "+sym, "UNSUPPORTED_SYMBOL")
+		return
+	}
+	sym = resolvedSym
+
+	tfSec := tfDurationSec(tf)
+	if cursorTS > 0 && cursorTS < tfSec {
+		writeJSON(w, http.StatusOK, MarketBarsResponse{
+			Symbol:  sym,
+			TF:      tf,
+			Bars:    []Bar{},
+			Metrics: []exchange.MetricsPoint{},
+		})
+		return
+	}
+
+	queryBeforeTS := beforeTS
+	if cursorTS > 0 {
+		// Strictly closed bars only: open + tfSec <= cursorTS <=> open < cursorTS - tfSec + 1.
+		closedCutoff := cursorTS - tfSec + 1
+		if queryBeforeTS <= 0 || closedCutoff < queryBeforeTS {
+			queryBeforeTS = closedCutoff
 		}
 	}
 
-	candles := s.loadBarsWithFallback(ctx, sym, tf, limit, beforeTS)
+	candles := s.loadBarsWithFallback(ctx, sym, tf, limit, queryBeforeTS)
+	if cursorTS > 0 {
+		filtered := make([]types.Candle, 0, len(candles))
+		for _, c := range candles {
+			if c.Timestamp+tfSec <= cursorTS && (beforeTS <= 0 || c.Timestamp < beforeTS) {
+				filtered = append(filtered, c)
+			}
+		}
+		candles = filtered
+	}
 	bars := candlesToBars(candles)
 
-	// Historical pagination scroll-back: return bars quickly without recalculating cycles/metrics.
-	if beforeTS > 0 {
+	// Historical pagination scroll-back or replay cursor: return bars quickly without live cycles/metrics.
+	if beforeTS > 0 || cursorTS > 0 {
 		writeJSON(w, http.StatusOK, MarketBarsResponse{
 			Symbol:  sym,
 			TF:      tf,
@@ -70,6 +98,16 @@ func (s *Server) handleMarketBars(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) resolveMarketSymbol(ctx context.Context, exName, sym string) (string, bool) {
+	if catalog, allow, err := exchange.FetchTradablePerpCatalog(ctx, exName); err == nil && len(allow) > 0 && !allow[sym] {
+		if resolved, ok := exchange.ResolveTradableSymbol(catalog, sym); ok && allow[resolved] {
+			return resolved, true
+		}
+		return sym, s.isAccountSymbol(ctx, exName, sym)
+	}
+	return sym, true
+}
+
 // isAccountSymbol reports whether sym exists in the user's synced trade history or
 // open positions for exName, ensuring historical/held contracts can always be reviewed.
 func (s *Server) isAccountSymbol(ctx context.Context, exName, sym string) bool {
@@ -95,6 +133,13 @@ func (s *Server) handleReplayState(w http.ResponseWriter, r *http.Request) {
 	if sym == "" || sym == "MARKET" {
 		sym = "BTC/USDT:USDT"
 	}
+	exName := s.activeExchange()
+	resolvedSym, ok := s.resolveMarketSymbol(ctx, exName, sym)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "不支持的永续合约: "+sym, "UNSUPPORTED_SYMBOL")
+		return
+	}
+	sym = resolvedSym
 	cursorTS, _ := strconv.ParseInt(r.URL.Query().Get("cursor_ts"), 10, 64)
 	if cursorTS <= 0 {
 		cursorTS = time.Now().Unix()
@@ -126,7 +171,6 @@ func (s *Server) handleReplayState(w http.ResponseWriter, r *http.Request) {
 			maxTFSec = sec
 		}
 	}
-	exName := s.activeExchange()
 	var all1m []types.Candle
 	maxClosed1mOpen := cursorTS - 60
 	if s.cache != nil && maxClosed1mOpen >= 0 {
@@ -214,8 +258,30 @@ func (s *Server) handleReplayState(w http.ResponseWriter, r *http.Request) {
 		if b.Outcome != nil && b.Outcome.AsOfUnix > cursorTS {
 			b.Outcome = nil
 		}
-		if b.LinkedTrade != nil && b.LinkedTrade.EntryTimeMs > cursorTS*1000 {
-			b.LinkedTrade = nil
+		if b.LinkedTrade != nil {
+			cursorMs := cursorTS * 1000
+			if b.LinkedTrade.EntryTimeMs > cursorMs {
+				b.LinkedTrade = nil
+			} else if b.LinkedTrade.ExitTimeMs > cursorMs {
+				tr := *b.LinkedTrade
+				tr.ExitPrice = 0
+				tr.ExitTimeMs = 0
+				tr.RealizedPnL = 0
+				tr.FeeUSD = 0
+				tr.FundingUSD = 0
+				tr.NetPnL = 0
+				tr.Status = "open"
+				if len(tr.Fills) > 0 {
+					var kept []cache.TradeFill
+					for _, f := range tr.Fills {
+						if f.TimeMs <= cursorMs {
+							kept = append(kept, f)
+						}
+					}
+					tr.Fills = kept
+				}
+				b.LinkedTrade = &tr
+			}
 		}
 		var filteredFills []cache.TradeFill
 		for _, f := range b.Fills {

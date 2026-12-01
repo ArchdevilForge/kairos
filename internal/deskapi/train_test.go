@@ -182,4 +182,51 @@ func TestTrainAPIEndToEnd(t *testing.T) {
 	if summary.TotalDrills != 1 || summary.PassCount != 1 {
 		t.Fatalf("unexpected block summary: %+v", summary)
 	}
+
+	// Session validation returns HTTP 400 for explicit invalid mode, batch_size, or focus_bucket.
+	doExpectStatus := func(method, path string, body any, wantStatus int) {
+		t.Helper()
+		b, _ := json.Marshal(body)
+		req, _ := http.NewRequest(method, ts.URL+path, bytes.NewReader(b))
+		req.Header.Set("Authorization", "Bearer tok")
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != wantStatus {
+			t.Fatalf("%s %s -> status %d, want %d", method, path, resp.StatusCode, wantStatus)
+		}
+	}
+	doExpectStatus("POST", "/api/v1/train/session", trainer.SessionConfig{PackID: "e2e-pack", Mode: "bad_mode"}, http.StatusBadRequest)
+	doExpectStatus("POST", "/api/v1/train/session", trainer.SessionConfig{PackID: "e2e-pack", BatchSize: 999}, http.StatusBadRequest)
+	doExpectStatus("POST", "/api/v1/train/session", trainer.SessionConfig{PackID: "e2e-pack", FocusBucket: "unknown_bucket"}, http.StatusBadRequest)
+
+	// Naked session: check wrong-side target 400 and negative risk / missing stop_basis P0 gates.
+	var nakedSess trainer.SessionSummary
+	doJSON("POST", "/api/v1/train/session", trainer.SessionConfig{PackID: "e2e-pack", Mode: trainer.DrillModeNaked, BatchSize: 10}, &nakedSess)
+	var nd trainer.DrillPayload
+	doJSON("POST", "/api/v1/train/next", map[string]string{"session_id": nakedSess.ID}, &nd)
+	doExpectStatus("POST", "/api/v1/train/commit", trainer.CommitRequest{
+		AttemptID:        nd.AttemptID,
+		Decision:         trainer.DecisionLong,
+		StopPriceBlind:   nd.CurrentPrice * 0.98,
+		TargetPriceBlind: nd.CurrentPrice * 0.95,
+		RiskUSD:          3,
+		StopBasis:        "5m_hl",
+	}, http.StatusBadRequest)
+
+	var ndCommitted trainer.DrillPayload
+	doJSON("POST", "/api/v1/train/commit", trainer.CommitRequest{
+		AttemptID:      nd.AttemptID,
+		Decision:       trainer.DecisionLong,
+		StopPriceBlind: nd.CurrentPrice * 0.98,
+		RiskUSD:        -5,
+		ReasonCodes:    []string{"structure_good"},
+		StopBasis:      "",
+	}, &ndCommitted)
+	if ndCommitted.ProcessPreReveal == nil || !ndCommitted.ProcessPreReveal.P0Failed {
+		t.Fatalf("expected P0Failed on negative risk + empty stop_basis, got %+v", ndCommitted.ProcessPreReveal)
+	}
 }

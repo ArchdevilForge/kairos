@@ -84,16 +84,30 @@ func (s *Service) CreateSession(ctx context.Context, cfg SessionConfig) (Session
 	if _, err := s.loadPack(cfg.PackID); err != nil {
 		return SessionSummary{}, fmt.Errorf("load pack %q: %w", cfg.PackID, err)
 	}
-	if cfg.Mode != DrillModeKairos && cfg.Mode != DrillModeNaked {
+	if strings.TrimSpace(string(cfg.Mode)) == "" {
 		cfg.Mode = DrillModeKairos
+	} else if cfg.Mode != DrillModeKairos && cfg.Mode != DrillModeNaked {
+		return SessionSummary{}, fmt.Errorf("invalid mode %q: must be kairos or naked", cfg.Mode)
 	}
-	if cfg.BatchSize != 10 && cfg.BatchSize != 20 {
+	if cfg.BatchSize == 0 {
 		cfg.BatchSize = 10
+	} else if cfg.BatchSize != 10 && cfg.BatchSize != 20 {
+		return SessionSummary{}, fmt.Errorf("invalid batch_size %d: must be 10 or 20", cfg.BatchSize)
 	}
-	if cfg.BankrollUSD <= 0 {
+	cfg.FocusBucket = ScenarioBucket(strings.TrimSpace(string(cfg.FocusBucket)))
+	if cfg.FocusBucket != "" && !isValidBucket(cfg.FocusBucket) {
+		return SessionSummary{}, fmt.Errorf("unknown focus_bucket %q", cfg.FocusBucket)
+	}
+	if cfg.BankrollUSD < 0 {
+		return SessionSummary{}, fmt.Errorf("bankroll_usd must be non-negative")
+	}
+	if cfg.BankrollUSD == 0 {
 		cfg.BankrollUSD = 100
 	}
-	if cfg.DefaultRiskUSD <= 0 {
+	if cfg.DefaultRiskUSD < 0 {
+		return SessionSummary{}, fmt.Errorf("default_risk_usd must be non-negative")
+	}
+	if cfg.DefaultRiskUSD == 0 {
 		cfg.DefaultRiskUSD = 3
 	}
 
@@ -155,11 +169,12 @@ func (s *Service) NextDrill(ctx context.Context, sessionID string) (DrillPayload
 	}
 
 	attempts, _ := s.listAttempts(ctx, sessionID)
+	revealedCount := countRevealed(attempts)
 	// Resume an unfinished attempt if one exists (anti-cherry-picking: cannot skip unseen drill).
 	for i := len(attempts) - 1; i >= 0; i-- {
 		a := attempts[i]
 		if a.Stage != string(StageRevealed) {
-			return s.buildDrillPayload(sess, a, len(attempts))
+			return s.buildDrillPayload(sess, a, blockProgressBeforeReveal(revealedCount, sess.BatchSize))
 		}
 	}
 
@@ -213,7 +228,7 @@ func (s *Service) NextDrill(ctx context.Context, sessionID string) (DrillPayload
 		return DrillPayload{}, err
 	}
 
-	payload, err := s.buildDrillPayload(sess, row, countRevealed(attempts))
+	payload, err := s.buildDrillPayload(sess, row, blockProgressBeforeReveal(revealedCount, sess.BatchSize))
 	if err != nil {
 		return DrillPayload{}, err
 	}
@@ -250,7 +265,7 @@ func (s *Service) SubmitStage1(ctx context.Context, attemptID string, sub Stage1
 		return DrillPayload{}, err
 	}
 	attempts, _ := s.listAttempts(ctx, sess.ID)
-	return s.buildDrillPayload(sess, att, countRevealed(attempts))
+	return s.buildDrillPayload(sess, att, blockProgressBeforeReveal(countRevealed(attempts), sess.BatchSize))
 }
 
 // SubmitStage2 locks Setup (1h+15m + Peers) reading and physically unlocks Stage 3 Trigger (5m).
@@ -277,7 +292,7 @@ func (s *Service) SubmitStage2(ctx context.Context, attemptID string, sub Stage2
 		return DrillPayload{}, err
 	}
 	attempts, _ := s.listAttempts(ctx, sess.ID)
-	return s.buildDrillPayload(sess, att, countRevealed(attempts))
+	return s.buildDrillPayload(sess, att, blockProgressBeforeReveal(countRevealed(attempts), sess.BatchSize))
 }
 
 // PreviewRisk calculates real-time R-sizing HUD values (Invalidation -> $R -> read-only Leverage & Fee_R).
@@ -347,8 +362,11 @@ func (s *Service) Commit(ctx context.Context, req CommitRequest) (DrillPayload, 
 		}
 	}
 
-	if req.RiskUSD <= 0 && req.Decision != DecisionPass {
-		req.RiskUSD = sess.DefaultRiskUSD
+	if (req.Decision == DecisionLong || req.Decision == DecisionShort) && req.TargetPriceBlind > 0 {
+		refBlind := RealToBlindPrice(profile.RefPrice, profile)
+		if (req.Decision == DecisionLong && req.TargetPriceBlind <= refBlind) || (req.Decision == DecisionShort && req.TargetPriceBlind >= refBlind) {
+			return DrillPayload{}, errors.New("target_price_blind must be above entry for long and below entry for short")
+		}
 	}
 	if req.Confidence < 1 || req.Confidence > 5 {
 		req.Confidence = 3
@@ -369,7 +387,7 @@ func (s *Service) Commit(ctx context.Context, req CommitRequest) (DrillPayload, 
 		return DrillPayload{}, err
 	}
 
-	return s.buildDrillPayload(sess, att, countRevealed(attempts))
+	return s.buildDrillPayload(sess, att, blockProgressBeforeReveal(countRevealed(attempts), sess.BatchSize))
 }
 
 // Reveal unlocks future K-lines, Machine Ground Truth, 4-quadrant verdict, and Toxic Win freezing.
@@ -415,6 +433,7 @@ func (s *Service) Reveal(ctx context.Context, attemptID string) (RevealResult, e
 	attempts, _ := s.listAttempts(ctx, sess.ID)
 	priorViol := collectPriorViolationObs(attempts)
 	revealedSoFar := countRevealed(attempts) + 1
+	blockProgress := blockProgressAfterReveal(revealedSoFar, sess.BatchSize)
 
 	rev, nextConsecAMiss := EvaluateReveal(
 		attemptID,
@@ -426,7 +445,7 @@ func (s *Service) Reveal(ctx context.Context, attemptID string) (RevealResult, e
 		preview,
 		sess.ConsecutiveAMiss,
 		priorViol,
-		revealedSoFar,
+		blockProgress,
 		sess.BatchSize,
 	)
 
@@ -489,7 +508,14 @@ func (s *Service) BlockSummary(ctx context.Context, sessionID string) (BlockSumm
 	if sess.BatchSize > 0 && len(revealed) > sess.BatchSize {
 		blockIdx = (len(revealed)-1)/sess.BatchSize + 1
 	}
-	return ComputeBlockSummary(sessionID, blockIdx, revealed), nil
+	blockRecords := revealed
+	if sess.BatchSize > 0 && len(revealed) > 0 {
+		start := (blockIdx - 1) * sess.BatchSize
+		if start < len(revealed) {
+			blockRecords = revealed[start:]
+		}
+	}
+	return ComputeBlockSummary(sessionID, blockIdx, blockRecords), nil
 }
 
 func (s *Service) buildDrillPayload(sess cache.TrainerSessionRow, att cache.TrainerAttemptRow, blockProgress int) (DrillPayload, error) {
@@ -758,6 +784,34 @@ func sessionRowToSummary(r cache.TrainerSessionRow, completed int) SessionSummar
 		CreatedAt:        r.CreatedAt,
 		UpdatedAt:        r.UpdatedAt,
 	}
+}
+
+func isValidBucket(b ScenarioBucket) bool {
+	switch b {
+	case BucketChopPass,
+		BucketTrendContinuation,
+		BucketLeaderPullback,
+		BucketFakeoutTrap,
+		BucketLiquidationWick,
+		BucketOwnTradeProbe:
+		return true
+	default:
+		return false
+	}
+}
+
+func blockProgressBeforeReveal(revealedCount, batchSize int) int {
+	if batchSize <= 0 {
+		return revealedCount
+	}
+	return revealedCount % batchSize
+}
+
+func blockProgressAfterReveal(totalRevealed, batchSize int) int {
+	if batchSize <= 0 || totalRevealed <= 0 {
+		return totalRevealed
+	}
+	return (totalRevealed-1)%batchSize + 1
 }
 
 func countRevealed(attempts []cache.TrainerAttemptRow) int {

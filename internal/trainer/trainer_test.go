@@ -9,6 +9,7 @@ import (
 	"math"
 	"math/rand"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ArchdevilForge/kairos/internal/cache"
@@ -311,5 +312,281 @@ func TestFullStageGatedFlowDualLedgerAndToxicWinFreeze(t *testing.T) {
 	raw, _ := json.Marshal(d1)
 	if err := AssertBlindPayloadClean(raw, rev.GroundTruth.ActualSymbol, rev.GroundTruth.ActualCursorTS, BlindProfile{Mirror: false}); err != nil {
 		t.Fatalf("Stage 1 payload leaked ground truth: %v", err)
+	}
+}
+
+func TestWrongSideStopTargetRiskGatesAndRevealConsistency(t *testing.T) {
+	p := BlindProfile{Anchor: 100, RefPrice: 100, Scale: 1, Decimals: 2, Mirror: false, RevealBarsCount: 24}
+
+	// Wrong-side stop on Long & Short must flag GateNoStop + warning.
+	badStopLong := ComputeRiskPreview("SOL/USDT:USDT", DecisionLong, 100.0, 102.0, 105.0, 3.0, 100.0, 0.0001, p)
+	if !hasCode(badStopLong.HardViolations, decision.GateNoStop) || len(badStopLong.Warnings) == 0 {
+		t.Fatalf("expected GateNoStop + warning for long stop >= entry, got viol=%+v warn=%+v", badStopLong.HardViolations, badStopLong.Warnings)
+	}
+	badStopShort := ComputeRiskPreview("SOL/USDT:USDT", DecisionShort, 100.0, 98.0, 95.0, 3.0, 100.0, 0.0001, p)
+	if !hasCode(badStopShort.HardViolations, decision.GateNoStop) || len(badStopShort.Warnings) == 0 {
+		t.Fatalf("expected GateNoStop + warning for short stop <= entry, got viol=%+v warn=%+v", badStopShort.HardViolations, badStopShort.Warnings)
+	}
+
+	// Wrong-side target must warn and keep TargetR == 0.
+	badTargetLong := ComputeRiskPreview("SOL/USDT:USDT", DecisionLong, 100.0, 98.0, 95.0, 3.0, 100.0, 0.0001, p)
+	if badTargetLong.TargetR != 0 || len(badTargetLong.Warnings) == 0 {
+		t.Fatalf("expected TargetR=0 + warning for wrong-side long target, got targetR=%v warn=%+v", badTargetLong.TargetR, badTargetLong.Warnings)
+	}
+	badTargetShort := ComputeRiskPreview("SOL/USDT:USDT", DecisionShort, 100.0, 102.0, 105.0, 3.0, 100.0, 0.0001, p)
+	if badTargetShort.TargetR != 0 || len(badTargetShort.Warnings) == 0 {
+		t.Fatalf("expected TargetR=0 + warning for wrong-side short target, got targetR=%v warn=%+v", badTargetShort.TargetR, badTargetShort.Warnings)
+	}
+
+	// Continuous maxLossCap across bankroll=19, 20, 40, 100 (no step jump at 20).
+	c19 := ComputeRiskPreview("BTC/USDT:USDT", DecisionLong, 100.0, 98.0, 104.0, 0.78, 19.0, 0.0001, p)
+	c20 := ComputeRiskPreview("BTC/USDT:USDT", DecisionLong, 100.0, 98.0, 104.0, 0.80, 20.0, 0.0001, p)
+	if !hasCode(c19.HardViolations, decision.GateRiskTooLarge) {
+		t.Fatalf("expected risk=0.78 > 4%% of $19 to trigger GateRiskTooLarge, got %+v", c19.HardViolations)
+	}
+	if hasCode(c20.HardViolations, decision.GateRiskTooLarge) {
+		t.Fatalf("expected risk=0.80 == 4%% of $20 to pass, got %+v", c20.HardViolations)
+	}
+
+	// EvaluateReveal must not produce stop_hit_first profit on wrong-side stop,
+	// nor settle at bar 0 on wrong-side target, and must match RevealBarsCount horizon.
+	cursorTS := int64(1704067200)
+	fwd := make([]types.Candle, 48)
+	for i := range fwd {
+		px := 100.0
+		if i >= 24 {
+			px = 130.0 // spike ONLY after RevealBarsCount=24
+		}
+		fwd[i] = types.Candle{
+			Timestamp: cursorTS + int64(i)*300,
+			Open:      px,
+			High:      px + 0.5,
+			Low:       px - 0.5,
+			Close:     px,
+			Volume:    1000,
+		}
+	}
+	sc := Scenario{
+		ID:           "sc-reveal-guard",
+		Symbol:       "BTC/USDT:USDT",
+		CursorTS:     cursorTS,
+		Bucket:       BucketChopPass,
+		ATR15mPct:    1.0,
+		FutureBars5m: fwd,
+		LegacySeason: "WINTER",
+	}
+
+	preBadStop, prevBadStop := EvaluatePreReveal(DrillModeNaked, sc, p, nil, nil, CommitRequest{
+		Decision:       DecisionLong,
+		StopPriceBlind: 102.0,
+		RiskUSD:        3.0,
+		StopBasis:      "5m_hl",
+	}, 100, 0)
+	if !preBadStop.P0Failed || !hasCode(preBadStop.P0Codes, decision.GateNoStop) {
+		t.Fatalf("expected P0 GateNoStop on wrong-side stop, got %+v", preBadStop)
+	}
+	revBadStop, _ := EvaluateReveal("att-bad-stop", DrillModeNaked, sc, p, CommitRequest{
+		Decision:       DecisionLong,
+		StopPriceBlind: 102.0,
+		RiskUSD:        3.0,
+		StopBasis:      "5m_hl",
+	}, preBadStop, prevBadStop, 0, nil, 1, 10)
+	if revBadStop.GroundTruth.StopHitFirst && revBadStop.GroundTruth.UserPlanNetR > 0 {
+		t.Fatalf("wrong-side stop must never yield stop_hit_first profit: %+v", revBadStop.GroundTruth)
+	}
+	if len(revBadStop.FutureBars5m) != 24 {
+		t.Fatalf("expected 24 revealed bars, got %d", len(revBadStop.FutureBars5m))
+	}
+	if revBadStop.GroundTruth.MaxRealizableR > 1.0 {
+		t.Fatalf("expected outcome horizon matched to 24 revealed bars (flat at 100), got MaxRealizableR=%v", revBadStop.GroundTruth.MaxRealizableR)
+	}
+
+	preBadTgt, prevBadTgt := EvaluatePreReveal(DrillModeNaked, sc, p, nil, nil, CommitRequest{
+		Decision:         DecisionLong,
+		StopPriceBlind:   98.0,
+		TargetPriceBlind: 95.0,
+		RiskUSD:          3.0,
+		StopBasis:        "5m_hl",
+	}, 100, 0)
+	revBadTgt, _ := EvaluateReveal("att-bad-tgt", DrillModeNaked, sc, p, CommitRequest{
+		Decision:         DecisionLong,
+		StopPriceBlind:   98.0,
+		TargetPriceBlind: 95.0,
+		RiskUSD:          3.0,
+		StopBasis:        "5m_hl",
+	}, preBadTgt, prevBadTgt, 0, nil, 1, 10)
+	if revBadTgt.GroundTruth.TargetHitFirst {
+		t.Fatalf("wrong-side target must not settle at bar 0 as target_hit_first: %+v", revBadTgt.GroundTruth)
+	}
+}
+
+func TestOwnTradeProbeMechRSessionValidationAndMultiBlock(t *testing.T) {
+	ctx := context.Background()
+	startTS := int64(1704067200)
+	upBars := synthTrendAndChopSeries(startTS, 300, 100, "up")
+	probeEntryMs := upBars[120].Timestamp * 1000
+	scenarios := MineScenariosFromSeries(map[string][]types.Candle{
+		"BTC/USDT:USDT": upBars,
+	}, MineOptions{
+		Source:             "test_synth",
+		MinSpacingBars:     24,
+		MaxPerSymbolBucket: 10,
+		OwnTrades: []cache.SyncedTrade{
+			{
+				ID:          "tr-1",
+				Symbol:      "BTC/USDT:USDT",
+				Direction:   "long",
+				Status:      "closed",
+				EntryTimeMs: probeEntryMs,
+			},
+		},
+	})
+	var probes []Scenario
+	for _, sc := range scenarios {
+		if sc.Bucket == BucketOwnTradeProbe {
+			probes = append(probes, sc)
+		}
+	}
+	if len(probes) == 0 {
+		t.Fatalf("expected own_trade_probe scenarios")
+	}
+	hasNonZero := false
+	for _, p := range probes {
+		if p.LongMechR != 0 || p.ShortMechR != 0 {
+			hasNonZero = true
+			break
+		}
+	}
+	if !hasNonZero {
+		t.Fatalf("expected real LongMechR/ShortMechR on own_trade_probe, got all zeros: %+v", probes)
+	}
+
+	// XDG_DATA_HOME support in DefaultPacksDir.
+	xdg := filepath.Join(t.TempDir(), "xdg-data")
+	t.Setenv("XDG_DATA_HOME", xdg)
+	if got := DefaultPacksDir(); !strings.HasPrefix(got, xdg) {
+		t.Fatalf("DefaultPacksDir ignored XDG_DATA_HOME: got %q want prefix %q", got, xdg)
+	}
+
+	// SessionConfig validation & multi-block scoping.
+	ps := NewPackStore(filepath.Join(t.TempDir(), "packs"))
+	if _, err := ps.SavePack(PackManifest{PackID: "multi-pack", Source: "test", Symbols: []string{"BTC/USDT:USDT"}}, scenarios); err != nil {
+		t.Fatal(err)
+	}
+	db, err := cache.Open(filepath.Join(t.TempDir(), "multi.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+
+	svc := NewService(ps, db)
+	svc.SetSeed(99)
+
+	for _, bad := range []SessionConfig{
+		{PackID: "multi-pack", Mode: "invalid_mode"},
+		{PackID: "multi-pack", BatchSize: 999},
+		{PackID: "multi-pack", BatchSize: -5},
+		{PackID: "multi-pack", FocusBucket: "nonexistent_bucket"},
+		{PackID: "multi-pack", BankrollUSD: -10},
+	} {
+		if _, err := svc.CreateSession(ctx, bad); err == nil {
+			t.Fatalf("expected invalid SessionConfig %+v to fail", bad)
+		}
+	}
+
+	sess, err := svc.CreateSession(ctx, SessionConfig{PackID: "multi-pack", Mode: DrillModeNaked})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.Mode != DrillModeNaked || sess.BatchSize != 10 {
+		t.Fatalf("expected defaults batch_size=10, got %+v", sess)
+	}
+
+	// Check Commit GATE_RISK_TOO_LARGE & GATE_NO_STOP_BASIS enforcement + resume block_progress.
+	d1, err := svc.NextDrill(ctx, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := svc.NextDrill(ctx, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d1.BlockProgress != 0 || resumed.BlockProgress != 0 {
+		t.Fatalf("expected block_progress=0 on initial and resumed drill, got %d and %d", d1.BlockProgress, resumed.BlockProgress)
+	}
+	if _, err := svc.Commit(ctx, CommitRequest{
+		AttemptID:        d1.AttemptID,
+		Decision:         DecisionLong,
+		StopPriceBlind:   d1.CurrentPrice * 0.98,
+		TargetPriceBlind: d1.CurrentPrice * 0.95,
+		RiskUSD:          3,
+		StopBasis:        "5m_hl",
+	}); err == nil {
+		t.Fatalf("expected wrong-side target commit to fail")
+	}
+	cm1, err := svc.Commit(ctx, CommitRequest{
+		AttemptID:      d1.AttemptID,
+		Decision:       DecisionLong,
+		StopPriceBlind: d1.CurrentPrice * 0.98,
+		RiskUSD:        -5,
+		StopBasis:      "",
+		ReasonCodes:    []string{"structure_good"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cm1.ProcessPreReveal == nil || !hasCode(cm1.ProcessPreReveal.P0Codes, decision.GateRiskTooLarge) || !hasCode(cm1.ProcessPreReveal.P0Codes, decision.GateNoStopBasis) {
+		t.Fatalf("expected GATE_RISK_TOO_LARGE & GATE_NO_STOP_BASIS, got %+v", cm1.ProcessPreReveal)
+	}
+	rev1, err := svc.Reveal(ctx, d1.AttemptID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rev1.BlockProgress != 1 || rev1.BlockReady {
+		t.Fatalf("expected 1/10 not ready, got %d/%d ready=%v", rev1.BlockProgress, rev1.BlockSize, rev1.BlockReady)
+	}
+
+	// Complete drills 2..12 to verify Block 1 boundary (10/10) and Block 2 isolation (11 -> 1/10, 12 -> 2/10).
+	for i := 2; i <= 12; i++ {
+		d, err := svc.NextDrill(ctx, sess.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantBefore := (i - 1) % 10
+		if d.BlockProgress != wantBefore {
+			t.Fatalf("drill %d before reveal: got block_progress=%d want %d", i, d.BlockProgress, wantBefore)
+		}
+		if _, err := svc.Commit(ctx, CommitRequest{
+			AttemptID:   d.AttemptID,
+			Decision:    DecisionPass,
+			ReasonCodes: []string{"structure_bad"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		rv, err := svc.Reveal(ctx, d.AttemptID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantAfter := (i-1)%10 + 1
+		wantReady := i%10 == 0
+		if rv.BlockProgress != wantAfter || rv.BlockReady != wantReady {
+			t.Fatalf("drill %d reveal: got %d/10 ready=%v, want %d/10 ready=%v", i, rv.BlockProgress, rv.BlockReady, wantAfter, wantReady)
+		}
+		if i == 10 {
+			bs1, err := svc.BlockSummary(ctx, sess.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bs1.BlockIndex != 1 || bs1.TotalDrills != 10 {
+				t.Fatalf("expected block 1 summary with 10 drills, got %+v", bs1)
+			}
+		}
+	}
+	bs2, err := svc.BlockSummary(ctx, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bs2.BlockIndex != 2 || bs2.TotalDrills != 2 {
+		t.Fatalf("expected block 2 summary scoped to 2 drills, got block=%d total=%d", bs2.BlockIndex, bs2.TotalDrills)
 	}
 }

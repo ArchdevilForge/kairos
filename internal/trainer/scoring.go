@@ -43,6 +43,11 @@ func ComputeRiskPreview(
 		return out
 	}
 
+	maxLossCap := maxRiskCapUSD(bankrollUSD)
+	if riskUSD <= 0 || riskUSD > maxLossCap+1e-6 {
+		out.HardViolations = append(out.HardViolations, decision.GateRiskTooLarge)
+	}
+
 	if stopBlind <= 0 || entryBlind <= 0 {
 		out.HardViolations = append(out.HardViolations, decision.GateNoStop)
 		return out
@@ -51,6 +56,7 @@ func ComputeRiskPreview(
 	// Validate stop is on the defensive side of entry.
 	if (dir == DecisionLong && stopBlind >= entryBlind) || (dir == DecisionShort && stopBlind <= entryBlind) {
 		out.HardViolations = append(out.HardViolations, decision.GateNoStop)
+		out.Warnings = append(out.Warnings, "无效止损：做多止损必须严格低于入场价，做空止损必须严格高于入场价")
 		return out
 	}
 
@@ -60,15 +66,9 @@ func ComputeRiskPreview(
 	if targetBlind > 0 {
 		if (dir == DecisionLong && targetBlind > entryBlind) || (dir == DecisionShort && targetBlind < entryBlind) {
 			out.TargetR = roundTo(math.Abs(targetBlind-entryBlind)/math.Abs(entryBlind-stopBlind), 2)
+		} else {
+			out.Warnings = append(out.Warnings, "无效目标价：做多目标价必须严格高于入场价，做空目标价必须严格低于入场价")
 		}
-	}
-
-	maxLossCap := math.Min(4.0, bankrollUSD*0.10)
-	if maxLossCap < 2.0 {
-		maxLossCap = bankrollUSD * 0.04
-	}
-	if riskUSD <= 0 || riskUSD > maxLossCap+1e-6 {
-		out.HardViolations = append(out.HardViolations, decision.GateRiskTooLarge)
 	}
 
 	if stopPct > 0 && riskUSD > 0 {
@@ -168,7 +168,7 @@ func EvaluatePreReveal(
 		p0 = append(p0, preview.HardViolations...)
 		warnings = append(warnings, preview.Warnings...)
 
-		if strings.TrimSpace(commit.StopBasis) == "" && len(commit.ReasonCodes) == 0 {
+		if strings.TrimSpace(commit.StopBasis) == "" {
 			p0 = append(p0, decision.GateNoStopBasis)
 		}
 		if commit.StopWidened {
@@ -320,8 +320,9 @@ func EvaluateReveal(
 		MaxLeaderRank:  3,
 	})
 
-	// 2. Forward counterfactual path (strictly AFTER cursorTS).
-	fwdEvalBars := candlesToEvalBars(sc.FutureBars5m)
+	// 2. Forward counterfactual path (strictly AFTER cursorTS, matched to revealed bar window).
+	revealFuture := selectRevealFutureBars(sc.FutureBars5m, sc.CursorTS, p.RevealBarsCount)
+	fwdEvalBars := candlesToEvalBars(revealFuture)
 
 	// Mechanical baseline direction: playbook direction if matched, else stronger direction.
 	mechDir := pbHistorical.Direction
@@ -375,14 +376,20 @@ func EvaluateReveal(
 		}
 		uStop := BlindToRealPrice(commit.StopPriceBlind, p)
 		uTarget := BlindToRealPrice(commit.TargetPriceBlind, p)
-		if uStop <= 0 {
+		invalidStop := uStop <= 0 ||
+			(uDir == types.CycleDirectionUp && uStop >= entryReal) ||
+			(uDir == types.CycleDirectionDown && uStop <= entryReal)
+		if invalidStop {
 			if uDir == types.CycleDirectionUp {
 				uStop = entryReal - stopDist
 			} else {
 				uStop = entryReal + stopDist
 			}
 		}
-		if uTarget <= 0 {
+		invalidTarget := uTarget <= 0 ||
+			(uDir == types.CycleDirectionUp && uTarget <= entryReal) ||
+			(uDir == types.CycleDirectionDown && uTarget >= entryReal)
+		if invalidTarget {
 			r := math.Abs(entryReal - uStop)
 			if uDir == types.CycleDirectionUp {
 				uTarget = entryReal + r*2.0
@@ -547,7 +554,7 @@ func EvaluateReveal(
 		NetR:             exposedNetR,
 		ToxicViolationCI: toxicCI,
 		ProcessScore:     postScore,
-		FutureBars5m:     TransformFutureBars(sc.FutureBars5m, sc.CursorTS, p),
+		FutureBars5m:     TransformFutureBars(revealFuture, sc.CursorTS, p),
 		GroundTruth:      gt,
 		BlockReady:       blockReady,
 		BlockProgress:    blockProgress,
@@ -720,6 +727,27 @@ func ComputeBlockSummary(sessionID string, blockIndex int, records []blockAttemp
 	}
 
 	return summary
+}
+
+func maxRiskCapUSD(bankrollUSD float64) float64 {
+	return bankrollUSD * 0.04
+}
+
+func selectRevealFutureBars(bars []types.Candle, cursorTS int64, limit int) []types.Candle {
+	if len(bars) == 0 {
+		return nil
+	}
+	out := make([]types.Candle, 0, len(bars))
+	for _, b := range bars {
+		if b.Timestamp < cursorTS {
+			continue
+		}
+		out = append(out, b)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out
 }
 
 func computeWeightedProcessScore(s ProcessSubScores) float64 {

@@ -10,10 +10,13 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/ArchdevilForge/kairos/internal/cache"
 	"github.com/ArchdevilForge/kairos/internal/deskapi"
+	"github.com/ArchdevilForge/kairos/internal/engine"
+	"github.com/ArchdevilForge/kairos/internal/exchange"
 	"github.com/ArchdevilForge/kairos/internal/types"
 )
 
@@ -237,5 +240,226 @@ func TestReplayStatePrefixMonotonicityAndLeftGap(t *testing.T) {
 	}
 	if !reflect.DeepEqual(r1.BarsByTF["15m"], r2.BarsByTF["15m"][:len(r1.BarsByTF["15m"])]) {
 		t.Fatalf("prefix monotonicity violated between c1 and c2")
+	}
+}
+
+// TestReplayStateLinkedTradeSpanningCursorRedactsExit verifies that a LinkedTrade whose
+// entry <= cursor_ts < exit has its future exit fields redacted and matches an open-trade sentinel.
+func TestReplayStateLinkedTradeSpanningCursorRedactsExit(t *testing.T) {
+	ctx := context.Background()
+	const (
+		sym      = "BTC/USDT:USDT"
+		source   = "bybit"
+		entryTS  = int64(1700006400)
+		cursorTS = entryTS + 600
+		exitTS   = entryTS + 1200
+		ticketID = "tkt-span-1"
+		tradeID  = "tr-span-1"
+	)
+
+	makeSpanServer := func(t *testing.T, exitPrice, pnl, netPnl float64, exitMs int64) (*httptest.Server, func()) {
+		t.Helper()
+		dir := t.TempDir()
+		cfg := types.Config{}
+		cfg.Exchanges.Primary = source
+		cfg.Storage.DatabasePath = filepath.Join(dir, "kairos.db")
+		p := engine.NewPipeline(&cfg, nil)
+		if err := p.EnsureDeskStorage(); err != nil {
+			t.Fatal(err)
+		}
+		store, err := cache.OpenFromStorageConfig(cfg.Storage)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.SetCacheStore(store)
+		j := p.Journal()
+		if err := j.SaveTicket(types.DecisionTicket{
+			SchemaVersion: types.DecisionTicketSchemaVersion,
+			ID:            ticketID,
+			Symbol:        sym,
+			Direction:     types.CycleDirectionUp,
+			Status:        types.TicketStatusClosed,
+			CreatedAt:     entryTS - 60,
+			ClosedAt:      exitTS,
+			ExitPrice:     exitPrice,
+			RiskPlan: types.RiskPlan{
+				EntryPrice: 30000,
+				StopPrice:  29700,
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := j.SaveDecision(types.DecisionRecord{
+			SchemaVersion: types.DecisionRecordSchemaVersion,
+			TicketID:      ticketID,
+			Decision:      types.DecisionAccepted,
+			DecidedAt:     entryTS - 30,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.ReplaceSyncedTradesForExchange(ctx, source, []cache.SyncedTrade{
+			{
+				Exchange:       source,
+				ID:             tradeID,
+				Symbol:         sym,
+				Direction:      "long",
+				PositionSide:   "BOTH",
+				MarginMode:     "isolated",
+				Leverage:       5,
+				EntryPrice:     30000,
+				ExitPrice:      exitPrice,
+				Qty:            0.1,
+				EntryTimeMs:    entryTS * 1000,
+				ExitTimeMs:     exitMs,
+				RealizedPnL:    pnl,
+				FeeUSD:         1.5,
+				FundingUSD:     -0.25,
+				NetPnL:         netPnl,
+				Status:         "closed",
+				LinkedTicketID: ticketID,
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		srv := deskapi.NewServer(p, store, "tok")
+		ts := httptest.NewServer(srv.Handler())
+		return ts, func() {
+			ts.Close()
+			srv.Close()
+			_ = store.Close()
+		}
+	}
+
+	tsA, cleanA := makeSpanServer(t, 30600, 60.0, 58.25, exitTS*1000)
+	defer cleanA()
+	tsB, cleanB := makeSpanServer(t, 999999, 888888, 777777, (exitTS+99999)*1000)
+	defer cleanB()
+
+	fetch := func(baseURL string) ([]byte, deskapi.ReplayStateResponse) {
+		req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/api/v1/replay/state?symbol=%s&cursor_ts=%d&tfs=15m", baseURL, sym, cursorTS), nil)
+		req.Header.Set("Authorization", "Bearer tok")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		raw, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status=%d body=%s", resp.StatusCode, string(raw))
+		}
+		var dec deskapi.ReplayStateResponse
+		if err := json.Unmarshal(raw, &dec); err != nil {
+			t.Fatal(err)
+		}
+		return raw, dec
+	}
+
+	rawA, decA := fetch(tsA.URL)
+	rawB, _ := fetch(tsB.URL)
+	if !bytes.Equal(rawA, rawB) {
+		t.Fatalf("future LinkedTrade exit leaked into replay/state:\nA=%s\nB=%s", string(rawA), string(rawB))
+	}
+	if len(decA.Tickets) != 1 || decA.Tickets[0].LinkedTrade == nil {
+		t.Fatalf("expected 1 ticket with redacted open LinkedTrade, got %+v", decA.Tickets)
+	}
+	lt := decA.Tickets[0].LinkedTrade
+	if lt.Status != "open" || lt.ExitPrice != 0 || lt.ExitTimeMs != 0 || lt.RealizedPnL != 0 || lt.NetPnL != 0 || lt.FeeUSD != 0 || lt.FundingUSD != 0 {
+		t.Fatalf("LinkedTrade future fields not redacted: %+v", lt)
+	}
+}
+
+// TestMarketBarsCursorTSAndReplayStockPerpAlias verifies cursor_ts enforcement on /api/v1/market/bars
+// and stock-perp alias resolution on /api/v1/replay/state.
+func TestMarketBarsCursorTSAndReplayStockPerpAlias(t *testing.T) {
+	ctx := context.Background()
+	rt := fnRT(func(req *http.Request) (*http.Response, error) {
+		var body string
+		switch req.URL.Path {
+		case "/v5/market/instruments-info":
+			body = `{"retCode":0,"result":{"nextPageCursor":"","list":[
+				{"symbol":"BTCUSDT","contractType":"LinearPerpetual","status":"Trading","quoteCoin":"USDT","settleCoin":"USDT","launchTime":"1600000000000"},
+				{"symbol":"NVDAUSDT","contractType":"LinearPerpetual","status":"Trading","quoteCoin":"USDT","settleCoin":"USDT","launchTime":"1700000000000","symbolType":"stock","fullName":"NVIDIA","underlyingTicker":"NVDA","marketRegion":"US"}
+			]}}`
+		case "/v5/market/tickers":
+			body = `{"retCode":0,"result":{"list":[
+				{"symbol":"BTCUSDT","turnover24h":"5000000000"},
+				{"symbol":"NVDAUSDT","turnover24h":"120000000"}
+			]}}`
+		default:
+			body = `{"retCode":0,"result":{"list":[]}}`
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}, nil
+	})
+	cleanup := exchange.SetBybitTestHooks(rt, "")
+	defer cleanup()
+
+	store, err := cache.Open(filepath.Join(t.TempDir(), "bars-alias.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	const (
+		baseOpen = int64(1700006400)
+		cursorTS = baseOpen + 1800 // 2 closed 15m bars (baseOpen, baseOpen+900); baseOpen+1800 is NOT closed!
+	)
+	var bars15m []types.Candle
+	for i := 0; i < 6; i++ {
+		bars15m = append(bars15m, types.Candle{
+			Timestamp: baseOpen + int64(i)*900,
+			Open:      130 + float64(i),
+			High:      131 + float64(i),
+			Low:       129 + float64(i),
+			Close:     130.5 + float64(i),
+			Volume:    100,
+		})
+	}
+	if err := store.UpsertKlines(ctx, "BTC/USDT:USDT", "15m", "bybit", bars15m); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpsertKlines(ctx, "NVDA/USDT:USDT", "15m", "bybit", bars15m); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := deskapi.NewServer(nil, store, "tok")
+	defer srv.Close()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	// 1. /api/v1/market/bars honors cursor_ts (open + 900 <= cursorTS).
+	req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/api/v1/market/bars?symbol=BTC/USDT:USDT&tf=15m&limit=20&cursor_ts=%d", ts.URL, cursorTS), nil)
+	req.Header.Set("Authorization", "Bearer tok")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var mb deskapi.MarketBarsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&mb); err != nil {
+		t.Fatal(err)
+	}
+	if len(mb.Bars) != 2 || mb.Bars[len(mb.Bars)-1].Time > cursorTS-900 {
+		t.Fatalf("market/bars leaked unclosed bar at cursor_ts=%d: bars=%+v", cursorTS, mb.Bars)
+	}
+
+	// 2. /api/v1/replay/state resolves stock-perp alias NVIDIA -> NVDA/USDT:USDT.
+	req2, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("%s/api/v1/replay/state?symbol=NVIDIA&cursor_ts=%d&tfs=15m", ts.URL, cursorTS), nil)
+	req2.Header.Set("Authorization", "Bearer tok")
+	resp2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp2.Body.Close() }()
+	var rep deskapi.ReplayStateResponse
+	if err := json.NewDecoder(resp2.Body).Decode(&rep); err != nil {
+		t.Fatal(err)
+	}
+	if resp2.StatusCode != http.StatusOK || rep.Symbol != "NVDA/USDT:USDT" || len(rep.BarsByTF["15m"]) != 2 {
+		t.Fatalf("expected NVIDIA alias resolved with 2 closed 15m bars, got status=%d sym=%q bars=%d", resp2.StatusCode, rep.Symbol, len(rep.BarsByTF["15m"]))
 	}
 }

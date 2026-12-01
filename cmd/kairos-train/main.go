@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -20,18 +21,30 @@ func main() {
 	}
 	cmd := os.Args[1]
 	switch cmd {
+	case "help", "-h", "--help":
+		printUsage()
+		return
 	case "seed":
 		if err := runSeed(os.Args[2:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return
+			}
 			fmt.Fprintf(os.Stderr, "kairos-train seed error: %v\n", err)
 			os.Exit(1)
 		}
 	case "list":
 		if err := runList(os.Args[2:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return
+			}
 			fmt.Fprintf(os.Stderr, "kairos-train list error: %v\n", err)
 			os.Exit(1)
 		}
 	case "inspect":
 		if err := runInspect(os.Args[2:]); err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return
+			}
 			fmt.Fprintf(os.Stderr, "kairos-train inspect error: %v\n", err)
 			os.Exit(1)
 		}
@@ -51,6 +64,9 @@ Usage:
 }
 
 func defaultCacheDBPath() string {
+	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
+		return filepath.Join(xdg, "kairos", "desktop-cache.db")
+	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return filepath.Join(".", "data", "desktop-cache.db")
