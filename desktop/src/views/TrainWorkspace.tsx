@@ -32,6 +32,7 @@ interface PaperPosition {
   margin: number;
   leverage: number;
   qty: number;
+  feeRate: number;
   entryFee: number;
   sl: number;
   tp: number;
@@ -47,6 +48,8 @@ interface PaperTradeRecord {
   exitTime: number;
   margin: number;
   leverage: number;
+  grossPnl: number;
+  feeUsd: number;
   netPnl: number;
   roePct: number;
   reason: 'manual' | 'sl' | 'tp' | 'liq';
@@ -63,8 +66,8 @@ interface ReplayDataset {
 
 const DEFAULT_REPLAY_TFS: readonly ReplayTf[] = ['1h', '15m', '5m'];
 const INITIAL_BALANCE_USD = 10000;
-const TAKER_FEE_RATE = 0.0004;
-const MAX_BARS_PER_TF = 4500;
+const FEE_RATE_OPTIONS: readonly number[] = [0.02, 0.04, 0.05, 0.055];
+const MAX_BARS_PER_TF = 60000;
 const EMPTY_PRICE_LINES: ChartPriceLineSpec[] = [];
 const EMPTY_FILLS: TradeFillItem[] = [];
 const TF_ONLY_ARRAY: Record<ReplayTf, readonly Timeframe[]> = {
@@ -204,15 +207,16 @@ function calcLiqPrice(entryPrice: number, side: 'long' | 'short', leverage: numb
 function calcPositionPnl(
   pos: PaperPosition,
   exitPrice: number,
-): { grossPnl: number; netPnl: number; roePct: number } {
+): { grossPnl: number; feeUsd: number; netPnl: number; roePct: number } {
   const grossPnl =
     pos.side === 'long'
       ? (exitPrice - pos.entryPrice) * pos.qty
       : (pos.entryPrice - exitPrice) * pos.qty;
-  const exitFee = pos.qty * exitPrice * TAKER_FEE_RATE;
-  const netPnl = grossPnl - pos.entryFee - exitFee;
+  const exitFee = pos.qty * exitPrice * pos.feeRate;
+  const feeUsd = pos.entryFee + exitFee;
+  const netPnl = grossPnl - feeUsd;
   const roePct = pos.margin > 0 ? (netPnl / pos.margin) * 100 : 0;
-  return { grossPnl, netPnl, roePct };
+  return { grossPnl, feeUsd, netPnl, roePct };
 }
 
 function evalBarExit(
@@ -299,14 +303,33 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       return false;
     }
   });
-  const [randomDays, setRandomDays] = useState<30 | 180 | 365 | 730>(() => {
+  const [randomDays, setRandomDays] = useState<30 | 180 | 365 | 730 | 1095 | 1825 | 2555>(() => {
     try {
       const saved = Number(window.localStorage.getItem('kairos.train.randomDays'));
-      if (saved === 30 || saved === 180 || saved === 365 || saved === 730) return saved;
+      if (
+        saved === 30 ||
+        saved === 180 ||
+        saved === 365 ||
+        saved === 730 ||
+        saved === 1095 ||
+        saved === 1825 ||
+        saved === 2555
+      ) {
+        return saved;
+      }
     } catch {
       // Ignore storage error.
     }
     return 365;
+  });
+  const [feeRatePct, setFeeRatePct] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('kairos.train.feeRatePct'));
+      if (FEE_RATE_OPTIONS.includes(saved)) return saved;
+    } catch {
+      // Ignore storage error.
+    }
+    return 0.05;
   });
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -386,6 +409,14 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   }, [randomDays]);
 
   useEffect(() => {
+    try {
+      window.localStorage.setItem('kairos.train.feeRatePct', String(feeRatePct));
+    } catch {
+      // Ignore storage error.
+    }
+  }, [feeRatePct]);
+
+  useEffect(() => {
     return () => {
       if (syncDisposeRef.current) {
         syncDisposeRef.current();
@@ -436,8 +467,9 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     (exitPrice: number, exitTime: number, reason: 'manual' | 'sl' | 'tp' | 'liq', activePos?: PaperPosition | null) => {
       const targetPos = activePos ?? position;
       if (!targetPos || exitPrice <= 0) return;
-      const { netPnl, roePct } = calcPositionPnl(targetPos, exitPrice);
+      const { grossPnl, feeUsd, netPnl, roePct } = calcPositionPnl(targetPos, exitPrice);
       const realizedPnl = reason === 'liq' ? Math.max(-targetPos.margin, netPnl) : netPnl;
+      const exitFee = targetPos.qty * exitPrice * targetPos.feeRate;
       setBalance((prev) => Math.max(0, prev + realizedPnl));
       const exitSide = targetPos.side === 'long' ? 'SELL' : 'BUY';
       const fillId = `${targetPos.id}-exit-${Date.now()}`;
@@ -452,7 +484,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
           price: exitPrice,
           qty: targetPos.qty,
           quote_qty: targetPos.qty * exitPrice,
-          commission: targetPos.qty * exitPrice * TAKER_FEE_RATE,
+          commission: exitFee,
           commission_asset: 'USDT',
           realized_pnl: realizedPnl,
           time_ms: exitTime * 1000,
@@ -470,6 +502,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
           exitTime,
           margin: targetPos.margin,
           leverage: targetPos.leverage,
+          grossPnl,
+          feeUsd,
           netPnl: realizedPnl,
           roePct: targetPos.margin > 0 ? (realizedPnl / targetPos.margin) * 100 : roePct,
           reason,
@@ -502,7 +536,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       }
 
       const nowSec = Math.floor(Date.now() / 1000);
-      const targetTs = Math.min(nowSec - 300, Math.max(1577836800, Math.floor(rawTargetTs / 300) * 300));
+      const targetTs = Math.min(nowSec - 300, Math.max(1546300800, Math.floor(rawTargetTs / 300) * 300));
       const fetchBefore5m = Math.min(nowSec, targetTs + 400 * 300);
 
       try {
@@ -515,16 +549,19 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
         if (loadReqIdRef.current !== reqId) return;
 
         if (res5m.bars.length === 0 && fetchBefore5m < nowSec - 600) {
-          // If a distant random timestamp precedes coin listing, try 90d back before falling back to now.
-          if (targetTs < nowSec - 95 * 86400) {
-            const fallback90Before = Math.min(nowSec, nowSec - 90 * 86400 + 400 * 300);
-            res5m = await client.getMarketBars({
-              symbol,
-              tf: '5m',
-              limit: 1000,
-              beforeTs: fallback90Before,
-            });
-            if (loadReqIdRef.current !== reqId) return;
+          // Progressively fall back (730d -> 365d -> 180d -> 90d -> now) when date precedes listing.
+          for (const fallbackDays of [730, 365, 180, 90]) {
+            if (targetTs < nowSec - (fallbackDays + 5) * 86400) {
+              const fallbackBefore = Math.min(nowSec, nowSec - fallbackDays * 86400 + 400 * 300);
+              res5m = await client.getMarketBars({
+                symbol,
+                tf: '5m',
+                limit: 1000,
+                beforeTs: fallbackBefore,
+              });
+              if (loadReqIdRef.current !== reqId) return;
+              if (res5m.bars.length > 0) break;
+            }
           }
           if (res5m.bars.length === 0) {
             res5m = await client.getMarketBars({
@@ -704,7 +741,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
         const res = await client.getMarketBars({
           symbol: dataset.symbol,
           tf,
-          limit: 500,
+          limit: 1000,
           beforeTs: oldestTimeSec,
         });
         if (sessionKeyRef.current !== capturedSessionKey) return;
@@ -874,7 +911,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
 
       const notional = marginInput * leverage;
       const qty = notional / markPrice;
-      const entryFee = notional * TAKER_FEE_RATE;
+      const feeRate = feeRatePct / 100;
+      const entryFee = notional * feeRate;
       const barTime = visible5mBars[visible5mBars.length - 1].time;
       const id = `paper-${Date.now()}`;
 
@@ -887,6 +925,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
         margin: marginInput,
         leverage,
         qty,
+        feeRate,
         entryFee,
         sl,
         tp,
@@ -911,7 +950,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       ]);
       setTradeErr(null);
     },
-    [balance, dataset, leverage, marginInput, markPrice, position, slInput, t, tpInput, visible5mBars],
+    [balance, dataset, feeRatePct, leverage, marginInput, markPrice, position, slInput, t, tpInput, visible5mBars],
   );
 
   // Sync live SL/TP edits back onto open position
@@ -1049,7 +1088,9 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   }, [cursorTs, dataset, fills]);
 
   const activeUnrealized = useMemo(() => {
-    if (!position || markPrice <= 0) return { netPnl: 0, roePct: 0 };
+    if (!position || markPrice <= 0) {
+      return { grossPnl: 0, feeUsd: 0, netPnl: 0, roePct: 0 };
+    }
     return calcPositionPnl(position, markPrice);
   }, [markPrice, position]);
 
@@ -1058,6 +1099,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   const totalRoePct = (totalPnl / INITIAL_BALANCE_USD) * 100;
   const winCount = trades.filter((tr) => tr.netPnl > 0).length;
   const winRatePct = trades.length > 0 ? (winCount / trades.length) * 100 : null;
+  const totalFeesPaid = useMemo(
+    () => trades.reduce((sum, tr) => sum + tr.feeUsd, 0) + (position ? position.entryFee : 0),
+    [position, trades],
+  );
 
   const visibleTfs = useMemo<ReplayTf[]>(() => {
     if (focusedTf) return [focusedTf];
@@ -1173,7 +1218,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
           <select
             aria-label="Random Range"
             value={randomDays}
-            onChange={(e) => setRandomDays(Number(e.target.value) as 30 | 180 | 365 | 730)}
+            onChange={(e) =>
+              setRandomDays(
+                Number(e.target.value) as 30 | 180 | 365 | 730 | 1095 | 1825 | 2555,
+              )
+            }
             className="rounded border px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
             style={{
               backgroundColor: 'var(--bg-canvas)',
@@ -1185,6 +1234,9 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
             <option value={180}>{t('train.range180d')}</option>
             <option value={365}>{t('train.range365d')}</option>
             <option value={730}>{t('train.range730d')}</option>
+            <option value={1095}>{t('train.range1095d')}</option>
+            <option value={1825}>{t('train.range1825d')}</option>
+            <option value={2555}>{t('train.range2555d')}</option>
           </select>
         </div>
 
@@ -1430,7 +1482,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
               </span>
             </div>
             <div
-              className="flex items-center justify-between border-t pt-1 font-mono text-[10px] tabular-nums"
+              className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 border-t pt-1 font-mono text-[10px] tabular-nums"
               style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}
             >
               <span>
@@ -1438,6 +1490,15 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
               </span>
               <span>
                 {t('train.winRate')}: {winRatePct != null ? `${winRatePct.toFixed(0)}% (${winCount}/${trades.length})` : '--'}
+              </span>
+            </div>
+            <div
+              className="flex items-center justify-between font-mono text-[10px] tabular-nums"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <span>{t('train.totalFees')}</span>
+              <span style={{ color: totalFeesPaid > 0 ? 'var(--pnl-neg)' : 'var(--text-muted)' }}>
+                {totalFeesPaid > 0 ? fmtUsd(-totalFeesPaid, true) : '$0.00'}
               </span>
             </div>
           </div>
@@ -1515,6 +1576,17 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     {fmtUsd(activeUnrealized.netPnl, true)} ({fmtPctPoints(activeUnrealized.roePct, 1)})
                   </div>
                 </div>
+              </div>
+              <div
+                className="flex items-center justify-between font-mono text-[10px] tabular-nums"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <span>
+                  {t('train.feePaid')} ({(position.feeRate * 100).toFixed(3).replace(/0+$/, '').replace(/\.$/, '')}%)
+                </span>
+                <span style={{ color: 'var(--pnl-neg)' }}>
+                  {fmtUsd(-activeUnrealized.feeUsd, true)}
+                </span>
               </div>
 
               <div className="grid grid-cols-2 gap-1.5">
@@ -1647,6 +1719,41 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                       {lv}x
                     </button>
                   ))}
+                </div>
+              </div>
+
+              {/* Per-Side Fee Rate & Estimated Round-Trip Cost */}
+              <div className="space-y-1 text-[10px]">
+                <div className="flex items-center justify-between">
+                  <span style={{ color: 'var(--text-secondary)' }}>{t('train.feeRate')}</span>
+                  <div className="flex gap-1">
+                    {FEE_RATE_OPTIONS.map((rate) => (
+                      <button
+                        key={rate}
+                        type="button"
+                        onClick={() => setFeeRatePct(rate)}
+                        className="rounded border px-1.5 py-0.5 font-mono tabular-nums"
+                        style={{
+                          backgroundColor:
+                            feeRatePct === rate ? 'var(--bg-elevated)' : 'var(--bg-surface)',
+                          borderColor:
+                            feeRatePct === rate ? 'var(--accent-brand)' : 'var(--border-hairline)',
+                          color: feeRatePct === rate ? 'var(--accent-brand)' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {rate}%
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div
+                  className="flex items-center justify-between font-mono tabular-nums"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <span>{t('train.estFee')}</span>
+                  <span style={{ color: 'var(--pnl-neg)' }}>
+                    {fmtUsd(-(marginInput * leverage * (feeRatePct / 100) * 2), true)}
+                  </span>
                 </div>
               </div>
 
@@ -1799,7 +1906,9 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                       <span>
                         {fmtPrice(tr.entryPrice)} → {fmtPrice(tr.exitPrice)}
                       </span>
-                      <span>{t(`train.reason.${tr.reason}` as Parameters<typeof t>[0])}</span>
+                      <span>
+                        {t('train.feePaid')} {fmtUsd(-tr.feeUsd, true)} · {t(`train.reason.${tr.reason}` as Parameters<typeof t>[0])}
+                      </span>
                     </div>
                   </div>
                 ))}
