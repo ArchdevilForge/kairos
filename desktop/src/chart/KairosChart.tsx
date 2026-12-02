@@ -104,7 +104,8 @@ export interface ChartPriceLineSpec {
   draggable?: boolean;
 }
 
-type DrawMode = 'none' | 'ruler' | 'hline' | 'trend' | 'ray' | 'region' | 'fib';
+export type ChartDrawMode = 'none' | 'ruler' | 'hline' | 'trend' | 'ray' | 'region' | 'fib';
+type DrawMode = ChartDrawMode;
 
 const TWO_POINT_HINT_KEYS: Partial<Record<DrawMode, TranslationKey>> = {
   trend: 'chart.hintTrend',
@@ -174,6 +175,8 @@ export interface KairosChartProps {
   onLoadMoreHistory?: (oldestTimeSec: number) => void;
   onClosePane?: () => void;
   onDragPriceLine?: (id: string, price: number) => void;
+  drawMode?: ChartDrawMode;
+  onDrawModeChange?: (mode: ChartDrawMode) => void;
   onUserDrawing?: (kind: DrawingKind, points: ChartDrawingPoint[]) => void;
   onUpdateDrawing?: (id: number, points: ChartDrawingPoint[]) => void;
   onDeleteDrawing?: (id: number) => void;
@@ -445,6 +448,8 @@ const KairosChart = memo(function KairosChart({
   onLoadMoreHistory,
   onClosePane,
   onDragPriceLine,
+  drawMode: drawModeProp,
+  onDrawModeChange,
   onUserDrawing,
   onUpdateDrawing,
   onDeleteDrawing,
@@ -521,9 +526,26 @@ const KairosChart = memo(function KairosChart({
   const selectedDrawingIdRef = useRef<number | null>(null);
   selectedDrawingIdRef.current = selectedDrawingId;
 
-  const [drawMode, setDrawMode] = useState<DrawMode>('none');
+  const [localDrawMode, setLocalDrawMode] = useState<DrawMode>('none');
+  const isControlledDrawMode = drawModeProp !== undefined;
+  const isControlledDrawModeRef = useRef(isControlledDrawMode);
+  isControlledDrawModeRef.current = isControlledDrawMode;
+  const drawMode: DrawMode = isControlledDrawMode ? drawModeProp : localDrawMode;
   const drawModeRef = useRef(drawMode);
   drawModeRef.current = drawMode;
+  const onDrawModeChangeRef = useRef(onDrawModeChange);
+  onDrawModeChangeRef.current = onDrawModeChange;
+  const setDrawMode = useCallback(
+    (next: DrawMode | ((prev: DrawMode) => DrawMode)) => {
+      if (isControlledDrawModeRef.current) {
+        const resolved = typeof next === 'function' ? next(drawModeRef.current) : next;
+        onDrawModeChangeRef.current?.(resolved);
+      } else {
+        setLocalDrawMode(next);
+      }
+    },
+    [],
+  );
 
   const [rulerHintKey, setRulerHintKey] = useState<
     'chart.hintRulerStep2' | 'chart.hintShapeStep2' | null
@@ -944,6 +966,18 @@ const KairosChart = memo(function KairosChart({
     setRulerHintKey(null);
     paintOverlayRef.current();
   }, []);
+
+  const prevDrawModeRef = useRef<DrawMode>(drawMode);
+  useEffect(() => {
+    const prev = prevDrawModeRef.current;
+    prevDrawModeRef.current = drawMode;
+    if (prev !== drawMode) {
+      clearTransientRuler();
+      if (drawMode === 'none' && containerRef.current) {
+        containerRef.current.style.cursor = '';
+      }
+    }
+  }, [drawMode, clearTransientRuler]);
 
   // Mount chart instance (remounts only when metrics pane presence changes)
   useEffect(() => {
@@ -1659,16 +1693,18 @@ const KairosChart = memo(function KairosChart({
         return;
       }
 
-      // Hit-test persisted drawings for selection + handle/body drag
-      const hit = hitTestDrawingDetailed(
-        x,
-        y,
-        plotWidth,
-        drawingsRef.current,
-        mapDrawingPoint,
-        priceToY,
-        selectedDrawingIdRef.current,
-      );
+      // Hit-test persisted drawings for selection + handle/body drag (skip during explicit price picking)
+      const hit = !onChartPriceClickRef.current
+        ? hitTestDrawingDetailed(
+            x,
+            y,
+            plotWidth,
+            drawingsRef.current,
+            mapDrawingPoint,
+            priceToY,
+            selectedDrawingIdRef.current,
+          )
+        : null;
       if (hit) {
         overlayHandledPointerRef.current = true;
         suppressChartClickUntilRef.current = performance.now() + 200;
@@ -1886,8 +1922,9 @@ const KairosChart = memo(function KairosChart({
       const cx = getCursorX();
       const nearCursor = cx != null && Math.abs(x - cx) <= 6;
       const nearLine = hitTestPriceLine(y) != null;
+      const isPickingPrice = Boolean(onChartPriceClickRef.current);
       const hit =
-        !nearCursor && !nearLine
+        !isPickingPrice && !nearCursor && !nearLine
           ? hitTestDrawingDetailed(
               x,
               y,
@@ -1911,11 +1948,13 @@ const KairosChart = memo(function KairosChart({
         ? 'ew-resize'
         : nearLine
           ? 'ns-resize'
-          : hit
-            ? hit.part === 'body'
-              ? 'grab'
-              : 'pointer'
-            : '';
+          : isPickingPrice
+            ? 'crosshair'
+            : hit
+              ? hit.part === 'body'
+                ? 'grab'
+                : 'pointer'
+              : '';
       if (el.style.cursor !== wantCursor) {
         el.style.cursor = wantCursor;
       }

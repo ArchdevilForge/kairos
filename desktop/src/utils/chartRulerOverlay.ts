@@ -31,6 +31,51 @@ export interface DrawingHitResult {
 }
 
 const HANDLE_HIT_RADIUS_PX = 10;
+const FIB_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1] as const;
+
+function distToSegment(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 1e-6) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function distToRay(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 1e-6) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, ((px - x1) * dx + (py - y1) * dy) / lenSq);
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function extendRayToBounds(a: Point2D, b: Point2D, width: number, height: number): Point2D {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy);
+  if (!Number.isFinite(len) || len < 1e-3) return b;
+  const span = Math.max(width, height, 1000) * 2 + Math.hypot(a.x, a.y);
+  return {
+    x: a.x + (dx / len) * span,
+    y: a.y + (dy / len) * span,
+  };
+}
 
 export function timeToUnixSec(t: Time): number | null {
   if (typeof t === 'number' && Number.isFinite(t)) return t;
@@ -319,6 +364,101 @@ export function drawPersistedDrawing(
     return;
   }
 
+  if (drawing.kind === 'trend' || drawing.kind === 'ray') {
+    const endPt = drawing.kind === 'ray' ? extendRayToBounds(a, b, width, height) : b;
+    ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = state === 'selected' ? 2 : 1.5;
+    ctx.setLineDash(isPreview ? [5, 4] : []);
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(endPt.x, endPt.y);
+    ctx.stroke();
+
+    if (showHandles) {
+      drawHandle(ctx, a.x, a.y, strokeColor, theme);
+      drawHandle(ctx, b.x, b.y, strokeColor, theme);
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (drawing.kind === 'region') {
+    const left = Math.min(a.x, b.x);
+    const top = Math.min(a.y, b.y);
+    const rectW = Math.abs(b.x - a.x);
+    const rectH = Math.abs(b.y - a.y);
+    ctx.fillStyle = withAlpha(strokeColor, isPreview ? 0.14 : 0.1);
+    ctx.fillRect(left, top, rectW, rectH);
+    ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = state === 'selected' ? 1.75 : 1.25;
+    ctx.setLineDash(isPreview ? [5, 4] : []);
+    ctx.strokeRect(left, top, rectW, rectH);
+
+    if (showHandles) {
+      drawHandle(ctx, a.x, a.y, strokeColor, theme);
+      drawHandle(ctx, b.x, b.y, strokeColor, theme);
+      drawHandle(ctx, a.x, b.y, strokeColor, theme);
+      drawHandle(ctx, b.x, a.y, strokeColor, theme);
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (drawing.kind === 'fib') {
+    const p0Price = drawing.points[0].price;
+    const p1Price = drawing.points[1].price;
+    const diff = p1Price - p0Price;
+    const xLeft = Math.min(a.x, b.x);
+    const xRight = Math.max(a.x + 48, Math.max(a.x, b.x));
+
+    // Anchor diagonal guide
+    ctx.strokeStyle = withAlpha(strokeColor, 0.45);
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+
+    // Subtle shading for golden retracement zone (0.382 - 0.618)
+    const y382 = priceToY(p1Price - diff * 0.382);
+    const y618 = priceToY(p1Price - diff * 0.618);
+    if (y382 != null && Number.isFinite(y382) && y618 != null && Number.isFinite(y618)) {
+      const zoneTop = Math.min(y382, y618);
+      const zoneH = Math.abs(y618 - y382);
+      ctx.fillStyle = withAlpha(strokeColor, 0.08);
+      ctx.fillRect(xLeft, zoneTop, xRight - xLeft, zoneH);
+    }
+
+    ctx.font = `10px ${theme.fontMono}`;
+    ctx.textBaseline = 'bottom';
+    ctx.textAlign = 'right';
+    ctx.lineWidth = state === 'selected' ? 1.5 : 1;
+    for (const lv of FIB_LEVELS) {
+      const lvPrice = p1Price - diff * lv;
+      const ly = priceToY(lvPrice);
+      if (ly == null || !Number.isFinite(ly)) continue;
+      const isEdge = lv === 0 || lv === 0.5 || lv === 0.618 || lv === 1;
+      ctx.strokeStyle = isEdge ? strokeColor : withAlpha(strokeColor, 0.65);
+      ctx.setLineDash(isPreview || !isEdge ? [4, 3] : []);
+      ctx.beginPath();
+      ctx.moveTo(xLeft, ly);
+      ctx.lineTo(xRight, ly);
+      ctx.stroke();
+
+      ctx.fillStyle = isEdge ? strokeColor : withAlpha(strokeColor, 0.82);
+      ctx.fillText(`${lv} (${fmtPrice(lvPrice)})`, Math.min(width - 4, xRight) - 4, ly - 2);
+    }
+    ctx.textAlign = 'left';
+
+    if (showHandles) {
+      drawHandle(ctx, a.x, a.y, strokeColor, theme);
+      drawHandle(ctx, b.x, b.y, strokeColor, theme);
+    }
+    ctx.restore();
+    return;
+  }
+
   ctx.restore();
 }
 
@@ -343,7 +483,7 @@ function hitTestSingleDrawing(
   if (Math.hypot(x - a.x, y - a.y) <= HANDLE_HIT_RADIUS_PX) return 'p0';
   if (Math.hypot(x - b.x, y - b.y) <= HANDLE_HIT_RADIUS_PX) return 'p1';
 
-  if (d.kind === 'ruler') {
+  if (d.kind === 'ruler' || d.kind === 'region') {
     if (Math.hypot(x - a.x, y - b.y) <= HANDLE_HIT_RADIUS_PX) return 'p01';
     if (Math.hypot(x - b.x, y - a.y) <= HANDLE_HIT_RADIUS_PX) return 'p10';
     const left = Math.min(a.x, b.x);
@@ -362,6 +502,31 @@ function hitTestSingleDrawing(
     const nearHoriz = Math.abs(y - top) <= tolerancePx || Math.abs(y - bottom) <= tolerancePx;
     const nearVert = Math.abs(x - left) <= tolerancePx || Math.abs(x - right) <= tolerancePx;
     return nearHoriz || nearVert ? 'body' : null;
+  }
+
+  if (d.kind === 'trend') {
+    return distToSegment(x, y, a.x, a.y, b.x, b.y) <= tolerancePx ? 'body' : null;
+  }
+
+  if (d.kind === 'ray') {
+    return distToRay(x, y, a.x, a.y, b.x, b.y) <= tolerancePx ? 'body' : null;
+  }
+
+  if (d.kind === 'fib') {
+    if (distToSegment(x, y, a.x, a.y, b.x, b.y) <= tolerancePx) return 'body';
+    const xLeft = Math.min(a.x, b.x);
+    const xRight = Math.max(a.x + 48, Math.max(a.x, b.x));
+    if (x >= xLeft - tolerancePx && x <= xRight + tolerancePx) {
+      const p0Price = d.points[0].price;
+      const diff = d.points[1].price - p0Price;
+      for (const lv of FIB_LEVELS) {
+        const ly = priceToY(d.points[1].price - diff * lv);
+        if (ly != null && Number.isFinite(ly) && Math.abs(y - ly) <= tolerancePx) {
+          return 'body';
+        }
+      }
+    }
+    return null;
   }
 
   return null;

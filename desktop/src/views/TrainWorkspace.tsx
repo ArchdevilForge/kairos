@@ -11,7 +11,7 @@ import {
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
-import KairosChart, { type ChartPriceLineSpec } from '../chart/KairosChart';
+import KairosChart, { type ChartDrawMode, type ChartPriceLineSpec } from '../chart/KairosChart';
 import { syncChartGroup, type SyncChartHandle } from '../chart/syncCharts';
 import { useI18n } from '../i18n';
 import type {
@@ -70,9 +70,10 @@ interface ReplayDataset {
 
 const DEFAULT_REPLAY_TFS: readonly ReplayTf[] = ['1h', '15m', '5m'];
 const INITIAL_BALANCE_USD = 10000;
+const PAPER_ACCOUNT_STORAGE_KEY = 'kairos.train.paperAccount.v1';
+const MAX_PERSISTED_TRADES = 200;
 const FEE_RATE_OPTIONS: readonly number[] = [0.02, 0.04, 0.05, 0.055];
 const MAX_BARS_PER_TF = 60000;
-const EMPTY_PRICE_LINES: ChartPriceLineSpec[] = [];
 const EMPTY_FILLS: TradeFillItem[] = [];
 const TF_ONLY_ARRAY: Record<ReplayTf, readonly Timeframe[]> = {
   '1h': ['1h'],
@@ -240,6 +241,87 @@ function evalBarExit(
   return null;
 }
 
+interface PersistedPaperAccount {
+  balance: number;
+  cumulativeFees: number;
+  trades: PaperTradeRecord[];
+  marginInput: number;
+  leverage: number;
+}
+
+function isValidTradeRecord(raw: unknown): raw is PaperTradeRecord {
+  if (!raw || typeof raw !== 'object') return false;
+  const r = raw as Record<string, unknown>;
+  return (
+    typeof r.id === 'string' &&
+    typeof r.symbol === 'string' &&
+    (r.side === 'long' || r.side === 'short') &&
+    typeof r.entryPrice === 'number' &&
+    Number.isFinite(r.entryPrice) &&
+    typeof r.exitPrice === 'number' &&
+    Number.isFinite(r.exitPrice) &&
+    typeof r.entryTime === 'number' &&
+    Number.isFinite(r.entryTime) &&
+    typeof r.exitTime === 'number' &&
+    Number.isFinite(r.exitTime) &&
+    typeof r.margin === 'number' &&
+    Number.isFinite(r.margin) &&
+    typeof r.leverage === 'number' &&
+    Number.isFinite(r.leverage) &&
+    typeof r.grossPnl === 'number' &&
+    Number.isFinite(r.grossPnl) &&
+    typeof r.feeUsd === 'number' &&
+    Number.isFinite(r.feeUsd) &&
+    typeof r.netPnl === 'number' &&
+    Number.isFinite(r.netPnl) &&
+    typeof r.roePct === 'number' &&
+    Number.isFinite(r.roePct) &&
+    (r.reason === 'manual' || r.reason === 'sl' || r.reason === 'tp' || r.reason === 'liq')
+  );
+}
+
+function loadPersistedPaperAccount(): PersistedPaperAccount {
+  const defaults: PersistedPaperAccount = {
+    balance: INITIAL_BALANCE_USD,
+    cumulativeFees: 0,
+    trades: [],
+    marginInput: 500,
+    leverage: 5,
+  };
+  try {
+    const raw = window.localStorage.getItem(PAPER_ACCOUNT_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<PersistedPaperAccount>;
+    if (!parsed || typeof parsed !== 'object') return defaults;
+    const balance =
+      typeof parsed.balance === 'number' && Number.isFinite(parsed.balance) && parsed.balance >= 0
+        ? parsed.balance
+        : INITIAL_BALANCE_USD;
+    const cumulativeFees =
+      typeof parsed.cumulativeFees === 'number' &&
+      Number.isFinite(parsed.cumulativeFees) &&
+      parsed.cumulativeFees >= 0
+        ? parsed.cumulativeFees
+        : 0;
+    const marginInput =
+      typeof parsed.marginInput === 'number' &&
+      Number.isFinite(parsed.marginInput) &&
+      parsed.marginInput > 0
+        ? parsed.marginInput
+        : 500;
+    const leverage =
+      typeof parsed.leverage === 'number' && Number.isFinite(parsed.leverage) && parsed.leverage > 0
+        ? parsed.leverage
+        : 5;
+    const trades = Array.isArray(parsed.trades)
+      ? parsed.trades.filter(isValidTradeRecord).slice(0, MAX_PERSISTED_TRADES)
+      : [];
+    return { balance, cumulativeFees, trades, marginInput, leverage };
+  } catch {
+    return defaults;
+  }
+}
+
 const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap }) => {
   const { t } = useI18n();
 
@@ -344,19 +426,37 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     '5m': false,
   });
 
-  // Paper trading simulator state
-  const [balance, setBalance] = useState<number>(INITIAL_BALANCE_USD);
-  const [marginInput, setMarginInput] = useState<number>(500);
-  const [leverage, setLeverage] = useState<number>(5);
+  // Paper trading simulator state (persisted across tab switches & restarts until manual reset)
+  const initialAccount = useMemo(() => loadPersistedPaperAccount(), []);
+  const [balance, setBalance] = useState<number>(() => initialAccount.balance);
+  const [cumulativeFees, setCumulativeFees] = useState<number>(() => initialAccount.cumulativeFees);
+  const [marginInput, setMarginInput] = useState<number>(() => initialAccount.marginInput);
+  const [leverage, setLeverage] = useState<number>(() => initialAccount.leverage);
   const [slInput, setSlInput] = useState<string>('');
   const [tpInput, setTpInput] = useState<string>('');
   const [pickMode, setPickMode] = useState<'none' | 'sl' | 'tp'>('none');
+  const [sharedDrawMode, setSharedDrawMode] = useState<ChartDrawMode>('none');
   const [tradeErr, setTradeErr] = useState<string | null>(null);
   const [position, setPosition] = useState<PaperPosition | null>(null);
-  const [trades, setTrades] = useState<PaperTradeRecord[]>([]);
+  const [trades, setTrades] = useState<PaperTradeRecord[]>(() => initialAccount.trades);
   const [fills, setFills] = useState<TradeFillItem[]>([]);
   const [trainDrawings, setTrainDrawings] = useState<ChartDrawingItem[]>([]);
   const drawingIdRef = useRef<number>(1);
+
+  useEffect(() => {
+    try {
+      const payload: PersistedPaperAccount = {
+        balance,
+        cumulativeFees,
+        trades: trades.slice(0, MAX_PERSISTED_TRADES),
+        marginInput,
+        leverage,
+      };
+      window.localStorage.setItem(PAPER_ACCOUNT_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage error.
+    }
+  }, [balance, cumulativeFees, leverage, marginInput, trades]);
 
   // Refs for race-free async operations and chart sync
   const loadReqIdRef = useRef<number>(0);
@@ -476,6 +576,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       const realizedPnl = reason === 'liq' ? Math.max(-targetPos.margin, netPnl) : netPnl;
       const exitFee = targetPos.qty * exitPrice * targetPos.feeRate;
       setBalance((prev) => Math.max(0, prev + realizedPnl));
+      setCumulativeFees((prev) => prev + feeUsd);
       const exitSide = targetPos.side === 'long' ? 'SELL' : 'BUY';
       const fillId = `${targetPos.id}-exit-${Date.now()}`;
       setFills((prev) => [
@@ -637,6 +738,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
         setLoadingMoreByTf({ '1h': false, '15m': false, '5m': false });
         setTrainDrawings([]);
         setPickMode('none');
+        setSharedDrawMode('none');
         setSelectedSymbol(symbol);
         setTimeInput(toDateTimeLocalValue(effectiveCursorTs));
         setCursorTs(effectiveCursorTs);
@@ -983,6 +1085,21 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     [position],
   );
 
+  const handleSharedDrawModeChange = useCallback((mode: ChartDrawMode) => {
+    setSharedDrawMode(mode);
+    if (mode !== 'none') {
+      setPickMode('none');
+    }
+  }, []);
+
+  const togglePickMode = useCallback((target: 'sl' | 'tp') => {
+    setPickMode((prev) => {
+      const next = prev === target ? 'none' : target;
+      if (next !== 'none') setSharedDrawMode('none');
+      return next;
+    });
+  }, []);
+
   const handleChartPricePick = useCallback(
     (px: number) => {
       if (pickMode === 'none' || markPrice <= 0 || !Number.isFinite(px) || px <= 0) return;
@@ -1137,10 +1254,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   const totalRoePct = (totalPnl / INITIAL_BALANCE_USD) * 100;
   const winCount = trades.filter((tr) => tr.netPnl > 0).length;
   const winRatePct = trades.length > 0 ? (winCount / trades.length) * 100 : null;
-  const totalFeesPaid = useMemo(
-    () => trades.reduce((sum, tr) => sum + tr.feeUsd, 0) + (position ? position.entryFee : 0),
-    [position, trades],
-  );
+  const totalFeesPaid = cumulativeFees + (position ? position.entryFee : 0);
 
   const visibleTfs = useMemo<ReplayTf[]>(() => {
     if (focusedTf) return [focusedTf];
@@ -1166,10 +1280,18 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     setPosition(null);
     setSlInput('');
     setTpInput('');
+    setPickMode('none');
+    setSharedDrawMode('none');
     setTrades([]);
     setFills([]);
     setBalance(INITIAL_BALANCE_USD);
+    setCumulativeFees(0);
     setTradeErr(null);
+    try {
+      window.localStorage.removeItem(PAPER_ACCOUNT_STORAGE_KEY);
+    } catch {
+      // Ignore storage error.
+    }
   }, []);
 
   return (
@@ -1466,15 +1588,15 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     bars={bars}
                     loading={loading && bars.length === 0}
                     loadingMore={Boolean(loadingMoreByTf[tf])}
-                    priceLines={tf === '5m' ? priceLines5m : EMPTY_PRICE_LINES}
+                    priceLines={priceLines5m}
                     fills={tf === '5m' ? visibleFills5m : EMPTY_FILLS}
                     drawings={trainDrawings}
                     headerBadge={tf.toUpperCase()}
                     onLoadMoreHistory={loadMoreHandlers[tf]}
-                    onChartPriceClick={
-                      tf === '5m' && pickMode !== 'none' ? handleChartPricePick : undefined
-                    }
-                    onDragPriceLine={tf === '5m' ? handleDragPriceLine : undefined}
+                    onChartPriceClick={pickMode !== 'none' ? handleChartPricePick : undefined}
+                    onDragPriceLine={handleDragPriceLine}
+                    drawMode={sharedDrawMode}
+                    onDrawModeChange={handleSharedDrawModeChange}
                     onUserDrawing={handleCreateDrawing}
                     onUpdateDrawing={handleUpdateDrawing}
                     onDeleteDrawing={handleDeleteDrawing}
@@ -1640,7 +1762,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     <span style={{ color: 'var(--candle-bear)' }}>{t('train.stopLoss')}</span>
                     <button
                       type="button"
-                      onClick={() => setPickMode((m) => (m === 'sl' ? 'none' : 'sl'))}
+                      onClick={() => togglePickMode('sl')}
                       className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
                       style={{
                         backgroundColor:
@@ -1671,7 +1793,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     <span style={{ color: 'var(--candle-bull)' }}>{t('train.takeProfit')}</span>
                     <button
                       type="button"
-                      onClick={() => setPickMode((m) => (m === 'tp' ? 'none' : 'tp'))}
+                      onClick={() => togglePickMode('tp')}
                       className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
                       style={{
                         backgroundColor:
@@ -1837,7 +1959,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     <span style={{ color: 'var(--candle-bear)' }}>{t('train.stopLoss')}</span>
                     <button
                       type="button"
-                      onClick={() => setPickMode((m) => (m === 'sl' ? 'none' : 'sl'))}
+                      onClick={() => togglePickMode('sl')}
                       className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
                       style={{
                         backgroundColor:
@@ -1869,7 +1991,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     <span style={{ color: 'var(--candle-bull)' }}>{t('train.takeProfit')}</span>
                     <button
                       type="button"
-                      onClick={() => setPickMode((m) => (m === 'tp' ? 'none' : 'tp'))}
+                      onClick={() => togglePickMode('tp')}
                       className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
                       style={{
                         backgroundColor:
