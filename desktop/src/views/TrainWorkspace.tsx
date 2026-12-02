@@ -1,17 +1,25 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bookmark,
   ChevronRight,
   Crosshair,
   FastForward,
   Layers,
   Pause,
   Play,
+  Plus,
   RotateCcw,
   Shuffle,
+  Trash2,
   TrendingDown,
   TrendingUp,
+  X,
 } from 'lucide-react';
-import KairosChart, { type ChartDrawMode, type ChartPriceLineSpec } from '../chart/KairosChart';
+import KairosChart, {
+  type ChartDrawMode,
+  type ChartPriceLineSpec,
+  type ChartTimeAnnotation,
+} from '../chart/KairosChart';
 import { syncChartGroup, type SyncChartHandle } from '../chart/syncCharts';
 import { useI18n } from '../i18n';
 import type {
@@ -24,6 +32,13 @@ import type {
   TrainWorkspaceProps,
 } from '../types/kairos';
 import { fmtPctPoints, fmtPrice, fmtUsd } from '../utils/format';
+import {
+  BUILTIN_TRAIN_EVENTS,
+  loadCustomTrainEvents,
+  saveCustomTrainEvents,
+  type TrainEventTone,
+  type TrainKeyEvent,
+} from '../utils/trainEvents';
 
 type ReplayTf = '1h' | '15m' | '5m';
 
@@ -426,6 +441,52 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     '5m': false,
   });
 
+  const [randomSymbolMode, setRandomSymbolMode] = useState<'current' | 'all'>(() => {
+    try {
+      return window.localStorage.getItem('kairos.train.randomSymbolMode') === 'all'
+        ? 'all'
+        : 'current';
+    } catch {
+      return 'current';
+    }
+  });
+  const [customEvents, setCustomEvents] = useState<TrainKeyEvent[]>(() => loadCustomTrainEvents());
+  const [eventsPanelOpen, setEventsPanelOpen] = useState<boolean>(false);
+  const [showEventContext, setShowEventContext] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('kairos.train.showEvents') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [newEventTime, setNewEventTime] = useState<string>(() =>
+    toDateTimeLocalValue(Math.floor(Date.now() / 1000)),
+  );
+  const [newEventTitle, setNewEventTitle] = useState<string>('');
+  const [newEventNote, setNewEventNote] = useState<string>('');
+  const [newEventScope, setNewEventScope] = useState<'all' | 'symbol'>('all');
+  const [newEventTone, setNewEventTone] = useState<TrainEventTone>('info');
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('kairos.train.randomSymbolMode', randomSymbolMode);
+    } catch {
+      // Ignore storage error.
+    }
+  }, [randomSymbolMode]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('kairos.train.showEvents', showEventContext ? '1' : '0');
+    } catch {
+      // Ignore storage error.
+    }
+  }, [showEventContext]);
+
+  useEffect(() => {
+    saveCustomTrainEvents(customEvents);
+  }, [customEvents]);
+
   // Paper trading simulator state (persisted across tab switches & restarts until manual reset)
   const initialAccount = useMemo(() => loadPersistedPaperAccount(), []);
   const [balance, setBalance] = useState<number>(() => initialAccount.balance);
@@ -704,6 +765,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
             chosenIdx = i;
           }
         }
+        // When a random target predates listing and fell back to available bars, randomize within them.
+        if (!opts?.exact && bestDiff > 7 * 86400 && maxIdx > minIdx) {
+          chosenIdx = minIdx + Math.floor(Math.random() * (maxIdx - minIdx + 1));
+        }
         const effectiveCursorTs = bars5m[chosenIdx].time + 300;
 
         // Fetch strictly closed 15m and 1h bars up to effectiveCursorTs (zero lookahead)
@@ -800,15 +865,19 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   }, [initialSymbol, loadReplayAt]);
 
   const handleRandomSession = useCallback(() => {
-    const pool = randomCryptoPool.length > 1
-      ? randomCryptoPool.filter((s) => s !== selectedSymbol)
-      : randomCryptoPool;
-    const nextSym = pool[Math.floor(Math.random() * pool.length)] ?? selectedSymbol;
+    let nextSym = selectedSymbol;
+    if (randomSymbolMode === 'all') {
+      const pool =
+        randomCryptoPool.length > 1
+          ? randomCryptoPool.filter((s) => s !== selectedSymbol)
+          : randomCryptoPool;
+      nextSym = pool[Math.floor(Math.random() * pool.length)] ?? selectedSymbol;
+    }
     const nowSec = Math.floor(Date.now() / 1000);
     const daysBack = 3 + Math.random() * (randomDays - 3);
     const rawTs = Math.floor((nowSec - daysBack * 86400) / 300) * 300;
     void loadReplayAt(nextSym, rawTs, { exact: false });
-  }, [loadReplayAt, randomCryptoPool, randomDays, selectedSymbol]);
+  }, [loadReplayAt, randomCryptoPool, randomDays, randomSymbolMode, selectedSymbol]);
 
   const handleJumpTime = useCallback(() => {
     const parsed = fromDateTimeLocalValue(timeInput);
@@ -1163,9 +1232,14 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     [markPrice, updateOpenSl, updateOpenTp],
   );
 
-  // Keyboard shortcuts: Space / Right (+1), L (Long), S (Short), C (Close), R (Random)
+  // Keyboard shortcuts: Space / Right (+1), L (Long), S (Short), C (Close), R (Random), Escape (close popover)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && eventsPanelOpen) {
+        e.preventDefault();
+        setEventsPanelOpen(false);
+        return;
+      }
       if (e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(e.target)) return;
       const key = e.key.toLowerCase();
       if (key === ' ' || key === 'arrowright') {
@@ -1190,6 +1264,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     cursorTs,
+    eventsPanelOpen,
     handleRandomSession,
     markPrice,
     openPaperPosition,
@@ -1198,6 +1273,84 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     stepForward,
     visible5mBars,
   ]);
+
+  const activeSym = dataset?.symbol ?? selectedSymbol;
+
+  const allKeyEvents = useMemo<TrainKeyEvent[]>(
+    () => [...customEvents, ...BUILTIN_TRAIN_EVENTS].sort((a, b) => b.time - a.time),
+    [customEvents],
+  );
+
+  const relevantEvents = useMemo<TrainKeyEvent[]>(
+    () => allKeyEvents.filter((ev) => !ev.symbol || ev.symbol === activeSym),
+    [activeSym, allKeyEvents],
+  );
+
+  // Strict zero-lookahead: charts and active context strip only reveal events up to cursorTs.
+  const visibleChartAnnotations = useMemo<ChartTimeAnnotation[]>(() => {
+    if (!showEventContext || cursorTs <= 0) return [];
+    return relevantEvents
+      .filter((ev) => ev.time <= cursorTs)
+      .map((ev) => ({
+        id: ev.id,
+        time: ev.time,
+        title: ev.title,
+        note: ev.note,
+        tone: ev.tone,
+      }));
+  }, [cursorTs, relevantEvents, showEventContext]);
+
+  const activeContextEvent = useMemo<TrainKeyEvent | null>(() => {
+    if (!showEventContext || cursorTs <= 0) return null;
+    const windowSec = 72 * 3600;
+    return (
+      relevantEvents.find(
+        (ev) => ev.time <= cursorTs && cursorTs - ev.time <= windowSec,
+      ) ?? null
+    );
+  }, [cursorTs, relevantEvents, showEventContext]);
+
+  const openEventsPanel = useCallback(
+    (prefillNow = false) => {
+      if (prefillNow || !newEventTime) {
+        const ts = cursorTs > 0 ? cursorTs : Math.floor(Date.now() / 1000);
+        setNewEventTime(toDateTimeLocalValue(ts));
+      }
+      setEventsPanelOpen(true);
+    },
+    [cursorTs, newEventTime],
+  );
+
+  const handleAddCustomEvent = useCallback(() => {
+    const trimmedTitle = newEventTitle.trim();
+    const ts = fromDateTimeLocalValue(newEventTime) ?? (cursorTs > 0 ? cursorTs : Math.floor(Date.now() / 1000));
+    if (!trimmedTitle || ts <= 0) return;
+    const next: TrainKeyEvent = {
+      id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      time: ts,
+      title: trimmedTitle,
+      note: newEventNote.trim(),
+      symbol: newEventScope === 'symbol' ? activeSym : undefined,
+      tone: newEventTone,
+      builtin: false,
+    };
+    setCustomEvents((prev) => [next, ...prev]);
+    setNewEventTitle('');
+    setNewEventNote('');
+  }, [activeSym, cursorTs, newEventNote, newEventScope, newEventTime, newEventTitle, newEventTone]);
+
+  const handleDeleteCustomEvent = useCallback((id: string) => {
+    setCustomEvents((prev) => prev.filter((ev) => ev.id !== id));
+  }, []);
+
+  const handleJumpEvent = useCallback(
+    (ev: TrainKeyEvent) => {
+      const targetSym = ev.symbol || selectedSymbol;
+      setEventsPanelOpen(false);
+      void loadReplayAt(targetSym, ev.time, { exact: true });
+    },
+    [loadReplayAt, selectedSymbol],
+  );
 
   const priceLines5m = useMemo<ChartPriceLineSpec[]>(() => {
     const lines: ChartPriceLineSpec[] = [];
@@ -1380,6 +1533,21 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
           </button>
 
           <select
+            aria-label={t('train.randomScope')}
+            value={randomSymbolMode}
+            onChange={(e) => setRandomSymbolMode(e.target.value === 'all' ? 'all' : 'current')}
+            className="rounded border px-1.5 py-0.5 text-[10px]"
+            style={{
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <option value="current">{t('train.randomScopeCurrent')}</option>
+            <option value="all">{t('train.randomScopeAll')}</option>
+          </select>
+
+          <select
             aria-label="Random Range"
             value={randomDays}
             onChange={(e) =>
@@ -1402,6 +1570,28 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
             <option value={1825}>{t('train.range1825d')}</option>
             <option value={2555}>{t('train.range2555d')}</option>
           </select>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (eventsPanelOpen) setEventsPanelOpen(false);
+              else openEventsPanel(true);
+            }}
+            className="kairos-press flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-medium"
+            style={{
+              backgroundColor: eventsPanelOpen ? 'var(--accent-brand-soft)' : 'var(--bg-elevated)',
+              borderColor: eventsPanelOpen ? 'var(--accent-brand)' : 'var(--border-hairline)',
+              color: eventsPanelOpen ? 'var(--accent-brand)' : 'var(--text-secondary)',
+            }}
+          >
+            <Bookmark className="h-3 w-3" />
+            <span>{t('train.eventsBtn')}</span>
+            {customEvents.length > 0 ? (
+              <span className="font-mono text-[9px] tabular-nums opacity-80">
+                ({customEvents.length})
+              </span>
+            ) : null}
+          </button>
         </div>
 
         {/* Center: 3-Pane / Single-TF switcher */}
@@ -1551,6 +1741,281 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
         </div>
       </div>
 
+      {/* Collapsible Active Historical Context Strip */}
+      {activeContextEvent ? (
+        <div
+          className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1 text-[11px]"
+          style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-hairline)' }}
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <span
+              className="inline-block h-2 w-2 shrink-0 rounded-full"
+              style={{
+                backgroundColor:
+                  activeContextEvent.tone === 'bear'
+                    ? 'var(--candle-bear)'
+                    : activeContextEvent.tone === 'bull'
+                      ? 'var(--candle-bull)'
+                      : activeContextEvent.tone === 'warn'
+                        ? 'var(--state-warn)'
+                        : 'var(--accent-info)',
+              }}
+            />
+            <span className="shrink-0 font-mono text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+              {fmtCursorClock(activeContextEvent.time)}
+            </span>
+            <span className="shrink-0 font-semibold" style={{ color: 'var(--text-primary)' }}>
+              {activeContextEvent.title}
+            </span>
+            {activeContextEvent.note ? (
+              <span className="truncate text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                {activeContextEvent.note}
+              </span>
+            ) : null}
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5 text-[10px]">
+            <button
+              type="button"
+              onClick={() => openEventsPanel(true)}
+              className="rounded border px-1.5 py-0.5"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              + {t('train.eventsPinNow')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowEventContext(false)}
+              className="rounded p-0.5"
+              style={{ color: 'var(--text-muted)' }}
+              title={t('train.eventsHideStrip')}
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Historical Key Timestamps Popover Drawer */}
+      {eventsPanelOpen ? (
+        <div className="relative z-40 shrink-0">
+          <div
+            className="absolute left-3 top-1 w-[560px] max-w-[calc(100vw-24px)] rounded-lg border shadow-xl"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
+          >
+            <div
+              className="flex items-center justify-between border-b px-3 py-2 text-[11px]"
+              style={{ borderColor: 'var(--border-hairline)' }}
+            >
+              <div className="flex items-center gap-2 font-semibold">
+                <Bookmark className="h-3.5 w-3.5" style={{ color: 'var(--accent-brand)' }} />
+                <span>{t('train.eventsTitle')}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="flex cursor-pointer items-center gap-1 text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                  <input
+                    type="checkbox"
+                    checked={showEventContext}
+                    onChange={(e) => setShowEventContext(e.target.checked)}
+                  />
+                  <span>{t('train.eventsShowOnChart')}</span>
+                </label>
+                <button
+                  type="button"
+                  aria-label="Close"
+                  onClick={() => setEventsPanelOpen(false)}
+                  className="rounded p-0.5"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Add Custom Key Event Form */}
+            <div
+              className="space-y-1.5 border-b p-2.5 text-[10px]"
+              style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+            >
+              <div className="font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                {t('train.eventsAddSection')}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <input
+                  type="datetime-local"
+                  aria-label={t('train.timeLabel')}
+                  value={newEventTime}
+                  onChange={(e) => setNewEventTime(e.target.value)}
+                  className="rounded border px-1.5 py-1 font-mono text-[10px] tabular-nums"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+                <select
+                  aria-label="Scope"
+                  value={newEventScope}
+                  onChange={(e) => setNewEventScope(e.target.value === 'symbol' ? 'symbol' : 'all')}
+                  className="rounded border px-1.5 py-1 text-[10px]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <option value="all">{t('train.eventsScopeAll')}</option>
+                  <option value="symbol">
+                    {t('train.eventsScopeSymbol')} ({stripQuoteSuffix(activeSym)})
+                  </option>
+                </select>
+                <select
+                  aria-label="Tone"
+                  value={newEventTone}
+                  onChange={(e) => setNewEventTone(e.target.value as TrainEventTone)}
+                  className="rounded border px-1.5 py-1 text-[10px]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <option value="info">{t('train.eventsToneInfo')}</option>
+                  <option value="warn">{t('train.eventsToneWarn')}</option>
+                  <option value="bear">{t('train.eventsToneBear')}</option>
+                  <option value="bull">{t('train.eventsToneBull')}</option>
+                </select>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={newEventTitle}
+                  onChange={(e) => setNewEventTitle(e.target.value)}
+                  placeholder={t('train.eventsTitlePlaceholder')}
+                  className="min-w-0 flex-1 rounded border px-2 py-1 text-[11px]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={!newEventTitle.trim()}
+                  onClick={handleAddCustomEvent}
+                  className="kairos-press flex shrink-0 items-center gap-1 rounded px-2.5 py-1 text-[10px] font-semibold"
+                  style={{
+                    backgroundColor: 'var(--accent-brand)',
+                    color: 'var(--bg-canvas)',
+                  }}
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>{t('train.eventsAddBtn')}</span>
+                </button>
+              </div>
+              <input
+                type="text"
+                value={newEventNote}
+                onChange={(e) => setNewEventNote(e.target.value)}
+                placeholder={t('train.eventsNotePlaceholder')}
+                className="w-full rounded border px-2 py-1 text-[10px]"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-hairline)',
+                  color: 'var(--text-secondary)',
+                }}
+              />
+            </div>
+
+            {/* Event List */}
+            <div className="max-h-[300px] divide-y overflow-y-auto" style={{ borderColor: 'var(--border-hairline)' }}>
+              {allKeyEvents.map((ev) => {
+                const toneColor =
+                  ev.tone === 'bear'
+                    ? 'var(--candle-bear)'
+                    : ev.tone === 'bull'
+                      ? 'var(--candle-bull)'
+                      : ev.tone === 'warn'
+                        ? 'var(--state-warn)'
+                        : 'var(--accent-info)';
+                return (
+                  <div
+                    key={ev.id}
+                    className="flex items-start justify-between gap-2 px-3 py-2 text-[10px]"
+                    style={{ borderColor: 'var(--border-hairline)' }}
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className="inline-block h-1.5 w-1.5 rounded-full"
+                          style={{ backgroundColor: toneColor }}
+                        />
+                        <span className="font-mono tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                          {fmtCursorClock(ev.time)}
+                        </span>
+                        <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                          {ev.title}
+                        </span>
+                        {ev.symbol ? (
+                          <span
+                            className="rounded px-1 py-0.5 font-mono text-[9px]"
+                            style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}
+                          >
+                            {stripQuoteSuffix(ev.symbol)}
+                          </span>
+                        ) : null}
+                        <span
+                          className="rounded px-1 py-0.5 text-[9px]"
+                          style={{
+                            backgroundColor: ev.builtin ? 'var(--bg-canvas)' : 'var(--accent-brand-soft)',
+                            color: ev.builtin ? 'var(--text-muted)' : 'var(--accent-brand)',
+                          }}
+                        >
+                          {ev.builtin ? t('train.eventsBuiltinBadge') : t('train.eventsCustomBadge')}
+                        </span>
+                      </div>
+                      {ev.note ? (
+                        <div className="leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                          {ev.note}
+                        </div>
+                      ) : null}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleJumpEvent(ev)}
+                        className="kairos-press rounded border px-2 py-0.5 text-[10px] font-medium"
+                        style={{
+                          backgroundColor: 'var(--bg-elevated)',
+                          borderColor: 'var(--border-hairline)',
+                          color: 'var(--accent-info)',
+                        }}
+                      >
+                        {t('train.eventsJump')}
+                      </button>
+                      {!ev.builtin ? (
+                        <button
+                          type="button"
+                          aria-label="Delete"
+                          onClick={() => handleDeleteCustomEvent(ev.id)}
+                          className="rounded p-1"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {/* Main Content: 3-TF Multi-Chart Grid + Clean Paper Trading Sidebar */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Left Chart Area */}
@@ -1595,6 +2060,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     priceLines={priceLines5m}
                     fills={tf === '5m' ? visibleFills5m : EMPTY_FILLS}
                     drawings={trainDrawings}
+                    timeAnnotations={visibleChartAnnotations}
                     headerBadge={tf.toUpperCase()}
                     onLoadMoreHistory={loadMoreHandlers[tf]}
                     onChartPriceClick={sharedDrawMode === 'none' ? handleChartPricePick : undefined}

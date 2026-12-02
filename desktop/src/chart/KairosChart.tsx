@@ -67,6 +67,7 @@ import {
   drawPriceDragPreview,
   drawReplayCursor,
   drawRulerOnCanvas,
+  drawTimeAnnotations,
   hitTestDrawingDetailed,
   measureRuler,
   syncOverlayCanvasSize,
@@ -75,6 +76,7 @@ import {
   type DrawingVisualState,
   type Point2D,
   type RulerCorner,
+  type TimeAnnotationRenderSpec,
 } from '../utils/chartRulerOverlay';
 import { type AnthropicChartTheme, readChartTheme, withAlpha } from '../utils/chartTheme';
 import {
@@ -106,6 +108,7 @@ export interface ChartPriceLineSpec {
 
 export type ChartDrawMode = 'none' | 'ruler' | 'hline' | 'trend' | 'ray' | 'region' | 'fib';
 type DrawMode = ChartDrawMode;
+const EMPTY_TIME_ANNOTATIONS: readonly ChartTimeAnnotation[] = [];
 
 const TWO_POINT_HINT_KEYS: Partial<Record<DrawMode, TranslationKey>> = {
   trend: 'chart.hintTrend',
@@ -120,6 +123,14 @@ export interface ChartTradeSegmentInput {
   exitTime?: number | null;
   exitPrice?: number | null;
   profitable?: boolean;
+}
+
+export interface ChartTimeAnnotation {
+  id: string;
+  time: number;
+  title: string;
+  note?: string;
+  tone?: 'info' | 'warn' | 'bear' | 'bull';
 }
 
 export interface KairosChartProps {
@@ -138,6 +149,7 @@ export interface KairosChartProps {
   fills?: TradeFillItem[];
   ticketSignalAt?: number | null;
   drawings?: ChartDrawingItem[];
+  timeAnnotations?: readonly ChartTimeAnnotation[];
   loading?: boolean;
   error?: string | null;
   statusSlot?: ReactNode;
@@ -418,6 +430,7 @@ const KairosChart = memo(function KairosChart({
   fills = [],
   ticketSignalAt = null,
   drawings = [],
+  timeAnnotations = EMPTY_TIME_ANNOTATIONS,
   loading = false,
   error = null,
   statusSlot,
@@ -492,6 +505,8 @@ const KairosChart = memo(function KairosChart({
   timeframeRef.current = timeframe;
   const drawingsRef = useRef<ChartDrawingItem[]>(drawings);
   drawingsRef.current = drawings;
+  const timeAnnotationsRef = useRef<readonly ChartTimeAnnotation[]>(timeAnnotations);
+  timeAnnotationsRef.current = timeAnnotations;
   const priceLinesRef = useRef<ChartPriceLineSpec[]>(priceLines);
   priceLinesRef.current = priceLines;
   const notesByTimeRef = useRef<Map<number, string[]>>(new Map());
@@ -937,6 +952,23 @@ const KairosChart = memo(function KairosChart({
       }
     }
 
+    if (timeAnnotationsRef.current.length > 0) {
+      const mappedAnns: TimeAnnotationRenderSpec[] = [];
+      for (const ann of timeAnnotationsRef.current) {
+        const ax = timeToContinuousX(ann.time);
+        if (ax != null && Number.isFinite(ax) && ax >= 0 && ax <= plotWidth) {
+          mappedAnns.push({
+            x: ax,
+            title: ann.title,
+            tone: ann.tone ?? 'info',
+          });
+        }
+      }
+      if (mappedAnns.length > 0) {
+        drawTimeAnnotations(ctx, plotWidth, pane0Height, mappedAnns, currentTheme);
+      }
+    }
+
     ctx.restore();
 
     // Replay cursor spans all panes vertically
@@ -947,7 +979,7 @@ const KairosChart = memo(function KairosChart({
         drawReplayCursor(ctx, plotWidth, height, x, ct, currentTheme);
       }
     }
-  }, [mapDrawingPoint, priceToY, remapRulerCorner]);
+  }, [mapDrawingPoint, priceToY, remapRulerCorner, timeToContinuousX]);
 
   paintOverlayRef.current = paintOverlay;
 
@@ -1402,6 +1434,14 @@ const KairosChart = memo(function KairosChart({
       theme,
       t,
     );
+    for (const ann of timeAnnotations) {
+      const snapped = snapTimestampToBars(barsRef.current, ann.time);
+      if (snapped == null) continue;
+      const msg = `${ann.title}${ann.note ? ` — ${ann.note}` : ''} (${fmtDateTimeSec(ann.time)})`;
+      const prevNotes = notesByTime.get(snapped);
+      if (prevNotes) prevNotes.push(msg);
+      else notesByTime.set(snapped, [msg]);
+    }
     notesByTimeRef.current = notesByTime;
     bundle.markerApi.setMarkers(markers);
     setPinTooltip((prev) => {
@@ -1411,7 +1451,7 @@ const KairosChart = memo(function KairosChart({
         ? { timeSec: prev.timeSec, items: nextItems }
         : null;
     });
-  }, [markerBarKey, anomalies, notices, fills, ticketSignalAt, theme, t, chartEpoch]);
+  }, [markerBarKey, anomalies, notices, fills, ticketSignalAt, timeAnnotations, theme, t, chartEpoch]);
 
   const smcOverlay = useMemo(
     () => (smcOpen && smcBarKey ? computeSmcOverlay(bars) : null),
@@ -1489,10 +1529,10 @@ const KairosChart = memo(function KairosChart({
     }
   }, [priceLines, chartEpoch]);
 
-  // Repaint overlay canvas when drawings, cursorTs, theme, or locale change
+  // Repaint overlay canvas when drawings, timeAnnotations, cursorTs, theme, or locale change
   useEffect(() => {
     paintOverlay();
-  }, [drawings, cursorTs, theme, locale, t, paintOverlay]);
+  }, [drawings, timeAnnotations, cursorTs, theme, locale, t, paintOverlay]);
 
   // Clear local transient drawing/selection state when switching symbol
   useEffect(() => {
