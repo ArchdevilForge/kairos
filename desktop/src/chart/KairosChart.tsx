@@ -1693,18 +1693,16 @@ const KairosChart = memo(function KairosChart({
         return;
       }
 
-      // Hit-test persisted drawings for selection + handle/body drag (skip during explicit price picking)
-      const hit = !onChartPriceClickRef.current
-        ? hitTestDrawingDetailed(
-            x,
-            y,
-            plotWidth,
-            drawingsRef.current,
-            mapDrawingPoint,
-            priceToY,
-            selectedDrawingIdRef.current,
-          )
-        : null;
+      // Hit-test persisted drawings for selection + handle/body drag
+      const hit = hitTestDrawingDetailed(
+        x,
+        y,
+        plotWidth,
+        drawingsRef.current,
+        mapDrawingPoint,
+        priceToY,
+        selectedDrawingIdRef.current,
+      );
       if (hit) {
         overlayHandledPointerRef.current = true;
         suppressChartClickUntilRef.current = performance.now() + 200;
@@ -1732,6 +1730,7 @@ const KairosChart = memo(function KairosChart({
       }
 
       if (selectedDrawingIdRef.current != null) {
+        suppressChartClickUntilRef.current = performance.now() + 200;
         selectedDrawingIdRef.current = null;
         setSelectedDrawingId(null);
         paintOverlayRef.current();
@@ -1922,9 +1921,8 @@ const KairosChart = memo(function KairosChart({
       const cx = getCursorX();
       const nearCursor = cx != null && Math.abs(x - cx) <= 6;
       const nearLine = hitTestPriceLine(y) != null;
-      const isPickingPrice = Boolean(onChartPriceClickRef.current);
       const hit =
-        !isPickingPrice && !nearCursor && !nearLine
+        !nearCursor && !nearLine
           ? hitTestDrawingDetailed(
               x,
               y,
@@ -1948,13 +1946,11 @@ const KairosChart = memo(function KairosChart({
         ? 'ew-resize'
         : nearLine
           ? 'ns-resize'
-          : isPickingPrice
-            ? 'crosshair'
-            : hit
-              ? hit.part === 'body'
-                ? 'grab'
-                : 'pointer'
-              : '';
+          : hit
+            ? hit.part === 'body'
+              ? 'grab'
+              : 'pointer'
+            : '';
       if (el.style.cursor !== wantCursor) {
         el.style.cursor = wantCursor;
       }

@@ -434,7 +434,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   const [leverage, setLeverage] = useState<number>(() => initialAccount.leverage);
   const [slInput, setSlInput] = useState<string>('');
   const [tpInput, setTpInput] = useState<string>('');
-  const [pickMode, setPickMode] = useState<'none' | 'sl' | 'tp'>('none');
+  const [pickTarget, setPickTarget] = useState<'sl' | 'tp'>('sl');
   const [sharedDrawMode, setSharedDrawMode] = useState<ChartDrawMode>('none');
   const [tradeErr, setTradeErr] = useState<string | null>(null);
   const [position, setPosition] = useState<PaperPosition | null>(null);
@@ -737,7 +737,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
         forwardFetchRef.current = { inFlight: false, exhausted: false };
         setLoadingMoreByTf({ '1h': false, '15m': false, '5m': false });
         setTrainDrawings([]);
-        setPickMode('none');
+        setPickTarget('sl');
         setSharedDrawMode('none');
         setSelectedSymbol(symbol);
         setTimeInput(toDateTimeLocalValue(effectiveCursorTs));
@@ -1088,33 +1088,34 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   const handleSharedDrawModeChange = useCallback((mode: ChartDrawMode) => {
     setSharedDrawMode(mode);
     if (mode !== 'none') {
-      setPickMode('none');
+      setPickTarget('sl');
     }
   }, []);
 
   const togglePickMode = useCallback((target: 'sl' | 'tp') => {
-    setPickMode((prev) => {
-      const next = prev === target ? 'none' : target;
-      if (next !== 'none') setSharedDrawMode('none');
-      return next;
-    });
+    setSharedDrawMode('none');
+    if (target === 'tp') {
+      setPickTarget((prev) => (prev === 'tp' ? 'sl' : 'tp'));
+    } else {
+      setPickTarget('sl');
+    }
   }, []);
 
   const handleChartPricePick = useCallback(
     (px: number) => {
-      if (pickMode === 'none' || markPrice <= 0 || !Number.isFinite(px) || px <= 0) return;
+      if (sharedDrawMode !== 'none' || markPrice <= 0 || !Number.isFinite(px) || px <= 0) return;
       const dec = inferPriceDecimals(markPrice);
       const formatted = px.toFixed(dec);
-      if (pickMode === 'sl') {
-        if (position) updateOpenSl(formatted);
-        else setSlInput(formatted);
-      } else {
+      if (pickTarget === 'tp') {
         if (position) updateOpenTp(formatted);
         else setTpInput(formatted);
+        setPickTarget('sl');
+      } else {
+        if (position) updateOpenSl(formatted);
+        else setSlInput(formatted);
       }
-      setPickMode('none');
     },
-    [markPrice, pickMode, position, updateOpenSl, updateOpenTp],
+    [markPrice, pickTarget, position, sharedDrawMode, updateOpenSl, updateOpenTp],
   );
 
   const handleCreateDrawing = useCallback(
@@ -1275,12 +1276,15 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     return dataset.bars5m[dataset.bars5m.length - 1].time + 300 > cursorTs;
   }, [cursorTs, dataset]);
 
+  const isSlPickActive = sharedDrawMode === 'none' && pickTarget === 'sl';
+  const isTpPickActive = sharedDrawMode === 'none' && pickTarget === 'tp';
+
   const handleResetAccount = useCallback(() => {
     setPlaying(false);
     setPosition(null);
     setSlInput('');
     setTpInput('');
-    setPickMode('none');
+    setPickTarget('sl');
     setSharedDrawMode('none');
     setTrades([]);
     setFills([]);
@@ -1593,7 +1597,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     drawings={trainDrawings}
                     headerBadge={tf.toUpperCase()}
                     onLoadMoreHistory={loadMoreHandlers[tf]}
-                    onChartPriceClick={pickMode !== 'none' ? handleChartPricePick : undefined}
+                    onChartPriceClick={sharedDrawMode === 'none' ? handleChartPricePick : undefined}
                     onDragPriceLine={handleDragPriceLine}
                     drawMode={sharedDrawMode}
                     onDrawModeChange={handleSharedDrawModeChange}
@@ -1766,8 +1770,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                       className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
                       style={{
                         backgroundColor:
-                          pickMode === 'sl' ? 'var(--candle-bear-soft)' : 'var(--bg-elevated)',
-                        color: pickMode === 'sl' ? 'var(--candle-bear)' : 'var(--text-secondary)',
+                          isSlPickActive ? 'var(--candle-bear-soft)' : 'var(--bg-elevated)',
+                        color: isSlPickActive ? 'var(--candle-bear)' : 'var(--text-secondary)',
                       }}
                     >
                       <Crosshair className="h-2.5 w-2.5" />
@@ -1778,12 +1782,12 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     type="text"
                     value={slInput}
                     onChange={(e) => updateOpenSl(e.target.value)}
-                    placeholder={pickMode === 'sl' ? t('train.pickingPrice') : '--'}
+                    placeholder={isSlPickActive ? t('train.pickingPrice') : '--'}
                     className="w-full rounded border px-2 py-1 font-mono text-[11px] tabular-nums"
                     style={{
                       backgroundColor: 'var(--bg-surface)',
                       borderColor:
-                        pickMode === 'sl' ? 'var(--candle-bear)' : 'var(--border-hairline)',
+                        isSlPickActive ? 'var(--candle-bear)' : 'var(--border-hairline)',
                       color: 'var(--text-primary)',
                     }}
                   />
@@ -1797,8 +1801,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                       className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
                       style={{
                         backgroundColor:
-                          pickMode === 'tp' ? 'var(--candle-bull-soft)' : 'var(--bg-elevated)',
-                        color: pickMode === 'tp' ? 'var(--candle-bull)' : 'var(--text-secondary)',
+                          isTpPickActive ? 'var(--candle-bull-soft)' : 'var(--bg-elevated)',
+                        color: isTpPickActive ? 'var(--candle-bull)' : 'var(--text-secondary)',
                       }}
                     >
                       <Crosshair className="h-2.5 w-2.5" />
@@ -1809,12 +1813,12 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     type="text"
                     value={tpInput}
                     onChange={(e) => updateOpenTp(e.target.value)}
-                    placeholder={pickMode === 'tp' ? t('train.pickingPrice') : '--'}
+                    placeholder={isTpPickActive ? t('train.pickingPrice') : '--'}
                     className="w-full rounded border px-2 py-1 font-mono text-[11px] tabular-nums"
                     style={{
                       backgroundColor: 'var(--bg-surface)',
                       borderColor:
-                        pickMode === 'tp' ? 'var(--candle-bull)' : 'var(--border-hairline)',
+                        isTpPickActive ? 'var(--candle-bull)' : 'var(--border-hairline)',
                       color: 'var(--text-primary)',
                     }}
                   />
@@ -1963,8 +1967,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                       className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
                       style={{
                         backgroundColor:
-                          pickMode === 'sl' ? 'var(--candle-bear-soft)' : 'var(--bg-elevated)',
-                        color: pickMode === 'sl' ? 'var(--candle-bear)' : 'var(--text-secondary)',
+                          isSlPickActive ? 'var(--candle-bear-soft)' : 'var(--bg-elevated)',
+                        color: isSlPickActive ? 'var(--candle-bear)' : 'var(--text-secondary)',
                       }}
                     >
                       <Crosshair className="h-2.5 w-2.5" />
@@ -1976,12 +1980,12 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     aria-label={t('train.stopLoss')}
                     value={slInput}
                     onChange={(e) => setSlInput(e.target.value)}
-                    placeholder={pickMode === 'sl' ? t('train.pickingPrice') : '--'}
+                    placeholder={isSlPickActive ? t('train.pickingPrice') : '--'}
                     className="w-full rounded border px-2 py-1 font-mono text-[11px] tabular-nums"
                     style={{
                       backgroundColor: 'var(--bg-surface)',
                       borderColor:
-                        pickMode === 'sl' ? 'var(--candle-bear)' : 'var(--border-hairline)',
+                        isSlPickActive ? 'var(--candle-bear)' : 'var(--border-hairline)',
                       color: 'var(--text-primary)',
                     }}
                   />
@@ -1995,8 +1999,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                       className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
                       style={{
                         backgroundColor:
-                          pickMode === 'tp' ? 'var(--candle-bull-soft)' : 'var(--bg-elevated)',
-                        color: pickMode === 'tp' ? 'var(--candle-bull)' : 'var(--text-secondary)',
+                          isTpPickActive ? 'var(--candle-bull-soft)' : 'var(--bg-elevated)',
+                        color: isTpPickActive ? 'var(--candle-bull)' : 'var(--text-secondary)',
                       }}
                     >
                       <Crosshair className="h-2.5 w-2.5" />
@@ -2008,12 +2012,12 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     aria-label={t('train.takeProfit')}
                     value={tpInput}
                     onChange={(e) => setTpInput(e.target.value)}
-                    placeholder={pickMode === 'tp' ? t('train.pickingPrice') : '--'}
+                    placeholder={isTpPickActive ? t('train.pickingPrice') : '--'}
                     className="w-full rounded border px-2 py-1 font-mono text-[11px] tabular-nums"
                     style={{
                       backgroundColor: 'var(--bg-surface)',
                       borderColor:
-                        pickMode === 'tp' ? 'var(--candle-bull)' : 'var(--border-hairline)',
+                        isTpPickActive ? 'var(--candle-bull)' : 'var(--border-hairline)',
                       color: 'var(--text-primary)',
                     }}
                   />
