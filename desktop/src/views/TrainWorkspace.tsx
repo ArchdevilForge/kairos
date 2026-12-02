@@ -1,6 +1,7 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronRight,
+  Crosshair,
   FastForward,
   Layers,
   Pause,
@@ -15,6 +16,9 @@ import { syncChartGroup, type SyncChartHandle } from '../chart/syncCharts';
 import { useI18n } from '../i18n';
 import type {
   Bar,
+  ChartDrawingItem,
+  ChartDrawingPoint,
+  DrawingKind,
   Timeframe,
   TradeFillItem,
   TrainWorkspaceProps,
@@ -237,8 +241,7 @@ function evalBarExit(
 }
 
 const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap }) => {
-  const { t, locale } = useI18n();
-  const isZh = locale === 'zh';
+  const { t } = useI18n();
 
   const catalogBySymbol = useMemo(() => {
     const map = new Map<string, string>();
@@ -324,12 +327,12 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   });
   const [feeRatePct, setFeeRatePct] = useState<number>(() => {
     try {
-      const saved = Number(window.localStorage.getItem('kairos.train.feeRatePct'));
+      const saved = Number(window.localStorage.getItem('kairos.train.feeRatePct.v2'));
       if (FEE_RATE_OPTIONS.includes(saved)) return saved;
     } catch {
       // Ignore storage error.
     }
-    return 0.05;
+    return 0.055;
   });
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -347,11 +350,13 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   const [leverage, setLeverage] = useState<number>(5);
   const [slInput, setSlInput] = useState<string>('');
   const [tpInput, setTpInput] = useState<string>('');
-  const [pickTarget, setPickTarget] = useState<'sl' | 'tp'>('sl');
+  const [pickMode, setPickMode] = useState<'none' | 'sl' | 'tp'>('none');
   const [tradeErr, setTradeErr] = useState<string | null>(null);
   const [position, setPosition] = useState<PaperPosition | null>(null);
   const [trades, setTrades] = useState<PaperTradeRecord[]>([]);
   const [fills, setFills] = useState<TradeFillItem[]>([]);
+  const [trainDrawings, setTrainDrawings] = useState<ChartDrawingItem[]>([]);
+  const drawingIdRef = useRef<number>(1);
 
   // Refs for race-free async operations and chart sync
   const loadReqIdRef = useRef<number>(0);
@@ -410,7 +415,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
 
   useEffect(() => {
     try {
-      window.localStorage.setItem('kairos.train.feeRatePct', String(feeRatePct));
+      window.localStorage.setItem('kairos.train.feeRatePct.v2', String(feeRatePct));
     } catch {
       // Ignore storage error.
     }
@@ -630,6 +635,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
         historyFetchRef.current.clear();
         forwardFetchRef.current = { inFlight: false, exhausted: false };
         setLoadingMoreByTf({ '1h': false, '15m': false, '5m': false });
+        setTrainDrawings([]);
+        setPickMode('none');
         setSelectedSymbol(symbol);
         setTimeInput(toDateTimeLocalValue(effectiveCursorTs));
         setCursorTs(effectiveCursorTs);
@@ -978,24 +985,55 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
 
   const handleChartPricePick = useCallback(
     (px: number) => {
-      if (markPrice <= 0 || !Number.isFinite(px) || px <= 0) return;
+      if (pickMode === 'none' || markPrice <= 0 || !Number.isFinite(px) || px <= 0) return;
       const dec = inferPriceDecimals(markPrice);
       const formatted = px.toFixed(dec);
-      if (position) {
-        if (position.side === 'long') {
-          if (px < position.entryPrice) updateOpenSl(formatted);
-          else updateOpenTp(formatted);
-        } else {
-          if (px > position.entryPrice) updateOpenSl(formatted);
-          else updateOpenTp(formatted);
-        }
-        return;
+      if (pickMode === 'sl') {
+        if (position) updateOpenSl(formatted);
+        else setSlInput(formatted);
+      } else {
+        if (position) updateOpenTp(formatted);
+        else setTpInput(formatted);
       }
-      if (pickTarget === 'sl') setSlInput(formatted);
-      else setTpInput(formatted);
+      setPickMode('none');
     },
-    [markPrice, pickTarget, position, updateOpenSl, updateOpenTp],
+    [markPrice, pickMode, position, updateOpenSl, updateOpenTp],
   );
+
+  const handleCreateDrawing = useCallback(
+    (kind: DrawingKind, points: ChartDrawingPoint[]) => {
+      const now = Math.floor(Date.now() / 1000);
+      const sym = dataset?.symbol ?? selectedSymbol;
+      const id = drawingIdRef.current++;
+      setTrainDrawings((prev) => [
+        ...prev,
+        {
+          id,
+          symbol: sym,
+          kind,
+          points,
+          created_at: now,
+          updated_at: now,
+        },
+      ]);
+    },
+    [dataset?.symbol, selectedSymbol],
+  );
+
+  const handleUpdateDrawing = useCallback((id: number, points: ChartDrawingPoint[]) => {
+    const now = Math.floor(Date.now() / 1000);
+    setTrainDrawings((prev) =>
+      prev.map((d) => (d.id === id ? { ...d, points, updated_at: now } : d)),
+    );
+  }, []);
+
+  const handleDeleteDrawing = useCallback((id: number) => {
+    setTrainDrawings((prev) => prev.filter((d) => d.id !== id));
+  }, []);
+
+  const handleEraseDrawings = useCallback(() => {
+    setTrainDrawings([]);
+  }, []);
 
   const handleDragPriceLine = useCallback(
     (id: string, price: number) => {
@@ -1430,10 +1468,17 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     loadingMore={Boolean(loadingMoreByTf[tf])}
                     priceLines={tf === '5m' ? priceLines5m : EMPTY_PRICE_LINES}
                     fills={tf === '5m' ? visibleFills5m : EMPTY_FILLS}
+                    drawings={trainDrawings}
                     headerBadge={tf.toUpperCase()}
                     onLoadMoreHistory={loadMoreHandlers[tf]}
-                    onChartPriceClick={tf === '5m' ? handleChartPricePick : undefined}
+                    onChartPriceClick={
+                      tf === '5m' && pickMode !== 'none' ? handleChartPricePick : undefined
+                    }
                     onDragPriceLine={tf === '5m' ? handleDragPriceLine : undefined}
+                    onUserDrawing={handleCreateDrawing}
+                    onUpdateDrawing={handleUpdateDrawing}
+                    onDeleteDrawing={handleDeleteDrawing}
+                    onEraseDrawings={handleEraseDrawings}
                     onChartReady={registerSync(`naked-train-${tf}`)}
                   />
                 </div>
@@ -1590,40 +1635,68 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
               </div>
 
               <div className="grid grid-cols-2 gap-1.5">
-                <label className="space-y-0.5">
-                  <span className="text-[10px]" style={{ color: 'var(--candle-bear)' }}>
-                    {t('train.stopLoss')}
-                  </span>
+                <div className="space-y-0.5">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span style={{ color: 'var(--candle-bear)' }}>{t('train.stopLoss')}</span>
+                    <button
+                      type="button"
+                      onClick={() => setPickMode((m) => (m === 'sl' ? 'none' : 'sl'))}
+                      className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
+                      style={{
+                        backgroundColor:
+                          pickMode === 'sl' ? 'var(--candle-bear-soft)' : 'var(--bg-elevated)',
+                        color: pickMode === 'sl' ? 'var(--candle-bear)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      <Crosshair className="h-2.5 w-2.5" />
+                      <span>{t('train.pickOnChart')}</span>
+                    </button>
+                  </div>
                   <input
                     type="text"
                     value={slInput}
                     onChange={(e) => updateOpenSl(e.target.value)}
-                    placeholder="--"
+                    placeholder={pickMode === 'sl' ? t('train.pickingPrice') : '--'}
                     className="w-full rounded border px-2 py-1 font-mono text-[11px] tabular-nums"
                     style={{
                       backgroundColor: 'var(--bg-surface)',
-                      borderColor: 'var(--border-hairline)',
+                      borderColor:
+                        pickMode === 'sl' ? 'var(--candle-bear)' : 'var(--border-hairline)',
                       color: 'var(--text-primary)',
                     }}
                   />
-                </label>
-                <label className="space-y-0.5">
-                  <span className="text-[10px]" style={{ color: 'var(--candle-bull)' }}>
-                    {t('train.takeProfit')}
-                  </span>
+                </div>
+                <div className="space-y-0.5">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span style={{ color: 'var(--candle-bull)' }}>{t('train.takeProfit')}</span>
+                    <button
+                      type="button"
+                      onClick={() => setPickMode((m) => (m === 'tp' ? 'none' : 'tp'))}
+                      className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
+                      style={{
+                        backgroundColor:
+                          pickMode === 'tp' ? 'var(--candle-bull-soft)' : 'var(--bg-elevated)',
+                        color: pickMode === 'tp' ? 'var(--candle-bull)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      <Crosshair className="h-2.5 w-2.5" />
+                      <span>{t('train.pickOnChart')}</span>
+                    </button>
+                  </div>
                   <input
                     type="text"
                     value={tpInput}
                     onChange={(e) => updateOpenTp(e.target.value)}
-                    placeholder="--"
+                    placeholder={pickMode === 'tp' ? t('train.pickingPrice') : '--'}
                     className="w-full rounded border px-2 py-1 font-mono text-[11px] tabular-nums"
                     style={{
                       backgroundColor: 'var(--bg-surface)',
-                      borderColor: 'var(--border-hairline)',
+                      borderColor:
+                        pickMode === 'tp' ? 'var(--candle-bull)' : 'var(--border-hairline)',
                       color: 'var(--text-primary)',
                     }}
                   />
-                </label>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-1.5">
@@ -1757,46 +1830,72 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                 </div>
               </div>
 
-              {/* Optional SL & TP */}
+              {/* Optional SL & TP (Opt-in chart pick) */}
               <div className="grid grid-cols-2 gap-1.5">
-                <label className="space-y-0.5">
-                  <span className="text-[10px]" style={{ color: 'var(--candle-bear)' }}>
-                    {t('train.stopLoss')}
-                  </span>
+                <div className="space-y-0.5">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span style={{ color: 'var(--candle-bear)' }}>{t('train.stopLoss')}</span>
+                    <button
+                      type="button"
+                      onClick={() => setPickMode((m) => (m === 'sl' ? 'none' : 'sl'))}
+                      className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
+                      style={{
+                        backgroundColor:
+                          pickMode === 'sl' ? 'var(--candle-bear-soft)' : 'var(--bg-elevated)',
+                        color: pickMode === 'sl' ? 'var(--candle-bear)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      <Crosshair className="h-2.5 w-2.5" />
+                      <span>{t('train.pickOnChart')}</span>
+                    </button>
+                  </div>
                   <input
                     type="text"
+                    aria-label={t('train.stopLoss')}
                     value={slInput}
-                    onFocus={() => setPickTarget('sl')}
                     onChange={(e) => setSlInput(e.target.value)}
-                    placeholder={pickTarget === 'sl' && isZh ? '点图/输入' : '--'}
+                    placeholder={pickMode === 'sl' ? t('train.pickingPrice') : '--'}
                     className="w-full rounded border px-2 py-1 font-mono text-[11px] tabular-nums"
                     style={{
                       backgroundColor: 'var(--bg-surface)',
                       borderColor:
-                        pickTarget === 'sl' ? 'var(--candle-bear)' : 'var(--border-hairline)',
+                        pickMode === 'sl' ? 'var(--candle-bear)' : 'var(--border-hairline)',
                       color: 'var(--text-primary)',
                     }}
                   />
-                </label>
-                <label className="space-y-0.5">
-                  <span className="text-[10px]" style={{ color: 'var(--candle-bull)' }}>
-                    {t('train.takeProfit')}
-                  </span>
+                </div>
+                <div className="space-y-0.5">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span style={{ color: 'var(--candle-bull)' }}>{t('train.takeProfit')}</span>
+                    <button
+                      type="button"
+                      onClick={() => setPickMode((m) => (m === 'tp' ? 'none' : 'tp'))}
+                      className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
+                      style={{
+                        backgroundColor:
+                          pickMode === 'tp' ? 'var(--candle-bull-soft)' : 'var(--bg-elevated)',
+                        color: pickMode === 'tp' ? 'var(--candle-bull)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      <Crosshair className="h-2.5 w-2.5" />
+                      <span>{t('train.pickOnChart')}</span>
+                    </button>
+                  </div>
                   <input
                     type="text"
+                    aria-label={t('train.takeProfit')}
                     value={tpInput}
-                    onFocus={() => setPickTarget('tp')}
                     onChange={(e) => setTpInput(e.target.value)}
-                    placeholder={pickTarget === 'tp' && isZh ? '点图/输入' : '--'}
+                    placeholder={pickMode === 'tp' ? t('train.pickingPrice') : '--'}
                     className="w-full rounded border px-2 py-1 font-mono text-[11px] tabular-nums"
                     style={{
                       backgroundColor: 'var(--bg-surface)',
                       borderColor:
-                        pickTarget === 'tp' ? 'var(--candle-bull)' : 'var(--border-hairline)',
+                        pickMode === 'tp' ? 'var(--candle-bull)' : 'var(--border-hairline)',
                       color: 'var(--text-primary)',
                     }}
                   />
-                </label>
+                </div>
               </div>
 
               <div className="text-[10px] leading-snug" style={{ color: 'var(--text-muted)' }}>
