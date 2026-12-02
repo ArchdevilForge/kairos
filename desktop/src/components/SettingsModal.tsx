@@ -4,10 +4,10 @@ import {
   BellOff,
   Eye,
   EyeOff,
+  Globe,
   Lock,
   RefreshCw,
   Save,
-  ShieldCheck,
   X,
 } from 'lucide-react';
 import { useI18n, type Locale } from '../i18n';
@@ -16,7 +16,12 @@ import type {
   DeskStatus,
   UpdateSettingsRequest,
 } from '../types/kairos';
-import { formatExchangeLabel, resolveAccountExchange } from '../utils/doctrine';
+import {
+  formatExchangeLabel,
+  resolveAccountExchange,
+  resolveMarketExchange,
+  type AccountExchange,
+} from '../utils/doctrine';
 import { SegmentedControl, type SegmentedOption } from './SegmentedControl';
 
 export interface SettingsModalProps {
@@ -44,21 +49,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSaveSettings,
 }) => {
   const { locale, setLocale, t } = useI18n();
-  const activeExchange = resolveAccountExchange(status);
-  const isBinance = activeExchange === 'binance';
-  const exchangeTitle = isBinance ? 'Binance' : 'Bybit';
-  const exchangeLabel = formatExchangeLabel(activeExchange, locale);
-  const envPrefix = isBinance ? 'BINANCE' : 'BYBIT';
-  const [bankroll, setBankroll] = useState(
-    String(status.risk_config.trading_bankroll_usd || 40),
-  );
-  const [maxLoss, setMaxLoss] = useState(
-    String(status.risk_config.max_loss_usd || 4),
-  );
+  const initialMarketExchange = resolveMarketExchange(status);
+  const initialAccountExchange = resolveAccountExchange(status);
+
+  const [marketExchange, setMarketExchange] = useState<AccountExchange>(initialMarketExchange);
+  const [accountExchange, setAccountExchange] = useState<AccountExchange>(initialAccountExchange);
   const [timezone, setTimezone] = useState(status.timezone || 'Asia/Shanghai');
   const [proxyUrl, setProxyUrl] = useState(status.proxy_url ?? '');
   const [apiKey, setApiKey] = useState('');
   const [apiSecret, setApiSecret] = useState('');
+  const [apiPassphrase, setApiPassphrase] = useState('');
   const [showSecret, setShowSecret] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -81,6 +81,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     };
   }, [open]);
 
+  const exchangeOptions = useMemo<ReadonlyArray<SegmentedOption<AccountExchange>>>(
+    () => [
+      { value: 'bybit', label: 'Bybit' },
+      { value: 'binance', label: locale === 'zh' ? '币安' : 'Binance' },
+      { value: 'okx', label: 'OKX' },
+    ],
+    [locale],
+  );
+
   const localeOptions = useMemo<ReadonlyArray<SegmentedOption<Locale>>>(
     () => [
       { value: 'zh', label: '中文' },
@@ -91,30 +100,62 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
-    setBankroll(String(status.risk_config.trading_bankroll_usd || 40));
-    setMaxLoss(String(status.risk_config.max_loss_usd || 4));
+    setMarketExchange(initialMarketExchange);
+    setAccountExchange(initialAccountExchange);
     setTimezone(status.timezone || 'Asia/Shanghai');
     setProxyUrl(status.proxy_url ?? '');
     setApiKey('');
     setApiSecret('');
+    setApiPassphrase('');
     setShowSecret(false);
     setErrorMsg(null);
     setSuccessMsg(null);
   }, [
     open,
-    activeExchange,
-    status.risk_config.max_loss_usd,
-    status.risk_config.trading_bankroll_usd,
+    initialMarketExchange,
+    initialAccountExchange,
     status.timezone,
     status.proxy_url,
   ]);
 
   if (!open) return null;
 
+  const selectedAcctStatus =
+    status.accounts?.[accountExchange] ??
+    (status.account.exchange === accountExchange ? status.account : undefined);
+  const acctConfigured = Boolean(selectedAcctStatus?.configured);
+  const acctMasked = selectedAcctStatus?.api_key_masked ?? '';
+  const acctBalance = selectedAcctStatus?.wallet_balance_usd ?? 0;
+  const acctSyncError = selectedAcctStatus?.sync_error ?? '';
+
+  const exchangeLabel = formatExchangeLabel(accountExchange, locale);
+  const envPrefix =
+    accountExchange === 'binance'
+      ? 'BINANCE'
+      : accountExchange === 'okx'
+        ? 'OKX'
+        : 'BYBIT';
+  const permHintKey =
+    accountExchange === 'binance'
+      ? 'settings.apiPermHintBinance'
+      : accountExchange === 'okx'
+        ? 'settings.apiPermHintOkx'
+        : 'settings.apiPermHintBybit';
+
+  const handleAccountExchangeSwitch = (nextEx: AccountExchange) => {
+    setAccountExchange(nextEx);
+    setApiKey('');
+    setApiSecret('');
+    setApiPassphrase('');
+    setShowSecret(false);
+    setErrorMsg(null);
+    setSuccessMsg(null);
+  };
+
   const handleApiKeyChange = (value: string) => {
     setErrorMsg(null);
     setSuccessMsg(null);
-    if (apiSecret === '') {
+    if (accountExchange !== 'okx' && apiSecret === '') {
       const parts = value.trim().split(/\s+/);
       if (parts.length === 2 && parts[0].length >= 16 && parts[1].length >= 16) {
         setApiKey(parts[0]);
@@ -126,42 +167,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   };
 
   const buildSettingsRequest = (): UpdateSettingsRequest | null => {
-    const parsedBankroll = Number(bankroll);
-    const parsedMaxLoss = Number(maxLoss);
-    if (!Number.isFinite(parsedBankroll) || parsedBankroll <= 0) {
-      setErrorMsg(t('settings.err.bankrollPositive'));
-      return null;
-    }
-    if (!Number.isFinite(parsedMaxLoss) || parsedMaxLoss <= 0) {
-      setErrorMsg(t('settings.err.maxLossPositive'));
-      return null;
-    }
-    const hasKey = Boolean(apiKey.trim());
-    const hasSecret = Boolean(apiSecret.trim());
-    if (!status.account.configured && hasKey !== hasSecret) {
+    const trimmedKey = apiKey.trim();
+    const trimmedSecret = apiSecret.trim();
+    const trimmedPass = apiPassphrase.trim();
+    const hasKey = Boolean(trimmedKey);
+    const hasSecret = Boolean(trimmedSecret);
+    const hasPass = Boolean(trimmedPass);
+
+    if (accountExchange === 'okx') {
+      if (!acctConfigured && (hasKey || hasSecret || hasPass) && !(hasKey && hasSecret && hasPass)) {
+        setErrorMsg(t('settings.err.okxCredsRequired'));
+        return null;
+      }
+    } else if (!acctConfigured && hasKey !== hasSecret) {
       setErrorMsg(t('settings.err.keySecretRequired'));
       return null;
     }
 
     const req: UpdateSettingsRequest = {
-      trading_bankroll_usd: parsedBankroll,
-      max_loss_usd: parsedMaxLoss,
       timezone: timezone.trim() || 'Asia/Shanghai',
       proxy_url: proxyUrl.trim(),
+      market_exchange: marketExchange,
+      account_exchange: accountExchange,
     };
-    if (hasKey) {
-      if (isBinance) {
-        req.binance_readonly_api_key = apiKey.trim();
-      } else {
-        req.bybit_readonly_api_key = apiKey.trim();
-      }
-    }
-    if (hasSecret) {
-      if (isBinance) {
-        req.binance_readonly_api_secret = apiSecret.trim();
-      } else {
-        req.bybit_readonly_api_secret = apiSecret.trim();
-      }
+    if (accountExchange === 'binance') {
+      if (hasKey) req.binance_readonly_api_key = trimmedKey;
+      if (hasSecret) req.binance_readonly_api_secret = trimmedSecret;
+    } else if (accountExchange === 'okx') {
+      if (hasKey) req.okx_readonly_api_key = trimmedKey;
+      if (hasSecret) req.okx_readonly_api_secret = trimmedSecret;
+      if (hasPass) req.okx_readonly_passphrase = trimmedPass;
+    } else {
+      if (hasKey) req.bybit_readonly_api_key = trimmedKey;
+      if (hasSecret) req.bybit_readonly_api_secret = trimmedSecret;
     }
     return req;
   };
@@ -169,7 +207,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleImmediateSync = async () => {
     setErrorMsg(null);
     setSuccessMsg(null);
-    if (apiKey.trim() || apiSecret.trim()) {
+    const needsSave =
+      Boolean(apiKey.trim() || apiSecret.trim() || apiPassphrase.trim()) ||
+      accountExchange !== initialAccountExchange ||
+      marketExchange !== initialMarketExchange;
+
+    if (needsSave) {
       const req = buildSettingsRequest();
       if (!req) return;
       setSaving(true);
@@ -177,6 +220,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         const res = await onSaveSettings(req, true);
         setApiKey('');
         setApiSecret('');
+        setApiPassphrase('');
         if (res?.account) {
           setSuccessMsg(
             t('settings.syncSuccessDetail', {
@@ -240,7 +284,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label={t('settings.title')}
-        className="kairos-floating kairos-animate-modal kairos-contain-panel max-h-[88dvh] w-full max-w-[490px] overflow-y-auto rounded-[10px]"
+        className="kairos-floating kairos-animate-modal kairos-contain-panel max-h-[88dvh] w-full max-w-[500px] overflow-y-auto rounded-[10px]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -259,7 +303,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {t('settings.title')}
             </h2>
             <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-              {t('settings.subtitle', { exchange: exchangeLabel })}
+              {t('settings.subtitle')}
             </p>
           </div>
           <button
@@ -275,84 +319,199 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         <div className="space-y-4 p-4">
-          {/* Section 1: Risk Budget Bounds */}
-          <section className="space-y-2.5">
-            <div
-              className="text-[10px] font-semibold uppercase tracking-wider"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              {t('settings.section.risk')}
+          {/* Section 1: Perpetual Futures Market Data Source */}
+          <section
+            className="rounded-[8px] border p-3 space-y-2"
+            style={{
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-hairline)',
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span
+                className="flex items-center gap-1.5 text-[11px] font-medium"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <Globe className="h-3.5 w-3.5" style={{ color: 'var(--accent-brand)' }} />
+                {t('settings.section.marketSource')}
+              </span>
+              <SegmentedControl<AccountExchange>
+                options={exchangeOptions}
+                value={marketExchange}
+                onChange={(v) => {
+                  setMarketExchange(v);
+                  setErrorMsg(null);
+                  setSuccessMsg(null);
+                }}
+                ariaLabel={t('settings.section.marketSource')}
+                size="xs"
+              />
+            </div>
+            <p className="text-[10px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              {t('settings.marketSourceHint')}
+            </p>
+          </section>
+
+          {/* Section 2: Read-Only Exchange Account API */}
+          <section
+            className="rounded-[8px] border p-3 space-y-2.5"
+            style={{
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-hairline)',
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span
+                className="flex items-center gap-1.5 text-[11px] font-medium"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                <Lock className="h-3.5 w-3.5" style={{ color: 'var(--accent-info)' }} />
+                {t('settings.accountExchangeLabel')}
+              </span>
+              <SegmentedControl<AccountExchange>
+                options={exchangeOptions}
+                value={accountExchange}
+                onChange={handleAccountExchangeSwitch}
+                ariaLabel={t('settings.accountExchangeLabel')}
+                size="xs"
+              />
             </div>
 
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <label className="block">
-                <span
-                  className="mb-1 block text-[11px] font-medium"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  {t('settings.bankrollLabel')}
-                </span>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>
+                {t('settings.apiSectionTitle', { exchange: exchangeLabel })}
+              </span>
+              <span
+                className="tabular-nums rounded px-1.5 py-0.5 text-[10px] font-medium"
+                style={{
+                  backgroundColor: acctConfigured
+                    ? 'var(--candle-bull-soft)'
+                    : 'var(--bg-elevated)',
+                  color: acctConfigured ? 'var(--pnl-pos)' : 'var(--text-muted)',
+                }}
+              >
+                {acctConfigured
+                  ? t('settings.apiConfigured', {
+                      masked: acctMasked,
+                      balance: acctBalance.toFixed(2),
+                    })
+                  : t('settings.apiNotConfigured')}
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              <input
+                type="text"
+                value={apiKey}
+                onChange={(e) => handleApiKeyChange(e.target.value)}
+                placeholder={
+                  acctConfigured
+                    ? t('settings.apiKeyKeepPlaceholder', { masked: acctMasked })
+                    : t('settings.apiKeyPlaceholder', { envPrefix })
+                }
+                autoComplete="off"
+                className="tabular-nums w-full rounded-[6px] border px-2.5 py-1.5 text-[12px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-hairline)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+
+              <div className="relative">
                 <input
-                  type="number"
-                  step="1"
-                  min="1"
-                  value={bankroll}
-                  onChange={(e) => setBankroll(e.target.value)}
-                  className="tabular-nums w-full rounded-[6px] border px-2.5 py-1.5 text-[13px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+                  type={showSecret ? 'text' : 'password'}
+                  value={apiSecret}
+                  onChange={(e) => {
+                    setErrorMsg(null);
+                    setSuccessMsg(null);
+                    setApiSecret(e.target.value);
+                  }}
+                  placeholder={t('settings.apiSecretPlaceholder', { envPrefix })}
+                  autoComplete="new-password"
+                  className="tabular-nums w-full rounded-[6px] border py-1.5 pr-8 pl-2.5 text-[12px] outline-none transition-colors focus:border-[var(--accent-brand)]"
                   style={{
-                    backgroundColor: 'var(--bg-canvas)',
+                    backgroundColor: 'var(--bg-surface)',
                     borderColor: 'var(--border-hairline)',
                     color: 'var(--text-primary)',
                   }}
                 />
-              </label>
-
-              <label className="block">
-                <span
-                  className="mb-1 block text-[11px] font-medium"
-                  style={{ color: 'var(--text-secondary)' }}
+                <button
+                  type="button"
+                  onClick={() => setShowSecret((v) => !v)}
+                  className="kairos-press absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-1 hover:opacity-80"
+                  style={{ color: 'var(--text-muted)' }}
+                  aria-label={
+                    showSecret
+                      ? t('settings.hideSecretAria')
+                      : t('settings.showSecretAria')
+                  }
                 >
-                  {t('settings.maxLossLabel')}
-                </span>
+                  {showSecret ? (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+
+              {accountExchange === 'okx' ? (
                 <input
-                  type="number"
-                  step="0.5"
-                  min="0.5"
-                  value={maxLoss}
-                  onChange={(e) => setMaxLoss(e.target.value)}
-                  className="tabular-nums w-full rounded-[6px] border px-2.5 py-1.5 text-[13px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+                  type={showSecret ? 'text' : 'password'}
+                  value={apiPassphrase}
+                  onChange={(e) => {
+                    setErrorMsg(null);
+                    setSuccessMsg(null);
+                    setApiPassphrase(e.target.value);
+                  }}
+                  placeholder={t('settings.apiPassphrasePlaceholder')}
+                  autoComplete="new-password"
+                  className="tabular-nums w-full rounded-[6px] border px-2.5 py-1.5 text-[12px] outline-none transition-colors focus:border-[var(--accent-brand)]"
                   style={{
-                    backgroundColor: 'var(--bg-canvas)',
+                    backgroundColor: 'var(--bg-surface)',
                     borderColor: 'var(--border-hairline)',
                     color: 'var(--text-primary)',
                   }}
                 />
-              </label>
+              ) : null}
             </div>
 
-            <div
-              className="flex flex-wrap items-center justify-between gap-2 rounded-[7px] border px-3 py-2 text-[11px]"
-              style={{
-                backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              <span className="flex items-center gap-1.5">
-                <ShieldCheck className="h-3.5 w-3.5" style={{ color: 'var(--candle-bull)' }} />
-                {t('settings.riskSummaryLabel')}
-              </span>
-              <span className="tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                {t('settings.riskSummaryValue', {
-                  major: status.risk_config.max_major_leverage,
-                  alt: status.risk_config.max_alt_leverage,
-                  cooldown: status.risk_config.cooldown_minutes,
-                })}
-              </span>
+            <p className="text-[10px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              {t(permHintKey)}
+            </p>
+
+            {acctSyncError && !errorMsg ? (
+              <p className="text-[11px]" style={{ color: 'var(--pnl-neg)' }}>
+                {t('settings.lastSyncError', { error: acctSyncError })}
+              </p>
+            ) : null}
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[10px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                {t('settings.secretsPrefix')}
+                <code>~/.config/kairos/secrets.env</code>
+                {t('settings.secretsSuffix')}
+              </p>
+              <button
+                type="button"
+                disabled={syncingAccount || saving}
+                onClick={() => void handleImmediateSync()}
+                className="kairos-btn flex shrink-0 items-center gap-1.5 rounded-[6px] border px-2.5 py-1 text-[11px] font-medium disabled:opacity-60"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-hairline)',
+                  color: acctSyncError ? 'var(--pnl-neg)' : 'var(--text-primary)',
+                }}
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${syncingAccount || saving ? 'animate-spin' : ''}`}
+                />
+                <span>{t('settings.syncNow')}</span>
+              </button>
             </div>
           </section>
 
-          {/* Section 2: Interface & Audio */}
+          {/* Section 3: Interface & Audio */}
           <section className="space-y-2.5">
             <div
               className="text-[10px] font-semibold uppercase tracking-wider"
@@ -444,7 +603,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </section>
 
-          {/* Section 3: Network Proxy */}
+          {/* Section 4: Network Proxy */}
           <section className="space-y-2">
             <div
               className="text-[10px] font-semibold uppercase tracking-wider"
@@ -463,7 +622,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="mb-1.5 block text-[11px] font-medium"
                 style={{ color: 'var(--text-secondary)' }}
               >
-                {t('settings.proxyLabel', { exchange: exchangeTitle })}
+                {t('settings.proxyLabel')}
               </span>
               <input
                 type="text"
@@ -488,138 +647,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {t('settings.proxyHint')}
               </span>
             </label>
-          </section>
-
-          {/* Section 4: Read-Only Exchange API */}
-          <section
-            className="rounded-[8px] border p-3"
-            style={{
-              backgroundColor: 'var(--bg-canvas)',
-              borderColor: 'var(--border-hairline)',
-            }}
-          >
-            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-              <span
-                className="flex items-center gap-1.5 font-medium"
-                style={{ color: 'var(--text-primary)' }}
-              >
-                <Lock className="h-3.5 w-3.5" style={{ color: 'var(--accent-info)' }} />
-                {t('settings.apiSectionTitle', { exchange: exchangeLabel })}
-              </span>
-              <span
-                className="tabular-nums rounded px-1.5 py-0.5 text-[10px] font-medium"
-                style={{
-                  backgroundColor: status.account.configured
-                    ? 'var(--candle-bull-soft)'
-                    : 'var(--bg-elevated)',
-                  color: status.account.configured
-                    ? 'var(--pnl-pos)'
-                    : 'var(--text-muted)',
-                }}
-              >
-                {status.account.configured
-                  ? t('settings.apiConfigured', {
-                      masked: status.account.api_key_masked,
-                      balance: status.account.wallet_balance_usd.toFixed(2),
-                    })
-                  : t('settings.apiNotConfigured')}
-              </span>
-            </div>
-
-            <div className="space-y-2">
-              <input
-                type="text"
-                value={apiKey}
-                onChange={(e) => handleApiKeyChange(e.target.value)}
-                placeholder={
-                  status.account.configured
-                    ? t('settings.apiKeyKeepPlaceholder', {
-                        masked: status.account.api_key_masked,
-                      })
-                    : t('settings.apiKeyPlaceholder', { envPrefix })
-                }
-                autoComplete="off"
-                className="tabular-nums w-full rounded-[6px] border px-2.5 py-1.5 text-[12px] outline-none transition-colors focus:border-[var(--accent-brand)]"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-primary)',
-                }}
-              />
-
-              <div className="relative">
-                <input
-                  type={showSecret ? 'text' : 'password'}
-                  value={apiSecret}
-                  onChange={(e) => {
-                    setErrorMsg(null);
-                    setSuccessMsg(null);
-                    setApiSecret(e.target.value);
-                  }}
-                  placeholder={t('settings.apiSecretPlaceholder', { envPrefix })}
-                  autoComplete="new-password"
-                  className="tabular-nums w-full rounded-[6px] border py-1.5 pr-8 pl-2.5 text-[12px] outline-none transition-colors focus:border-[var(--accent-brand)]"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-hairline)',
-                    color: 'var(--text-primary)',
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowSecret((v) => !v)}
-                  className="kairos-press absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-1 hover:opacity-80"
-                  style={{ color: 'var(--text-muted)' }}
-                  aria-label={
-                    showSecret
-                      ? t('settings.hideSecretAria')
-                      : t('settings.showSecretAria')
-                  }
-                >
-                  {showSecret ? (
-                    <EyeOff className="h-3.5 w-3.5" />
-                  ) : (
-                    <Eye className="h-3.5 w-3.5" />
-                  )}
-                </button>
-              </div>
-            </div>
-
-            <p className="mt-2 text-[10px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-              {t(isBinance ? 'settings.apiPermHintBinance' : 'settings.apiPermHintBybit')}
-            </p>
-
-            {status.account.sync_error && !errorMsg ? (
-              <p className="mt-2 text-[11px]" style={{ color: 'var(--pnl-neg)' }}>
-                {t('settings.lastSyncError', { error: status.account.sync_error })}
-              </p>
-            ) : null}
-
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[10px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                {t('settings.secretsPrefix')}
-                <code>~/.config/kairos/secrets.env</code>
-                {t('settings.secretsSuffix')}
-              </p>
-              <button
-                type="button"
-                disabled={syncingAccount || saving}
-                onClick={() => void handleImmediateSync()}
-                className="kairos-btn flex shrink-0 items-center gap-1.5 rounded-[6px] border px-2.5 py-1 text-[11px] font-medium disabled:opacity-60"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-hairline)',
-                  color: status.account.sync_error
-                    ? 'var(--pnl-neg)'
-                    : 'var(--text-primary)',
-                }}
-              >
-                <RefreshCw
-                  className={`h-3 w-3 ${syncingAccount || saving ? 'animate-spin' : ''}`}
-                />
-                <span>{t('settings.syncNow')}</span>
-              </button>
-            </div>
           </section>
 
           {successMsg ? (
@@ -692,7 +719,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             className="kairos-press flex items-center gap-1.5 rounded-[6px] px-3 py-1.5 text-[12px] font-medium hover:brightness-105 disabled:opacity-60"
             style={{
               backgroundColor: 'var(--accent-brand-solid)',
-              color: '#FAF9F5',
+              color: 'var(--bg-canvas)',
             }}
           >
             <RefreshCw className={`h-3.5 w-3.5 ${saving ? 'animate-spin' : ''}`} />

@@ -358,17 +358,26 @@ func (h *wsHub) acquireKlineLocked(key klineSubKey) {
 		sub.refs++
 		return
 	}
+	h.spawnKlineSubLocked(key, 1)
+}
+
+func (h *wsHub) spawnKlineSubLocked(key klineSubKey, refs int) {
 	subCtx, cancel := context.WithCancel(h.ctx)
-	h.klineSubs[key] = &upstreamKlineSub{refs: 1, cancel: cancel}
+	h.klineSubs[key] = &upstreamKlineSub{refs: refs, cancel: cancel}
 
 	sym, tf := key.symbol, key.tf
+	activeEx := "bybit"
+	if h.server != nil {
+		activeEx = h.server.activeExchange()
+	}
 	h.wg.Add(1)
 	go func() {
 		defer h.wg.Done()
 		cb := func(candle types.Candle, closed bool) {
 			h.onUpstreamKline(sym, tf, candle, closed)
 		}
-		if h.server != nil && h.server.pipeline != nil {
+		if h.server != nil && h.server.pipeline != nil &&
+			strings.EqualFold(h.server.pipeline.PrimaryExchange(), activeEx) {
 			if ex := h.server.pipeline.PrimaryExchangeClient(); ex != nil {
 				if ks, ok := ex.(exchange.KlineSubscriber); ok {
 					_ = ks.SubscribeKline(subCtx, sym, tf, cb)
@@ -376,8 +385,29 @@ func (h *wsHub) acquireKlineLocked(key klineSubKey) {
 				}
 			}
 		}
-		_ = exchange.SubscribeKlineForExchange(subCtx, h.server.activeExchange(), sym, tf, cb)
+		_ = exchange.SubscribeKlineForExchange(subCtx, activeEx, sym, tf, cb)
 	}()
+}
+
+// restartKlines tears down and re-establishes active kline streams when the market data source changes.
+func (h *wsHub) restartKlines() {
+	if h == nil || h.closed {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed || len(h.klineSubs) == 0 {
+		return
+	}
+	prev := make(map[klineSubKey]int, len(h.klineSubs))
+	for k, sub := range h.klineSubs {
+		prev[k] = sub.refs
+		sub.cancel()
+		delete(h.klineSubs, k)
+	}
+	for k, refs := range prev {
+		h.spawnKlineSubLocked(k, refs)
+	}
 }
 
 func (h *wsHub) releaseKlineLocked(key klineSubKey) {

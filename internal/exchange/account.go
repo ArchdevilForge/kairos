@@ -22,10 +22,13 @@ const (
 	envBinanceReadonlySecret = "BINANCE_READONLY_API_SECRET"
 	envBybitReadonlyKey      = "BYBIT_READONLY_API_KEY"
 	envBybitReadonlySecret   = "BYBIT_READONLY_API_SECRET"
+	envOKXReadonlyKey        = "OKX_READONLY_API_KEY"
+	envOKXReadonlySecret     = "OKX_READONLY_API_SECRET"
+	envOKXReadonlyPassphrase = "OKX_READONLY_API_PASSPHRASE"
 )
 
 // AccountClient is the shared read-only perpetual account sync interface
-// implemented by exchange account adapters (e.g. Bybit V5, Binance USDT-M).
+// implemented by exchange account adapters (Bybit V5, Binance USDT-M, OKX SWAP).
 type AccountClient interface {
 	Exchange() string
 	HasKeys() bool
@@ -35,12 +38,20 @@ type AccountClient interface {
 	SyncToCache(ctx context.Context, store *cache.Store, journal *storage.Journal, trackedSymbols []string) (*AccountSyncOutcome, error)
 }
 
+// PassphraseAccountClient is implemented by exchanges whose API keys require a passphrase (e.g. OKX).
+type PassphraseAccountClient interface {
+	SetKeysWithPassphrase(apiKey, apiSecret, passphrase string)
+	HasPassphrase() bool
+}
+
 // NewAccountClient constructs a strictly read-only account client for exchangeName.
 // Empty or unknown names default to "bybit".
 func NewAccountClient(exchangeName string) AccountClient {
 	switch strings.ToLower(strings.TrimSpace(exchangeName)) {
 	case "binance":
 		return NewBinanceAccountClient()
+	case "okx":
+		return NewOKXAccountClient()
 	default:
 		return NewBybitAccountClient()
 	}
@@ -153,6 +164,59 @@ func LoadBinanceReadonlyKeys() (apiKey, apiSecret string) {
 // with 0600 permissions, preserving any other key/value entries in that file.
 func SaveBinanceReadonlyKeys(apiKey, apiSecret string) error {
 	return SaveReadonlyKeys(envBinanceReadonlyKey, envBinanceReadonlySecret, apiKey, apiSecret)
+}
+
+// LoadOKXReadonlyKeys loads OKX_READONLY_API_KEY, OKX_READONLY_API_SECRET, and
+// OKX_READONLY_API_PASSPHRASE from environment variables first, falling back to secrets.env.
+func LoadOKXReadonlyKeys() (apiKey, apiSecret, passphrase string) {
+	apiKey, apiSecret = LoadReadonlyKeys(envOKXReadonlyKey, envOKXReadonlySecret)
+	passphrase = cleanCredential(os.Getenv(envOKXReadonlyPassphrase))
+	if passphrase == "" {
+		if p, err := SecretsFilePath(); err == nil {
+			passphrase = cleanCredential(parseEnvFile(p)[envOKXReadonlyPassphrase])
+		}
+	}
+	return apiKey, apiSecret, passphrase
+}
+
+// SaveOKXReadonlyKeys stores read-only OKX credentials in ~/.config/kairos/secrets.env
+// with 0600 permissions, preserving all existing entries.
+func SaveOKXReadonlyKeys(apiKey, apiSecret, passphrase string) error {
+	p, err := SecretsFilePath()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return fmt.Errorf("secrets mkdir: %w", err)
+	}
+	existing := parseEnvFile(p)
+	if k := cleanCredential(apiKey); k != "" {
+		existing[envOKXReadonlyKey] = k
+	}
+	if s := cleanCredential(apiSecret); s != "" {
+		existing[envOKXReadonlySecret] = s
+	}
+	if pw := cleanCredential(passphrase); pw != "" {
+		existing[envOKXReadonlyPassphrase] = pw
+	}
+	keys := make([]string, 0, len(existing))
+	for k := range existing {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	b.WriteString("# Kairos read-only secrets (0600, never commit)\n")
+	for _, k := range keys {
+		b.WriteString(k)
+		b.WriteByte('=')
+		b.WriteString(existing[k])
+		b.WriteByte('\n')
+	}
+	if err := os.WriteFile(p, []byte(b.String()), 0o600); err != nil {
+		return fmt.Errorf("write secrets.env: %w", err)
+	}
+	_ = os.Chmod(p, 0o600)
+	return nil
 }
 
 // MaskAPIKey returns a redacted form suitable for UI display and logs.

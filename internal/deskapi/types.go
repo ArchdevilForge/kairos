@@ -90,6 +90,7 @@ type AccountStatusView struct {
 // DeskStatus is status inside BootstrapPayload.
 type DeskStatus struct {
 	Exchange          string                        `json:"exchange"`
+	AccountExchange   string                        `json:"account_exchange,omitempty"`
 	Symbols           []string                      `json:"symbols"`
 	AvailableSymbols  []string                      `json:"available_symbols,omitempty"`
 	SymbolCatalog     []exchange.TradableInstrument `json:"symbol_catalog,omitempty"`
@@ -104,6 +105,7 @@ type DeskStatus struct {
 	GateHealth        GateHealth                    `json:"gate_health"`
 	RiskConfig        RiskConfigView                `json:"risk_config"`
 	Account           AccountStatusView             `json:"account"`
+	Accounts          map[string]AccountStatusView  `json:"accounts,omitempty"`
 	ProxyURL          string                        `json:"proxy_url,omitempty"`
 }
 
@@ -162,10 +164,15 @@ type UpdateSettingsRequest struct {
 	MaxLossUSD               *float64 `json:"max_loss_usd,omitempty"`
 	Timezone                 *string  `json:"timezone,omitempty"`
 	ProxyURL                 *string  `json:"proxy_url,omitempty"`
+	MarketExchange           *string  `json:"market_exchange,omitempty"`
+	AccountExchange          *string  `json:"account_exchange,omitempty"`
 	BybitReadonlyAPIKey      *string  `json:"bybit_readonly_api_key,omitempty"`
 	BybitReadonlyAPISecret   *string  `json:"bybit_readonly_api_secret,omitempty"`
 	BinanceReadonlyAPIKey    *string  `json:"binance_readonly_api_key,omitempty"`
 	BinanceReadonlyAPISecret *string  `json:"binance_readonly_api_secret,omitempty"`
+	OKXReadonlyAPIKey        *string  `json:"okx_readonly_api_key,omitempty"`
+	OKXReadonlyAPISecret     *string  `json:"okx_readonly_api_secret,omitempty"`
+	OKXReadonlyPassphrase    *string  `json:"okx_readonly_passphrase,omitempty"`
 }
 
 // AccountSyncResponse is returned by POST /api/v1/account/sync.

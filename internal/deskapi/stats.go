@@ -44,7 +44,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		summary.ByDirection = map[string]evaluation.GroupStats{}
 	}
 
-	exName := s.activeExchange()
+	exName := s.activeAccountExchange()
 	var trades []cache.SyncedTrade
 	var openPositions []cache.OpenPosition
 	if s.cache != nil {

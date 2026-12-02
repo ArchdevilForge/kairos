@@ -38,6 +38,10 @@ type accountSyncCall struct {
 type Server struct {
 	pipeline      *engine.Pipeline
 	cache         *cache.Store
+	exchangeMu    sync.RWMutex
+	marketExchange  string
+	accountExchange string
+	marketClients map[string]exchange.Exchange
 	acctClientsMu sync.RWMutex
 	acctClients   map[string]exchange.AccountClient
 	restFallback  exchange.Exchange
@@ -79,13 +83,16 @@ type cachedCycle struct {
 
 // NewServer builds a deskapi Server wired to pipeline, derived cache, and bearer auth token.
 func NewServer(pipeline *engine.Pipeline, cacheStore *cache.Store, token string) *Server {
+	var initMarketEx, initAccountEx string
 	if cacheStore != nil {
-		restoreNonSecretSettings(context.Background(), cacheStore, pipeline)
+		initMarketEx, initAccountEx = restoreNonSecretSettings(context.Background(), cacheStore, pipeline)
 	}
 
 	bgCtx, bgCancel := context.WithCancel(context.Background())
 	exName := "bybit"
-	if pipeline != nil {
+	if initMarketEx != "" {
+		exName = initMarketEx
+	} else if pipeline != nil {
 		if p := strings.ToLower(strings.TrimSpace(pipeline.PrimaryExchange())); p != "" {
 			exName = p
 		}
@@ -95,11 +102,15 @@ func NewServer(pipeline *engine.Pipeline, cacheStore *cache.Store, token string)
 		fb, _ = exchange.New("bybit")
 	}
 	s := &Server{
-		pipeline: pipeline,
-		cache:    cacheStore,
+		pipeline:        pipeline,
+		cache:           cacheStore,
+		marketExchange:  initMarketEx,
+		accountExchange: initAccountEx,
+		marketClients:   make(map[string]exchange.Exchange),
 		acctClients: map[string]exchange.AccountClient{
 			"bybit":   exchange.NewAccountClient("bybit"),
 			"binance": exchange.NewAccountClient("binance"),
+			"okx":     exchange.NewAccountClient("okx"),
 		},
 		restFallback:         fb,
 		token:                token,
@@ -325,10 +336,10 @@ func (s *Server) appendAccountSymbols(
 	return availableSymbols, catalog
 }
 
-func restoreNonSecretSettings(ctx context.Context, cs *cache.Store, p *engine.Pipeline) {
+func restoreNonSecretSettings(ctx context.Context, cs *cache.Store, p *engine.Pipeline) (string, string) {
 	meta, err := cs.GetAllAccountMeta(ctx)
 	if err != nil || len(meta) == 0 {
-		return
+		return "", ""
 	}
 	var bankrollPtr, maxLossPtr *float64
 	var tzPtr *string
@@ -352,6 +363,9 @@ func restoreNonSecretSettings(ctx context.Context, cs *cache.Store, p *engine.Pi
 	if v, ok := meta["setting_proxy_url"]; ok {
 		_ = exchange.SetProxyURL(v)
 	}
+	marketEx, _ := normalizeDeskExchange(meta["setting_market_exchange"])
+	accountEx, _ := normalizeDeskExchange(meta["setting_account_exchange"])
+	return marketEx, accountEx
 }
 
 // Observer returns the DesktopObserver callbacks to register on engine.Pipeline.
@@ -371,6 +385,14 @@ func (s *Server) Close() {
 	if s.restFallback != nil {
 		_ = s.restFallback.Close()
 	}
+	s.exchangeMu.Lock()
+	for _, ex := range s.marketClients {
+		if ex != nil {
+			_ = ex.Close()
+		}
+	}
+	clear(s.marketClients)
+	s.exchangeMu.Unlock()
 }
 
 // Handler returns the HTTP handler with CORS and Bearer/query token enforcement.
@@ -499,14 +521,15 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	syncedTrades := []cache.SyncedTrade{}
 	openPositions := []cache.OpenPosition{}
 	allFills := []cache.TradeFill{}
+	acctEx := s.activeAccountExchange()
 	if s.cache != nil {
-		if st, err := s.cache.ListSyncedTradesForExchange(ctx, exName, ""); err == nil {
+		if st, err := s.cache.ListSyncedTradesForExchange(ctx, acctEx, ""); err == nil {
 			syncedTrades = st
 		}
-		if op, err := s.cache.ListOpenPositionsForExchange(ctx, exName); err == nil {
+		if op, err := s.cache.ListOpenPositionsForExchange(ctx, acctEx); err == nil {
 			openPositions = op
 		}
-		if fl, err := s.cache.ListTradeFillsForExchange(ctx, exName, "", 0); err == nil {
+		if fl, err := s.cache.ListTradeFillsForExchange(ctx, acctEx, "", 0); err == nil {
 			allFills = fl
 		}
 	}
@@ -598,7 +621,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 			SeasonRegime:      pulseView.SeasonRegime,
 			WinterDefenseHint: types.WinterDefenseHintFor(pulseView.SeasonRegime),
 			MarketCycle:       mktCycle,
-			GateHealth:        gateHealth,
+			GateHealth: gateHealth,
 			RiskConfig: RiskConfigView{
 				TradingBankrollUSD: gcfg.TradingBankrollUSD,
 				MaxLossUSD:         gcfg.MaxLossUSD,
@@ -606,7 +629,13 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 				MaxAltLeverage:     gcfg.MaxAltLeverage,
 				CooldownMinutes:    gcfg.CooldownMinutes,
 			},
-			Account:  s.accountStatus(ctx),
+			AccountExchange: acctEx,
+			Account:         s.accountStatusFor(ctx, acctEx),
+			Accounts: map[string]AccountStatusView{
+				"bybit":   s.accountStatusFor(ctx, "bybit"),
+				"binance": s.accountStatusFor(ctx, "binance"),
+				"okx":     s.accountStatusFor(ctx, "okx"),
+			},
 			ProxyURL: exchange.GetProxyURL(),
 		},
 		Tickets:         bundles,
@@ -773,7 +802,7 @@ func (s *Server) runAccountSync(
 	if s.cache == nil {
 		return AccountSyncResponse{}, http.StatusServiceUnavailable, "CACHE_UNAVAILABLE", errors.New("cache store unavailable")
 	}
-	exName := s.activeExchange()
+	exName := s.activeAccountExchange()
 	acctClient := s.activeAccountClient()
 	if !acctClient.HasKeys() {
 		if !force {
@@ -913,6 +942,36 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	marketChanged := false
+	if req.MarketExchange != nil {
+		ex, ok := normalizeDeskExchange(*req.MarketExchange)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "不支持的合约数据源: "+*req.MarketExchange, "INVALID_EXCHANGE")
+			return
+		}
+		s.exchangeMu.Lock()
+		prev := s.marketExchange
+		s.marketExchange = ex
+		s.exchangeMu.Unlock()
+		marketChanged = ex != prev
+		if s.cache != nil {
+			_ = s.cache.SetAccountMeta(r.Context(), "setting_market_exchange", ex)
+		}
+	}
+	if req.AccountExchange != nil {
+		ex, ok := normalizeDeskExchange(*req.AccountExchange)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "不支持的账户交易所: "+*req.AccountExchange, "INVALID_EXCHANGE")
+			return
+		}
+		s.exchangeMu.Lock()
+		s.accountExchange = ex
+		s.exchangeMu.Unlock()
+		if s.cache != nil {
+			_ = s.cache.SetAccountMeta(r.Context(), "setting_account_exchange", ex)
+		}
+	}
+
 	if s.pipeline != nil {
 		s.pipeline.UpdateRiskGateConfig(req.TradingBankrollUSD, req.MaxLossUSD, req.Timezone)
 	}
@@ -925,6 +984,18 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.Timezone != nil && strings.TrimSpace(*req.Timezone) != "" {
 			_ = s.cache.SetAccountMeta(r.Context(), "setting_timezone", strings.TrimSpace(*req.Timezone))
+		}
+	}
+	if marketChanged {
+		s.clearBarsFetchCache()
+		s.cycleCacheMu.Lock()
+		clear(s.cycleCache)
+		s.cycleCacheMu.Unlock()
+		if s.wsHub != nil {
+			s.wsHub.restartKlines()
+		}
+		if s.isBackgroundLoopsRunning() {
+			s.warmCatalogAsync()
 		}
 	}
 	if proxyChanged {
@@ -957,14 +1028,16 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 type readonlyKeySpec struct {
-	exName      string
-	displayName string
-	rawKey      *string
-	rawSecret   *string
-	save        func(string, string) error
-	key         string
-	sec         string
-	client      exchange.AccountClient
+	exName        string
+	displayName   string
+	rawKey        *string
+	rawSecret     *string
+	rawPassphrase *string
+	needsPass     bool
+	key           string
+	sec           string
+	passphrase    string
+	client        exchange.AccountClient
 }
 
 func (s *Server) applyReadonlyKeySettings(ctx context.Context, req UpdateSettingsRequest) (bool, int, string, string) {
@@ -974,14 +1047,20 @@ func (s *Server) applyReadonlyKeySettings(ctx context.Context, req UpdateSetting
 			displayName: "Bybit",
 			rawKey:      req.BybitReadonlyAPIKey,
 			rawSecret:   req.BybitReadonlyAPISecret,
-			save:        exchange.SaveBybitReadonlyKeys,
 		},
 		{
 			exName:      "binance",
 			displayName: "币安",
 			rawKey:      req.BinanceReadonlyAPIKey,
 			rawSecret:   req.BinanceReadonlyAPISecret,
-			save:        exchange.SaveBinanceReadonlyKeys,
+		},
+		{
+			exName:        "okx",
+			displayName:   "OKX",
+			rawKey:        req.OKXReadonlyAPIKey,
+			rawSecret:     req.OKXReadonlyAPISecret,
+			rawPassphrase: req.OKXReadonlyPassphrase,
+			needsPass:     true,
 		},
 	}
 
@@ -993,26 +1072,50 @@ func (s *Server) applyReadonlyKeySettings(ctx context.Context, req UpdateSetting
 		if sp.rawSecret != nil {
 			sp.sec = strings.TrimSpace(*sp.rawSecret)
 		}
-		if sp.key != "" && sp.sec == "" {
+		if sp.rawPassphrase != nil {
+			sp.passphrase = strings.TrimSpace(*sp.rawPassphrase)
+		}
+		if !sp.needsPass && sp.key != "" && sp.sec == "" {
 			if fields := strings.Fields(sp.key); len(fields) == 2 {
 				sp.key, sp.sec = fields[0], fields[1]
 			}
 		}
 		sp.client = s.accountClientFor(sp.exName)
-		if !sp.client.HasKeys() && (sp.key == "") != (sp.sec == "") {
-			return false, http.StatusBadRequest, "INCOMPLETE_API_KEYS", "请同时填写完整的 " + sp.displayName + " 只读 API Key 和 API Secret"
+		if !sp.client.HasKeys() {
+			if sp.needsPass {
+				anySet := sp.key != "" || sp.sec != "" || sp.passphrase != ""
+				allSet := sp.key != "" && sp.sec != "" && sp.passphrase != ""
+				if anySet && !allSet {
+					return false, http.StatusBadRequest, "INCOMPLETE_API_KEYS", "请同时填写完整的 OKX 只读 API Key、Secret 和 Passphrase"
+				}
+			} else if (sp.key == "") != (sp.sec == "") {
+				return false, http.StatusBadRequest, "INCOMPLETE_API_KEYS", "请同时填写完整的 " + sp.displayName + " 只读 API Key 和 API Secret"
+			}
 		}
 	}
 
 	updated := false
 	for _, sp := range specs {
-		if sp.key == "" && sp.sec == "" {
+		if sp.key == "" && sp.sec == "" && sp.passphrase == "" {
 			continue
 		}
-		if err := sp.save(sp.key, sp.sec); err != nil {
+		var err error
+		switch sp.exName {
+		case "bybit":
+			err = exchange.SaveBybitReadonlyKeys(sp.key, sp.sec)
+		case "binance":
+			err = exchange.SaveBinanceReadonlyKeys(sp.key, sp.sec)
+		case "okx":
+			err = exchange.SaveOKXReadonlyKeys(sp.key, sp.sec, sp.passphrase)
+		}
+		if err != nil {
 			return false, http.StatusInternalServerError, "SECRETS_SAVE_FAILED", err.Error()
 		}
-		sp.client.SetKeys(sp.key, sp.sec)
+		if pc, ok := sp.client.(exchange.PassphraseAccountClient); ok && sp.needsPass {
+			pc.SetKeysWithPassphrase(sp.key, sp.sec, sp.passphrase)
+		} else {
+			sp.client.SetKeys(sp.key, sp.sec)
+		}
 		updated = true
 		if s.cache != nil {
 			_ = s.cache.SetExchangeMeta(ctx, sp.exName, "sync_error", "")
@@ -1073,13 +1176,46 @@ func (s *Server) noticeJournal() *storage.NoticeJournal {
 	return nil
 }
 
+func normalizeDeskExchange(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "bybit":
+		return "bybit", true
+	case "binance":
+		return "binance", true
+	case "okx":
+		return "okx", true
+	default:
+		return "", false
+	}
+}
+
 func (s *Server) activeExchange() string {
-	if s != nil && s.pipeline != nil {
-		if p := strings.ToLower(strings.TrimSpace(s.pipeline.PrimaryExchange())); p != "" {
-			return p
+	if s != nil {
+		s.exchangeMu.RLock()
+		mx := s.marketExchange
+		s.exchangeMu.RUnlock()
+		if mx != "" {
+			return mx
+		}
+		if s.pipeline != nil {
+			if p := strings.ToLower(strings.TrimSpace(s.pipeline.PrimaryExchange())); p != "" {
+				return p
+			}
 		}
 	}
 	return "bybit"
+}
+
+func (s *Server) activeAccountExchange() string {
+	if s != nil {
+		s.exchangeMu.RLock()
+		ax := s.accountExchange
+		s.exchangeMu.RUnlock()
+		if ax != "" {
+			return ax
+		}
+	}
+	return s.activeExchange()
 }
 
 func (s *Server) accountClientFor(exName string) exchange.AccountClient {
@@ -1091,7 +1227,7 @@ func (s *Server) accountClientFor(exName string) exchange.AccountClient {
 			if cli, ok := s.acctClients[ex]; ok && cli != nil {
 				return cli
 			}
-			if ex != "binance" {
+			if ex != "binance" && ex != "okx" {
 				if cli, ok := s.acctClients["bybit"]; ok && cli != nil {
 					return cli
 				}
@@ -1102,25 +1238,43 @@ func (s *Server) accountClientFor(exName string) exchange.AccountClient {
 }
 
 func (s *Server) activeAccountClient() exchange.AccountClient {
-	return s.accountClientFor(s.activeExchange())
+	return s.accountClientFor(s.activeAccountExchange())
 }
 
 func (s *Server) ohlcvFetcher() exchange.Exchange {
-	if s.pipeline != nil {
+	exName := s.activeExchange()
+	if s.pipeline != nil && strings.EqualFold(s.pipeline.PrimaryExchange(), exName) {
 		if ex := s.pipeline.PrimaryExchangeClient(); ex != nil {
 			return ex
 		}
+	}
+	if s.restFallback != nil && strings.EqualFold(s.restFallback.Name(), exName) {
+		return s.restFallback
+	}
+	s.exchangeMu.Lock()
+	defer s.exchangeMu.Unlock()
+	if s.marketClients == nil {
+		s.marketClients = make(map[string]exchange.Exchange)
+	}
+	if cli, ok := s.marketClients[exName]; ok && cli != nil {
+		return cli
+	}
+	cli, err := exchange.New(exName)
+	if err == nil && cli != nil {
+		s.marketClients[exName] = cli
+		return cli
 	}
 	return s.restFallback
 }
 
 func (s *Server) trackedSymbols(ctx context.Context) []string {
 	var syms []string
-	if s.pipeline != nil {
+	exName := s.activeExchange()
+	if s.pipeline != nil && strings.EqualFold(s.pipeline.PrimaryExchange(), exName) {
 		syms = s.pipeline.TrackedSymbols()
 	}
 	if len(syms) == 0 && s.cache != nil {
-		syms, _ = s.cache.ListCachedSymbolsForSource(ctx, s.activeExchange())
+		syms, _ = s.cache.ListCachedSymbolsForSource(ctx, exName)
 	}
 	if len(syms) == 0 {
 		syms = []string{"BTC/USDT:USDT", "ETH/USDT:USDT", "SOL/USDT:USDT"}
@@ -1129,8 +1283,11 @@ func (s *Server) trackedSymbols(ctx context.Context) []string {
 }
 
 func (s *Server) accountStatus(ctx context.Context) AccountStatusView {
-	exName := s.activeExchange()
-	acctClient := s.activeAccountClient()
+	return s.accountStatusFor(ctx, s.activeAccountExchange())
+}
+
+func (s *Server) accountStatusFor(ctx context.Context, exName string) AccountStatusView {
+	acctClient := s.accountClientFor(exName)
 	view := AccountStatusView{
 		Exchange:     exName,
 		Configured:   acctClient.HasKeys(),

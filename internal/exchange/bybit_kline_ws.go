@@ -94,11 +94,13 @@ func (b *bybitExchange) SubscribeKline(ctx context.Context, symbol, tf string, o
 }
 
 // SubscribeKlineForExchange subscribes to live kline updates on the named exchange
-// ("binance" or "bybit", defaulting to "bybit" when empty/unknown).
+// ("binance", "okx", or "bybit", defaulting to "bybit" when empty/unknown).
 func SubscribeKlineForExchange(ctx context.Context, exchangeName, symbol, tf string, onKline func(types.Candle, bool)) error {
 	switch strings.ToLower(strings.TrimSpace(exchangeName)) {
 	case "binance":
 		return SubscribeKline(ctx, symbol, tf, onKline)
+	case "okx":
+		return newOKX().SubscribeKline(ctx, symbol, tf, onKline)
 	default:
 		return newBybit().SubscribeKline(ctx, symbol, tf, onKline)
 	}

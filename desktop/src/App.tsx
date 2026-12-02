@@ -933,6 +933,7 @@ function AppShell() {
           {activeView === 'watch' ? (
             <div key="view-watch" className="kairos-animate-view h-full w-full">
               <WatchWorkspace
+                key={`watch-${bootstrap.status.exchange}`}
                 client={client}
                 bootstrap={bootstrap}
                 activeSymbol={activeSymbol}
@@ -963,6 +964,7 @@ function AppShell() {
                 }
               >
                 <ReviewWorkspace
+                  key={`review-${bootstrap.status.exchange}`}
                   client={client}
                   bootstrap={bootstrap}
                   initialSymbol={reviewTarget.symbol || activeSymbol}
@@ -1020,7 +1022,7 @@ function AppShell() {
                   </div>
                 }
               >
-                <TrainWorkspace client={client} bootstrap={bootstrap} />
+                <TrainWorkspace key={`train-${bootstrap.status.exchange}`} client={client} bootstrap={bootstrap} />
               </Suspense>
             </div>
           ) : null}

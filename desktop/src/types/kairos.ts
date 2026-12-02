@@ -528,6 +528,7 @@ export interface SymbolCatalogItem {
 
 export interface DeskStatus {
   exchange: string;
+  account_exchange?: string;
   symbols: string[];
   available_symbols?: string[];
   symbol_catalog?: SymbolCatalogItem[];
@@ -552,6 +553,7 @@ export interface DeskStatus {
     cooldown_minutes: number;
   };
   account: AccountStatusView;
+  accounts?: Record<string, AccountStatusView>;
   proxy_url?: string;
 }
 
@@ -618,10 +620,15 @@ export interface UpdateSettingsRequest {
   max_loss_usd?: number;
   timezone?: string;
   proxy_url?: string;
+  market_exchange?: string;
+  account_exchange?: string;
   bybit_readonly_api_key?: string;
   bybit_readonly_api_secret?: string;
   binance_readonly_api_key?: string;
   binance_readonly_api_secret?: string;
+  okx_readonly_api_key?: string;
+  okx_readonly_api_secret?: string;
+  okx_readonly_passphrase?: string;
 }
 
 export interface AccountSyncResponse {

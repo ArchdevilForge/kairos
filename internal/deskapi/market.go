@@ -112,7 +112,7 @@ func (s *Server) resolveMarketSymbol(ctx context.Context, exName, sym string) (s
 		if resolved, ok := exchange.ResolveTradableSymbol(catalog, sym); ok && allow[resolved] {
 			return resolved, true
 		}
-		return sym, s.isAccountSymbol(ctx, exName, sym) || s.isCachedSymbol(ctx, exName, sym)
+		return sym, s.isAccountSymbol(ctx, s.activeAccountExchange(), sym) || s.isCachedSymbol(ctx, exName, sym)
 	}
 	return sym, true
 }
@@ -219,14 +219,15 @@ func (s *Server) handleReplayState(w http.ResponseWriter, r *http.Request) {
 	drawings := []cache.ChartDrawing{}
 	fills := []cache.TradeFill{}
 	syncedTrades := []cache.SyncedTrade{}
+	acctEx := s.activeAccountExchange()
 	if s.cache != nil {
 		if d, err := s.cache.ListDrawings(ctx, sym, cursorTS); err == nil && d != nil {
 			drawings = d
 		}
-		if fl, err := s.cache.ListTradeFillsForExchange(ctx, exName, sym, cursorTS*1000); err == nil && fl != nil {
+		if fl, err := s.cache.ListTradeFillsForExchange(ctx, acctEx, sym, cursorTS*1000); err == nil && fl != nil {
 			fills = fl
 		}
-		if st, err := s.cache.ListSyncedTradesForExchange(ctx, exName, sym); err == nil {
+		if st, err := s.cache.ListSyncedTradesForExchange(ctx, acctEx, sym); err == nil {
 			syncedTrades = st
 		}
 	}

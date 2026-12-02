@@ -86,14 +86,17 @@ func ResetTradableCaches() {
 	bybitTradableCache.catalog = nil
 	bybitTradableCache.inFlight = nil
 	bybitTradableCache.mu.Unlock()
+	resetOKXTradableCache()
 }
 
 // FetchCryptoPerpSymbols returns active USDT crypto perpetual symbols for the
-// given exchange ("bybit" or "binance", defaulting to "bybit" when empty/unknown).
+// given exchange ("bybit", "binance", or "okx", defaulting to "bybit" when empty/unknown).
 func FetchCryptoPerpSymbols(ctx context.Context, exchangeName string) ([]string, map[string]bool, error) {
 	switch strings.ToLower(strings.TrimSpace(exchangeName)) {
 	case "binance":
 		return FetchBinanceCryptoPerpSymbols(ctx)
+	case "okx":
+		return FetchOKXCryptoPerpSymbols(ctx)
 	default:
 		return FetchBybitCryptoPerpSymbols(ctx)
 	}
@@ -119,6 +122,8 @@ func FetchTradablePerpCatalog(ctx context.Context, exchangeName string) ([]Trada
 			})
 		}
 		return catalog, allow, nil
+	case "okx":
+		return FetchOKXTradablePerpCatalog(ctx)
 	default:
 		return FetchBybitTradablePerpCatalog(ctx)
 	}

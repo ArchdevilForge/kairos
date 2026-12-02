@@ -1,16 +1,28 @@
 import { t, type Locale } from '../i18n';
 import type { DeskStatus, WavePhase } from '../types/kairos';
 
-export type AccountExchange = 'bybit' | 'binance';
+export type AccountExchange = 'bybit' | 'binance' | 'okx';
+
+function normalizeExchangeName(raw?: string | null): AccountExchange {
+  const clean = (raw || '').trim().toLowerCase();
+  if (clean === 'binance' || clean === 'okx' || clean === 'bybit') {
+    return clean;
+  }
+  return 'bybit';
+}
+
+/** Resolve active futures market data source exchange, defaulting to Bybit. */
+export function resolveMarketExchange(
+  status?: Pick<DeskStatus, 'exchange'> | null,
+): AccountExchange {
+  return normalizeExchangeName(status?.exchange);
+}
 
 /** Resolve active read-only account exchange, defaulting to Bybit. */
 export function resolveAccountExchange(
-  status?: Pick<DeskStatus, 'exchange' | 'account'> | null,
+  status?: Pick<DeskStatus, 'exchange' | 'account_exchange' | 'account'> | null,
 ): AccountExchange {
-  const raw = (status?.account?.exchange || status?.exchange || 'bybit')
-    .trim()
-    .toLowerCase();
-  return raw === 'binance' ? 'binance' : 'bybit';
+  return normalizeExchangeName(status?.account_exchange || status?.account?.exchange || status?.exchange);
 }
 
 /** Return localized display name for an exchange. */
@@ -20,6 +32,9 @@ export function formatExchangeLabel(
 ): string {
   if (exchange === 'binance') {
     return locale === 'zh' ? '币安' : 'Binance';
+  }
+  if (exchange === 'okx') {
+    return 'OKX';
   }
   return 'Bybit';
 }
