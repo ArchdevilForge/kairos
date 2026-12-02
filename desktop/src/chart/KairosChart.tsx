@@ -1,4 +1,5 @@
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -380,7 +381,7 @@ function toChartOptions(
       secondsVisible: false,
       rightOffset: 6,
       barSpacing: 8,
-      minBarSpacing: 1.5,
+      minBarSpacing: 0.5,
       shiftVisibleRangeOnNewBar: !overrides?.disableAutoShiftRight,
       tickMarkFormatter: (time: Time, tickMarkType: TickMarkType) =>
         overrides?.tickFormatter
@@ -399,7 +400,7 @@ function toChartOptions(
   };
 }
 
-export default function KairosChart({
+const KairosChart = memo(function KairosChart({
   chartId = 'main',
   symbol,
   timeframe,
@@ -1069,7 +1070,7 @@ export default function KairosChart({
       if (isRestoringPrependRef.current) return;
       try {
         const logical = chart.timeScale().getVisibleLogicalRange();
-        if (logical && logical.from < 50 && barsRef.current.length > 0) {
+        if (logical && logical.from < 120 && barsRef.current.length > 0) {
           onLoadMoreHistoryRef.current?.(barsRef.current[0].time);
         }
       } catch {
@@ -1278,7 +1279,7 @@ export default function KairosChart({
             } catch {
               // Ignore restore error.
             }
-            if (nextFrom < 50 && bars.length > 0) {
+            if (nextFrom < 120 && bars.length > 0) {
               queueMicrotask(() => {
                 onLoadMoreHistoryRef.current?.(barsRef.current[0]?.time ?? bars[0].time);
               });
@@ -2780,7 +2781,9 @@ export default function KairosChart({
       </div>
     </div>
   );
-}
+});
+
+export default KairosChart;
 
 function ToolButton({
   active,

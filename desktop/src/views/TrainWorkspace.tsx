@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronRight,
   FastForward,
@@ -64,11 +64,35 @@ interface ReplayDataset {
 const DEFAULT_REPLAY_TFS: readonly ReplayTf[] = ['1h', '15m', '5m'];
 const INITIAL_BALANCE_USD = 10000;
 const TAKER_FEE_RATE = 0.0004;
+const MAX_BARS_PER_TF = 4500;
+const EMPTY_PRICE_LINES: ChartPriceLineSpec[] = [];
+const EMPTY_FILLS: TradeFillItem[] = [];
+const TF_ONLY_ARRAY: Record<ReplayTf, readonly Timeframe[]> = {
+  '1h': ['1h'],
+  '15m': ['15m'],
+  '5m': ['5m'],
+};
+const DEEP_CRYPTO_BASES = new Set([
+  'BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'AVAX', 'LINK', 'LTC',
+  'DOT', 'UNI', 'AAVE', 'NEAR', 'APT', 'ARB', 'OP', 'SUI', 'TON', 'TRX',
+  'ATOM', 'ETC', 'BCH', 'FIL', 'INJ',
+]);
 const SPEED_MS: Record<1 | 2 | 5, number> = {
   1: 650,
   2: 320,
   5: 130,
 };
+
+function upperBoundClosed5m(bars: readonly Bar[], cursorTs: number): number {
+  let lo = 0;
+  let hi = bars.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (bars[mid].time + 300 <= cursorTs) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
 
 function stripQuoteSuffix(sym: string): string {
   return sym.replace(/:USDT$/i, '');
@@ -208,9 +232,19 @@ function evalBarExit(
   return null;
 }
 
-export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstrap }) => {
+const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap }) => {
   const { t, locale } = useI18n();
   const isZh = locale === 'zh';
+
+  const catalogBySymbol = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of bootstrap.status.symbol_catalog ?? []) {
+      if (item.symbol && item.symbol_type) {
+        map.set(item.symbol, item.symbol_type.toLowerCase());
+      }
+    }
+    return map;
+  }, [bootstrap.status.symbol_catalog]);
 
   const symbolOptions = useMemo<string[]>(() => {
     const raw =
@@ -219,8 +253,31 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
         : bootstrap.status.symbols && bootstrap.status.symbols.length > 0
           ? bootstrap.status.symbols
           : ['BTC/USDT:USDT', 'ETH/USDT:USDT', 'SOL/USDT:USDT'];
-    return Array.from(new Set(raw));
-  }, [bootstrap.status.available_symbols, bootstrap.status.symbols]);
+    const uniq = Array.from(new Set(raw));
+    // Show crypto pairs first in dropdown; non-crypto (stock/tradfi/forex) remain selectable at tail.
+    const cryptoSyms: string[] = [];
+    const otherSyms: string[] = [];
+    for (const sym of uniq) {
+      const st = catalogBySymbol.get(sym);
+      if (st && st !== 'crypto') otherSyms.push(sym);
+      else cryptoSyms.push(sym);
+    }
+    return [...cryptoSyms, ...otherSyms];
+  }, [bootstrap.status.available_symbols, bootstrap.status.symbols, catalogBySymbol]);
+
+  const randomCryptoPool = useMemo<string[]>(() => {
+    const cryptoOnly = symbolOptions.filter((sym) => {
+      const st = catalogBySymbol.get(sym);
+      return !st || st === 'crypto';
+    });
+    if (cryptoOnly.length === 0) return symbolOptions;
+    const topSet = new Set(bootstrap.status.symbols ?? []);
+    const preferred = cryptoOnly.filter((sym) => {
+      const base = sym.split('/')[0]?.toUpperCase() ?? '';
+      return topSet.has(sym) || DEEP_CRYPTO_BASES.has(base);
+    });
+    return preferred.length > 0 ? preferred : cryptoOnly;
+  }, [bootstrap.status.symbols, catalogBySymbol, symbolOptions]);
 
   const initialSymbol = useMemo(
     () => (symbolOptions.includes('BTC/USDT:USDT') ? 'BTC/USDT:USDT' : symbolOptions[0]),
@@ -241,6 +298,15 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
     } catch {
       return false;
     }
+  });
+  const [randomDays, setRandomDays] = useState<30 | 180 | 365 | 730>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem('kairos.train.randomDays'));
+      if (saved === 30 || saved === 180 || saved === 365 || saved === 730) return saved;
+    } catch {
+      // Ignore storage error.
+    }
+    return 365;
   });
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -295,7 +361,10 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
       if (!preferredOrder.includes(id)) ordered.push(h);
     }
     if (ordered.length >= 2) {
-      syncDisposeRef.current = syncChartGroup(ordered, { syncRange: syncZoomRef.current });
+      syncDisposeRef.current = syncChartGroup(ordered, {
+        syncRange: syncZoomRef.current,
+        syncRangeMode: 'proportional',
+      });
     }
   }, []);
 
@@ -307,6 +376,14 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
     }
     resyncCharts();
   }, [syncZoom, resyncCharts]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('kairos.train.randomDays', String(randomDays));
+    } catch {
+      // Ignore storage error.
+    }
+  }, [randomDays]);
 
   useEffect(() => {
     return () => {
@@ -333,10 +410,11 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
     [resyncCharts],
   );
 
-  // Visible bars strictly at or before cursorTs
+  // Visible bars strictly at or before cursorTs (binary search slice avoids scanning tail)
   const visible5mBars = useMemo<Bar[]>(() => {
-    if (!dataset || cursorTs <= 0) return [];
-    return dataset.bars5m.filter((b) => b.time + 300 <= cursorTs);
+    if (!dataset || cursorTs <= 0 || dataset.bars5m.length === 0) return [];
+    const endIdx = upperBoundClosed5m(dataset.bars5m, cursorTs);
+    return dataset.bars5m.slice(0, endIdx);
   }, [cursorTs, dataset]);
 
   const visible15mBars = useMemo<Bar[]>(() => {
@@ -437,13 +515,26 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
         if (loadReqIdRef.current !== reqId) return;
 
         if (res5m.bars.length === 0 && fetchBefore5m < nowSec - 600) {
-          res5m = await client.getMarketBars({
-            symbol,
-            tf: '5m',
-            limit: 1000,
-            beforeTs: nowSec,
-          });
-          if (loadReqIdRef.current !== reqId) return;
+          // If a distant random timestamp precedes coin listing, try 90d back before falling back to now.
+          if (targetTs < nowSec - 95 * 86400) {
+            const fallback90Before = Math.min(nowSec, nowSec - 90 * 86400 + 400 * 300);
+            res5m = await client.getMarketBars({
+              symbol,
+              tf: '5m',
+              limit: 1000,
+              beforeTs: fallback90Before,
+            });
+            if (loadReqIdRef.current !== reqId) return;
+          }
+          if (res5m.bars.length === 0) {
+            res5m = await client.getMarketBars({
+              symbol,
+              tf: '5m',
+              limit: 1000,
+              beforeTs: nowSec,
+            });
+            if (loadReqIdRef.current !== reqId) return;
+          }
         }
 
         const bars5m = mergeBarsSorted(res5m.bars, []);
@@ -477,13 +568,13 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
           client.getMarketBars({
             symbol,
             tf: '15m',
-            limit: 600,
+            limit: 1000,
             beforeTs: effectiveCursorTs - 900 + 1,
           }),
           client.getMarketBars({
             symbol,
             tf: '1h',
-            limit: 600,
+            limit: 1000,
             beforeTs: effectiveCursorTs - 3600 + 1,
           }),
         ]);
@@ -513,6 +604,35 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
           bars15m,
           bars1h,
         });
+
+        // Silently warm an extra page of 5m history behind cursor so users can zoom out smoothly.
+        if (bars5m.length >= 200 && bars5m[0].time > 0) {
+          const oldest5m = bars5m[0].time;
+          const warmKey = `${nextKey}|5m`;
+          historyFetchRef.current.set(warmKey, { inFlight: true, exhausted: false });
+          void client
+            .getMarketBars({ symbol, tf: '5m', limit: 800, beforeTs: oldest5m })
+            .then((extra) => {
+              if (sessionKeyRef.current !== nextKey) return;
+              const older = extra.bars.filter((b) => b.time < oldest5m);
+              historyFetchRef.current.set(warmKey, {
+                inFlight: false,
+                exhausted: older.length === 0,
+              });
+              if (older.length > 0) {
+                setDataset((prev) =>
+                  prev && prev.sessionKey === nextKey
+                    ? { ...prev, bars5m: mergeBarsSorted(older, prev.bars5m) }
+                    : prev,
+                );
+              }
+            })
+            .catch(() => {
+              if (sessionKeyRef.current === nextKey) {
+                historyFetchRef.current.set(warmKey, { inFlight: false, exhausted: false });
+              }
+            });
+        }
       } catch (err) {
         if (loadReqIdRef.current !== reqId) return;
         setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -534,15 +654,15 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
   }, [initialSymbol, loadReplayAt]);
 
   const handleRandomSession = useCallback(() => {
-    const pool = symbolOptions.length > 1
-      ? symbolOptions.filter((s) => s !== selectedSymbol)
-      : symbolOptions;
+    const pool = randomCryptoPool.length > 1
+      ? randomCryptoPool.filter((s) => s !== selectedSymbol)
+      : randomCryptoPool;
     const nextSym = pool[Math.floor(Math.random() * pool.length)] ?? selectedSymbol;
     const nowSec = Math.floor(Date.now() / 1000);
-    const daysBack = 3 + Math.random() * 87;
+    const daysBack = 3 + Math.random() * (randomDays - 3);
     const rawTs = Math.floor((nowSec - daysBack * 86400) / 300) * 300;
     void loadReplayAt(nextSym, rawTs, { exact: false });
-  }, [loadReplayAt, selectedSymbol, symbolOptions]);
+  }, [loadReplayAt, randomCryptoPool, randomDays, selectedSymbol]);
 
   const handleJumpTime = useCallback(() => {
     const parsed = fromDateTimeLocalValue(timeInput);
@@ -558,11 +678,21 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
     [cursorTs, loadReplayAt, timeInput],
   );
 
-  // Seamless scroll-left infinite history pagination
+  // Seamless scroll-left infinite history pagination (capped at MAX_BARS_PER_TF)
   const handleLoadMoreHistory = useCallback(
     async (tf: ReplayTf, oldestTimeSec: number) => {
       if (!dataset || !Number.isFinite(oldestTimeSec) || oldestTimeSec <= 0) return;
+      const existingLen =
+        tf === '5m'
+          ? dataset.bars5m.length
+          : tf === '15m'
+            ? dataset.bars15m.length
+            : dataset.bars1h.length;
       const key = `${dataset.sessionKey}|${tf}`;
+      if (existingLen >= MAX_BARS_PER_TF) {
+        historyFetchRef.current.set(key, { inFlight: false, exhausted: true });
+        return;
+      }
       const guard = historyFetchRef.current.get(key) ?? { inFlight: false, exhausted: false };
       if (guard.inFlight || guard.exhausted) return;
 
@@ -604,6 +734,17 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
     [client, dataset],
   );
 
+  const loadMoreFnRef = useRef(handleLoadMoreHistory);
+  loadMoreFnRef.current = handleLoadMoreHistory;
+  const loadMoreHandlers = useMemo<Record<ReplayTf, (oldestTs: number) => void>>(
+    () => ({
+      '1h': (ts: number) => void loadMoreFnRef.current('1h', ts),
+      '15m': (ts: number) => void loadMoreFnRef.current('15m', ts),
+      '5m': (ts: number) => void loadMoreFnRef.current('5m', ts),
+    }),
+    [],
+  );
+
   // Background forward prefetch when user steps close to right edge of cached buffer
   const prefetchForwardIfNeeded = useCallback(
     async (ds: ReplayDataset, nextCursorTs: number) => {
@@ -631,11 +772,17 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
           return;
         }
         forwardFetchRef.current = { inFlight: false, exhausted: false };
-        setDataset((prev) =>
-          prev && prev.sessionKey === capturedSession
-            ? { ...prev, bars5m: mergeBarsSorted(prev.bars5m, newer) }
-            : prev,
-        );
+        setDataset((prev) => {
+          if (!prev || prev.sessionKey !== capturedSession) return prev;
+          let merged = mergeBarsSorted(prev.bars5m, newer);
+          if (merged.length > MAX_BARS_PER_TF) {
+            const cIdx = upperBoundClosed5m(merged, nextCursorTs);
+            if (cIdx > 800) {
+              merged = merged.slice(merged.length - MAX_BARS_PER_TF);
+            }
+          }
+          return { ...prev, bars5m: merged };
+        });
       } catch {
         if (sessionKeyRef.current === capturedSession) {
           forwardFetchRef.current.inFlight = false;
@@ -1022,6 +1169,23 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
             <Shuffle className="h-3 w-3" />
             <span>{t('train.randomDrill')}</span>
           </button>
+
+          <select
+            aria-label="Random Range"
+            value={randomDays}
+            onChange={(e) => setRandomDays(Number(e.target.value) as 30 | 180 | 365 | 730)}
+            className="rounded border px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
+            style={{
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <option value={30}>{t('train.range30d')}</option>
+            <option value={180}>{t('train.range180d')}</option>
+            <option value={365}>{t('train.range365d')}</option>
+            <option value={730}>{t('train.range730d')}</option>
+          </select>
         </div>
 
         {/* Center: 3-Pane / Single-TF switcher */}
@@ -1207,16 +1371,16 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
                     chartId={`naked-train-${tf}`}
                     symbol={dataset?.symbol ?? selectedSymbol}
                     timeframe={tf as Timeframe}
-                    availableTimeframes={[tf as Timeframe]}
+                    availableTimeframes={TF_ONLY_ARRAY[tf]}
                     showTimeframeTabs={false}
                     bars={bars}
                     followLatest
                     loading={loading && bars.length === 0}
                     loadingMore={Boolean(loadingMoreByTf[tf])}
-                    priceLines={tf === '5m' ? priceLines5m : []}
-                    fills={tf === '5m' ? visibleFills5m : []}
+                    priceLines={tf === '5m' ? priceLines5m : EMPTY_PRICE_LINES}
+                    fills={tf === '5m' ? visibleFills5m : EMPTY_FILLS}
                     headerBadge={tf.toUpperCase()}
-                    onLoadMoreHistory={(oldestTs: number) => void handleLoadMoreHistory(tf, oldestTs)}
+                    onLoadMoreHistory={loadMoreHandlers[tf]}
                     onChartPriceClick={tf === '5m' ? handleChartPricePick : undefined}
                     onDragPriceLine={tf === '5m' ? handleDragPriceLine : undefined}
                     onChartReady={registerSync(`naked-train-${tf}`)}
@@ -1648,3 +1812,14 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
     </div>
   );
 };
+
+function areTrainPropsEqual(prev: TrainWorkspaceProps, next: TrainWorkspaceProps): boolean {
+  return (
+    prev.client === next.client &&
+    prev.bootstrap.status.available_symbols === next.bootstrap.status.available_symbols &&
+    prev.bootstrap.status.symbols === next.bootstrap.status.symbols &&
+    prev.bootstrap.status.symbol_catalog === next.bootstrap.status.symbol_catalog
+  );
+}
+
+export const TrainWorkspace = memo(TrainWorkspaceInner, areTrainPropsEqual);

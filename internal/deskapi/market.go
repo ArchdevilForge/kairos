@@ -481,19 +481,28 @@ func aggregateCandles(openTS int64, slice []types.Candle) (types.Candle, bool) {
 	return agg, true
 }
 
-func (s *Server) isBarsCacheFresh(sym, tf string, maxAge time.Duration) bool {
-	key := sym + "|" + tf
+func (s *Server) isKeyFresh(key string, maxAge time.Duration) bool {
 	s.barsFetchMu.Lock()
 	at, ok := s.barsFetchAt[key]
 	s.barsFetchMu.Unlock()
 	return ok && time.Since(at) < maxAge
 }
 
-func (s *Server) markBarsCacheFetched(sym, tf string) {
-	key := sym + "|" + tf
+func (s *Server) markKeyFetched(key string) {
 	s.barsFetchMu.Lock()
+	if len(s.barsFetchAt) > 1024 {
+		clear(s.barsFetchAt)
+	}
 	s.barsFetchAt[key] = time.Now()
 	s.barsFetchMu.Unlock()
+}
+
+func (s *Server) isBarsCacheFresh(sym, tf string, maxAge time.Duration) bool {
+	return s.isKeyFresh(sym+"|"+tf, maxAge)
+}
+
+func (s *Server) markBarsCacheFetched(sym, tf string) {
+	s.markKeyFetched(sym + "|" + tf)
 }
 
 func (s *Server) clearBarsFetchCache() {
@@ -559,11 +568,19 @@ func (s *Server) loadBarsWithFallback(ctx context.Context, sym, tf string, limit
 	fetchLim := 0
 	timeout := 8 * time.Second
 	tfSec := maxInt64(60, tfDurationSec(tf))
+	histKey := ""
+	if beforeTS > 0 {
+		histKey = "hist|" + sym + "|" + tf + "|" + strconv.FormatInt(beforeTS/(tfSec*50), 10)
+	}
 	if len(cached) < limit {
-		fetchLim = limit
+		if beforeTS <= 0 || len(cached) == 0 || !s.isKeyFresh(histKey, 5*time.Minute) {
+			fetchLim = limit
+		}
 	} else if beforeTS > 0 && len(cached) > 0 {
 		if _, hasGap := earliestGapPrevTS(cached, tfSec); hasGap || beforeTS-cached[len(cached)-1].Timestamp > tfSec*2 {
-			fetchLim = limit
+			if !s.isKeyFresh(histKey, 5*time.Minute) {
+				fetchLim = limit
+			}
 		}
 	} else if beforeTS == 0 && len(cached) >= limit {
 		gapPrevTS, hasGap := earliestGapPrevTS(cached, tfSec)
@@ -597,10 +614,14 @@ func (s *Server) loadBarsWithFallback(ctx context.Context, sym, tf string, limit
 			}
 			fetched, err := ex.FetchOHLCV(reqCtx, sym, tf, fetchLim, beforeMs)
 			cancel()
-			if err == nil && len(fetched) > 0 {
-				if beforeTS == 0 {
+			if err == nil {
+				if beforeTS > 0 {
+					s.markKeyFetched(histKey)
+				} else {
 					s.markBarsCacheFetched(sym, tf)
 				}
+			}
+			if err == nil && len(fetched) > 0 {
 				if s.cache != nil {
 					_ = s.cache.UpsertKlines(ctx, sym, tf, source, fetched)
 					if reloaded, err := s.cache.GetKlinesForSource(ctx, sym, tf, source, limit, beforeTS); err == nil && len(reloaded) > 0 {

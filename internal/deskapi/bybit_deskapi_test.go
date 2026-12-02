@@ -17,6 +17,7 @@ import (
 	"github.com/ArchdevilForge/kairos/internal/deskapi"
 	"github.com/ArchdevilForge/kairos/internal/exchange"
 	"github.com/ArchdevilForge/kairos/internal/storage"
+	"github.com/ArchdevilForge/kairos/internal/types"
 	"github.com/coder/websocket"
 )
 
@@ -409,5 +410,102 @@ func TestAccountSyncStaleAwareCoalescingAndBackgroundAutoSync(t *testing.T) {
 	}
 	if autoClient.syncCall.Load() < 2 {
 		t.Fatalf("expected StartBackgroundLoops to run automatic syncs (>=2), got %d", autoClient.syncCall.Load())
+	}
+}
+
+func TestHistoricalGapRefetchCooldown(t *testing.T) {
+	var klineCalls atomic.Int64
+	rt := fnRT(func(req *http.Request) (*http.Response, error) {
+		var body string
+		switch req.URL.Path {
+		case "/v5/market/instruments-info":
+			body = `{"retCode":0,"result":{"nextPageCursor":"","list":[
+				{"symbol":"BTCUSDT","contractType":"LinearPerpetual","status":"Trading","quoteCoin":"USDT","settleCoin":"USDT","launchTime":"1600000000000"}
+			]}}`
+		case "/v5/market/tickers":
+			body = `{"retCode":0,"result":{"list":[{"symbol":"BTCUSDT","turnover24h":"5000000000"}]}}`
+		case "/v5/market/kline":
+			klineCalls.Add(1)
+			body = `{"retCode":0,"result":{"list":[
+				["1750010400000","60100","60200","60000","60150","100","6015000"],
+				["1750009500000","60000","60150","59950","60100","95","5709500"]
+			]}}`
+		default:
+			body = `{"retCode":0,"result":{"list":[]}}`
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}, nil
+	})
+	cleanup := exchange.SetBybitTestHooks(rt, "")
+	defer cleanup()
+
+	store, err := cache.Open(filepath.Join(t.TempDir(), "hist-cooldown.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	// Seed 200 historical 15m candles with a synthetic gap in the middle so hasGap=true.
+	baseTS := int64(1749800000)
+	candles := make([]types.Candle, 0, 200)
+	for i := 0; i < 200; i++ {
+		ts := baseTS + int64(i)*900
+		if i >= 50 {
+			ts += 3600 // 1h gap
+		}
+		candles = append(candles, types.Candle{
+			Timestamp: ts,
+			Open:      60000,
+			High:      60100,
+			Low:       59900,
+			Close:     60050,
+			Volume:    100,
+		})
+	}
+	ctx := context.Background()
+	if err := store.UpsertKlines(ctx, "BTC/USDT:USDT", "15m", "bybit", candles); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := deskapi.NewServer(nil, store, "test-tok")
+	defer srv.Close()
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	beforeTS := baseTS + 201*900 + 3600
+	url := ts.URL + "/api/v1/market/bars?symbol=BTC%2FUSDT%3AUSDT&tf=15m&limit=200&before_ts=" + "1750000000"
+	_ = beforeTS
+
+	req1, _ := http.NewRequest(http.MethodGet, url, nil)
+	req1.Header.Set("Authorization", "Bearer test-tok")
+	resp1, err := http.DefaultClient.Do(req1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp1.Body.Close()
+	if resp1.StatusCode != http.StatusOK {
+		t.Fatalf("first historical bars call status=%d", resp1.StatusCode)
+	}
+	afterFirst := klineCalls.Load()
+	if afterFirst != 1 {
+		t.Fatalf("expected 1 upstream kline call on first gapped historical read, got %d", afterFirst)
+	}
+
+	req2, _ := http.NewRequest(http.MethodGet, url, nil)
+	req2.Header.Set("Authorization", "Bearer test-tok")
+	resp2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK {
+		t.Fatalf("second historical bars call status=%d", resp2.StatusCode)
+	}
+	if got := klineCalls.Load(); got != 1 {
+		t.Fatalf("expected historical gap cooldown to block duplicate kline call, got %d calls", got)
 	}
 }

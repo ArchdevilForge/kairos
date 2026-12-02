@@ -70,11 +70,14 @@ export function timestampToLogical(
 
 export interface SyncChartGroupOptions {
   syncRange?: boolean;
+  syncRangeMode?: 'exact' | 'proportional';
 }
 
 /**
- * Synchronize visible time range (via fractional logical <-> timestamp mapping so
- * whitespace and cross-timeframe ratios remain locked) and crosshair across charts.
+ * Synchronize visible time range and crosshair across charts.
+ * - 'exact' locks visible timestamps across charts (ideal for split-compare).
+ * - 'proportional' preserves pixel bar density and anchors right-edge timestamps
+ *   across mixed timeframes (e.g. 1h / 15m / 5m) so zoom/pan stay smooth.
  */
 export function syncChartGroup(
   handles: SyncChartHandle[],
@@ -85,6 +88,7 @@ export function syncChartGroup(
   }
 
   const syncRange = options.syncRange ?? true;
+  const syncRangeMode = options.syncRangeMode ?? 'exact';
   let activeSourceId: string | null = null;
   const cleanups: Array<() => void> = [];
 
@@ -106,6 +110,46 @@ export function syncChartGroup(
     }
 
     const srcTf = source.getTimeframeSec();
+
+    if (syncRangeMode === 'proportional') {
+      const srcSpan = Math.max(10, srcLogical.to - srcLogical.from);
+      const srcWidth = Math.max(1, source.chart.timeScale().width());
+      const lastSrcIdx = srcBars.length - 1;
+      const clampedTo = Math.min(srcLogical.to, lastSrcIdx);
+      const rightTs = logicalToTimestamp(srcBars, srcTf, clampedTo);
+      const rightOffset = Math.max(0, srcLogical.to - lastSrcIdx);
+      if (rightTs == null) return;
+
+      activeSourceId = source.id;
+      try {
+        for (const target of handles) {
+          if (target.id === source.id) continue;
+          const targetBars = target.getBars();
+          if (targetBars.length === 0) continue;
+          const targetTf = target.getTimeframeSec();
+          const targetWidth = Math.max(1, target.chart.timeScale().width());
+          const targetSpan = Math.max(10, srcSpan * (targetWidth / srcWidth));
+          const tAnchor = timestampToLogical(targetBars, targetTf, rightTs);
+          if (tAnchor == null) continue;
+          const tTo = tAnchor + rightOffset;
+          const tFrom = tTo - targetSpan;
+
+          try {
+            target.chart.timeScale().setVisibleLogicalRange({ from: tFrom, to: tTo });
+          } catch {
+            // Ignore transient disposal or unmounted chart state.
+          }
+
+          if (tFrom < 120) {
+            target.requestHistoryBefore?.(targetBars[0].time);
+          }
+        }
+      } finally {
+        activeSourceId = null;
+      }
+      return;
+    }
+
     const fromTs = logicalToTimestamp(srcBars, srcTf, srcLogical.from);
     const toTs = logicalToTimestamp(srcBars, srcTf, srcLogical.to);
     if (fromTs == null || toTs == null || toTs <= fromTs) return;
