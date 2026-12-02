@@ -235,6 +235,13 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
   const [dataset, setDataset] = useState<ReplayDataset | null>(null);
   const [cursorTs, setCursorTs] = useState<number>(0);
   const [focusedTf, setFocusedTf] = useState<ReplayTf | null>(null);
+  const [syncZoom, setSyncZoom] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('kairos.train.syncZoom') === 'sync';
+    } catch {
+      return false;
+    }
+  });
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [playing, setPlaying] = useState<boolean>(false);
@@ -269,17 +276,37 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
   const syncCallbacksRef = useRef<Map<string, (h: SyncChartHandle | null) => void>>(new Map());
   const syncDisposeRef = useRef<(() => void) | null>(null);
   const didBootRef = useRef<boolean>(false);
+  const syncZoomRef = useRef<boolean>(syncZoom);
+  syncZoomRef.current = syncZoom;
 
   const resyncCharts = useCallback(() => {
     if (syncDisposeRef.current) {
       syncDisposeRef.current();
       syncDisposeRef.current = null;
     }
-    const handles = Array.from(syncHandlesRef.current.values());
-    if (handles.length >= 2) {
-      syncDisposeRef.current = syncChartGroup(handles, { syncRange: false });
+    const handleMap = syncHandlesRef.current;
+    const preferredOrder = ['naked-train-5m', 'naked-train-15m', 'naked-train-1h'];
+    const ordered: SyncChartHandle[] = [];
+    for (const id of preferredOrder) {
+      const h = handleMap.get(id);
+      if (h) ordered.push(h);
+    }
+    for (const [id, h] of handleMap.entries()) {
+      if (!preferredOrder.includes(id)) ordered.push(h);
+    }
+    if (ordered.length >= 2) {
+      syncDisposeRef.current = syncChartGroup(ordered, { syncRange: syncZoomRef.current });
     }
   }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('kairos.train.syncZoom', syncZoom ? 'sync' : 'free');
+    } catch {
+      // Ignore storage failure in restricted environments.
+    }
+    resyncCharts();
+  }, [syncZoom, resyncCharts]);
 
   useEffect(() => {
     return () => {
@@ -1028,6 +1055,38 @@ export const TrainWorkspace: React.FC<TrainWorkspaceProps> = ({ client, bootstra
               </button>
             );
           })}
+
+          {/* Free Zoom / Sync Zoom Mode Toggle */}
+          <div
+            className="ml-1.5 inline-flex items-center rounded border p-0.5"
+            style={{
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-hairline)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setSyncZoom(false)}
+              className="rounded px-1.5 py-0.5 text-[10px]"
+              style={{
+                backgroundColor: !syncZoom ? 'var(--bg-elevated)' : 'transparent',
+                color: !syncZoom ? 'var(--accent-brand)' : 'var(--text-secondary)',
+              }}
+            >
+              {t('train.zoomFree')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSyncZoom(true)}
+              className="rounded px-1.5 py-0.5 text-[10px]"
+              style={{
+                backgroundColor: syncZoom ? 'var(--bg-elevated)' : 'transparent',
+                color: syncZoom ? 'var(--accent-brand)' : 'var(--text-secondary)',
+              }}
+            >
+              {t('train.zoomSync')}
+            </button>
+          </div>
         </div>
 
         {/* Right: Replay Stepping & Cursor Time */}
