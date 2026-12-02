@@ -1374,7 +1374,6 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     availableTimeframes={TF_ONLY_ARRAY[tf]}
                     showTimeframeTabs={false}
                     bars={bars}
-                    followLatest
                     loading={loading && bars.length === 0}
                     loadingMore={Boolean(loadingMoreByTf[tf])}
                     priceLines={tf === '5m' ? priceLines5m : EMPTY_PRICE_LINES}

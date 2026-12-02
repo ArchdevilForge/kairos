@@ -90,7 +90,31 @@ export function syncChartGroup(
   const syncRange = options.syncRange ?? true;
   const syncRangeMode = options.syncRangeMode ?? 'exact';
   let activeSourceId: string | null = null;
+  const lastSetRangeByTarget = new Map<
+    string,
+    { from: number; to: number; at: number }
+  >();
   const cleanups: Array<() => void> = [];
+
+  const applyTargetRange = (target: SyncChartHandle, from: number, to: number) => {
+    try {
+      const cur = target.chart.timeScale().getVisibleLogicalRange() as {
+        from: number;
+        to: number;
+      } | null;
+      if (
+        cur &&
+        Math.abs(cur.from - from) < 0.15 &&
+        Math.abs(cur.to - to) < 0.15
+      ) {
+        return;
+      }
+      lastSetRangeByTarget.set(target.id, { from, to, at: performance.now() });
+      target.chart.timeScale().setVisibleLogicalRange({ from, to });
+    } catch {
+      // Ignore transient disposal or unmounted chart state.
+    }
+  };
 
   const propagateRange = (source: SyncChartHandle) => {
     const srcBars = source.getBars();
@@ -115,10 +139,12 @@ export function syncChartGroup(
       const srcSpan = Math.max(10, srcLogical.to - srcLogical.from);
       const srcWidth = Math.max(1, source.chart.timeScale().width());
       const lastSrcIdx = srcBars.length - 1;
-      const clampedTo = Math.min(srcLogical.to, lastSrcIdx);
-      const rightTs = logicalToTimestamp(srcBars, srcTf, clampedTo);
-      const rightOffset = Math.max(0, srcLogical.to - lastSrcIdx);
-      if (rightTs == null) return;
+      const hasRightMargin = srcLogical.to >= lastSrcIdx;
+      const rightFrac = hasRightMargin ? (srcLogical.to - lastSrcIdx) / srcSpan : 0;
+      const rightTs = hasRightMargin
+        ? null
+        : logicalToTimestamp(srcBars, srcTf, srcLogical.to);
+      if (!hasRightMargin && rightTs == null) return;
 
       activeSourceId = source.id;
       try {
@@ -129,16 +155,19 @@ export function syncChartGroup(
           const targetTf = target.getTimeframeSec();
           const targetWidth = Math.max(1, target.chart.timeScale().width());
           const targetSpan = Math.max(10, srcSpan * (targetWidth / srcWidth));
-          const tAnchor = timestampToLogical(targetBars, targetTf, rightTs);
-          if (tAnchor == null) continue;
-          const tTo = tAnchor + rightOffset;
+          const lastTargetIdx = targetBars.length - 1;
+
+          let tTo: number;
+          if (hasRightMargin) {
+            tTo = lastTargetIdx + rightFrac * targetSpan;
+          } else {
+            const anchor = timestampToLogical(targetBars, targetTf, rightTs as number);
+            if (anchor == null) continue;
+            tTo = anchor;
+          }
           const tFrom = tTo - targetSpan;
 
-          try {
-            target.chart.timeScale().setVisibleLogicalRange({ from: tFrom, to: tTo });
-          } catch {
-            // Ignore transient disposal or unmounted chart state.
-          }
+          applyTargetRange(target, tFrom, tTo);
 
           if (tFrom < 120) {
             target.requestHistoryBefore?.(targetBars[0].time);
@@ -165,11 +194,7 @@ export function syncChartGroup(
         const tTo = timestampToLogical(targetBars, targetTf, toTs);
         if (tFrom == null || tTo == null || tTo <= tFrom) continue;
 
-        try {
-          target.chart.timeScale().setVisibleLogicalRange({ from: tFrom, to: tTo });
-        } catch {
-          // Ignore transient disposal or unmounted chart state.
-        }
+        applyTargetRange(target, tFrom, tTo);
 
         if (fromTs < targetBars[0].time + targetTf * 30) {
           target.requestHistoryBefore?.(targetBars[0].time);
@@ -183,6 +208,24 @@ export function syncChartGroup(
   for (const source of handles) {
     const onVisibleLogicalRangeChange = () => {
       if (activeSourceId !== null && activeSourceId !== source.id) return;
+      const lastSet = lastSetRangeByTarget.get(source.id);
+      if (lastSet && performance.now() - lastSet.at < 250) {
+        try {
+          const cur = source.chart.timeScale().getVisibleLogicalRange() as {
+            from: number;
+            to: number;
+          } | null;
+          if (
+            cur &&
+            Math.abs(cur.from - lastSet.from) < 0.5 &&
+            Math.abs(cur.to - lastSet.to) < 0.5
+          ) {
+            return;
+          }
+        } catch {
+          // Ignore range read error.
+        }
+      }
       propagateRange(source);
     };
 
