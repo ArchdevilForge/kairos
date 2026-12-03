@@ -1,6 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, RefreshCw } from 'lucide-react';
-import { AppShellSkeleton } from './components/Skeleton';
+import { AlertTriangle } from 'lucide-react';
+import { AppShellSkeleton, WorkspaceFallback } from './components/Skeleton';
 import { ToastProvider, useToast } from './components/ToastViewport';
 import { TopStatusBar, type WorkspaceTab } from './components/TopStatusBar';
 import { t as i18nT, useI18n } from './i18n';
@@ -950,19 +950,7 @@ function AppShell() {
 
           {activeView === 'review' ? (
             <div key="view-review" className="kairos-animate-view h-full w-full">
-              <Suspense
-                fallback={
-                  <div
-                    className="flex h-full w-full items-center justify-center text-xs"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
-                    <RefreshCw
-                      className="mr-2 h-4 w-4 animate-spin"
-                      style={{ color: 'var(--accent-brand)' }}
-                    />
-                  </div>
-                }
-              >
+              <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
                 <ReviewWorkspace
                   key={`review-${bootstrap.status.exchange}`}
                   client={client}
@@ -983,19 +971,7 @@ function AppShell() {
 
           {activeView === 'stats' ? (
             <div key="view-stats" className="kairos-animate-view h-full w-full">
-              <Suspense
-                fallback={
-                  <div
-                    className="flex h-full w-full items-center justify-center text-xs"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
-                    <RefreshCw
-                      className="mr-2 h-4 w-4 animate-spin"
-                      style={{ color: 'var(--accent-brand)' }}
-                    />
-                  </div>
-                }
-              >
+              <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
                 <StatsWorkspace
                   client={client}
                   bootstrap={bootstrap}
@@ -1009,19 +985,7 @@ function AppShell() {
 
           {activeView === 'train' ? (
             <div key="view-train" className="kairos-animate-view h-full w-full">
-              <Suspense
-                fallback={
-                  <div
-                    className="flex h-full w-full items-center justify-center text-xs"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
-                    <RefreshCw
-                      className="mr-2 h-4 w-4 animate-spin"
-                      style={{ color: 'var(--accent-brand)' }}
-                    />
-                  </div>
-                }
-              >
+              <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
                 <TrainWorkspace key={`train-${bootstrap.status.exchange}`} client={client} bootstrap={bootstrap} />
               </Suspense>
             </div>

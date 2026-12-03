@@ -17,6 +17,7 @@ import { useI18n } from '../i18n';
 import {
   formatExchangeLabel,
   resolveAccountExchange,
+  resolveMarketExchange,
   sameSymbol,
 } from '../utils/doctrine';
 import { SegmentedControl, type SegmentedOption } from './SegmentedControl';
@@ -59,6 +60,8 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
   onSelectSymbol,
 }) => {
   const { locale, toggleLocale, t } = useI18n();
+  const marketExchange = resolveMarketExchange(status);
+  const marketLabel = formatExchangeLabel(marketExchange, locale);
   const activeExchange = resolveAccountExchange(status);
   const exchangeLabel = formatExchangeLabel(activeExchange, locale);
   const pulse = status.pulse;
@@ -253,6 +256,24 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
             {cleanSymbol(activeSymbol)}
           </span>
           <kbd className="kairos-kbd hidden shrink-0 sm:inline-flex">⌘K</kbd>
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenSettings}
+          className="kairos-btn hidden h-[27px] shrink-0 items-center gap-1 rounded-[6px] border px-2 font-mono text-[10px] font-semibold uppercase tracking-wide sm:inline-flex"
+          style={{
+            backgroundColor: 'var(--bg-canvas)',
+            borderColor: 'var(--border-hairline)',
+            color: 'var(--text-secondary)',
+          }}
+          title={t('top.marketBadgeTitle', { exchange: marketLabel })}
+        >
+          <span
+            className="inline-block h-1.5 w-1.5 rounded-full"
+            style={{ backgroundColor: 'var(--accent-brand)' }}
+          />
+          <span>{marketExchange.toUpperCase()}</span>
         </button>
       </div>
 

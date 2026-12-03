@@ -485,6 +485,53 @@
   animation: kairosShimmer 1.6s ease-in-out infinite;
 }
 
+@keyframes kairosCandleWave {
+  0%,
+  100% {
+    transform: scaleY(0.45);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+@keyframes kairosProgressSweep {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(260%, 0, 0);
+  }
+}
+
+.kairos-candle-bar {
+  transform-origin: bottom center;
+  animation: kairosCandleWave 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.kairos-progress-track {
+  position: relative;
+  overflow: hidden;
+  height: 2px;
+  width: 100%;
+  background: transparent;
+}
+
+.kairos-progress-bar {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 38%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--accent-brand), transparent);
+  animation: kairosProgressSweep 1.35s var(--ease-out-expo) infinite;
+}
+
+.kairos-progress-bar-info {
+  background: linear-gradient(90deg, transparent, var(--accent-info), transparent);
+}
+
 /* Smooth slide-over drawer transitions */
 .kairos-drawer-left {
   transition:

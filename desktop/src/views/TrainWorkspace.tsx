@@ -5,6 +5,7 @@ import {
   Crosshair,
   FastForward,
   Layers,
+  Loader2,
   Pause,
   Play,
   Plus,
@@ -21,6 +22,7 @@ import KairosChart, {
   type ChartTimeAnnotation,
 } from '../chart/KairosChart';
 import { syncChartGroup, type SyncChartHandle } from '../chart/syncCharts';
+import { CandlestickLoader } from '../components/Skeleton';
 import { useI18n } from '../i18n';
 import type {
   Bar,
@@ -41,6 +43,7 @@ import {
 } from '../utils/trainEvents';
 
 type ReplayTf = '1h' | '15m' | '5m';
+type TrainLoadMode = 'boot' | 'random' | 'jump' | 'symbol' | 'event';
 
 interface PaperPosition {
   id: string;
@@ -117,6 +120,17 @@ function upperBoundClosed5m(bars: readonly Bar[], cursorTs: number): number {
   return lo;
 }
 
+function lowerBoundTime(bars: readonly Bar[], minTime: number): number {
+  let lo = 0;
+  let hi = bars.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (bars[mid].time < minTime) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 function stripQuoteSuffix(sym: string): string {
   return sym.replace(/:USDT$/i, '');
 }
@@ -178,20 +192,21 @@ function mergeBarsSorted(a: readonly Bar[], b: readonly Bar[]): Bar[] {
 }
 
 /**
- * Combines strictly closed historical HTF bars with causal aggregations from revealed 5m bars.
- * No future 5m data beyond cursorTs ever enters higher-timeframe candles.
+ * Combines pre-filtered closed historical HTF bars with causal aggregations from revealed 5m bars.
+ * Starts binary search past lastBaseOpen so stepping forward stays O(log N + K).
  */
 function buildVisibleHigherTfBars(
-  baseClosedHtf: readonly Bar[],
+  closedBase: readonly Bar[],
   visible5m: readonly Bar[],
   tfSec: number,
-  initialCursorTs: number,
 ): Bar[] {
-  const closedBase = baseClosedHtf.filter((b) => b.time + tfSec <= initialCursorTs);
   const lastBaseOpen = closedBase.length > 0 ? closedBase[closedBase.length - 1].time : -1;
+  const startIdx = lastBaseOpen >= 0 ? lowerBoundTime(visible5m, lastBaseOpen + tfSec) : 0;
+  if (startIdx >= visible5m.length) return closedBase as Bar[];
 
   const extraBuckets = new Map<number, Bar>();
-  for (const bar5m of visible5m) {
+  for (let i = startIdx; i < visible5m.length; i += 1) {
+    const bar5m = visible5m[i];
     const bucketOpen = Math.floor(bar5m.time / tfSec) * tfSec;
     if (bucketOpen <= lastBaseOpen) continue;
     const prev = extraBuckets.get(bucketOpen);
@@ -214,7 +229,7 @@ function buildVisibleHigherTfBars(
     }
   }
 
-  if (extraBuckets.size === 0) return closedBase;
+  if (extraBuckets.size === 0) return closedBase as Bar[];
   const tail = Array.from(extraBuckets.values()).sort((a, b) => a.time - b.time);
   return [...closedBase, ...tail];
 }
@@ -432,6 +447,12 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     return 0.055;
   });
   const [loading, setLoading] = useState<boolean>(true);
+  const [loadingMeta, setLoadingMeta] = useState<{
+    mode: TrainLoadMode;
+    symbol: string;
+    targetTs?: number;
+    eventTitle?: string;
+  } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [playing, setPlaying] = useState<boolean>(false);
   const [playSpeed, setPlaySpeed] = useState<1 | 2 | 5>(1);
@@ -607,6 +628,17 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     [resyncCharts],
   );
 
+  // Pre-filter closed HTF history once per dataset / left-scroll append, then aggregate incrementally.
+  const baseClosed15m = useMemo<Bar[]>(() => {
+    if (!dataset) return [];
+    return dataset.bars15m.filter((b) => b.time + 900 <= dataset.initialCursorTs);
+  }, [dataset]);
+
+  const baseClosed1h = useMemo<Bar[]>(() => {
+    if (!dataset) return [];
+    return dataset.bars1h.filter((b) => b.time + 3600 <= dataset.initialCursorTs);
+  }, [dataset]);
+
   // Visible bars strictly at or before cursorTs (binary search slice avoids scanning tail)
   const visible5mBars = useMemo<Bar[]>(() => {
     if (!dataset || cursorTs <= 0 || dataset.bars5m.length === 0) return [];
@@ -616,13 +648,13 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
 
   const visible15mBars = useMemo<Bar[]>(() => {
     if (!dataset || cursorTs <= 0) return [];
-    return buildVisibleHigherTfBars(dataset.bars15m, visible5mBars, 900, dataset.initialCursorTs);
-  }, [cursorTs, dataset, visible5mBars]);
+    return buildVisibleHigherTfBars(baseClosed15m, visible5mBars, 900);
+  }, [baseClosed15m, cursorTs, dataset, visible5mBars]);
 
   const visible1hBars = useMemo<Bar[]>(() => {
     if (!dataset || cursorTs <= 0) return [];
-    return buildVisibleHigherTfBars(dataset.bars1h, visible5mBars, 3600, dataset.initialCursorTs);
-  }, [cursorTs, dataset, visible5mBars]);
+    return buildVisibleHigherTfBars(baseClosed1h, visible5mBars, 3600);
+  }, [baseClosed1h, cursorTs, dataset, visible5mBars]);
 
   const markPrice = useMemo<number>(
     () => (visible5mBars.length > 0 ? visible5mBars[visible5mBars.length - 1].close : 0),
@@ -686,10 +718,20 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   );
 
   const loadReplayAt = useCallback(
-    async (symbol: string, rawTargetTs: number, opts?: { exact?: boolean }) => {
+    async (
+      symbol: string,
+      rawTargetTs: number,
+      opts?: { exact?: boolean; mode?: TrainLoadMode; eventTitle?: string },
+    ) => {
       const reqId = ++loadReqIdRef.current;
       setPlaying(false);
       setLoading(true);
+      setLoadingMeta({
+        mode: opts?.mode ?? 'jump',
+        symbol,
+        targetTs: rawTargetTs,
+        eventTitle: opts?.eventTitle,
+      });
       setErrorMsg(null);
       setTradeErr(null);
 
@@ -850,6 +892,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       } finally {
         if (loadReqIdRef.current === reqId) {
           setLoading(false);
+          setLoadingMeta(null);
         }
       }
     },
@@ -861,7 +904,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     if (didBootRef.current) return;
     didBootRef.current = true;
     const defaultTs = Math.floor(Date.now() / 1000) - 7 * 86400;
-    void loadReplayAt(initialSymbol, defaultTs, { exact: false });
+    void loadReplayAt(initialSymbol, defaultTs, { exact: false, mode: 'boot' });
   }, [initialSymbol, loadReplayAt]);
 
   const handleRandomSession = useCallback(() => {
@@ -876,19 +919,19 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     const nowSec = Math.floor(Date.now() / 1000);
     const daysBack = 3 + Math.random() * (randomDays - 3);
     const rawTs = Math.floor((nowSec - daysBack * 86400) / 300) * 300;
-    void loadReplayAt(nextSym, rawTs, { exact: false });
+    void loadReplayAt(nextSym, rawTs, { exact: false, mode: 'random' });
   }, [loadReplayAt, randomCryptoPool, randomDays, randomSymbolMode, selectedSymbol]);
 
   const handleJumpTime = useCallback(() => {
     const parsed = fromDateTimeLocalValue(timeInput);
     if (parsed == null) return;
-    void loadReplayAt(selectedSymbol, parsed, { exact: true });
+    void loadReplayAt(selectedSymbol, parsed, { exact: true, mode: 'jump' });
   }, [loadReplayAt, selectedSymbol, timeInput]);
 
   const handleSymbolChange = useCallback(
     (nextSym: string) => {
       const targetTs = fromDateTimeLocalValue(timeInput) ?? (cursorTs || Math.floor(Date.now() / 1000) - 7 * 86400);
-      void loadReplayAt(nextSym, targetTs, { exact: true });
+      void loadReplayAt(nextSym, targetTs, { exact: true, mode: 'symbol' });
     },
     [cursorTs, loadReplayAt, timeInput],
   );
@@ -1347,7 +1390,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     (ev: TrainKeyEvent) => {
       const targetSym = ev.symbol || selectedSymbol;
       setEventsPanelOpen(false);
-      void loadReplayAt(targetSym, ev.time, { exact: true });
+      void loadReplayAt(targetSym, ev.time, {
+        exact: true,
+        mode: 'event',
+        eventTitle: ev.title,
+      });
     },
     [loadReplayAt, selectedSymbol],
   );
@@ -1406,9 +1453,45 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   const equity = balance + activeUnrealized.netPnl;
   const totalPnl = equity - INITIAL_BALANCE_USD;
   const totalRoePct = (totalPnl / INITIAL_BALANCE_USD) * 100;
-  const winCount = trades.filter((tr) => tr.netPnl > 0).length;
-  const winRatePct = trades.length > 0 ? (winCount / trades.length) * 100 : null;
+  const { winCount, winRatePct } = useMemo(() => {
+    let wins = 0;
+    for (const tr of trades) {
+      if (tr.netPnl > 0) wins += 1;
+    }
+    return {
+      winCount: wins,
+      winRatePct: trades.length > 0 ? (wins / trades.length) * 100 : null,
+    };
+  }, [trades]);
   const totalFeesPaid = cumulativeFees + (position ? position.entryFee : 0);
+
+  const loadHeadline = useMemo(() => {
+    if (!loading) return '';
+    switch (loadingMeta?.mode) {
+      case 'random':
+        return t('train.loadingRandom');
+      case 'event':
+        return t('train.loadingEvent');
+      case 'symbol':
+        return t('train.loadingSymbol');
+      case 'jump':
+        return t('train.loadingJump');
+      default:
+        return t('train.loadingHistory');
+    }
+  }, [loading, loadingMeta?.mode, t]);
+
+  const loadSubline = useMemo(() => {
+    if (!loadingMeta) return undefined;
+    const symLabel = stripQuoteSuffix(loadingMeta.symbol);
+    if (loadingMeta.eventTitle) {
+      return `${symLabel} · ${loadingMeta.eventTitle}`;
+    }
+    if (loadingMeta.targetTs) {
+      return `${symLabel} · ${fmtCursorClock(loadingMeta.targetTs)}`;
+    }
+    return symLabel;
+  }, [loadingMeta]);
 
   const visibleTfs = useMemo<ReplayTf[]>(() => {
     if (focusedTf) return [focusedTf];
@@ -1507,7 +1590,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
             type="button"
             disabled={loading}
             onClick={handleJumpTime}
-            className="kairos-press rounded border px-2 py-0.5 text-[10px] font-medium"
+            className="kairos-btn rounded-[6px] border px-2 py-0.5 text-[10px] font-medium disabled:cursor-not-allowed disabled:opacity-45"
             style={{
               backgroundColor: 'var(--bg-elevated)',
               borderColor: 'var(--border-hairline)',
@@ -1521,14 +1604,18 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
             type="button"
             disabled={loading}
             onClick={handleRandomSession}
-            className="kairos-press flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold"
+            className="kairos-press flex items-center gap-1 rounded-[6px] border px-2 py-0.5 text-[10px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
             style={{
-              backgroundColor: 'var(--bg-elevated)',
+              backgroundColor: loading && loadingMeta?.mode === 'random' ? 'var(--accent-brand-soft)' : 'var(--bg-elevated)',
               borderColor: 'var(--accent-brand)',
               color: 'var(--accent-brand)',
             }}
           >
-            <Shuffle className="h-3 w-3" />
+            {loading && loadingMeta?.mode === 'random' ? (
+              <Loader2 className="h-3 w-3 animate-spin" />
+            ) : (
+              <Shuffle className="h-3 w-3" />
+            )}
             <span>{t('train.randomDrill')}</span>
           </button>
 
@@ -1536,7 +1623,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
             aria-label={t('train.randomScope')}
             value={randomSymbolMode}
             onChange={(e) => setRandomSymbolMode(e.target.value === 'all' ? 'all' : 'current')}
-            className="rounded border px-1.5 py-0.5 text-[10px]"
+            className="rounded-[6px] border px-1.5 py-0.5 text-[10px]"
             style={{
               backgroundColor: 'var(--bg-canvas)',
               borderColor: 'var(--border-hairline)',
@@ -1555,7 +1642,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                 Number(e.target.value) as 30 | 180 | 365 | 730 | 1095 | 1825 | 2555,
               )
             }
-            className="rounded border px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
+            className="rounded-[6px] border px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
             style={{
               backgroundColor: 'var(--bg-canvas)',
               borderColor: 'var(--border-hairline)',
@@ -1577,7 +1664,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
               if (eventsPanelOpen) setEventsPanelOpen(false);
               else openEventsPanel(true);
             }}
-            className="kairos-press flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-medium"
+            className="kairos-btn flex items-center gap-1 rounded-[6px] border px-2 py-0.5 text-[10px] font-medium"
             style={{
               backgroundColor: eventsPanelOpen ? 'var(--accent-brand-soft)' : 'var(--bg-elevated)',
               borderColor: eventsPanelOpen ? 'var(--accent-brand)' : 'var(--border-hairline)',
@@ -1665,7 +1752,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
             type="button"
             disabled={loading || !hasFutureBars}
             onClick={() => stepForward(1)}
-            className="kairos-press flex items-center gap-0.5 rounded border px-2 py-0.5 font-mono text-[10px] font-medium"
+            className="kairos-btn flex items-center gap-0.5 rounded-[6px] border px-2 py-0.5 font-mono text-[10px] font-medium disabled:cursor-not-allowed disabled:opacity-45"
             style={{
               backgroundColor: 'var(--bg-elevated)',
               borderColor: 'var(--border-hairline)',
@@ -1679,7 +1766,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
             type="button"
             disabled={loading || !hasFutureBars}
             onClick={() => stepForward(3)}
-            className="kairos-press rounded border px-2 py-0.5 font-mono text-[10px]"
+            className="kairos-btn rounded-[6px] border px-2 py-0.5 font-mono text-[10px] disabled:cursor-not-allowed disabled:opacity-45"
             style={{
               backgroundColor: 'var(--bg-elevated)',
               borderColor: 'var(--border-hairline)',
@@ -1692,7 +1779,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
             type="button"
             disabled={loading || !hasFutureBars}
             onClick={() => stepForward(12)}
-            className="kairos-press rounded border px-2 py-0.5 font-mono text-[10px]"
+            className="kairos-btn rounded-[6px] border px-2 py-0.5 font-mono text-[10px] disabled:cursor-not-allowed disabled:opacity-45"
             style={{
               backgroundColor: 'var(--bg-elevated)',
               borderColor: 'var(--border-hairline)',
@@ -1706,7 +1793,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
             type="button"
             disabled={loading || (!playing && !hasFutureBars)}
             onClick={() => setPlaying((p) => !p)}
-            className="kairos-press flex items-center gap-1 rounded px-2.5 py-0.5 text-[10px] font-semibold"
+            className="kairos-press flex items-center gap-1 rounded-[6px] px-2.5 py-0.5 text-[10px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
             style={{
               backgroundColor: playing ? 'var(--state-warn)' : 'var(--accent-brand)',
               color: 'var(--bg-canvas)',
@@ -1744,7 +1831,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       {/* Collapsible Active Historical Context Strip */}
       {activeContextEvent ? (
         <div
-          className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1 text-[11px]"
+          className="kairos-animate-view flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1 text-[11px]"
           style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-hairline)' }}
         >
           <div className="flex min-w-0 items-center gap-2">
@@ -1802,10 +1889,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       {/* Historical Key Timestamps Popover Drawer */}
       {eventsPanelOpen ? (
         <div className="relative z-40 shrink-0">
-          <div
-            className="absolute left-3 top-1 w-[560px] max-w-[calc(100vw-24px)] rounded-lg border shadow-xl"
-            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
-          >
+          <div className="kairos-floating kairos-animate-popover absolute left-3 top-1 w-[560px] max-w-[calc(100vw-24px)] rounded-[8px]">
             <div
               className="flex items-center justify-between border-b px-3 py-2 text-[11px]"
               style={{ borderColor: 'var(--border-hairline)' }}
@@ -1944,7 +2028,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                 return (
                   <div
                     key={ev.id}
-                    className="flex items-start justify-between gap-2 px-3 py-2 text-[10px]"
+                    className="kairos-list-item kairos-row flex items-start justify-between gap-2 px-3 py-2 text-[10px]"
                     style={{ borderColor: 'var(--border-hairline)' }}
                   >
                     <div className="min-w-0 flex-1 space-y-0.5">
@@ -2019,7 +2103,12 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       {/* Main Content: 3-TF Multi-Chart Grid + Clean Paper Trading Sidebar */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Left Chart Area */}
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+          {loading ? (
+            <div className="kairos-progress-track pointer-events-none absolute top-0 right-0 left-0 z-[25]">
+              <div className="kairos-progress-bar" />
+            </div>
+          ) : null}
           {errorMsg ? (
             <div
               className="flex shrink-0 items-center justify-between border-b px-3 py-1.5 text-[11px]"
@@ -2044,18 +2133,20 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
               const bars = barsForTf(tf);
               return (
                 <div
-                  key={`${dataset?.sessionKey ?? 0}-${tf}`}
+                  key={tf}
                   className={`flex min-h-0 min-w-0 flex-col overflow-hidden ${spanBottom ? 'col-span-2' : ''}`}
                   style={{ backgroundColor: 'var(--bg-canvas)' }}
                 >
                   <KairosChart
                     chartId={`naked-train-${tf}`}
                     symbol={dataset?.symbol ?? selectedSymbol}
+                    sessionKey={dataset?.sessionKey ?? 0}
                     timeframe={tf as Timeframe}
                     availableTimeframes={TF_ONLY_ARRAY[tf]}
                     showTimeframeTabs={false}
                     bars={bars}
-                    loading={loading && bars.length === 0}
+                    loading={loading}
+                    hideInlineLoadingPill
                     loadingMore={Boolean(loadingMoreByTf[tf])}
                     priceLines={priceLines5m}
                     fills={tf === '5m' ? visibleFills5m : EMPTY_FILLS}
@@ -2077,24 +2168,34 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
               );
             })}
           </div>
+
+          {loading ? (
+            <div
+              className="kairos-animate-backdrop pointer-events-none absolute inset-0 z-[20] flex items-center justify-center backdrop-blur-[2px]"
+              style={{ backgroundColor: 'var(--bg-overlay)' }}
+              role="status"
+              aria-live="polite"
+            >
+              <div className="kairos-floating kairos-animate-popover rounded-[10px] px-6 py-4">
+                <CandlestickLoader label={loadHeadline} sublabel={loadSubline} />
+              </div>
+            </div>
+          ) : null}
         </div>
 
         {/* Right Paper Trading Sidebar */}
         <aside
-          className="flex w-[264px] shrink-0 flex-col overflow-y-auto border-l p-2.5 space-y-2.5"
+          className="kairos-contain-panel flex w-[264px] shrink-0 flex-col overflow-y-auto border-l p-2.5 space-y-2.5"
           style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
         >
           {/* Account HUD */}
-          <div
-            className="rounded-lg border p-2 space-y-1.5"
-            style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-          >
+          <div className="kairos-card rounded-[8px] p-2 space-y-1.5">
             <div className="flex items-center justify-between text-[10px]">
               <span style={{ color: 'var(--text-secondary)' }}>{t('train.equity')}</span>
               <button
                 type="button"
                 onClick={handleResetAccount}
-                className="flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px]"
+                className="kairos-btn flex items-center gap-0.5 rounded-[5px] border border-transparent px-1.5 py-0.5 text-[10px]"
                 style={{ color: 'var(--text-muted)' }}
                 title={t('train.resetAccount')}
               >
@@ -2167,9 +2268,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
           {/* Open Position Card OR Flat Ticket Panel */}
           {position ? (
             <div
-              className="rounded-lg border p-2.5 space-y-2"
+              className="kairos-card rounded-[8px] p-2.5 space-y-2"
               style={{
-                backgroundColor: 'var(--bg-canvas)',
                 borderColor: position.side === 'long' ? 'var(--candle-bull)' : 'var(--candle-bear)',
               }}
             >
@@ -2329,10 +2429,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
               </div>
             </div>
           ) : (
-            <div
-              className="rounded-lg border p-2.5 space-y-2"
-              style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-            >
+            <div className="kairos-card rounded-[8px] p-2.5 space-y-2">
               {/* Margin & Presets */}
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-[10px]">
@@ -2500,7 +2597,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                   type="button"
                   disabled={loading || markPrice <= 0}
                   onClick={() => openPaperPosition('long')}
-                  className="kairos-press flex items-center justify-center gap-1 rounded-md border py-2 text-[11px] font-semibold"
+                  className="kairos-press flex items-center justify-center gap-1 rounded-[6px] border py-2 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
                   style={{
                     backgroundColor: 'var(--candle-bull-soft)',
                     borderColor: 'var(--candle-bull)',
@@ -2514,7 +2611,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                   type="button"
                   disabled={loading || markPrice <= 0}
                   onClick={() => openPaperPosition('short')}
-                  className="kairos-press flex items-center justify-center gap-1 rounded-md border py-2 text-[11px] font-semibold"
+                  className="kairos-press flex items-center justify-center gap-1 rounded-[6px] border py-2 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
                   style={{
                     backgroundColor: 'var(--candle-bear-soft)',
                     borderColor: 'var(--candle-bear)',
@@ -2541,6 +2638,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     setTrades([]);
                     setFills([]);
                   }}
+                  className="kairos-btn rounded-[5px] border border-transparent px-1.5 py-0.5"
                   style={{ color: 'var(--text-muted)' }}
                 >
                   {t('train.clearLog')}
@@ -2560,7 +2658,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                 {trades.map((tr) => (
                   <div
                     key={tr.id}
-                    className="rounded border px-2 py-1.5 font-mono text-[10px] tabular-nums"
+                    className="kairos-list-item kairos-row rounded-[6px] border px-2 py-1.5 font-mono text-[10px] tabular-nums"
                     style={{
                       backgroundColor: 'var(--bg-canvas)',
                       borderColor: 'var(--border-hairline)',

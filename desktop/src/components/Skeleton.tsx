@@ -2,6 +2,72 @@ export function SkeletonBlock({ className = '' }: { className?: string }) {
   return <div aria-hidden="true" className={`kairos-shimmer rounded-[6px] ${className}`} />;
 }
 
+const LOADER_BARS = [
+  { hMd: 'h-4', hSm: 'h-3', delay: '0ms', color: 'var(--text-secondary)' },
+  { hMd: 'h-7', hSm: 'h-5', delay: '110ms', color: 'var(--candle-bull)' },
+  { hMd: 'h-5', hSm: 'h-3.5', delay: '220ms', color: 'var(--text-secondary)' },
+  { hMd: 'h-9', hSm: 'h-6', delay: '330ms', color: 'var(--accent-brand)' },
+  { hMd: 'h-6', hSm: 'h-4', delay: '440ms', color: 'var(--candle-bull)' },
+] as const;
+
+export function CandlestickLoader({
+  label,
+  sublabel,
+  size = 'md',
+}: {
+  label?: string;
+  sublabel?: string;
+  size?: 'sm' | 'md';
+}) {
+  const barWidth = size === 'sm' ? 'w-1' : 'w-1.5';
+  const gap = size === 'sm' ? 'gap-1' : 'gap-1.5';
+  return (
+    <div className="flex flex-col items-center gap-2.5 select-none">
+      <div className={`flex items-end ${gap}`} aria-hidden="true">
+        {LOADER_BARS.map((bar, idx) => (
+          <span
+            key={idx}
+            className={`kairos-candle-bar inline-block ${size === 'sm' ? bar.hSm : bar.hMd} ${barWidth} rounded-full`}
+            style={{
+              backgroundColor: bar.color,
+              animationDelay: bar.delay,
+            }}
+          />
+        ))}
+      </div>
+      {label ? (
+        <span
+          className={size === 'sm' ? 'text-[11px] font-medium tracking-wide' : 'text-[12px] font-medium tracking-wide'}
+          style={{ color: 'var(--text-primary)' }}
+        >
+          {label}
+        </span>
+      ) : null}
+      {sublabel ? (
+        <span
+          className="max-w-[280px] truncate font-mono text-[11px] tabular-nums"
+          style={{ color: 'var(--text-secondary)' }}
+        >
+          {sublabel}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+export function WorkspaceFallback({ label }: { label: string }) {
+  return (
+    <div
+      className="flex h-full w-full items-center justify-center"
+      style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-secondary)' }}
+      role="status"
+      aria-live="polite"
+    >
+      <CandlestickLoader label={label} />
+    </div>
+  );
+}
+
 export function AppShellSkeleton({ label }: { label: string }) {
   return (
     <div
@@ -51,33 +117,7 @@ export function AppShellSkeleton({ label }: { label: string }) {
 
       {/* Main canvas subtle loading state */}
       <div className="relative flex min-h-0 flex-1 items-center justify-center p-6">
-        <div className="flex flex-col items-center gap-3">
-          <div className="flex items-end gap-1.5">
-            <span
-              className="kairos-shimmer inline-block h-5 w-1.5 rounded-full"
-              style={{ animationDelay: '0ms' }}
-            />
-            <span
-              className="kairos-shimmer inline-block h-9 w-1.5 rounded-full"
-              style={{ animationDelay: '120ms' }}
-            />
-            <span
-              className="kairos-shimmer inline-block h-6 w-1.5 rounded-full"
-              style={{ animationDelay: '240ms' }}
-            />
-            <span
-              className="kairos-shimmer inline-block h-11 w-1.5 rounded-full"
-              style={{ animationDelay: '360ms' }}
-            />
-            <span
-              className="kairos-shimmer inline-block h-7 w-1.5 rounded-full"
-              style={{ animationDelay: '480ms' }}
-            />
-          </div>
-          <span className="text-[12px] tracking-wide" style={{ color: 'var(--text-secondary)' }}>
-            {label}
-          </span>
-        </div>
+        <CandlestickLoader label={label} />
       </div>
     </div>
   );

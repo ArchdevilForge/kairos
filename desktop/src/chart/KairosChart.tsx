@@ -33,6 +33,7 @@ import {
   ChevronRight,
   Eye,
   EyeOff,
+  Loader2,
   Magnet,
   Minus,
   Pause,
@@ -46,6 +47,7 @@ import {
   X,
 } from 'lucide-react';
 import { SegmentedControl, type SegmentedOption } from '../components/SegmentedControl';
+import { CandlestickLoader } from '../components/Skeleton';
 import { useI18n, type Locale, type TranslateFn, type TranslationKey } from '../i18n';
 import {
   TIMEFRAMES,
@@ -160,6 +162,8 @@ export interface KairosChartProps {
   visibleRange?: { from: Time; to: Time } | null;
   followLatest?: boolean;
   loadingMore?: boolean;
+  sessionKey?: number | string;
+  hideInlineLoadingPill?: boolean;
 
   // Replay props (ReviewWorkspace)
   cursorTs?: number | null;
@@ -440,6 +444,8 @@ const KairosChart = memo(function KairosChart({
   visibleRange = null,
   followLatest = false,
   loadingMore = false,
+  sessionKey = '',
+  hideInlineLoadingPill = false,
   cursorTs = null,
   onCursorDrag,
   onStepCursor,
@@ -499,6 +505,7 @@ const KairosChart = memo(function KairosChart({
 
   const bundleRef = useRef<ChartBundle | null>(null);
   const managedPriceLinesRef = useRef<IPriceLine[]>([]);
+  const primitiveEmptyRef = useRef(true);
   const barsRef = useRef<Bar[]>(bars);
   barsRef.current = bars;
   const timeframeRef = useRef<Timeframe>(timeframe);
@@ -1252,7 +1259,7 @@ const KairosChart = memo(function KairosChart({
     const bundle = bundleRef.current;
     if (!bundle) return;
 
-    const seriesKey = `${symbol}|${timeframe}`;
+    const seriesKey = `${symbol}|${timeframe}|${sessionKey}`;
     const firstTime = bars[0]?.time ?? null;
     const firstOpen = bars[0]?.open ?? null;
     const checkIdx = prevLenRef.current >= 2 ? prevLenRef.current - 2 : 0;
@@ -1404,7 +1411,7 @@ const KairosChart = memo(function KairosChart({
       renderLegendRef.current(bars[bars.length - 1]);
     }
     paintOverlayRef.current();
-  }, [bars, symbol, timeframe, theme, visibleRange, followLatest, chartEpoch]);
+  }, [bars, symbol, timeframe, sessionKey, theme, visibleRange, followLatest, chartEpoch]);
 
   // Apply explicit visibleRange updates when requested by parent (e.g. jump to ticket anchor)
   useEffect(() => {
@@ -1461,11 +1468,25 @@ const KairosChart = memo(function KairosChart({
 
   // Update single reusable ISeriesPrimitive (SMC + EntryZone + 1R/2R/3R + TradeSegment)
   useEffect(() => {
+    primitiveEmptyRef.current = true;
+  }, [chartEpoch]);
+
+  useEffect(() => {
     const bundle = bundleRef.current;
     if (!bundle) return;
     const entryLine = priceLines.find((l) => l.id === 'entry');
     const stopLine = priceLines.find((l) => l.id === 'stop');
     const targetLine = priceLines.find((l) => l.id === 'target');
+    const isEmpty =
+      !smcOverlay &&
+      !entryZone &&
+      !tradeSegment &&
+      !entryLine &&
+      !stopLine &&
+      !targetLine &&
+      !ticketSignalAt;
+    if (isEmpty && primitiveEmptyRef.current) return;
+    primitiveEmptyRef.current = isEmpty;
     const entryBarTime =
       tradeSegment && bars.length > 0
         ? snapTimestampToBars(bars, tradeSegment.entryTime)
@@ -2791,6 +2812,11 @@ const KairosChart = memo(function KairosChart({
 
       {/* Main Chart + Overlay Canvas */}
       <div className="relative min-h-0 flex-1">
+        {loading || loadingMore ? (
+          <div className="kairos-progress-track pointer-events-none absolute top-0 right-0 left-0 z-[6]">
+            <div className={loading ? 'kairos-progress-bar' : 'kairos-progress-bar kairos-progress-bar-info'} />
+          </div>
+        ) : null}
         <div ref={containerRef} className="absolute inset-0" />
         <canvas
           ref={overlayCanvasRef}
@@ -2800,21 +2826,21 @@ const KairosChart = memo(function KairosChart({
         />
         {loading && bars.length === 0 ? (
           <div
-            className="pointer-events-none absolute inset-0 z-[5] flex items-center justify-center"
+            className="kairos-animate-backdrop pointer-events-none absolute inset-0 z-[5] flex items-center justify-center"
             style={{ backgroundColor: withAlpha(theme.bgCanvas, 0.55) }}
           >
-            <div className="flex flex-col items-center gap-2.5">
-              <div className="flex items-end gap-1">
-                <span className="kairos-shimmer inline-block h-4 w-1.5 rounded-full" />
-                <span className="kairos-shimmer inline-block h-7 w-1.5 rounded-full" />
-                <span className="kairos-shimmer inline-block h-5 w-1.5 rounded-full" />
-                <span className="kairos-shimmer inline-block h-9 w-1.5 rounded-full" />
-                <span className="kairos-shimmer inline-block h-6 w-1.5 rounded-full" />
-              </div>
-              <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                {t('chart.loading')}
-              </span>
-            </div>
+            <CandlestickLoader label={t('chart.loading')} size="sm" />
+          </div>
+        ) : loading && bars.length > 0 && !hideInlineLoadingPill ? (
+          <div
+            className="kairos-floating kairos-animate-popover pointer-events-none absolute top-2.5 left-1/2 z-[6] flex -translate-x-1/2 items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[11px]"
+            style={{
+              backgroundColor: withAlpha(theme.bgSurface, 0.92),
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <Loader2 className="h-3 w-3 animate-spin" style={{ color: 'var(--accent-brand)' }} />
+            <span>{t('chart.loading')}</span>
           </div>
         ) : null}
         {activeToolHint ? (
