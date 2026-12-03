@@ -22,6 +22,7 @@ import {
   resolveMarketExchange,
   type AccountExchange,
 } from '../utils/doctrine';
+import { THEME_OPTIONS, type ThemeId } from '../utils/themes';
 import { SegmentedControl, type SegmentedOption } from './SegmentedControl';
 
 export interface SettingsModalProps {
@@ -30,6 +31,8 @@ export interface SettingsModalProps {
   status: DeskStatus;
   chimeEnabled: boolean;
   onToggleChime: () => void;
+  theme: ThemeId;
+  onChangeTheme: (id: ThemeId) => void;
   syncingAccount: boolean;
   onSyncAccount: (opts?: { rethrow?: boolean }) => Promise<AccountSyncResponse | undefined>;
   onSaveSettings: (
@@ -44,6 +47,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   status,
   chimeEnabled,
   onToggleChime,
+  theme,
+  onChangeTheme,
   syncingAccount,
   onSyncAccount,
   onSaveSettings,
@@ -600,6 +605,74 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 ariaLabel={t('settings.languageLabel')}
                 size="xs"
               />
+            </div>
+
+            <div
+              className="rounded-[7px] border px-3 py-2"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-hairline)',
+              }}
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  {t('settings.themeLabel')}
+                </span>
+                <span className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                  {t('settings.themeActive')}
+                </span>
+              </div>
+              <div
+                role="group"
+                aria-label={t('settings.themeLabel')}
+                className="mt-1.5 grid grid-cols-2 gap-1.5"
+              >
+                {THEME_OPTIONS.map((option) => {
+                  const active = option.id === theme;
+                  return (
+                    <button
+                      key={option.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onChangeTheme(option.id)}
+                      className="kairos-btn flex items-center gap-1.5 rounded-[6px] border px-2 py-1 text-left text-[11px]"
+                      style={{
+                        backgroundColor: active ? 'var(--bg-elevated)' : 'var(--bg-surface)',
+                        borderColor: active ? 'var(--accent-brand)' : 'var(--border-hairline)',
+                        color: active ? 'var(--text-primary)' : 'var(--text-muted)',
+                      }}
+                    >
+                      <span
+                        aria-hidden="true"
+                        data-theme={option.id}
+                        className="flex shrink-0 items-center gap-[3px]"
+                      >
+                        <span
+                          className="h-2 w-2 rounded-full border"
+                          style={{
+                            backgroundColor: 'var(--bg-canvas)',
+                            borderColor: 'var(--border-strong)',
+                          }}
+                        />
+                        <span
+                          className="h-2 w-2 rounded-full"
+                          style={{ backgroundColor: 'var(--accent-brand)' }}
+                        />
+                        <span
+                          className="h-2 w-2 rounded-full"
+                          style={{ backgroundColor: 'var(--candle-bull)' }}
+                        />
+                      </span>
+                      <span className="truncate">
+                        {locale === 'zh' ? option.labelZh : option.labelEn}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-1.5 text-[10px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                {t('settings.themeHint')}
+              </p>
             </div>
           </section>
 

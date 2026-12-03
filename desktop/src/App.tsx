@@ -17,6 +17,12 @@ import type {
 } from './types/kairos';
 import { formatExchangeLabel, resolveAccountExchange } from './utils/doctrine';
 import { createCoalescedRunner, type CoalescedRunner } from './utils/asyncGuards';
+import {
+  DEFAULT_THEME,
+  isLightTheme,
+  normalizeThemeId,
+  type ThemeId,
+} from './utils/themes';
 import { WatchWorkspace } from './views/WatchWorkspace';
 
 const ReviewWorkspace = lazy(() =>
@@ -86,12 +92,11 @@ function rememberKey(set: Set<string>, key: string, max = 300): boolean {
   return true;
 }
 
-function readInitialTheme(): 'dark' | 'light' {
+function readInitialTheme(): ThemeId {
   try {
-    const saved = localStorage.getItem(THEME_STORAGE_KEY);
-    return saved === 'light' ? 'light' : 'dark';
+    return normalizeThemeId(localStorage.getItem(THEME_STORAGE_KEY));
   } catch {
-    return 'dark';
+    return DEFAULT_THEME;
   }
 }
 
@@ -185,7 +190,7 @@ function AppShell() {
     subjectId?: string;
   }>({ symbol: 'BTC/USDT:USDT' });
 
-  const [theme, setTheme] = useState<'dark' | 'light'>(readInitialTheme);
+  const [theme, setTheme] = useState<ThemeId>(readInitialTheme);
   const [chimeEnabled, setChimeEnabled] = useState<boolean>(readInitialChime);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -746,7 +751,11 @@ function AppShell() {
   );
 
   const handleToggleTheme = useCallback(() => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+    setTheme((prev) => (isLightTheme(prev) ? 'dark' : 'light'));
+  }, []);
+
+  const handleChangeTheme = useCallback((next: ThemeId) => {
+    setTheme(normalizeThemeId(next));
   }, []);
 
   const handleToggleSplit = useCallback(() => {
@@ -1020,6 +1029,8 @@ function AppShell() {
             status={bootstrap.status}
             chimeEnabled={chimeEnabled}
             onToggleChime={handleToggleChime}
+            theme={theme}
+            onChangeTheme={handleChangeTheme}
             syncingAccount={syncingAccount}
             onSyncAccount={handleSyncAccount}
             onSaveSettings={handleSaveSettings}

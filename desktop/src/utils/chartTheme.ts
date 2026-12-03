@@ -1,3 +1,5 @@
+import { isLightTheme, normalizeThemeId } from './themes';
+
 export interface ChartTheme {
   mode: 'dark' | 'light';
   bgCanvas: string;
@@ -57,7 +59,8 @@ export function withAlpha(color: string, alpha: number): string {
 /** Read CSS theme variables from :root for lightweight-charts and Canvas2D layers. */
 export function readChartTheme(): ChartTheme {
   const isLight =
-    typeof document !== 'undefined' && document.documentElement.dataset.theme === 'light';
+    typeof document !== 'undefined' &&
+    isLightTheme(normalizeThemeId(document.documentElement.dataset.theme));
   const mode: 'dark' | 'light' = isLight ? 'light' : 'dark';
 
   const defaults = isLight

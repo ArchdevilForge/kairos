@@ -21,6 +21,7 @@ import {
   resolveMarketExchange,
   sameSymbol,
 } from '../utils/doctrine';
+import { isLightTheme, type ThemeId } from '../utils/themes';
 import { SegmentedControl, type SegmentedOption } from './SegmentedControl';
 
 export type WorkspaceTab = 'watch' | 'review' | 'stats' | 'train';
@@ -31,7 +32,7 @@ export interface TopStatusBarProps {
   status: DeskStatus;
   activeSymbol: string;
   wsConnected?: boolean;
-  theme: 'dark' | 'light';
+  theme: ThemeId;
   onToggleTheme: () => void;
   onOpenCommandPalette: () => void;
   onOpenSettings: () => void;
@@ -419,10 +420,10 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
           onClick={onToggleTheme}
           className="kairos-btn flex h-7 w-7 items-center justify-center rounded-[6px] border border-transparent"
           style={{ color: 'var(--text-secondary)' }}
-          title={theme === 'dark' ? t('top.themeToLight') : t('top.themeToDark')}
+          title={isLightTheme(theme) ? t('top.themeToDark') : t('top.themeToLight')}
           aria-label={t('top.themeAria')}
         >
-          {theme === 'dark' ? (
+          {isLightTheme(theme) ? (
             <Sun className="h-3.5 w-3.5" />
           ) : (
             <Moon className="h-3.5 w-3.5" />
