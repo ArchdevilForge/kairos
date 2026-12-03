@@ -4,6 +4,13 @@ import { findBarByTime } from '../utils/chartMagnet';
 
 export const RIGHT_PRICE_SCALE_MIN_WIDTH = 72;
 
+/**
+ * Exact-range sync refuses targets whose visible window would span more bars
+ * than this. Without the cap, syncing a 4h pane against a 5m pane asks for tens
+ * of thousands of bars and triggers runaway history fetching.
+ */
+export const EXACT_SYNC_MAX_TARGET_BARS = 12000;
+
 export interface SyncChartHandle {
   id: string;
   chart: IChartApi;
@@ -190,14 +197,24 @@ export function syncChartGroup(
         const targetBars = target.getBars();
         if (targetBars.length === 0) continue;
         const targetTf = target.getTimeframeSec();
+        const targetTfSec = targetTf > 0 ? targetTf : 300;
+        // Skip panes that would need an unreasonable number of bars to cover the
+        // source window (e.g. 4h vs 5m). Avoids runaway history fetching.
+        if ((toTs - fromTs) / targetTfSec > EXACT_SYNC_MAX_TARGET_BARS) continue;
         const tFrom = timestampToLogical(targetBars, targetTf, fromTs);
         const tTo = timestampToLogical(targetBars, targetTf, toTs);
-        if (tFrom == null || tTo == null || tTo <= tFrom) continue;
+        if (tFrom == null || tTo == null) continue;
+        if (!Number.isFinite(tFrom) || !Number.isFinite(tTo)) continue;
+        if (tTo <= tFrom) continue;
 
-        applyTargetRange(target, tFrom, tTo);
+        try {
+          applyTargetRange(target, tFrom, tTo);
 
-        if (fromTs < targetBars[0].time + targetTf * 30) {
-          target.requestHistoryBefore?.(targetBars[0].time);
+          if (fromTs < targetBars[0].time + targetTfSec * 30) {
+            target.requestHistoryBefore?.(targetBars[0].time);
+          }
+        } catch {
+          // Never let one misbehaving target break sync for the rest of the group.
         }
       }
     } finally {

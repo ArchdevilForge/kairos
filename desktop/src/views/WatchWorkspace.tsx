@@ -549,11 +549,11 @@ export function WatchWorkspace({
   );
   const [compareTf, setCompareTf] = useState<Timeframe>(activeTf);
 
-  // 4-pane multi-timeframe layout & crosshair sync
+  // 4-pane multi-timeframe layout & time-axis sync
   const [multiTfs, setMultiTfs] = useState<[Timeframe, Timeframe, Timeframe, Timeframe]>(
     readInitialMultiTfs,
   );
-  const [crosshairSync, setCrosshairSync] = useState<boolean>(readInitialMultiSync);
+  const [timeSync, setTimeSync] = useState<boolean>(readInitialMultiSync);
   useEffect(() => {
     try {
       localStorage.setItem(MULTI_TFS_STORAGE_KEY, JSON.stringify(multiTfs));
@@ -563,11 +563,11 @@ export function WatchWorkspace({
   }, [multiTfs]);
   useEffect(() => {
     try {
-      localStorage.setItem(MULTI_SYNC_STORAGE_KEY, String(crosshairSync));
+      localStorage.setItem(MULTI_SYNC_STORAGE_KEY, String(timeSync));
     } catch {
       // ignore storage errors
     }
-  }, [crosshairSync]);
+  }, [timeSync]);
 
   const uniqueMultiTfs = useMemo(() => Array.from(new Set(multiTfs)), [multiTfs]);
   const uniqueMultiTfsKey = uniqueMultiTfs.join(',');
@@ -1513,12 +1513,12 @@ export function WatchWorkspace({
     compareSlice.bars.length > 0,
   ]);
 
-  // Synchronize crosshair across 4-pane multi-timeframe charts (independent zoom per TF)
+  // Synchronize visible time range + crosshair across the 4-pane multi-timeframe charts
   const multiHasBarsKey = multiTfs
     .map((tf) => ((multiSlices[tf]?.bars.length ?? 0) > 0 ? '1' : '0'))
     .join('');
   useEffect(() => {
-    if (!multiTfMode || !crosshairSync) return;
+    if (!multiTfMode || !timeSync) return;
     const handles: SyncChartHandle[] = [];
     for (let i = 0; i < 4; i++) {
       const h = multiHandlesRef.current.get(i);
@@ -1527,8 +1527,8 @@ export function WatchWorkspace({
       }
     }
     if (handles.length < 2) return;
-    return syncChartGroup(handles, { syncRange: false });
-  }, [multiTfMode, crosshairSync, multiHandleRev, uniqueMultiTfsKey, multiHasBarsKey]);
+    return syncChartGroup(handles, { syncRange: true, syncRangeMode: 'exact' });
+  }, [multiTfMode, timeSync, multiHandleRev, uniqueMultiTfsKey, multiHasBarsKey]);
 
   // Drawing persistence handlers (0ms optimistic updates)
   const handleUserDrawing = useCallback(
@@ -2505,18 +2505,18 @@ export function WatchWorkspace({
               <div className="flex shrink-0 items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setCrosshairSync((v) => !v)}
-                  title={t('watch.multi.crosshairSyncTitle')}
-                  aria-pressed={crosshairSync}
+                  onClick={() => setTimeSync((v) => !v)}
+                  title={t('watch.multi.timeSyncTitle')}
+                  aria-pressed={timeSync}
                   className="kairos-btn flex items-center gap-1 whitespace-nowrap rounded-[5px] border px-1.5 py-0.5 text-[11px] font-medium"
                   style={{
-                    backgroundColor: crosshairSync ? 'var(--accent-brand-soft)' : 'transparent',
-                    borderColor: crosshairSync ? 'var(--accent-brand)' : 'var(--border-hairline)',
-                    color: crosshairSync ? 'var(--accent-brand)' : 'var(--text-secondary)',
+                    backgroundColor: timeSync ? 'var(--accent-brand-soft)' : 'transparent',
+                    borderColor: timeSync ? 'var(--accent-brand)' : 'var(--border-hairline)',
+                    color: timeSync ? 'var(--accent-brand)' : 'var(--text-secondary)',
                   }}
                 >
                   <Link2 className="h-3 w-3" />
-                  <span>{t('watch.multi.crosshairSync')}</span>
+                  <span>{t('watch.multi.timeSync')}</span>
                 </button>
                 {chartControls}
               </div>
