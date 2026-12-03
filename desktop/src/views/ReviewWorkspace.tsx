@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Time } from 'lightweight-charts';
 import {
   Anchor,
+  Bookmark,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -14,9 +15,18 @@ import {
 } from 'lucide-react';
 import KairosChart, {
   type ChartPriceLineSpec,
+  type ChartTimeAnnotation,
   type ChartTradeSegmentInput,
 } from '../chart/KairosChart';
+import { KeyEventsPopover } from '../components/KeyEventsPopover';
 import { SegmentedControl, type SegmentedOption } from '../components/SegmentedControl';
+import {
+  BUILTIN_TRAIN_EVENTS,
+  KEY_EVENTS_CHANGED_EVENT,
+  loadCustomTrainEvents,
+  saveCustomTrainEvents,
+  type TrainKeyEvent,
+} from '../utils/trainEvents';
 import {
   type Bar,
   type BootstrapPayload,
@@ -334,6 +344,35 @@ export function ReviewWorkspace({
   const [stepBars, setStepBars] = useState(1);
   const [replayState, setReplayState] = useState<ReplayStateResponse | null>(null);
   const [replayErrorState, setReplayErrorState] = useState<{ raw: string | null } | null>(null);
+
+  // Historical key-event nodes: available in 复盘 and 看盘 only (not in 训练).
+  const [eventsPanelOpen, setEventsPanelOpen] = useState(false);
+  const [customEvents, setCustomEvents] = useState<TrainKeyEvent[]>(() => loadCustomTrainEvents());
+  const [showEventContext, setShowEventContext] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('kairos.review.showEvents') !== '0';
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    const syncEvents = () => setCustomEvents(loadCustomTrainEvents());
+    window.addEventListener(KEY_EVENTS_CHANGED_EVENT, syncEvents);
+    window.addEventListener('storage', syncEvents);
+    return () => {
+      window.removeEventListener(KEY_EVENTS_CHANGED_EVENT, syncEvents);
+      window.removeEventListener('storage', syncEvents);
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('kairos.review.showEvents', showEventContext ? '1' : '0');
+    } catch {
+      // Ignore storage error.
+    }
+  }, [showEventContext]);
 
   const barsError = barsErrorState
     ? barsErrorState.raw !== null
@@ -1002,6 +1041,56 @@ export function ReviewWorkspace({
     cursorTs,
   ]);
 
+  const allKeyEvents = useMemo<TrainKeyEvent[]>(
+    () => [...customEvents, ...BUILTIN_TRAIN_EVENTS].sort((a, b) => b.time - a.time),
+    [customEvents],
+  );
+
+  const reviewTimeAnnotations = useMemo<ChartTimeAnnotation[]>(() => {
+    if (!showEventContext) return [];
+    return allKeyEvents
+      .filter((ev) => !ev.symbol || sameSymbol(ev.symbol, symbol))
+      .map((ev) => ({
+        id: ev.id,
+        time: ev.time,
+        title: ev.title,
+        note: ev.note,
+        tone: ev.tone,
+      }));
+  }, [allKeyEvents, showEventContext, symbol]);
+
+  const handleAddEvent = useCallback((ev: TrainKeyEvent) => {
+    setCustomEvents((prev) => {
+      const next = [ev, ...prev];
+      saveCustomTrainEvents(next);
+      return next;
+    });
+  }, []);
+
+  const handleDeleteEvent = useCallback((id: string) => {
+    setCustomEvents((prev) => {
+      const next = prev.filter((e) => e.id !== id);
+      saveCustomTrainEvents(next);
+      return next;
+    });
+  }, []);
+
+  const handleJumpEvent = useCallback(
+    (ev: TrainKeyEvent) => {
+      setEventsPanelOpen(false);
+      setPlaying(false);
+      setHideFuture(true);
+      const firstTs = fullBars[0]?.time ?? 0;
+      const lastTs = fullBars.length > 0 ? fullBars[fullBars.length - 1].time : 0;
+      const clamped =
+        lastTs > 0 && ev.time > lastTs
+          ? lastTs + tfStepSec
+          : Math.max(ev.time, firstTs) + tfStepSec;
+      setCursorTs(clamped);
+    },
+    [fullBars, tfStepSec],
+  );
+
   const firstFullBarTime = fullBars[0]?.time ?? 0;
   const lastFullBarTime = fullBars[fullBars.length - 1]?.time ?? 0;
   const reviewVisibleRange = useMemo<{ from: Time; to: Time } | null>(() => {
@@ -1200,6 +1289,22 @@ export function ReviewWorkspace({
         <span className="tabular-nums">
           {t('review.toolbar.recordList', { count: allSubjects.length })}
         </span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setEventsPanelOpen((v) => !v)}
+        title={t('review.eventsBtnTitle')}
+        aria-pressed={eventsPanelOpen}
+        className="kairos-btn flex items-center gap-1 rounded-[5px] border px-2 py-0.5 text-[11px] font-medium"
+        style={{
+          backgroundColor: eventsPanelOpen ? 'var(--accent-brand-soft)' : 'transparent',
+          borderColor: eventsPanelOpen ? 'var(--accent-brand)' : 'var(--border-hairline)',
+          color: eventsPanelOpen ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
+        }}
+      >
+        <Bookmark className="h-3 w-3" />
+        <span>{t('review.eventsBtn')}</span>
       </button>
 
       {filteredSubjects.length > 0 ? (
@@ -1540,7 +1645,19 @@ export function ReviewWorkspace({
       </aside>
 
       {/* Main Full-Bleed Replay Chart */}
-      <section className="flex min-w-0 flex-1 flex-col">
+      <section className="relative flex min-w-0 flex-1 flex-col">
+        <KeyEventsPopover
+          open={eventsPanelOpen}
+          onClose={() => setEventsPanelOpen(false)}
+          events={allKeyEvents}
+          activeSymbol={symbol}
+          showOnChart={showEventContext}
+          onToggleShowOnChart={setShowEventContext}
+          onAddEvent={handleAddEvent}
+          onDeleteEvent={handleDeleteEvent}
+          onJumpEvent={handleJumpEvent}
+          align="right"
+        />
         {/* Bybit Trade / Live Position Detail Bar */}
         {(activePosition || activeTrade) && subjectMatchesSymbol ? (
           <div
@@ -1987,6 +2104,7 @@ export function ReviewWorkspace({
           fills={activeFills}
           ticketSignalAt={activeTicket?.ticket.signal_at ?? null}
           drawings={chartDrawings}
+          timeAnnotations={reviewTimeAnnotations}
           loading={barsLoading}
           loadingMore={loadingMoreBars}
           error={replayError ?? barsError}
