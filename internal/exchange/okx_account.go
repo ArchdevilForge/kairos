@@ -248,14 +248,22 @@ func (c *OKXAccountClient) SyncToCache(
 	const ex = "okx"
 
 	var (
-		balResp     okxBalanceResp
-		balErr      error
-		posResp     struct{ Data []okxPositionRow `json:"data"` }
-		posErr      error
-		histResp    struct{ Data []okxPosHistoryRow `json:"data"` }
+		balResp okxBalanceResp
+		balErr  error
+		posResp struct {
+			Data []okxPositionRow `json:"data"`
+		}
+		posErr   error
+		histResp struct {
+			Data []okxPosHistoryRow `json:"data"`
+		}
 		histErr     error
-		fillsRecent struct{ Data []okxFillRow `json:"data"` }
-		fillsHist   struct{ Data []okxFillRow `json:"data"` }
+		fillsRecent struct {
+			Data []okxFillRow `json:"data"`
+		}
+		fillsHist struct {
+			Data []okxFillRow `json:"data"`
+		}
 		ctValByInst map[string]float64
 	)
 

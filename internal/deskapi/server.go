@@ -36,16 +36,16 @@ type accountSyncCall struct {
 
 // Server exposes the local loopback HTTP & WebSocket API for Kairos Desk.
 type Server struct {
-	pipeline      *engine.Pipeline
-	cache         *cache.Store
-	exchangeMu    sync.RWMutex
+	pipeline        *engine.Pipeline
+	cache           *cache.Store
+	exchangeMu      sync.RWMutex
 	marketExchange  string
 	accountExchange string
-	marketClients map[string]exchange.Exchange
-	acctClientsMu sync.RWMutex
-	acctClients   map[string]exchange.AccountClient
-	restFallback  exchange.Exchange
-	token         string
+	marketClients   map[string]exchange.Exchange
+	acctClientsMu   sync.RWMutex
+	acctClients     map[string]exchange.AccountClient
+	restFallback    exchange.Exchange
+	token           string
 
 	wsHub *wsHub
 
@@ -621,7 +621,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 			SeasonRegime:      pulseView.SeasonRegime,
 			WinterDefenseHint: types.WinterDefenseHintFor(pulseView.SeasonRegime),
 			MarketCycle:       mktCycle,
-			GateHealth: gateHealth,
+			GateHealth:        gateHealth,
 			RiskConfig: RiskConfigView{
 				TradingBankrollUSD: gcfg.TradingBankrollUSD,
 				MaxLossUSD:         gcfg.MaxLossUSD,
