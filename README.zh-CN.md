@@ -6,8 +6,8 @@
     <img src="docs/assets/kairos-wordmark-light.svg" width="260" alt="Kairos" />
   </picture>
 
-  <p><strong>专注 Crypto 短线永续合约的一站式看盘与推演终端</strong></p>
-  <p><em>An all-in-one charting terminal for short-term crypto perpetuals</em></p>
+  <p><strong>免费开源、纯本地运行的 TradingView 回放替代方案 —— 专注短线永续合约推演</strong></p>
+  <p><em>三周期裸 K 盲测 · 实时叠加币安 / OKX / Hyperliquid 实盘交易员交割单 · 只读合约对账</em></p>
 
   <p>
     <img src="https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.26+" />
@@ -78,6 +78,35 @@
 - **训练与关键节点**：`1h / 15m / 5m` 三周期裸 K 盲测，看盘与训练双向同步 24 个 2020–2025 市场里程碑及自定义事件；训练严格遵守 `<= cursorTs` 零前视过滤，支持点图直设止损与吃单手续费模拟。
 - **复盘与统计**：严格按游标还原成交点位与持仓区间，联动行为风控门检查、实盘净值对账与归因统计。
 - **多所合约只读**：行情数据源与 `GET`-only 只读对账均可在 Bybit / Binance / OKX 间独立配置，仅接入 USDT 永续合约，绝不自动下单。
+
+---
+
+## 对比 TradingView K 线回放
+
+| 核心能力 | Kairos Desk | TradingView Bar Replay |
+| --- | --- | --- |
+| 费用与隐私 | 免费开源，完全运行在本地设备 | 多周期回放与多窗格需付费订阅 |
+| 三周期联动盲测 | 原生 `1h` / `15m` / `5m` 裸 K 与长历史深度回溯 | 需手动分屏与切换布局 |
+| 严格零前视防作弊 | 全链路强制 `<= cursorTs` 因果游标截断未来数据 | 依赖人工手动隐藏右侧行情 |
+| 实盘交易员交割叠加 | 原生聚合 `Binance` / `OKX` / `Hyperliquid` 实盘交割并一键跳至开仓点 | 无内置实盘带单对照 |
+| 止损与真实手续费 | 点图直设止损止盈、杠杆上限与吃单费率模拟 | 仅基础模拟盘面板 |
+| 实盘账户对账 | Bybit / Binance / OKX 纯只读 `GET` 永续持仓与成交同步 | 依赖第三方券商接入 |
+
+---
+
+## 常见问题
+
+**Kairos 支持哪些交易所与交易品种？**  
+Kairos 仅接入 USDT 永续合约（不含现货）。看盘行情与只读对账支持 Bybit、Binance Futures 与 OKX SWAP；实盘交易员交割单叠加同时覆盖 Binance、OKX 带单榜单以及 Hyperliquid 链上永续地址。
+
+**会读取交易权限或自动下单吗？**  
+不会。Kairos 坚持纯本地（Local-First）与只读原则，对账模块仅调用交易所只读 `GET` 接口拉取永续持仓与历史成交；只读凭证保存在本地 `~/.config/kairos/secrets.env`（`0600` 权限）。
+
+**零前视（Zero-Lookahead）训练如何保证不偷看未来 K 线？**  
+训练（`1h / 15m / 5m`）与复盘模式下，K 线序列、成交记录、浮盈计算及叠加的实盘交割单都会严格限制在 `<= cursorTs`，未到达的平仓价格与平仓时间会被自动遮蔽。
+
+**相比 TradingView 回放，随机历史训练有哪些便利？**  
+Kairos 会在本地 SQLite 缓存多交易所深度历史 K 线，支持按币种、近 30 天至全历史区间随机跳转，或一键切入 24 个内置关键市场事件节点上下文。
 
 ---
 

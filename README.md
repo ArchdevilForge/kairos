@@ -6,8 +6,8 @@
     <img src="docs/assets/kairos-wordmark-light.svg" width="260" alt="Kairos" />
   </picture>
 
-  <p><strong>An all-in-one charting terminal for short-term crypto perpetuals</strong></p>
-  <p><em>专注 Crypto 短线永续合约的一站式看盘与推演终端</em></p>
+  <p><strong>Free local alternative to TradingView Bar Replay for short-term crypto perpetuals</strong></p>
+  <p><em>3-TF naked-K drills · live Binance / OKX / Hyperliquid trader overlays · read-only perpetuals reconciliation</em></p>
 
   <p>
     <img src="https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.26+" />
@@ -78,6 +78,35 @@
 - **Train & Shared Milestones**: `1h` / `15m` / `5m` naked-K replay with zero-lookahead trader overlays (`<= cursorTs`), 24 synchronized macro/crypto event nodes, click-to-set SL/TP, ruler measurement, and realistic taker-fee accounting.
 - **Review & Stats**: Causal cursor replay paired with executed fills, behavioral gate checks, and equity curves.
 - **Multi-Exchange Perpetuals (Read-Only)**: Independently switch USDT perpetual feeds and `GET`-only account reconciliation across Bybit, Binance, and OKX. Zero automatic order placement.
+
+---
+
+## Kairos vs TradingView Bar Replay
+
+| Capability | Kairos Desk | TradingView Bar Replay |
+| --- | --- | --- |
+| Pricing & Privacy | Free, open-source, runs locally | Paid tier required for multi-TF replay |
+| 3-TF Synchronized Drill | Native `1h` / `15m` / `5m` naked-K + deep history | Requires multi-pane layout subscription |
+| Zero-Lookahead Enforcement | Strict causal cursor (`<= cursorTs`) across Watch/Train/Review | Manual chart hiding |
+| Live Trader Overlays | Built-in `Binance` / `OKX` / `Hyperliquid` delivery markers & setup jump | Not built in |
+| Paper Risk & Fee Model | Click-to-set SL/TP, leverage caps & exchange taker fees | Basic paper trading panel |
+| Exchange Reconciliation | Read-only (`GET`-only) Bybit / Binance / OKX perpetuals sync | Broker integration only |
+
+---
+
+## FAQ
+
+**Which exchanges and markets does Kairos support?**  
+Kairos connects exclusively to USDT perpetual futures (no spot). Market data feeds and `GET`-only account reconciliation support Bybit, Binance Futures, and OKX SWAP, while public live trader overlays cover Binance Futures, OKX SWAP, and Hyperliquid on-chain perpetuals.
+
+**Does Kairos place automated orders or hold private keys?**  
+No. Kairos is strictly local-first and read-only. Account synchronization only uses `GET` endpoints (positions and fills), and credentials are stored locally in `~/.config/kairos/secrets.env` (`0600`).
+
+**How does zero-lookahead training work?**  
+In Train (`1h` / `15m` / `5m`) and Review, all bars, fills, equity calculations, and overlaid live trader deliveries strictly filter to `<= cursorTs`, stripping future close prices until the cursor advances past them.
+
+**Can I use Kairos as a TradingView Bar Replay alternative offline or with deep crypto history?**  
+Yes. Kairos fetches and caches deep historical candles locally in SQLite so you can jump randomly across 1–5+ years of history or across 24 curated market milestones without hitting paywalls.
 
 ---
 
