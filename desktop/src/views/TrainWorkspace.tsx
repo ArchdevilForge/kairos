@@ -1585,14 +1585,9 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
           <button
             type="button"
             onClick={() => {
-              // Show/hide toggle: one click flips the chart overlay and the panel together.
-              if (traderOverlay.enabled) {
-                traderOverlay.setEnabled(false);
-                setTraderPanelOpen(false);
-              } else {
-                traderOverlay.setEnabled(true);
-                setTraderPanelOpen(true);
-              }
+              // One click shows/hides the overlay; the panel stays available for re-picking.
+              traderOverlay.setEnabled(!traderOverlay.enabled);
+              setTraderPanelOpen(true);
             }}
             title={t('train.tradersTitle')}
             aria-pressed={traderOverlay.enabled}
