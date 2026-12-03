@@ -13,7 +13,7 @@
     <img src="https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.26+" />
     <img src="https://img.shields.io/badge/Electron-35-2B2E3A?style=flat-square&logo=electron&logoColor=9FEAF9" alt="Electron 35" />
     <img src="https://img.shields.io/badge/React-19-1C1B19?style=flat-square&logo=react&logoColor=61DAFB" alt="React 19" />
-    <img src="https://img.shields.io/badge/永续合约-Bybit%20%7C%20Binance%20%7C%20OKX-D97757?style=flat-square" alt="Bybit | Binance | OKX" />
+    <img src="https://img.shields.io/badge/永续合约-Bybit%20%7C%20Binance%20%7C%20OKX%20%7C%20Hyperliquid-D97757?style=flat-square" alt="Bybit | Binance | OKX | Hyperliquid" />
     <a href="https://github.com/ArchdevilForge/kairos/actions/workflows/ci.yml">
       <img src="https://img.shields.io/github/actions/workflow/status/ArchdevilForge/kairos/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" />
     </a>
@@ -41,12 +41,31 @@
 
 <table>
   <tr>
-    <th align="center">训练 · 三周期裸 K 与历史节点推演</th>
-    <th align="center">多交易所 · Bybit / 币安 / OKX 合约配置</th>
+    <th align="center">训练 · 三周期裸 K、实盘开仓跳转与模拟推演</th>
+    <th align="center">多交易所 · 合约数据源、只读 API 与浅色主题切换</th>
   </tr>
   <tr>
-    <td align="center"><img src="docs/assets/kairos-train-drill.gif" alt="三周期裸K模拟训练" /></td>
-    <td align="center"><img src="docs/assets/kairos-settings-exchanges.gif" alt="三所行情源与只读API切换" /></td>
+    <td align="center"><img src="docs/assets/kairos-train-drill.gif" alt="三周期裸K训练与实盘交割单推演" /></td>
+    <td align="center"><img src="docs/assets/kairos-settings-exchanges.gif" alt="三所永续数据源与只读API切换" /></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <th align="center">实盘交割单 · Binance / OKX / Hyperliquid 叠加</th>
+    <th align="center">市场环境 · 看盘与训练同步 24 个历史关键节点</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/assets/preview-watch-traders.png" alt="看盘实时叠加实盘交易员持仓与交割单" /></td>
+    <td align="center"><img src="docs/assets/preview-watch-events.png" alt="24个历史关键节点标注与一键跳转" /></td>
+  </tr>
+  <tr>
+    <th align="center">零前视训练 · 对照实盘交易员推演与点图设止损</th>
+    <th align="center">浅色主题 · 双图联动实时持仓线与结构对照</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/assets/preview-train-traders.png" alt="训练严格零前视实盘交割叠加与开仓演练" /></td>
+    <td align="center"><img src="docs/assets/preview-light-theme.png" alt="浅色主题双图联动与实盘持仓线" /></td>
   </tr>
 </table>
 
@@ -54,10 +73,11 @@
 
 ## 核心能力
 
-- **看盘**：实时单图、双图与四宫格多周期联动，内置 SMC 结构标注、尺子/画线工具与异动提示。
-- **训练**：`1h / 15m / 5m` 三周期裸 K 盲测，支持随机币种/时间跳转、历史节点代入、点图设止损止盈与真实吃单手续费模拟。
-- **复盘**：严格零前视游标回放，完整还原实盘与模拟成交点位、持仓区间与笔记标注。
-- **多所只读**：行情数据源与只读对账交易所均可在 Bybit / Binance / OKX 间独立切换，仅接入 USDT 永续合约，绝不自动下单。
+- **看盘**：实时单图、双图与四宫格多周期联动，内置 SMC 结构识别、跨周期持久化画线与盘面异动提醒。
+- **实盘交割参考**：自由开关并多选 `Binance`、`OKX` 与 `Hyperliquid` 公开带单及链上永续交易员（支持手输钱包地址或带单 UID），图表实时呈现开/平仓位、持仓线与一键跳转推演。
+- **训练与关键节点**：`1h / 15m / 5m` 三周期裸 K 盲测，看盘与训练双向同步 24 个 2020–2025 市场里程碑及自定义事件；训练严格遵守 `<= cursorTs` 零前视过滤，支持点图直设止损与吃单手续费模拟。
+- **复盘与统计**：严格按游标还原成交点位与持仓区间，联动行为风控门检查、实盘净值对账与归因统计。
+- **多所合约只读**：行情数据源与 `GET`-only 只读对账均可在 Bybit / Binance / OKX 间独立配置，仅接入 USDT 永续合约，绝不自动下单。
 
 ---
 
