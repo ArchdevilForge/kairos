@@ -173,9 +173,6 @@ func FetchPublicTraders(
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			subCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
-			defer cancel()
-			_ = subCtx
 			list, err := fn()
 			mu.Lock()
 			defer mu.Unlock()
@@ -1229,7 +1226,6 @@ func fetchHyperliquidTraderRecords(ctx context.Context, addr, traderName string)
 				exitVal   float64
 				exitSz    float64
 				pnl       float64
-				tid       int64
 			}
 			active := make(map[string]*hlAcc)
 			seq := 0
@@ -1292,7 +1288,7 @@ func fetchHyperliquidTraderRecords(ctx context.Context, addr, traderName string)
 
 				if isOpen || (acc == nil && !isClose) {
 					if acc == nil {
-						acc = &hlAcc{coin: f.Coin, side: side, openMs: f.Time, tid: f.Tid}
+						acc = &hlAcc{coin: f.Coin, side: side, openMs: f.Time}
 						active[key] = acc
 					}
 					acc.entryCost += px * sz
@@ -1306,7 +1302,6 @@ func fetchHyperliquidTraderRecords(ctx context.Context, addr, traderName string)
 							openMs:    f.Time,
 							entryCost: px * sz,
 							entrySz:   sz,
-							tid:       f.Tid,
 						}
 						active[key] = acc
 					}
