@@ -17,7 +17,7 @@ export type ThemeId =
   | 'gruvbox-dark'
   | 'nord';
 
-export interface ThemeOption {
+interface ThemeOption {
   id: ThemeId;
   labelZh: string;
   labelEn: string;

@@ -14,18 +14,18 @@ export interface SelectedTraderEntry {
   colorVar: string;
 }
 
-export interface TraderOverlayPersisted {
+interface TraderOverlayPersisted {
   enabled: boolean;
   selected: SelectedTraderEntry[];
   /** True once the default leaderboard seed or any manual edit has been persisted. */
   seeded: boolean;
 }
 
-export const TRADER_OVERLAY_STORAGE_KEY = 'kairos.desk.traderOverlay.v1';
-export const TRADER_OVERLAY_CHANGED_EVENT = 'kairos-trader-overlay-changed';
+const TRADER_OVERLAY_STORAGE_KEY = 'kairos.desk.traderOverlay.v1';
+const TRADER_OVERLAY_CHANGED_EVENT = 'kairos-trader-overlay-changed';
 
 /** The default board fetched for the very first run (all sources, ROI ranked). */
-export const TRADER_DEFAULT_SEED_QUERY = {
+const TRADER_DEFAULT_SEED_QUERY = {
   source: 'all',
   sort: 'roi',
   limit: 80,
@@ -33,7 +33,7 @@ export const TRADER_DEFAULT_SEED_QUERY = {
 
 export const MAX_SELECTED_TRADERS = 12;
 
-export const TRADER_COLOR_PALETTE: readonly string[] = [
+const TRADER_COLOR_PALETTE: readonly string[] = [
   'var(--accent-info)',
   'var(--accent-brand)',
   'var(--state-warn)',
@@ -46,7 +46,7 @@ function isTraderSource(raw: unknown): raw is TraderSource {
   return raw === 'binance' || raw === 'okx' || raw === 'hyperliquid';
 }
 
-export function loadTraderOverlayState(): TraderOverlayPersisted {
+function loadTraderOverlayState(): TraderOverlayPersisted {
   try {
     const raw = window.localStorage.getItem(TRADER_OVERLAY_STORAGE_KEY);
     // First run: overlay starts on and waits for the leaderboard seed.
@@ -75,7 +75,7 @@ export function loadTraderOverlayState(): TraderOverlayPersisted {
   }
 }
 
-export function saveTraderOverlayState(state: TraderOverlayPersisted): void {
+function saveTraderOverlayState(state: TraderOverlayPersisted): void {
   try {
     const trimmed: TraderOverlayPersisted = {
       enabled: Boolean(state.enabled),
@@ -83,13 +83,13 @@ export function saveTraderOverlayState(state: TraderOverlayPersisted): void {
       seeded: Boolean(state.seeded),
     };
     window.localStorage.setItem(TRADER_OVERLAY_STORAGE_KEY, JSON.stringify(trimmed));
-    window.dispatchEvent(new CustomEvent(TRADER_OVERLAY_CHANGED_EVENT));
   } catch {
     // Ignore storage error.
   }
+  window.dispatchEvent(new CustomEvent(TRADER_OVERLAY_CHANGED_EVENT, { detail: state }));
 }
 
-export function pickNextTraderColor(existing: readonly SelectedTraderEntry[]): string {
+function pickNextTraderColor(existing: readonly SelectedTraderEntry[]): string {
   const used = new Set(existing.map((e) => e.colorVar));
   return TRADER_COLOR_PALETTE.find((c) => !used.has(c)) ?? TRADER_COLOR_PALETTE[existing.length % TRADER_COLOR_PALETTE.length];
 }
@@ -100,27 +100,41 @@ export function useTraderOverlay(client: DeskClient) {
   );
   const [recordsByTrader, setRecordsByTrader] = useState<Record<string, TraderRecordsResponse>>({});
   const [loadingRecords, setLoadingRecords] = useState(false);
+  const overlayStateRef = useRef(overlayState);
+  const recordsRequestRef = useRef<AbortController | null>(null);
 
   // Sync changes across Watch & Train workspaces instantaneously
   useEffect(() => {
-    const onChanged = () => {
-      setOverlayState(loadTraderOverlayState());
+    const update = (next: TraderOverlayPersisted) => {
+      overlayStateRef.current = next;
+      setOverlayState(next);
+    };
+    const onChanged = (event: Event) => {
+      if (event instanceof CustomEvent) {
+        update((event as CustomEvent<TraderOverlayPersisted>).detail);
+      }
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === TRADER_OVERLAY_STORAGE_KEY || event.key === null) {
+        update(loadTraderOverlayState());
+      }
     };
     window.addEventListener(TRADER_OVERLAY_CHANGED_EVENT, onChanged);
-    window.addEventListener('storage', onChanged);
+    window.addEventListener('storage', onStorage);
     return () => {
       window.removeEventListener(TRADER_OVERLAY_CHANGED_EVENT, onChanged);
-      window.removeEventListener('storage', onChanged);
+      window.removeEventListener('storage', onStorage);
     };
   }, []);
 
   const commitState = useCallback(
     (updater: (prev: TraderOverlayPersisted) => TraderOverlayPersisted) => {
-      setOverlayState((prev) => {
-        const next = updater(prev);
-        saveTraderOverlayState(next);
-        return next;
-      });
+      const prev = overlayStateRef.current;
+      const next = updater(prev);
+      if (next === prev) return;
+      overlayStateRef.current = next;
+      setOverlayState(next);
+      saveTraderOverlayState(next);
     },
     [],
   );
@@ -205,17 +219,17 @@ export function useTraderOverlay(client: DeskClient) {
   }, [commitState]);
 
   // First run: seed the overlay with the top of the default leaderboard (select-all by default).
-  const seedAttemptedRef = useRef(false);
   useEffect(() => {
     if (overlayState.seeded) return;
     if (overlayState.selected.length > 0) return;
-    if (seedAttemptedRef.current) return;
-    seedAttemptedRef.current = true;
-    let cancelled = false;
-    void (async () => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
       try {
-        const res = await client.getPublicTraders({ ...TRADER_DEFAULT_SEED_QUERY });
-        if (cancelled) return;
+        const res = await client.getPublicTraders({
+          ...TRADER_DEFAULT_SEED_QUERY,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
         const entries: SelectedTraderEntry[] = [];
         for (const trader of res.traders.slice(0, MAX_SELECTED_TRADERS)) {
           entries.push({
@@ -226,21 +240,18 @@ export function useTraderOverlay(client: DeskClient) {
             colorVar: pickNextTraderColor(entries),
           });
         }
-        if (entries.length === 0) {
-          // Empty board: stay unseeded so a later mount can retry.
-          seedAttemptedRef.current = false;
-          return;
-        }
+        if (entries.length === 0) return;
         commitState((prev) => {
           if (prev.seeded || prev.selected.length > 0) return prev;
-          return { enabled: true, selected: entries, seeded: true };
+          return { ...prev, selected: entries, seeded: true };
         });
       } catch {
-        if (!cancelled) seedAttemptedRef.current = false;
+        // Stay unseeded so a later mount or client change can retry.
       }
-    })();
+    }, 0);
     return () => {
-      cancelled = true;
+      window.clearTimeout(timer);
+      controller.abort();
     };
   }, [client, commitState, overlayState.seeded, overlayState.selected.length]);
 
@@ -264,10 +275,10 @@ export function useTraderOverlay(client: DeskClient) {
 
   const refreshSelectedRecords = useCallback(
     async (force = false) => {
-      if (overlayState.selected.length === 0) {
-        setRecordsByTrader({});
-        return;
-      }
+      if (overlayState.selected.length === 0) return;
+      recordsRequestRef.current?.abort();
+      const controller = new AbortController();
+      recordsRequestRef.current = controller;
       setLoadingRecords(true);
       try {
         const entries = await Promise.all(
@@ -279,6 +290,7 @@ export function useTraderOverlay(client: DeskClient) {
                 name: sel.nickname,
                 limit: 80,
                 force,
+                signal: controller.signal,
               });
               return [sel.id, res] as const;
             } catch {
@@ -290,21 +302,32 @@ export function useTraderOverlay(client: DeskClient) {
         for (const item of entries) {
           if (item) map[item[0]] = item[1];
         }
-        setRecordsByTrader(map);
+        if (!controller.signal.aborted) setRecordsByTrader(map);
       } finally {
-        setLoadingRecords(false);
+        if (recordsRequestRef.current === controller) {
+          recordsRequestRef.current = null;
+          if (!controller.signal.aborted) setLoadingRecords(false);
+        }
       }
     },
     [client, overlayState.selected],
   );
 
   useEffect(() => {
+    setLoadingRecords(false);
     if (overlayState.selected.length === 0) {
       setRecordsByTrader({});
-      return;
     }
-    if (!overlayState.enabled) return;
-    void refreshSelectedRecords(false);
+    const timer = overlayState.enabled && overlayState.selected.length > 0
+      ? window.setTimeout(() => {
+          if (!recordsRequestRef.current) void refreshSelectedRecords(false);
+        }, 0)
+      : undefined;
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      recordsRequestRef.current?.abort();
+      recordsRequestRef.current = null;
+    };
   }, [overlayState.enabled, overlayState.selected, refreshSelectedRecords]);
 
   return {

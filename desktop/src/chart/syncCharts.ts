@@ -9,7 +9,7 @@ export const RIGHT_PRICE_SCALE_MIN_WIDTH = 72;
  * than this. Without the cap, syncing a 4h pane against a 5m pane asks for tens
  * of thousands of bars and triggers runaway history fetching.
  */
-export const EXACT_SYNC_MAX_TARGET_BARS = 12000;
+const EXACT_SYNC_MAX_TARGET_BARS = 12000;
 
 export interface SyncChartHandle {
   id: string;
@@ -97,18 +97,14 @@ export function syncChartGroup(
   const syncRange = options.syncRange ?? true;
   const syncRangeMode = options.syncRangeMode ?? 'exact';
   let activeSourceId: string | null = null;
-  const lastSetRangeByTarget = new Map<
-    string,
-    { from: number; to: number; at: number }
-  >();
+  const pendingRangeFrames = new Map<string, number>();
+  const originalMinBarSpacing = new Map<SyncChartHandle, number>();
   const cleanups: Array<() => void> = [];
 
   const applyTargetRange = (target: SyncChartHandle, from: number, to: number) => {
     try {
-      const cur = target.chart.timeScale().getVisibleLogicalRange() as {
-        from: number;
-        to: number;
-      } | null;
+      const scale = target.chart.timeScale();
+      const cur = scale.getVisibleLogicalRange();
       if (
         cur &&
         Math.abs(cur.from - from) < 0.15 &&
@@ -116,8 +112,25 @@ export function syncChartGroup(
       ) {
         return;
       }
-      lastSetRangeByTarget.set(target.id, { from, to, at: performance.now() });
-      target.chart.timeScale().setVisibleLogicalRange({ from, to });
+      if (syncRangeMode === 'exact') {
+        // lightweight-charts uses an inclusive range to calculate bar spacing.
+        // Its default 0.5 px floor clips normal 4h -> 5m windows.
+        const spacing = scale.width() / (to - from + 1);
+        const minSpacing = scale.options().minBarSpacing;
+        if (spacing > 0 && spacing < minSpacing) {
+          if (!originalMinBarSpacing.has(target)) originalMinBarSpacing.set(target, minSpacing);
+          scale.applyOptions({ minBarSpacing: spacing });
+        }
+      }
+      scale.setVisibleLogicalRange({ from, to });
+      // The library applies the range on its next animation frame. It may clamp
+      // an out-of-history range, so comparing the emitted coordinates is unsafe.
+      const previousFrame = pendingRangeFrames.get(target.id);
+      if (previousFrame !== undefined) cancelAnimationFrame(previousFrame);
+      pendingRangeFrames.set(
+        target.id,
+        requestAnimationFrame(() => pendingRangeFrames.delete(target.id)),
+      );
     } catch {
       // Ignore transient disposal or unmounted chart state.
     }
@@ -128,11 +141,7 @@ export function syncChartGroup(
     if (srcBars.length === 0) return;
     let srcLogical: { from: number; to: number } | null = null;
     try {
-      srcLogical =
-        (source.chart.timeScale().getVisibleLogicalRange() as {
-          from: number;
-          to: number;
-        } | null) ?? null;
+      srcLogical = source.chart.timeScale().getVisibleLogicalRange();
     } catch {
       return;
     }
@@ -224,25 +233,7 @@ export function syncChartGroup(
 
   for (const source of handles) {
     const onVisibleLogicalRangeChange = () => {
-      if (activeSourceId !== null && activeSourceId !== source.id) return;
-      const lastSet = lastSetRangeByTarget.get(source.id);
-      if (lastSet && performance.now() - lastSet.at < 250) {
-        try {
-          const cur = source.chart.timeScale().getVisibleLogicalRange() as {
-            from: number;
-            to: number;
-          } | null;
-          if (
-            cur &&
-            Math.abs(cur.from - lastSet.from) < 0.5 &&
-            Math.abs(cur.to - lastSet.to) < 0.5
-          ) {
-            return;
-          }
-        } catch {
-          // Ignore range read error.
-        }
-      }
+      if (activeSourceId !== null || pendingRangeFrames.has(source.id)) return;
       propagateRange(source);
     };
 
@@ -325,5 +316,14 @@ export function syncChartGroup(
 
   return () => {
     for (const fn of cleanups) fn();
+    for (const frame of pendingRangeFrames.values()) cancelAnimationFrame(frame);
+    pendingRangeFrames.clear();
+    for (const [target, minBarSpacing] of originalMinBarSpacing) {
+      try {
+        target.chart.timeScale().applyOptions({ minBarSpacing });
+      } catch {
+        // Chart already disposed.
+      }
+    }
   };
 }

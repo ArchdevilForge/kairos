@@ -317,10 +317,10 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                   }
                   aria-label={t('traders.removeTrader', { name: sel.nickname })}
                   title={t('traders.removeTrader', { name: sel.nickname })}
-                  className="kairos-btn rounded-[3px] p-0.5"
+                  className="kairos-btn grid h-6 w-6 place-items-center rounded-[3px]"
                   style={{ color: 'var(--text-muted)' }}
                 >
-                  <X className="h-2.5 w-2.5" />
+                  <X className="h-2.5 w-2.5" aria-hidden="true" />
                 </button>
               </span>
             ))}
@@ -451,13 +451,17 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                disabled={boardList.length === 0}
+                disabled={
+                  loadingBoard ||
+                  selected.length >= MAX_SELECTED_TRADERS ||
+                  !boardList.some((trader) => !selectedMap.has(trader.id))
+                }
                 onClick={() => onSelectTraders(boardList)}
                 className="kairos-btn rounded-[5px] border px-2 py-0.5 font-medium disabled:opacity-40"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
                   borderColor: 'var(--border-hairline)',
-                  color: 'var(--accent-brand)',
+                  color: 'var(--accent-brand-text)',
                 }}
               >
                 {t('traders.selectAll')}
@@ -499,8 +503,10 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                   <button
                     key={tr.id}
                     type="button"
+                    aria-pressed={Boolean(pinned)}
+                    disabled={!pinned && selected.length >= MAX_SELECTED_TRADERS}
                     onClick={() => onToggleTrader(tr)}
-                    className="kairos-list-item kairos-row flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left"
+                    className="kairos-list-item kairos-row flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left disabled:opacity-50"
                     style={{
                       backgroundColor: pinned ? 'var(--bg-elevated)' : 'transparent',
                       borderColor: 'var(--border-hairline)',

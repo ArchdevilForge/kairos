@@ -1858,7 +1858,7 @@ export function WatchWorkspace({
         style={{
           backgroundColor: traderOverlay.enabled ? 'var(--accent-brand-soft)' : 'transparent',
           borderColor: traderOverlay.enabled ? 'var(--accent-brand)' : 'var(--border-hairline)',
-          color: traderOverlay.enabled ? 'var(--accent-brand)' : 'var(--text-secondary)',
+          color: traderOverlay.enabled ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
         }}
       >
         <Users className="h-3 w-3" />
@@ -1866,7 +1866,7 @@ export function WatchWorkspace({
         {traderOverlay.selected.length > 0 ? (
           <span
             className="font-mono text-[10px] tabular-nums"
-            style={{ color: traderOverlay.enabled ? 'var(--accent-brand)' : 'var(--text-muted)' }}
+            style={{ color: traderOverlay.enabled ? 'var(--accent-brand-text)' : 'var(--text-muted)' }}
           >
             ({traderOverlay.selected.length})
           </span>
@@ -2301,7 +2301,7 @@ export function WatchWorkspace({
                   style={{
                     backgroundColor: timeSync ? 'var(--accent-brand-soft)' : 'transparent',
                     borderColor: timeSync ? 'var(--accent-brand)' : 'var(--border-hairline)',
-                    color: timeSync ? 'var(--accent-brand)' : 'var(--text-secondary)',
+                    color: timeSync ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
                   }}
                 >
                   <Link2 className="h-3 w-3" />
