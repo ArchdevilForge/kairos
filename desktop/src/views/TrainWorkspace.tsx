@@ -84,6 +84,12 @@ const PAPER_ACCOUNT_STORAGE_KEY = 'kairos.train.paperAccount.v1';
 const MAX_PERSISTED_TRADES = 200;
 const FEE_RATE_OPTIONS: readonly number[] = [0.02, 0.04, 0.05, 0.055];
 const MAX_BARS_PER_TF = 60000;
+const FORWARD_TFS: readonly ReplayTf[] = ['5m', '15m', '1h'];
+const TF_STEP_SEC: Record<ReplayTf, number> = { '5m': 300, '15m': 900, '1h': 3600 };
+/** Start pulling the next forward page once the cached future drops below this many bars. */
+const FORWARD_PREFETCH_BARS = 240;
+/** A dataset whose last bar is younger than this is already sitting on the live market edge. */
+const LIVE_EDGE_GRACE_SEC = 600;
 const EMPTY_FILLS: TradeFillItem[] = [];
 const TF_ONLY_ARRAY: Record<ReplayTf, readonly Timeframe[]> = {
   '1h': ['1h'],
@@ -452,6 +458,9 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     '15m': false,
     '5m': false,
   });
+  // In-flight count of forward (future) page fetches, so the UI can show loading feedback.
+  const [forwardInFlight, setForwardInFlight] = useState<number>(0);
+  const [replayNotice, setReplayNotice] = useState<string | null>(null);
 
   const [randomSymbolMode, setRandomSymbolMode] = useState<'current' | 'all'>(() => {
     try {
@@ -509,10 +518,9 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   const loadReqIdRef = useRef<number>(0);
   const sessionKeyRef = useRef<number>(0);
   const historyFetchRef = useRef<Map<string, { inFlight: boolean; exhausted: boolean }>>(new Map());
-  const forwardFetchRef = useRef<{ inFlight: boolean; exhausted: boolean }>({
-    inFlight: false,
-    exhausted: false,
-  });
+  // Per-TF forward pagination guards: an in-flight promise per timeframe (no global dead-end flag).
+  const forwardFetchRef = useRef<Map<ReplayTf, Promise<Bar[]>>>(new Map());
+  const steppingRef = useRef<boolean>(false);
   const syncHandlesRef = useRef<Map<string, SyncChartHandle>>(new Map());
   const syncCallbacksRef = useRef<Map<string, (h: SyncChartHandle | null) => void>>(new Map());
   const syncDisposeRef = useRef<(() => void) | null>(null);
@@ -591,6 +599,114 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       return cb;
     },
     [resyncCharts],
+  );
+
+  const barsForTfOf = useCallback(
+    (ds: ReplayDataset, tf: ReplayTf): Bar[] => {
+      if (tf === '1h') return ds.bars1h;
+      if (tf === '15m') return ds.bars15m;
+      return ds.bars5m;
+    },
+    [],
+  );
+
+  // Pull exactly one newer page for a single timeframe and merge it into the dataset.
+  // Deduped per TF so parallel callers (playback tick + user click) share one request.
+  const fetchForwardTf = useCallback(
+    (ds: ReplayDataset, tf: ReplayTf): Promise<Bar[]> => {
+      const guards = forwardFetchRef.current;
+      const existing = guards.get(tf);
+      if (existing) return existing;
+
+      const bars = barsForTfOf(ds, tf);
+      if (bars.length === 0) return Promise.resolve<Bar[]>([]);
+      const capturedSession = ds.sessionKey;
+      const stepSec = TF_STEP_SEC[tf];
+      const lastTime = bars[bars.length - 1].time;
+      const nowSec = Math.floor(Date.now() / 1000);
+      const beforeTs = Math.min(nowSec, lastTime + 600 * stepSec);
+
+      setForwardInFlight((n) => n + 1);
+      const task = (async (): Promise<Bar[]> => {
+        try {
+          const res = await client.getMarketBars({
+            symbol: ds.symbol,
+            tf,
+            limit: 1000,
+            beforeTs,
+          });
+          if (sessionKeyRef.current !== capturedSession) return [];
+          const newer = res.bars.filter((b) => b.time > lastTime && b.close > 0);
+          if (newer.length === 0) return [];
+
+          let merged = mergeBarsSorted(bars, newer);
+          if (merged.length > MAX_BARS_PER_TF) merged = merged.slice(merged.length - MAX_BARS_PER_TF);
+
+          setDataset((prev) => {
+            if (!prev || prev.sessionKey !== capturedSession) return prev;
+            const cap = (arr: Bar[]) =>
+              arr.length > MAX_BARS_PER_TF ? arr.slice(arr.length - MAX_BARS_PER_TF) : arr;
+            if (tf === '5m') return { ...prev, bars5m: cap(mergeBarsSorted(prev.bars5m, newer)) };
+            if (tf === '15m') return { ...prev, bars15m: cap(mergeBarsSorted(prev.bars15m, newer)) };
+            return { ...prev, bars1h: cap(mergeBarsSorted(prev.bars1h, newer)) };
+          });
+          return merged;
+        } catch {
+          return [];
+        }
+      })();
+
+      // Cleanup is attached after the guard is stored so a synchronous throw cannot
+      // clear the entry before it exists, and it only clears its own entry (a newer
+      // session may already own the slot).
+      const holder: { current: Promise<Bar[]> | null } = { current: null };
+      const tracked = task.finally(() => {
+        if (guards.get(tf) === holder.current) guards.delete(tf);
+        setForwardInFlight((n) => Math.max(0, n - 1));
+      });
+      holder.current = tracked;
+      guards.set(tf, tracked);
+      return tracked;
+    },
+    [barsForTfOf, client],
+  );
+
+  // Extend every timeframe that still trails the cursor / the live market, three fetches in parallel.
+  // Never introduces lookahead: caller-side visible slices still cut strictly at cursorTs.
+  const ensureForwardBars = useCallback(
+    async (
+      ds: ReplayDataset,
+      cursorTsAt: number,
+    ): Promise<Partial<Record<ReplayTf, Bar[]>> | null> => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const targets: ReplayTf[] = [];
+      for (const tf of FORWARD_TFS) {
+        const bars = barsForTfOf(ds, tf);
+        if (bars.length === 0) continue;
+        const stepSec = TF_STEP_SEC[tf];
+        const lastTime = bars[bars.length - 1].time;
+        // Already at the live market edge for this TF.
+        if (lastTime + 2 * stepSec > nowSec) continue;
+        // Enough cached future relative to the cursor for this TF.
+        if (lastTime >= cursorTsAt + FORWARD_PREFETCH_BARS * stepSec) continue;
+        targets.push(tf);
+      }
+      if (targets.length === 0) return null;
+
+      const settled = await Promise.allSettled(targets.map((tf) => fetchForwardTf(ds, tf)));
+      if (sessionKeyRef.current !== ds.sessionKey) return null;
+
+      const out: Partial<Record<ReplayTf, Bar[]>> = {};
+      let anyNew = false;
+      settled.forEach((result, idx) => {
+        if (result.status === 'fulfilled' && result.value.length > 0) {
+          out[targets[idx]] = result.value;
+          anyNew = true;
+        }
+      });
+      return anyNew ? out : null;
+    },
+    [barsForTfOf, fetchForwardTf],
   );
 
   // Pre-filter closed HTF history once per dataset / left-scroll append, then aggregate incrementally.
@@ -698,6 +814,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       });
       setErrorMsg(null);
       setTradeErr(null);
+      setReplayNotice(null);
 
       // Settle any unclosed simulated position on the old chart cleanly before switching.
       if (position && markPrice > 0 && cursorTs > 0) {
@@ -805,8 +922,9 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
 
         const nextKey = ++sessionKeyRef.current;
         historyFetchRef.current.clear();
-        forwardFetchRef.current = { inFlight: false, exhausted: false };
+        forwardFetchRef.current.clear();
         setLoadingMoreByTf({ '1h': false, '15m': false, '5m': false });
+        setReplayNotice(null);
         setTrainDrawings([]);
         setPickTarget('sl');
         setSharedDrawMode('none');
@@ -821,6 +939,19 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
           bars15m,
           bars1h,
         });
+
+        // Immediately warm the forward buffer for every TF so playback never starts at the edge.
+        void ensureForwardBars(
+          {
+            sessionKey: nextKey,
+            symbol,
+            initialCursorTs: effectiveCursorTs,
+            bars5m,
+            bars15m,
+            bars1h,
+          },
+          effectiveCursorTs,
+        );
 
         // Silently warm an extra page of 5m history behind cursor so users can zoom out smoothly.
         if (bars5m.length >= 200 && bars5m[0].time > 0) {
@@ -860,7 +991,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
         }
       }
     },
-    [client, cursorTs, markPrice, position, settleActivePosition, t],
+    [client, cursorTs, ensureForwardBars, markPrice, position, settleActivePosition, t],
   );
 
   // Launch immediately into a naked 3-TF chart replay on mount.
@@ -967,96 +1098,92 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     [],
   );
 
-  // Background forward prefetch when user steps close to right edge of cached buffer
+  // Background forward prefetch when the cached future drops below the low-water mark.
   const prefetchForwardIfNeeded = useCallback(
-    async (ds: ReplayDataset, nextCursorTs: number) => {
-      const guard = forwardFetchRef.current;
-      if (guard.inFlight || guard.exhausted || ds.bars5m.length === 0) return;
+    (ds: ReplayDataset, nextCursorTs: number) => {
+      if (ds.bars5m.length === 0) return;
       const lastOpen = ds.bars5m[ds.bars5m.length - 1].time;
       const remainingBars = Math.floor((lastOpen + 300 - nextCursorTs) / 300);
-      const nowSec = Math.floor(Date.now() / 1000);
-      if (remainingBars > 60 || lastOpen + 600 >= nowSec) return;
-
-      forwardFetchRef.current.inFlight = true;
-      const capturedSession = ds.sessionKey;
-      try {
-        const nextBefore = Math.min(nowSec, lastOpen + 600 * 300);
-        const res = await client.getMarketBars({
-          symbol: ds.symbol,
-          tf: '5m',
-          limit: 650,
-          beforeTs: nextBefore,
-        });
-        if (sessionKeyRef.current !== capturedSession) return;
-        const newer = res.bars.filter((b) => b.time > lastOpen);
-        if (newer.length === 0) {
-          forwardFetchRef.current = { inFlight: false, exhausted: true };
-          return;
-        }
-        forwardFetchRef.current = { inFlight: false, exhausted: false };
-        setDataset((prev) => {
-          if (!prev || prev.sessionKey !== capturedSession) return prev;
-          let merged = mergeBarsSorted(prev.bars5m, newer);
-          if (merged.length > MAX_BARS_PER_TF) {
-            const cIdx = upperBoundClosed5m(merged, nextCursorTs);
-            if (cIdx > 800) {
-              merged = merged.slice(merged.length - MAX_BARS_PER_TF);
-            }
-          }
-          return { ...prev, bars5m: merged };
-        });
-      } catch {
-        if (sessionKeyRef.current === capturedSession) {
-          forwardFetchRef.current.inFlight = false;
-        }
-      }
+      if (remainingBars > FORWARD_PREFETCH_BARS) return;
+      void ensureForwardBars(ds, nextCursorTs);
     },
-    [client],
+    [ensureForwardBars],
   );
 
   const stepForward = useCallback(
-    (barsCount: number, runUntilExit = false) => {
+    async (barsCount: number, runUntilExit = false) => {
+      if (steppingRef.current) return;
       if (!dataset || dataset.bars5m.length === 0 || cursorTs <= 0) return;
-      const futureBars = dataset.bars5m.filter((b) => b.time + 300 > cursorTs);
-      if (futureBars.length === 0) {
-        setPlaying(false);
-        setTradeErr(t('train.noFutureBars'));
-        return;
-      }
+      steppingRef.current = true;
+      try {
+        const base = dataset;
+        let bars5m = base.bars5m;
+        let futureBars = bars5m.filter((b) => b.time + 300 > cursorTs);
 
-      const slice = runUntilExit ? futureBars : futureBars.slice(0, barsCount);
-      let nextCursorTs = cursorTs;
-      let hitExit: { price: number; time: number; reason: 'sl' | 'tp' | 'liq' } | null = null;
-
-      for (const bar of slice) {
-        nextCursorTs = bar.time + 300;
-        if (position) {
-          const hit = evalBarExit(position, bar);
-          if (hit) {
-            hitExit = { price: hit.price, time: bar.time, reason: hit.reason };
-            break;
+        if (futureBars.length === 0) {
+          // The cached future ran dry. Only the live market edge really ends a session;
+          // otherwise pull the next page and keep stepping (no second click needed).
+          const lastOpen = bars5m[bars5m.length - 1].time;
+          const nowSec = Math.floor(Date.now() / 1000);
+          if (lastOpen >= nowSec - LIVE_EDGE_GRACE_SEC) {
+            setPlaying(false);
+            setReplayNotice(t('train.noFutureBars'));
+            return;
+          }
+          const extended = await ensureForwardBars(base, cursorTs);
+          if (sessionKeyRef.current !== base.sessionKey) return;
+          const merged5m = extended?.['5m'];
+          if (merged5m && merged5m.length > 0) bars5m = merged5m;
+          futureBars = bars5m.filter((b) => b.time + 300 > cursorTs);
+          if (futureBars.length === 0) {
+            setPlaying(false);
+            setReplayNotice(t('train.noFutureBars'));
+            return;
           }
         }
-      }
 
-      setCursorTs(nextCursorTs);
-      setTimeInput(toDateTimeLocalValue(nextCursorTs));
-      if (hitExit && position) {
-        settleActivePosition(hitExit.price, hitExit.time, hitExit.reason, position);
+        const slice = runUntilExit ? futureBars : futureBars.slice(0, barsCount);
+        let nextCursorTs = cursorTs;
+        let hitExit: { price: number; time: number; reason: 'sl' | 'tp' | 'liq' } | null = null;
+
+        for (const bar of slice) {
+          nextCursorTs = bar.time + 300;
+          if (position) {
+            const hit = evalBarExit(position, bar);
+            if (hit) {
+              hitExit = { price: hit.price, time: bar.time, reason: hit.reason };
+              break;
+            }
+          }
+        }
+
+        setCursorTs(nextCursorTs);
+        setTimeInput(toDateTimeLocalValue(nextCursorTs));
+        setReplayNotice(null);
+        if (hitExit && position) {
+          settleActivePosition(hitExit.price, hitExit.time, hitExit.reason, position);
+        }
+        const lastCachedOpen = bars5m[bars5m.length - 1].time;
+        if (
+          nextCursorTs >= lastCachedOpen + 300 &&
+          lastCachedOpen >= Math.floor(Date.now() / 1000) - LIVE_EDGE_GRACE_SEC
+        ) {
+          setPlaying(false);
+        }
+        const stepDataset = bars5m === base.bars5m ? base : { ...base, bars5m };
+        void prefetchForwardIfNeeded(stepDataset, nextCursorTs);
+      } finally {
+        steppingRef.current = false;
       }
-      if (nextCursorTs >= dataset.bars5m[dataset.bars5m.length - 1].time + 300) {
-        setPlaying(false);
-      }
-      void prefetchForwardIfNeeded(dataset, nextCursorTs);
     },
-    [cursorTs, dataset, position, prefetchForwardIfNeeded, settleActivePosition, t],
+    [cursorTs, dataset, ensureForwardBars, position, prefetchForwardIfNeeded, settleActivePosition, t],
   );
 
   // Playback timer
   useEffect(() => {
     if (!playing) return;
     const id = window.setInterval(() => {
-      stepForward(1);
+      void stepForward(1);
     }, SPEED_MS[playSpeed]);
     return () => window.clearInterval(id);
   }, [playSpeed, playing, stepForward]);
@@ -1251,7 +1378,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       const key = e.key.toLowerCase();
       if (key === ' ' || key === 'arrowright') {
         e.preventDefault();
-        stepForward(1);
+        void stepForward(1);
       } else if (key === 'l' && !position) {
         e.preventDefault();
         openPaperPosition('long');
@@ -1435,6 +1562,17 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     if (!dataset || dataset.bars5m.length === 0) return false;
     return dataset.bars5m[dataset.bars5m.length - 1].time + 300 > cursorTs;
   }, [cursorTs, dataset]);
+
+  // Cached buffer is empty but the market has newer bars we can still page in.
+  const canExtendForward = useMemo(() => {
+    if (!dataset || dataset.bars5m.length === 0) return false;
+    if (cursorTs <= 0) return false;
+    const lastOpen = dataset.bars5m[dataset.bars5m.length - 1].time;
+    return lastOpen < Math.floor(Date.now() / 1000) - LIVE_EDGE_GRACE_SEC;
+  }, [cursorTs, dataset]);
+
+  const forwardLoading = forwardInFlight > 0;
+  const canStep = hasFutureBars || canExtendForward;
 
   const isSlPickActive = sharedDrawMode === 'none' && pickTarget === 'sl';
   const isTpPickActive = sharedDrawMode === 'none' && pickTarget === 'tp';
@@ -1677,10 +1815,32 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
 
         {/* Right: Replay Stepping & Cursor Time */}
         <div className="flex items-center gap-1.5">
+          {forwardLoading ? (
+            <span
+              className="flex shrink-0 items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[10px]"
+              style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--accent-info)' }}
+              role="status"
+              aria-live="polite"
+            >
+              <Loader2 className="h-3 w-3 animate-spin" />
+              <span>{t('train.loadingForward')}</span>
+            </span>
+          ) : replayNotice ? (
+            <span
+              className="flex shrink-0 items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[10px]"
+              style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-muted)' }}
+              role="status"
+              aria-live="polite"
+            >
+              {replayNotice}
+            </span>
+          ) : null}
           <button
             type="button"
-            disabled={loading || !hasFutureBars}
-            onClick={() => stepForward(1)}
+            disabled={loading || !canStep}
+            onClick={() => {
+              void stepForward(1);
+            }}
             className="kairos-btn flex items-center gap-0.5 rounded-[6px] border px-2 py-0.5 font-mono text-[10px] font-medium disabled:cursor-not-allowed disabled:opacity-45"
             style={{
               backgroundColor: 'var(--bg-elevated)',
@@ -1693,8 +1853,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
           </button>
           <button
             type="button"
-            disabled={loading || !hasFutureBars}
-            onClick={() => stepForward(3)}
+            disabled={loading || !canStep}
+            onClick={() => {
+              void stepForward(3);
+            }}
             className="kairos-btn rounded-[6px] border px-2 py-0.5 font-mono text-[10px] disabled:cursor-not-allowed disabled:opacity-45"
             style={{
               backgroundColor: 'var(--bg-elevated)',
@@ -1706,8 +1868,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
           </button>
           <button
             type="button"
-            disabled={loading || !hasFutureBars}
-            onClick={() => stepForward(12)}
+            disabled={loading || !canStep}
+            onClick={() => {
+              void stepForward(12);
+            }}
             className="kairos-btn rounded-[6px] border px-2 py-0.5 font-mono text-[10px] disabled:cursor-not-allowed disabled:opacity-45"
             style={{
               backgroundColor: 'var(--bg-elevated)',
@@ -1720,7 +1884,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
 
           <button
             type="button"
-            disabled={loading || (!playing && !hasFutureBars)}
+            disabled={loading || (!playing && !canStep)}
             onClick={() => setPlaying((p) => !p)}
             className="kairos-press flex items-center gap-1 rounded-[6px] px-2.5 py-0.5 text-[10px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
             style={{
@@ -1828,7 +1992,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     bars={bars}
                     loading={loading}
                     hideInlineLoadingPill
-                    loadingMore={Boolean(loadingMoreByTf[tf])}
+                    loadingMore={Boolean(loadingMoreByTf[tf]) || forwardLoading}
                     priceLines={priceLines5m}
                     fills={tf === '5m' ? visibleFills5m : EMPTY_FILLS}
                     drawings={trainDrawings}
@@ -2089,13 +2253,13 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                 </button>
                 <button
                   type="button"
-                  disabled={!hasFutureBars}
+                  disabled={!canStep}
                   onClick={() => {
                     if (position.sl <= 0 && position.tp <= 0) {
                       setTradeErr(t('train.needSlTp'));
                       return;
                     }
-                    stepForward(0, true);
+                    void stepForward(0, true);
                   }}
                   className="kairos-press flex items-center justify-center gap-1 rounded-md border py-2 text-[10px] font-medium"
                   style={{
