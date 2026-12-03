@@ -1,7 +1,7 @@
 import type { Time } from 'lightweight-charts';
 import { t } from '../i18n';
 import type { ChartDrawingItem, ChartDrawingPoint } from '../types/kairos';
-import type { AnthropicChartTheme } from './chartTheme';
+import type { ChartTheme } from './chartTheme';
 import { withAlpha } from './chartTheme';
 import { fmtDateTimeWithSec, fmtDurationSec, fmtPrice } from './format';
 
@@ -172,7 +172,7 @@ export function drawRulerOnCanvas(
   a: RulerCorner,
   b: RulerCorner,
   measure: RulerMeasure,
-  theme: AnthropicChartTheme,
+  theme: ChartTheme,
 ): void {
   const left = Math.min(a.x, b.x);
   const right = Math.max(a.x, b.x);
@@ -260,7 +260,7 @@ function drawHandle(
   x: number,
   y: number,
   strokeColor: string,
-  theme: AnthropicChartTheme,
+  theme: ChartTheme,
 ): void {
   ctx.fillStyle = theme.bgCanvas;
   ctx.strokeStyle = strokeColor;
@@ -279,7 +279,7 @@ export function drawPersistedDrawing(
   drawing: Pick<ChartDrawingItem, 'kind' | 'points' | 'label'>,
   mapPoint: (p: ChartDrawingPoint) => Point2D | null,
   priceToY: (price: number) => number | null,
-  theme: AnthropicChartTheme,
+  theme: ChartTheme,
   state: DrawingVisualState = 'normal',
   stepSec = 300,
 ): void {
@@ -565,7 +565,7 @@ export function drawReplayCursor(
   height: number,
   x: number,
   cursorTs: number,
-  theme: AnthropicChartTheme,
+  theme: ChartTheme,
 ): void {
   if (!Number.isFinite(x)) return;
   ctx.save();
@@ -601,7 +601,7 @@ export function drawPriceDragPreview(
   title: string,
   price: number,
   color: string,
-  theme: AnthropicChartTheme,
+  theme: ChartTheme,
 ): void {
   if (!Number.isFinite(y)) return;
   ctx.save();
@@ -665,7 +665,7 @@ export function drawTimeAnnotations(
   width: number,
   height: number,
   items: readonly TimeAnnotationRenderSpec[],
-  theme: AnthropicChartTheme,
+  theme: ChartTheme,
 ): void {
   if (items.length === 0 || width <= 0 || height <= 0) return;
   const sorted = [...items]

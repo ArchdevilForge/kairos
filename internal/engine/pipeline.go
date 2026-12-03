@@ -2042,7 +2042,7 @@ func buildCondition(evt types.AnomalyEvent) string {
 	data := evt.Data
 	switch evt.EventType {
 	case "resonance":
-		return fmt.Sprintf("🎯 信号质量=%.0f", floatFromMapDefault(data, "signal_score", 0))
+		return fmt.Sprintf("信号质量=%.0f", floatFromMapDefault(data, "signal_score", 0))
 	case "market_impulse", "market_trend", "market_stress", "market_decay":
 		dir := fmt.Sprintf("%v", data["direction"])
 		from := fmt.Sprintf("%v", data["state_from"])

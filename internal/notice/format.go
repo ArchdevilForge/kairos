@@ -54,9 +54,9 @@ func FormatNoticeTelegram(n types.Notice) string {
 
 	sym := html.EscapeString(n.Symbol)
 	if n.Exchange != "" {
-		fmt.Fprintf(&b, "🔭 <b>机会场景通知</b> · <code>%s</code> (%s)\n", sym, html.EscapeString(strings.ToUpper(n.Exchange)))
+		fmt.Fprintf(&b, "<b>[机会场景]</b> · <code>%s</code> (%s)\n", sym, html.EscapeString(strings.ToUpper(n.Exchange)))
 	} else {
-		fmt.Fprintf(&b, "🔭 <b>机会场景通知</b> · <code>%s</code>\n", sym)
+		fmt.Fprintf(&b, "<b>[机会场景]</b> · <code>%s</code>\n", sym)
 	}
 
 	if len(n.Scenes) > 0 {

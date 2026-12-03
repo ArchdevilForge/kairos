@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Keyboard, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Command, Keyboard, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 
 export interface ShortcutsModalProps {
@@ -39,11 +39,36 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose })
 
   if (!open) return null;
 
+  const renderKeyCapContent = (token: string): React.ReactNode => {
+    switch (token) {
+      case 'CMD_OR_CTRL':
+        return (
+          <span className="inline-flex items-center gap-0.5">
+            <Command className="h-2.5 w-2.5" aria-hidden="true" />
+            <span>/Ctrl</span>
+          </span>
+        );
+      case 'CTRL_OR_CMD':
+        return (
+          <span className="inline-flex items-center gap-0.5">
+            <span>Ctrl/</span>
+            <Command className="h-2.5 w-2.5" aria-hidden="true" />
+          </span>
+        );
+      case 'ARROW_LEFT':
+        return <ArrowLeft className="h-2.5 w-2.5" aria-hidden="true" />;
+      case 'ARROW_RIGHT':
+        return <ArrowRight className="h-2.5 w-2.5" aria-hidden="true" />;
+      default:
+        return token;
+    }
+  };
+
   const groups: ShortcutGroup[] = [
     {
       title: t('shortcuts.group.global'),
       rows: [
-        { keys: ['⌘/Ctrl', 'K'], label: t('shortcuts.item.palette') },
+        { keys: ['CMD_OR_CTRL', 'K'], label: t('shortcuts.item.palette') },
         { keys: ['?'], label: t('shortcuts.item.help') },
         { keys: ['Esc'], label: t('shortcuts.item.escape') },
       ],
@@ -51,7 +76,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose })
     {
       title: t('shortcuts.group.watch'),
       rows: [
-        { keys: ['1', '…', '5'], label: t('shortcuts.item.timeframes') },
+        { keys: ['1', '...', '5'], label: t('shortcuts.item.timeframes') },
         { keys: ['S'], label: t('shortcuts.item.split') },
         { keys: ['M'], label: t('shortcuts.item.multiTf') },
         { keys: ['J', 'K'], label: t('shortcuts.item.queueNav') },
@@ -61,7 +86,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose })
       title: t('shortcuts.group.chart'),
       rows: [
         { keys: ['Shift', 'Drag'], label: t('shortcuts.item.quickRuler') },
-        { keys: ['Ctrl/⌘'], label: t('shortcuts.item.magnetInvert') },
+        { keys: ['CTRL_OR_CMD'], label: t('shortcuts.item.magnetInvert') },
         { keys: ['Del'], label: t('shortcuts.item.deleteDrawing') },
       ],
     },
@@ -69,7 +94,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose })
       title: t('shortcuts.group.review'),
       rows: [
         { keys: ['Space'], label: t('shortcuts.item.playPause') },
-        { keys: ['←', '→'], label: t('shortcuts.item.stepCursor') },
+        { keys: ['ARROW_LEFT', 'ARROW_RIGHT'], label: t('shortcuts.item.stepCursor') },
         { keys: ['A', 'N'], label: t('shortcuts.item.jumpAnomaly') },
       ],
     },
@@ -147,7 +172,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose })
                     </span>
                     <span className="flex shrink-0 items-center gap-1">
                       {row.keys.map((k, idx) =>
-                        k === '…' ? (
+                        k === '...' ? (
                           <span
                             key={idx}
                             className="text-[10px]"
@@ -157,7 +182,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose })
                           </span>
                         ) : (
                           <kbd key={idx} className="kairos-kbd">
-                            {k}
+                            {renderKeyCapContent(k)}
                           </kbd>
                         ),
                       )}

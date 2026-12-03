@@ -255,11 +255,11 @@ func formatDataHealth(event types.AlertEvent, ts string) string {
 
 	var b strings.Builder
 	if event.Event == "market_data_recovered" {
-		b.WriteString("<b>✅ 大盘检测器数据已恢复</b>\n")
+		b.WriteString("<b>[恢复] 大盘检测器数据已恢复</b>\n")
 		b.WriteString(fmt.Sprintf("中断时长：约 %d 分钟\n", mins))
 		b.WriteString(fmt.Sprintf("当前样本：%d / %d（覆盖率 %.0f%%）\n", valid, universe, coverage))
 	} else {
-		b.WriteString("<b>⚠️ 大盘检测器数据不足</b>\n")
+		b.WriteString("<b>[告警] 大盘检测器数据不足</b>\n")
 		b.WriteString(fmt.Sprintf("已持续：约 %d 分钟，期间不会产生大盘告警\n", mins))
 		b.WriteString(fmt.Sprintf("原因：%s\n", html.EscapeString(formatField(data, "gate_reason", "unknown"))))
 		b.WriteString(fmt.Sprintf("样本：%d / %d（覆盖率 %.0f%%，要求 ≥%d 且 ≥%.0f%%）\n",
@@ -274,21 +274,21 @@ func marketPulseTitle(eventType, dir string) string {
 	switch eventType {
 	case "market_impulse":
 		if dir == "down" {
-			return "🌊 市场向下启动"
+			return "[启动] 市场向下启动"
 		}
-		return "🌊 市场向上启动"
+		return "[启动] 市场向上启动"
 	case "market_trend":
 		if dir == "down" {
-			return "📉 市场下跌趋势确认"
+			return "[趋势] 市场下跌趋势确认"
 		}
-		return "📈 市场上涨趋势确认"
+		return "[趋势] 市场上涨趋势确认"
 	case "market_stress":
 		if dir == "down" {
-			return "🚨 市场快速下跌"
+			return "[急变] 市场快速下跌"
 		}
-		return "🚨 市场快速上涨"
+		return "[急变] 市场快速上涨"
 	case "market_decay":
-		return "💤 市场趋势衰减"
+		return "[衰减] 市场趋势衰减"
 	default:
 		return "市场异动"
 	}

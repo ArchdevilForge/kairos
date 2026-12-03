@@ -186,7 +186,7 @@ func main() {
 		_ = os.Stdout.Sync()
 	}
 
-	startMsg := "🟢 kairosd started — monitoring pipeline"
+	startMsg := "[ONLINE] kairosd started — monitoring pipeline"
 	if tg != nil {
 		_ = tg.SendText(ctx, startMsg)
 	}
@@ -205,9 +205,9 @@ func main() {
 		deskSrv.Close()
 	}
 
-	stopMsg := "🔴 kairosd stopped"
+	stopMsg := "[OFFLINE] kairosd stopped"
 	if runErr != nil {
-		stopMsg = fmt.Sprintf("🔴 kairosd stopped: %v", runErr)
+		stopMsg = fmt.Sprintf("[OFFLINE] kairosd stopped: %v", runErr)
 	}
 	// The signal context is already cancelled at this point; use a short
 	// independent context so the stop notification can still go out.

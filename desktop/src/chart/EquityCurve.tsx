@@ -13,7 +13,7 @@ import {
 import { SegmentedControl, type SegmentedOption } from '../components/SegmentedControl';
 import { useI18n, type Locale, type TranslateFn } from '../i18n';
 import type { EquityPoint } from '../types/kairos';
-import { type AnthropicChartTheme, readChartTheme, withAlpha } from '../utils/chartTheme';
+import { type ChartTheme, readChartTheme, withAlpha } from '../utils/chartTheme';
 import {
   fmtChartCrosshairUtc8,
   fmtChartTickUtc8,
@@ -52,8 +52,8 @@ export default function EquityCurve({
   const ddSlotRef = useRef<HTMLSpanElement>(null);
 
   const [mode, setMode] = useState<'equity' | 'drawdown'>('equity');
-  const [theme, setTheme] = useState<AnthropicChartTheme>(() => readChartTheme());
-  const themeRef = useRef<AnthropicChartTheme>(theme);
+  const [theme, setTheme] = useState<ChartTheme>(() => readChartTheme());
+  const themeRef = useRef<ChartTheme>(theme);
   themeRef.current = theme;
   const localeRef = useRef<Locale>(locale);
   localeRef.current = locale;

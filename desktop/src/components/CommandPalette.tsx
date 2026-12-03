@@ -1,8 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
   ArrowRight,
+  ArrowUp,
   BarChart3,
   Columns2,
+  CornerDownLeft,
   Eye,
   History,
   Keyboard,
@@ -556,7 +559,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                       {item.shortcut ? (
                         <kbd className="kairos-kbd">{item.shortcut}</kbd>
                       ) : active ? (
-                        <kbd className="kairos-kbd">↵</kbd>
+                        <kbd className="kairos-kbd" aria-label="Enter">
+                          <CornerDownLeft className="h-2.5 w-2.5" aria-hidden="true" />
+                        </kbd>
                       ) : null}
                     </div>
                   </button>
@@ -576,12 +581,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         >
           <div className="flex items-center gap-3">
             <span className="flex items-center gap-1">
-              <kbd className="kairos-kbd">↑</kbd>
-              <kbd className="kairos-kbd">↓</kbd>
+              <kbd className="kairos-kbd" aria-label="Up">
+                <ArrowUp className="h-2.5 w-2.5" aria-hidden="true" />
+              </kbd>
+              <kbd className="kairos-kbd" aria-label="Down">
+                <ArrowDown className="h-2.5 w-2.5" aria-hidden="true" />
+              </kbd>
               <span>{t('palette.footer.navigate')}</span>
             </span>
             <span className="flex items-center gap-1">
-              <kbd className="kairos-kbd">↵</kbd>
+              <kbd className="kairos-kbd" aria-label="Enter">
+                <CornerDownLeft className="h-2.5 w-2.5" aria-hidden="true" />
+              </kbd>
               <span>{t('palette.footer.confirm')}</span>
             </span>
           </div>

@@ -7,7 +7,7 @@ import type {
   Time,
 } from 'lightweight-charts';
 import type { CycleDirection } from '../types/kairos';
-import { type AnthropicChartTheme, readChartTheme, withAlpha } from '../utils/chartTheme';
+import { type ChartTheme, readChartTheme, withAlpha } from '../utils/chartTheme';
 import { fmtPrice } from '../utils/format';
 import type { SmcOverlayData } from '../utils/smc';
 
@@ -47,7 +47,7 @@ function drawSmcOverlay(
     height: number;
     firstBarTime: number | null | undefined;
     lastBarTime: number | null | undefined;
-    theme: AnthropicChartTheme;
+    theme: ChartTheme;
   },
 ): void {
   const { timeScale, yForPrice, hRatio, vRatio, width, height, firstBarTime, lastBarTime, theme } =
@@ -196,12 +196,12 @@ function drawSmcOverlay(
 class KairosOverlayRenderer implements IPrimitivePaneRenderer {
   private readonly spec: TicketOverlaySpec;
   private readonly param: SeriesAttachedParameter<Time> | null;
-  private readonly theme: AnthropicChartTheme;
+  private readonly theme: ChartTheme;
 
   constructor(
     spec: TicketOverlaySpec,
     param: SeriesAttachedParameter<Time> | null,
-    theme: AnthropicChartTheme,
+    theme: ChartTheme,
   ) {
     this.spec = spec;
     this.param = param;
@@ -389,12 +389,12 @@ class KairosOverlayRenderer implements IPrimitivePaneRenderer {
 class KairosOverlayPaneView implements IPrimitivePaneView {
   private readonly getSpec: () => TicketOverlaySpec;
   private readonly getParam: () => SeriesAttachedParameter<Time> | null;
-  private readonly getTheme: () => AnthropicChartTheme;
+  private readonly getTheme: () => ChartTheme;
 
   constructor(
     getSpec: () => TicketOverlaySpec,
     getParam: () => SeriesAttachedParameter<Time> | null,
-    getTheme: () => AnthropicChartTheme,
+    getTheme: () => ChartTheme,
   ) {
     this.getSpec = getSpec;
     this.getParam = getParam;
@@ -417,7 +417,7 @@ class KairosOverlayPaneView implements IPrimitivePaneView {
 export class KairosOverlayPrimitive implements ISeriesPrimitive<Time> {
   private _param: SeriesAttachedParameter<Time> | null = null;
   private _spec: TicketOverlaySpec = {};
-  private _theme: AnthropicChartTheme = readChartTheme();
+  private _theme: ChartTheme = readChartTheme();
   private readonly _views: readonly IPrimitivePaneView[];
 
   constructor() {
@@ -438,13 +438,13 @@ export class KairosOverlayPrimitive implements ISeriesPrimitive<Time> {
     this._param = null;
   }
 
-  setData(spec: TicketOverlaySpec, theme?: AnthropicChartTheme): void {
+  setData(spec: TicketOverlaySpec, theme?: ChartTheme): void {
     this._spec = spec;
     if (theme) this._theme = theme;
     this._param?.requestUpdate();
   }
 
-  refreshTheme(theme: AnthropicChartTheme): void {
+  refreshTheme(theme: ChartTheme): void {
     this._theme = theme;
     this._param?.requestUpdate();
   }

@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import {
   Activity,
   BarChart3,
+  Command,
   Crosshair,
   Eye,
   History,
@@ -255,7 +256,10 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
           <span className="tabular-nums truncate font-medium">
             {cleanSymbol(activeSymbol)}
           </span>
-          <kbd className="kairos-kbd hidden shrink-0 sm:inline-flex">⌘K</kbd>
+          <kbd className="kairos-kbd hidden shrink-0 gap-0.5 sm:inline-flex">
+            <Command className="h-2.5 w-2.5" aria-hidden="true" />
+            <span>K</span>
+          </kbd>
         </button>
 
         <button

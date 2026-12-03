@@ -5,9 +5,10 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const SRC_DIR = path.resolve(__dirname, '../src');
-const CSS_PATH = path.resolve(SRC_DIR, 'styles/anthropic.css');
+const CSS_PATH = path.resolve(SRC_DIR, 'styles/theme.css');
 
 const BANNED_HEX_RE = /#(?:000000|ffffff|30d158|ff3b30)\b/gi;
+const BANNED_EMOJI_RE = /[\p{Extended_Pictographic}\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu;
 const BANNED_MASTER_RE = /\bMasterTrader\b|master_trader|master_position/g;
 const BANNED_ORDER_CTA_RE =
   /(?:\b(?:place[_\s-]?order|submit[_\s-]?order|auto[_\s-]?(?:order|trade)|execute[_\s-]?(?:order|trade)|market[_\s-]?(?:buy|sell)|buy[_\s-]?now|sell[_\s-]?now|one[_\s-]?click[_\s-]?(?:buy|sell|order))\b|自动下单|一键下单|市价买入|市价卖出|立即买入|立即卖出)/gi;
@@ -71,7 +72,7 @@ function main() {
   const cssText = fs.readFileSync(CSS_PATH, 'utf8');
   const missingTokens = REQUIRED_TOKENS.filter((token) => !cssText.includes(token));
   if (missingTokens.length > 0) {
-    console.error('verify-tokens: anthropic.css missing required tokens:', missingTokens);
+    console.error('verify-tokens: theme.css missing required tokens:', missingTokens);
     process.exit(1);
   }
 
@@ -82,11 +83,12 @@ function main() {
   for (const file of files) {
     const content = fs.readFileSync(file, 'utf8');
     violations.push(...collectMatches(file, content, BANNED_HEX_RE));
+    violations.push(...collectMatches(file, content, BANNED_EMOJI_RE));
     violations.push(...collectMatches(file, content, BANNED_MASTER_RE));
     violations.push(...collectMatches(file, content, BANNED_ORDER_CTA_RE));
     violations.push(...collectMatches(file, content, BANNED_BUTTON_BUY_SELL_RE));
 
-    if (!file.endsWith('anthropic.css') && /\btabular-nums\b/.test(content)) {
+    if (!file.endsWith('theme.css') && /\btabular-nums\b/.test(content)) {
       tabularUsageCount += 1;
     }
   }

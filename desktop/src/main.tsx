@@ -1,6 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import './styles/anthropic.css';
+import './styles/theme.css';
 import { App } from './App';
 import { I18nProvider } from './i18n';
 

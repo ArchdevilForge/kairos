@@ -80,7 +80,7 @@ import {
   type RulerCorner,
   type TimeAnnotationRenderSpec,
 } from '../utils/chartRulerOverlay';
-import { type AnthropicChartTheme, readChartTheme, withAlpha } from '../utils/chartTheme';
+import { type ChartTheme, readChartTheme, withAlpha } from '../utils/chartTheme';
 import {
   TIMEFRAME_SECONDS,
   fmtChartCrosshairUtc8,
@@ -226,7 +226,7 @@ function buildChartMarkers(
   notices: readonly Notice[],
   fills: readonly TradeFillItem[],
   ticketSignalAt: number | null | undefined,
-  theme: AnthropicChartTheme,
+  theme: ChartTheme,
   translate: TranslateFn,
 ): { markers: SeriesMarker<Time>[]; notesByTime: Map<number, string[]> } {
   const markers: SeriesMarker<Time>[] = [];
@@ -359,7 +359,7 @@ interface ChartFormatOverrides {
 }
 
 function toChartOptions(
-  theme: AnthropicChartTheme,
+  theme: ChartTheme,
   locale: Locale,
   overrides?: ChartFormatOverrides,
 ) {
@@ -518,7 +518,7 @@ const KairosChart = memo(function KairosChart({
   priceLinesRef.current = priceLines;
   const notesByTimeRef = useRef<Map<number, string[]>>(new Map());
 
-  const [theme, setTheme] = useState<AnthropicChartTheme>(() => readChartTheme());
+  const [theme, setTheme] = useState<ChartTheme>(() => readChartTheme());
   const themeRef = useRef(theme);
   themeRef.current = theme;
 

@@ -236,7 +236,7 @@ func run(args []string) error {
 				return err
 			}
 			for _, w := range res.Warnings {
-				fmt.Printf("⚠ %s\n", w)
+				fmt.Printf("[WARN] %s\n", w)
 			}
 			if !res.LiveEligible {
 				allowOverride := *override && !res.NonOverridable
@@ -255,7 +255,7 @@ func run(args []string) error {
 					return fmt.Errorf("behavior gate rejected (%s) — 该笔不算合格交易;确要执行加 --override(留痕)",
 						strings.Join(gateCodes, ","))
 				}
-				fmt.Printf("⚠ gate override recorded: %s\n", strings.Join(gateCodes, ","))
+				fmt.Printf("[WARN] gate override recorded: %s\n", strings.Join(gateCodes, ","))
 			}
 		}
 		if err := svc.ApplyHumanDecision(ticketID, d, codes, *note); err != nil {
@@ -336,7 +336,7 @@ func run(args []string) error {
 			printDeskStopAndTranche(t, *stopBasis, *trancheBase, *leverage)
 		}
 		for _, w := range res.Warnings {
-			fmt.Printf("⚠ %s\n", w)
+			fmt.Printf("[WARN] %s\n", w)
 		}
 		if res.LiveEligible {
 			fmt.Println("PASS live_eligible=true")

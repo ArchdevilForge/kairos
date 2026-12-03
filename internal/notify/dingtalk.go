@@ -276,9 +276,9 @@ func formatDingTalkDataHealth(event types.AlertEvent, ts string) (string, string
 	universe := anyInt(data, "universe_size")
 	coverage := anyFloat(data, "coverage") * 100
 
-	title := "⚠️ 大盘检测器数据不足"
+	title := "[告警] 大盘检测器数据不足"
 	if event.Event == "market_data_recovered" {
-		title = "✅ 大盘检测器数据已恢复"
+		title = "[恢复] 大盘检测器数据已恢复"
 	}
 	var b strings.Builder
 	b.WriteString(fmt.Sprintf("### %s\n\n", title))
