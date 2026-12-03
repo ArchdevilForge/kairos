@@ -1,13 +1,36 @@
 <div align="center">
+  <br />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/kairos-wordmark-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/kairos-wordmark-light.svg" />
+    <img src="docs/assets/kairos-wordmark-light.svg" width="260" alt="Kairos" />
+  </picture>
 
-[English](README.md) | **中文**
+  <p><strong>专注 Crypto 短线永续合约的一站式看盘与推演终端</strong></p>
+  <p><em>An all-in-one charting terminal for short-term crypto perpetuals</em></p>
 
-# Kairos
+  <p>
+    <img src="https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go 1.26+" />
+    <img src="https://img.shields.io/badge/Electron-35-2B2E3A?style=flat-square&logo=electron&logoColor=9FEAF9" alt="Electron 35" />
+    <img src="https://img.shields.io/badge/React-19-1C1B19?style=flat-square&logo=react&logoColor=61DAFB" alt="React 19" />
+    <img src="https://img.shields.io/badge/永续合约-Bybit%20%7C%20Binance%20%7C%20OKX-D97757?style=flat-square" alt="Bybit | Binance | OKX" />
+    <a href="https://github.com/ArchdevilForge/kairos/actions/workflows/ci.yml">
+      <img src="https://img.shields.io/github/actions/workflow/status/ArchdevilForge/kairos/ci.yml?branch=main&style=flat-square&label=CI" alt="CI" />
+    </a>
+    <a href="https://github.com/ArchdevilForge/kairos/releases">
+      <img src="https://img.shields.io/github/v/release/ArchdevilForge/kairos?style=flat-square&color=788C5D&label=Release" alt="Release" />
+    </a>
+    <img src="https://img.shields.io/badge/License-MIT-C99A4E?style=flat-square" alt="MIT License" />
+  </p>
 
-**专注 Crypto 短线永续合约的一站式看盘与推演终端。**
-
-支持在 **Bybit**、**币安**、**OKX** 之间自由切换永续合约行情源与只读对账，集成多周期裸 K 盲测训练与零前视复盘。
-
+  <p>
+    <a href="README.md">English</a> | <strong>中文</strong>
+    &nbsp;&nbsp;·&nbsp;&nbsp;
+    <a href="#界面预览">界面预览</a> ·
+    <a href="#核心能力">核心能力</a> ·
+    <a href="#下载安装">下载安装</a> ·
+    <a href="#快速开始">快速开始</a>
+  </p>
 </div>
 
 ---
@@ -16,14 +39,25 @@
 
 ![Kairos Desk 界面概览](docs/assets/kairos-desk-overview.gif)
 
-| 训练 · 三周期裸 K 与历史节点推演 | 多交易所 · Bybit / 币安 / OKX 合约配置 |
-| :---: | :---: |
-| ![三周期裸K模拟训练](docs/assets/kairos-train-drill.gif) | ![三所行情源与只读API切换](docs/assets/kairos-settings-exchanges.gif) |
+<table>
+  <tr>
+    <th align="center">训练 · 三周期裸 K 与历史节点推演</th>
+    <th align="center">多交易所 · Bybit / 币安 / OKX 合约配置</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/assets/kairos-train-drill.gif" alt="三周期裸K模拟训练" /></td>
+    <td align="center"><img src="docs/assets/kairos-settings-exchanges.gif" alt="三所行情源与只读API切换" /></td>
+  </tr>
+</table>
+
+---
+
+## 核心能力
 
 - **看盘**：实时单图、双图与四宫格多周期联动，内置 SMC 结构标注、尺子/画线工具与异动提示。
 - **训练**：`1h / 15m / 5m` 三周期裸 K 盲测，支持随机币种/时间跳转、历史节点代入、点图设止损止盈与真实吃单手续费模拟。
-- **复盘**：严格零前视游标回放，完整还原实盘/模拟成交点位、持仓区间与笔记标注。
-- **多所只读**：行情数据源与只读账户对账均可独立在 Bybit / Binance / OKX 间切换，仅接入 USDT 永续合约，绝不触发自动下单。
+- **复盘**：严格零前视游标回放，完整还原实盘与模拟成交点位、持仓区间与笔记标注。
+- **多所只读**：行情数据源与只读对账交易所均可在 Bybit / Binance / OKX 间独立切换，仅接入 USDT 永续合约，绝不自动下单。
 
 ---
 
