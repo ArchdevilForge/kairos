@@ -67,8 +67,6 @@ export const watchZh = {
   'watch.error.loadBars': '加载 K 线失败',
   'watch.error.loadCompareBars': '加载对比 K 线失败',
 
-  'watch.events.btn': '事件节点',
-  'watch.events.btnTitle': '查看与标注宏观/市场关键时间节点',
   'watch.traders.btn': '实盘交割',
   'watch.traders.btnTitle': '开启/关闭优秀实盘交易员交割单叠加与榜单选择',
 } as const;
@@ -142,8 +140,6 @@ export const watchEn: Record<keyof typeof watchZh, string> = {
   'watch.error.loadBars': 'Failed to load candles',
   'watch.error.loadCompareBars': 'Failed to load comparison candles',
 
-  'watch.events.btn': 'Events',
-  'watch.events.btnTitle': 'View and pin market key events & regime timestamps',
   'watch.traders.btn': 'Pro Fills',
   'watch.traders.btnTitle': 'Toggle live pro trader delivery orders & position overlays',
 };

@@ -1,6 +1,5 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bookmark,
   ChevronRight,
   Crosshair,
   FastForward,
@@ -13,16 +12,13 @@ import {
   TrendingDown,
   TrendingUp,
   Users,
-  X,
 } from 'lucide-react';
 import KairosChart, {
   type ChartDrawMode,
   type ChartPriceLineSpec,
-  type ChartTimeAnnotation,
   type ChartTraderDelivery,
 } from '../chart/KairosChart';
 import { syncChartGroup, type SyncChartHandle } from '../chart/syncCharts';
-import { KeyEventsPopover } from '../components/KeyEventsPopover';
 import { CandlestickLoader } from '../components/Skeleton';
 import { TraderOverlayPanel } from '../components/TraderOverlayPanel';
 import { useI18n } from '../i18n';
@@ -36,17 +32,10 @@ import type {
   TrainWorkspaceProps,
 } from '../types/kairos';
 import { fmtPctPoints, fmtPrice, fmtUsd } from '../utils/format';
-import {
-  BUILTIN_TRAIN_EVENTS,
-  KEY_EVENTS_CHANGED_EVENT,
-  loadCustomTrainEvents,
-  saveCustomTrainEvents,
-  type TrainKeyEvent,
-} from '../utils/trainEvents';
 import { useTraderOverlay } from '../utils/traderOverlayStore';
 
 type ReplayTf = '1h' | '15m' | '5m';
-type TrainLoadMode = 'boot' | 'random' | 'jump' | 'symbol' | 'event';
+type TrainLoadMode = 'boot' | 'random' | 'jump' | 'symbol';
 
 interface PaperPosition {
   id: string;
@@ -454,7 +443,6 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     mode: TrainLoadMode;
     symbol: string;
     targetTs?: number;
-    eventTitle?: string;
   } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [playing, setPlaying] = useState<boolean>(false);
@@ -476,25 +464,6 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   });
   const traderOverlay = useTraderOverlay(client);
   const [traderPanelOpen, setTraderPanelOpen] = useState<boolean>(false);
-  const [customEvents, setCustomEvents] = useState<TrainKeyEvent[]>(() => loadCustomTrainEvents());
-  const [eventsPanelOpen, setEventsPanelOpen] = useState<boolean>(false);
-  const [showEventContext, setShowEventContext] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem('kairos.train.showEvents') !== '0';
-    } catch {
-      return true;
-    }
-  });
-
-  useEffect(() => {
-    const syncEvents = () => setCustomEvents(loadCustomTrainEvents());
-    window.addEventListener(KEY_EVENTS_CHANGED_EVENT, syncEvents);
-    window.addEventListener('storage', syncEvents);
-    return () => {
-      window.removeEventListener(KEY_EVENTS_CHANGED_EVENT, syncEvents);
-      window.removeEventListener('storage', syncEvents);
-    };
-  }, []);
 
   useEffect(() => {
     try {
@@ -503,14 +472,6 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       // Ignore storage error.
     }
   }, [randomSymbolMode]);
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem('kairos.train.showEvents', showEventContext ? '1' : '0');
-    } catch {
-      // Ignore storage error.
-    }
-  }, [showEventContext]);
 
   // Paper trading simulator state (persisted across tab switches & restarts until manual reset)
   const initialAccount = useMemo(() => loadPersistedPaperAccount(), []);
@@ -725,7 +686,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     async (
       symbol: string,
       rawTargetTs: number,
-      opts?: { exact?: boolean; mode?: TrainLoadMode; eventTitle?: string },
+      opts?: { exact?: boolean; mode?: TrainLoadMode },
     ) => {
       const reqId = ++loadReqIdRef.current;
       setPlaying(false);
@@ -734,7 +695,6 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
         mode: opts?.mode ?? 'jump',
         symbol,
         targetTs: rawTargetTs,
-        eventTitle: opts?.eventTitle,
       });
       setErrorMsg(null);
       setTradeErr(null);
@@ -1282,9 +1242,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   // Keyboard shortcuts: Space / Right (+1), L (Long), S (Short), C (Close), R (Random), Escape (close popover)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && (eventsPanelOpen || traderPanelOpen)) {
+      if (e.key === 'Escape' && traderPanelOpen) {
         e.preventDefault();
-        setEventsPanelOpen(false);
         setTraderPanelOpen(false);
         return;
       }
@@ -1312,7 +1271,6 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     cursorTs,
-    eventsPanelOpen,
     handleRandomSession,
     markPrice,
     openPaperPosition,
@@ -1324,69 +1282,6 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   ]);
 
   const activeSym = dataset?.symbol ?? selectedSymbol;
-
-  const allKeyEvents = useMemo<TrainKeyEvent[]>(
-    () => [...customEvents, ...BUILTIN_TRAIN_EVENTS].sort((a, b) => b.time - a.time),
-    [customEvents],
-  );
-
-  const relevantEvents = useMemo<TrainKeyEvent[]>(
-    () => allKeyEvents.filter((ev) => !ev.symbol || ev.symbol === activeSym),
-    [activeSym, allKeyEvents],
-  );
-
-  // Strict zero-lookahead: charts and active context strip only reveal events up to cursorTs.
-  const visibleChartAnnotations = useMemo<ChartTimeAnnotation[]>(() => {
-    if (!showEventContext || cursorTs <= 0) return [];
-    return relevantEvents
-      .filter((ev) => ev.time <= cursorTs)
-      .map((ev) => ({
-        id: ev.id,
-        time: ev.time,
-        title: ev.title,
-        note: ev.note,
-        tone: ev.tone,
-      }));
-  }, [cursorTs, relevantEvents, showEventContext]);
-
-  const activeContextEvent = useMemo<TrainKeyEvent | null>(() => {
-    if (!showEventContext || cursorTs <= 0) return null;
-    const windowSec = 72 * 3600;
-    return (
-      relevantEvents.find(
-        (ev) => ev.time <= cursorTs && cursorTs - ev.time <= windowSec,
-      ) ?? null
-    );
-  }, [cursorTs, relevantEvents, showEventContext]);
-
-  const handleAddCustomEvent = useCallback((ev: TrainKeyEvent) => {
-    setCustomEvents((prev) => {
-      const next = [ev, ...prev];
-      saveCustomTrainEvents(next);
-      return next;
-    });
-  }, []);
-
-  const handleDeleteCustomEvent = useCallback((id: string) => {
-    setCustomEvents((prev) => {
-      const next = prev.filter((ev) => ev.id !== id);
-      saveCustomTrainEvents(next);
-      return next;
-    });
-  }, []);
-
-  const handleJumpEvent = useCallback(
-    (ev: TrainKeyEvent) => {
-      const targetSym = ev.symbol || selectedSymbol;
-      setEventsPanelOpen(false);
-      void loadReplayAt(targetSym, ev.time, {
-        exact: true,
-        mode: 'event',
-        eventTitle: ev.title,
-      });
-    },
-    [loadReplayAt, selectedSymbol],
-  );
 
   // Strict zero-lookahead trader delivery overlay in Train:
   // Only reveal deliveries opened at or before cursorTs, masking future closes until reached.
@@ -1422,13 +1317,12 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   }, [activeSym, cursorTs, traderOverlay.enabled, traderOverlay.recordsByTrader, traderOverlay.selected]);
 
   const handleJumpTraderDelivery = useCallback(
-    (sym: string, openTimeSec: number, traderName: string) => {
+    (sym: string, openTimeSec: number) => {
       setTraderPanelOpen(false);
       const targetTs = Math.max(1546300800, openTimeSec - 1800);
       void loadReplayAt(sym, targetTs, {
         exact: true,
-        mode: 'event',
-        eventTitle: `${traderName} (${fmtCursorClock(openTimeSec)})`,
+        mode: 'jump',
       });
     },
     [loadReplayAt],
@@ -1505,8 +1399,6 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     switch (loadingMeta?.mode) {
       case 'random':
         return t('train.loadingRandom');
-      case 'event':
-        return t('train.loadingEvent');
       case 'symbol':
         return t('train.loadingSymbol');
       case 'jump':
@@ -1519,9 +1411,6 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   const loadSubline = useMemo(() => {
     if (!loadingMeta) return undefined;
     const symLabel = stripQuoteSuffix(loadingMeta.symbol);
-    if (loadingMeta.eventTitle) {
-      return `${symLabel} · ${loadingMeta.eventTitle}`;
-    }
     if (loadingMeta.targetTs) {
       return `${symLabel} · ${fmtCursorClock(loadingMeta.targetTs)}`;
     }
@@ -1696,28 +1585,6 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
           <button
             type="button"
             onClick={() => {
-              setEventsPanelOpen((v) => !v);
-              setTraderPanelOpen(false);
-            }}
-            className="kairos-btn flex items-center gap-1 rounded-[6px] border px-2 py-0.5 text-[10px] font-medium"
-            style={{
-              backgroundColor: eventsPanelOpen ? 'var(--accent-brand-soft)' : 'var(--bg-elevated)',
-              borderColor: eventsPanelOpen ? 'var(--accent-brand)' : 'var(--border-hairline)',
-              color: eventsPanelOpen ? 'var(--accent-brand)' : 'var(--text-secondary)',
-            }}
-          >
-            <Bookmark className="h-3 w-3" />
-            <span>{t('train.eventsBtn')}</span>
-            {customEvents.length > 0 ? (
-              <span className="font-mono text-[9px] tabular-nums opacity-80">
-                ({customEvents.length})
-              </span>
-            ) : null}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
               // Show/hide toggle: one click flips the chart overlay and the panel together.
               if (traderOverlay.enabled) {
                 traderOverlay.setEnabled(false);
@@ -1726,7 +1593,6 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                 traderOverlay.setEnabled(true);
                 setTraderPanelOpen(true);
               }
-              setEventsPanelOpen(false);
             }}
             title={t('train.tradersTitle')}
             aria-pressed={traderOverlay.enabled}
@@ -1896,82 +1762,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
         </div>
       </div>
 
-      {/* Collapsible Active Historical Context Strip */}
-      {activeContextEvent ? (
-        <div
-          className="kairos-animate-view flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1 text-[11px]"
-          style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-hairline)' }}
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            <span
-              className="inline-block h-2 w-2 shrink-0 rounded-full"
-              style={{
-                backgroundColor:
-                  activeContextEvent.tone === 'bear'
-                    ? 'var(--candle-bear)'
-                    : activeContextEvent.tone === 'bull'
-                      ? 'var(--candle-bull)'
-                      : activeContextEvent.tone === 'warn'
-                        ? 'var(--state-warn)'
-                        : 'var(--accent-info)',
-              }}
-            />
-            <span className="shrink-0 font-mono text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-              {fmtCursorClock(activeContextEvent.time)}
-            </span>
-            <span className="shrink-0 font-semibold" style={{ color: 'var(--text-primary)' }}>
-              {activeContextEvent.title}
-            </span>
-            {activeContextEvent.note ? (
-              <span className="truncate text-[10px]" style={{ color: 'var(--text-secondary)' }}>
-                {activeContextEvent.note}
-              </span>
-            ) : null}
-          </div>
-          <div className="flex shrink-0 items-center gap-1.5 text-[10px]">
-            <button
-              type="button"
-              onClick={() => {
-                setEventsPanelOpen(true);
-                setTraderPanelOpen(false);
-              }}
-              className="rounded border px-1.5 py-0.5"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              + {t('train.eventsPinNow')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowEventContext(false)}
-              className="rounded p-0.5"
-              style={{ color: 'var(--text-muted)' }}
-              title={t('train.eventsHideStrip')}
-            >
-              <X className="h-3 w-3" />
-            </button>
-          </div>
-        </div>
-      ) : null}
-
-      {/* Shared Key Events & Pro Trader Delivery Overlay Drawers */}
+      {/* Pro Trader Delivery Overlay Drawer */}
       <div className="relative z-40 shrink-0">
-        <KeyEventsPopover
-          open={eventsPanelOpen}
-          onClose={() => setEventsPanelOpen(false)}
-          events={allKeyEvents}
-          activeSymbol={activeSym}
-          showOnChart={showEventContext}
-          onToggleShowOnChart={setShowEventContext}
-          defaultTimeSec={cursorTs > 0 ? cursorTs : undefined}
-          onAddEvent={handleAddCustomEvent}
-          onDeleteEvent={handleDeleteCustomEvent}
-          onJumpEvent={handleJumpEvent}
-          align="left"
-        />
         <TraderOverlayPanel
           open={traderPanelOpen}
           onClose={() => setTraderPanelOpen(false)}
@@ -2045,7 +1837,6 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     priceLines={priceLines5m}
                     fills={tf === '5m' ? visibleFills5m : EMPTY_FILLS}
                     drawings={trainDrawings}
-                    timeAnnotations={visibleChartAnnotations}
                     traderDeliveries={visibleTrainTraderDeliveries}
                     headerBadge={tf.toUpperCase()}
                     onLoadMoreHistory={loadMoreHandlers[tf]}
