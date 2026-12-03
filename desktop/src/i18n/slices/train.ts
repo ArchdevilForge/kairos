@@ -87,6 +87,8 @@ export const trainZh = {
   'train.eventsJump': '跳转',
   'train.eventsPinNow': '标注当前时刻',
   'train.eventsHideStrip': '隐藏标注',
+  'train.tradersBtn': '实盘交割',
+  'train.tradersTitle': '叠加实盘交易员历史交割单辅助复盘决策',
 } as const;
 
 export const trainEn: Record<keyof typeof trainZh, string> = {
@@ -178,4 +180,6 @@ export const trainEn: Record<keyof typeof trainZh, string> = {
   'train.eventsJump': 'Jump',
   'train.eventsPinNow': 'Annotate Now',
   'train.eventsHideStrip': 'Hide Markers',
+  'train.tradersBtn': 'Pro Fills',
+  'train.tradersTitle': 'Overlay public lead trader delivery orders during zero-lookahead replay',
 };

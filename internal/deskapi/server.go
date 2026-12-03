@@ -401,6 +401,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	mux.HandleFunc("GET /api/v1/bootstrap", s.handleBootstrap)
 	mux.HandleFunc("GET /api/v1/market/bars", s.handleMarketBars)
+	mux.HandleFunc("GET /api/v1/traders", s.handleListTraders)
+	mux.HandleFunc("GET /api/v1/traders/records", s.handleTraderRecords)
 	mux.HandleFunc("GET /api/v1/replay/state", s.handleReplayState)
 	mux.HandleFunc("GET /api/v1/drawings", s.handleListDrawings)
 	mux.HandleFunc("POST /api/v1/drawings", s.handleCreateDrawing)

@@ -1146,6 +1146,75 @@ export interface TrainBlockSummary {
   calibration_ece: number;
 }
 
+export type TraderSource = 'binance' | 'okx' | 'hyperliquid';
+
+export interface TraderProfile {
+  id: string;
+  source: TraderSource;
+  external_id: string;
+  nickname: string;
+  roi_30d: number;
+  pnl_30d: number;
+  win_rate: number;
+  aum: number;
+  mdd: number;
+  account_value?: number;
+  lead_days: number;
+  followers: number;
+}
+
+export interface TraderDelivery {
+  id: string;
+  trader_id: string;
+  trader_name: string;
+  source: TraderSource;
+  symbol: string;
+  side: 'long' | 'short';
+  open_time: number;
+  close_time: number;
+  entry_price: number;
+  exit_price: number;
+  leverage: number;
+  size: number;
+  margin: number;
+  realized_pnl: number;
+  roi_pct: number;
+  status: 'closed' | 'partial' | 'open';
+}
+
+export interface TraderLivePosition {
+  trader_id: string;
+  trader_name: string;
+  source: TraderSource;
+  symbol: string;
+  side: 'long' | 'short';
+  entry_price: number;
+  mark_price: number;
+  leverage: number;
+  size: number;
+  unrealized_pnl: number;
+  roi_pct: number;
+  open_time?: number;
+}
+
+export interface TraderListResponse {
+  traders: TraderProfile[];
+  total: number;
+  source: string;
+  warnings?: string[];
+  fetched_at: number;
+}
+
+export interface TraderRecordsResponse {
+  trader_id: string;
+  source: string;
+  external_id: string;
+  deliveries: TraderDelivery[];
+  positions: TraderLivePosition[];
+  hidden: boolean;
+  fetched_at: number;
+}
+
 export interface TrainWorkspaceProps {
   client: DeskClient;
   bootstrap: BootstrapPayload;

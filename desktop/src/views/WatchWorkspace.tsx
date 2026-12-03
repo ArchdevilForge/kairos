@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Bookmark,
   ChevronDown,
   Columns2,
   GripHorizontal,
@@ -8,12 +9,20 @@ import {
   Link2,
   Maximize2,
   Search,
+  Users,
   X,
 } from 'lucide-react';
-import KairosChart from '../chart/KairosChart';
+import type { Time } from 'lightweight-charts';
+import KairosChart, {
+  type ChartPriceLineSpec,
+  type ChartTimeAnnotation,
+  type ChartTraderDelivery,
+} from '../chart/KairosChart';
 import { syncChartGroup, type SyncChartHandle } from '../chart/syncCharts';
+import { KeyEventsPopover } from '../components/KeyEventsPopover';
 import { SegmentedControl, type SegmentedOption } from '../components/SegmentedControl';
 import { useToast } from '../components/ToastViewport';
+import { TraderOverlayPanel } from '../components/TraderOverlayPanel';
 import {
   TIMEFRAMES,
   type AnomalyItem,
@@ -32,6 +41,14 @@ import {
 import { useI18n } from '../i18n';
 import { PHASE_LABEL, sameSymbol } from '../utils/doctrine';
 import { TIMEFRAME_SECONDS, fmtDateTimeSec, fmtIsoUtc8, fmtPctPoints } from '../utils/format';
+import {
+  BUILTIN_TRAIN_EVENTS,
+  KEY_EVENTS_CHANGED_EVENT,
+  loadCustomTrainEvents,
+  saveCustomTrainEvents,
+  type TrainKeyEvent,
+} from '../utils/trainEvents';
+import { useTraderOverlay } from '../utils/traderOverlayStore';
 
 type WatchTranslate = ReturnType<typeof useI18n>['t'];
 
@@ -631,6 +648,43 @@ export function WatchWorkspace({
   // Sync handles for Top/Bottom dual chart and 4-pane multi-TF grid
   const [primaryHandle, setPrimaryHandle] = useState<SyncChartHandle | null>(null);
   const [compareHandle, setCompareHandle] = useState<SyncChartHandle | null>(null);
+
+  // Live pro trader delivery overlay & shared key market events
+  const traderOverlay = useTraderOverlay(client);
+  const [traderPanelOpen, setTraderPanelOpen] = useState(false);
+  const [eventsPanelOpen, setEventsPanelOpen] = useState(false);
+  const [customEvents, setCustomEvents] = useState<TrainKeyEvent[]>(() => loadCustomTrainEvents());
+  const [showEventContext, setShowEventContext] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('kairos.train.showEvents') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [watchVisibleRange, setWatchVisibleRange] = useState<{ from: Time; to: Time } | null>(null);
+  const [pinnedWatchEvent, setPinnedWatchEvent] = useState<TrainKeyEvent | null>(null);
+
+  useEffect(() => {
+    const syncEvents = () => setCustomEvents(loadCustomTrainEvents());
+    window.addEventListener(KEY_EVENTS_CHANGED_EVENT, syncEvents);
+    window.addEventListener('storage', syncEvents);
+    return () => {
+      window.removeEventListener(KEY_EVENTS_CHANGED_EVENT, syncEvents);
+      window.removeEventListener('storage', syncEvents);
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem('kairos.train.showEvents', showEventContext ? '1' : '0');
+    } catch {
+      // Ignore storage error.
+    }
+  }, [showEventContext]);
+
+  useEffect(() => {
+    setPinnedWatchEvent(null);
+  }, [activeSymbol, activeTf]);
   const multiHandlesRef = useRef<Map<number, SyncChartHandle>>(new Map());
   const multiSyncCallbacksRef = useRef<Map<number, (handle: SyncChartHandle | null) => void>>(
     new Map(),
@@ -1756,6 +1810,163 @@ export function WatchWorkspace({
     );
   }, [bootstrap.status.available_symbols, bootstrap.status.symbols]);
 
+  // Shared key events & chart annotations for Watch
+  const allKeyEvents = useMemo<TrainKeyEvent[]>(
+    () => [...customEvents, ...BUILTIN_TRAIN_EVENTS].sort((a, b) => b.time - a.time),
+    [customEvents],
+  );
+
+  const watchTimeAnnotations = useMemo<ChartTimeAnnotation[]>(() => {
+    if (!showEventContext) return [];
+    return allKeyEvents
+      .filter((ev) => !ev.symbol || sameSymbol(ev.symbol, activeSymbol))
+      .map((ev) => ({
+        id: ev.id,
+        time: ev.time,
+        title: ev.title,
+        note: ev.note,
+        tone: ev.tone,
+      }));
+  }, [activeSymbol, allKeyEvents, showEventContext]);
+
+  const watchActiveContextEvent = useMemo<TrainKeyEvent | null>(() => {
+    if (!showEventContext) return null;
+    if (pinnedWatchEvent) return pinnedWatchEvent;
+    const latestTs =
+      primarySlice.bars.length > 0 ? primarySlice.bars[primarySlice.bars.length - 1].time : 0;
+    const earliestTs = primarySlice.bars.length > 0 ? primarySlice.bars[0].time : 0;
+    if (latestTs <= 0) return null;
+    return (
+      allKeyEvents.find(
+        (ev) =>
+          (!ev.symbol || sameSymbol(ev.symbol, activeSymbol)) &&
+          ev.time >= earliestTs &&
+          ev.time <= latestTs &&
+          latestTs - ev.time <= 14 * 86400,
+      ) ?? null
+    );
+  }, [activeSymbol, allKeyEvents, pinnedWatchEvent, primarySlice.bars, showEventContext]);
+
+  const handleAddWatchEvent = useCallback((ev: TrainKeyEvent) => {
+    setCustomEvents((prev) => {
+      const next = [ev, ...prev];
+      saveCustomTrainEvents(next);
+      return next;
+    });
+  }, []);
+
+  const handleDeleteWatchEvent = useCallback((id: string) => {
+    setCustomEvents((prev) => {
+      const next = prev.filter((e) => e.id !== id);
+      saveCustomTrainEvents(next);
+      return next;
+    });
+  }, []);
+
+  const handleJumpWatchEvent = useCallback(
+    async (ev: TrainKeyEvent) => {
+      setEventsPanelOpen(false);
+      setShowEventContext(true);
+      setPinnedWatchEvent(ev);
+      const targetSym = ev.symbol || activeSymbol;
+      const tfSec = TIMEFRAME_SECONDS[activeTf] ?? 300;
+      if (!sameSymbol(targetSym, activeSymbol)) {
+        onSelectSymbol(targetSym);
+      }
+      try {
+        const res = await client.getMarketBars({
+          symbol: targetSym,
+          tf: activeTf,
+          limit: 600,
+          beforeTs: ev.time + tfSec * 120,
+        });
+        const bars = res.bars ?? [];
+        if (bars.length > 0) {
+          setPrimarySlice((prev) => ({
+            ...prev,
+            bars,
+            loading: false,
+            error: null,
+            errorKey: null,
+          }));
+          setWatchVisibleRange({
+            from: (ev.time - tfSec * 80) as Time,
+            to: (ev.time + tfSec * 80) as Time,
+          });
+        }
+      } catch {
+        // Keep existing bars if jump fetch fails.
+      }
+    },
+    [activeSymbol, activeTf, client, onSelectSymbol],
+  );
+
+  // Live trader delivery markers & open position price lines for Watch
+  const buildTraderDeliveriesFor = useCallback(
+    (sym: string): ChartTraderDelivery[] => {
+      if (!traderOverlay.enabled) return [];
+      const out: ChartTraderDelivery[] = [];
+      for (const sel of traderOverlay.selected) {
+        const rec = traderOverlay.recordsByTrader[sel.id];
+        if (!rec) continue;
+        for (const d of rec.deliveries) {
+          if (!sameSymbol(d.symbol, sym)) continue;
+          out.push({
+            id: d.id,
+            traderId: sel.id,
+            traderName: d.trader_name || sel.nickname,
+            source: d.source,
+            color: sel.colorVar,
+            side: d.side,
+            openTime: d.open_time,
+            closeTime: d.close_time,
+            entryPrice: d.entry_price,
+            exitPrice: d.exit_price,
+            leverage: d.leverage,
+            realizedPnl: d.realized_pnl,
+            roiPct: d.roi_pct,
+            status: d.status,
+          });
+        }
+      }
+      return out;
+    },
+    [traderOverlay.enabled, traderOverlay.recordsByTrader, traderOverlay.selected],
+  );
+
+  const primaryTraderDeliveries = useMemo(
+    () => buildTraderDeliveriesFor(activeSymbol),
+    [activeSymbol, buildTraderDeliveriesFor],
+  );
+
+  const compareTraderDeliveries = useMemo(
+    () => buildTraderDeliveriesFor(compareSymbol),
+    [buildTraderDeliveriesFor, compareSymbol],
+  );
+
+  const primaryTraderPriceLines = useMemo<ChartPriceLineSpec[]>(() => {
+    if (!traderOverlay.enabled) return [];
+    const lines: ChartPriceLineSpec[] = [];
+    for (const sel of traderOverlay.selected) {
+      const rec = traderOverlay.recordsByTrader[sel.id];
+      if (!rec) continue;
+      for (const p of rec.positions) {
+        if (!sameSymbol(p.symbol, activeSymbol) || p.entry_price <= 0) continue;
+        const sideLabel = p.side === 'long' ? 'L' : 'S';
+        const levLabel = p.leverage > 0 ? ` ${Math.round(p.leverage)}x` : '';
+        lines.push({
+          id: `trader-live-${sel.id}-${p.symbol}`,
+          price: p.entry_price,
+          title: `${p.trader_name || sel.nickname} ${sideLabel}${levLabel}`,
+          color: sel.colorVar,
+          dashed: true,
+          draggable: false,
+        });
+      }
+    }
+    return lines;
+  }, [activeSymbol, traderOverlay.enabled, traderOverlay.recordsByTrader, traderOverlay.selected]);
+
   // Inline KISS controls inside KairosChart toolbar
   const chartControls = (
     <div className="flex shrink-0 items-center gap-1.5">
@@ -1768,6 +1979,55 @@ export function WatchWorkspace({
           {cycleHintText}
         </span>
       ) : null}
+
+      <button
+        type="button"
+        onClick={() => {
+          setTraderPanelOpen((v) => !v);
+          setEventsPanelOpen(false);
+        }}
+        title={t('watch.traders.btnTitle')}
+        aria-pressed={traderOverlay.enabled || traderPanelOpen}
+        className="kairos-btn flex items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-[11px] font-medium"
+        style={{
+          backgroundColor:
+            traderOverlay.enabled || traderPanelOpen ? 'var(--accent-brand-soft)' : 'transparent',
+          borderColor:
+            traderOverlay.enabled || traderPanelOpen ? 'var(--accent-brand)' : 'var(--border-hairline)',
+          color:
+            traderOverlay.enabled || traderPanelOpen ? 'var(--accent-brand)' : 'var(--text-secondary)',
+        }}
+      >
+        <Users className="h-3 w-3" />
+        <span>{t('watch.traders.btn')}</span>
+        {traderOverlay.selected.length > 0 ? (
+          <span
+            className="font-mono text-[10px] tabular-nums"
+            style={{ color: traderOverlay.enabled ? 'var(--accent-brand)' : 'var(--text-muted)' }}
+          >
+            ({traderOverlay.selected.length})
+          </span>
+        ) : null}
+      </button>
+
+      <button
+        type="button"
+        onClick={() => {
+          setEventsPanelOpen((v) => !v);
+          setTraderPanelOpen(false);
+        }}
+        title={t('watch.events.btnTitle')}
+        aria-pressed={eventsPanelOpen}
+        className="kairos-btn flex items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-[11px] font-medium"
+        style={{
+          backgroundColor: eventsPanelOpen ? 'var(--accent-brand-soft)' : 'transparent',
+          borderColor: eventsPanelOpen ? 'var(--accent-brand)' : 'var(--border-hairline)',
+          color: eventsPanelOpen ? 'var(--accent-brand)' : 'var(--text-secondary)',
+        }}
+      >
+        <Bookmark className="h-3 w-3" />
+        <span>{t('watch.events.btn')}</span>
+      </button>
 
       <button
         type="button"
@@ -2127,7 +2387,83 @@ export function WatchWorkspace({
       </aside>
 
       {/* Main 100% Full-Bleed Chart Stage */}
-      <section className="flex min-w-0 flex-1 flex-col">
+      <section className="relative flex min-w-0 flex-1 flex-col">
+        {watchActiveContextEvent ? (
+          <div
+            className="kairos-animate-view flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1 text-[11px]"
+            style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-hairline)' }}
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <span
+                className="inline-block h-2 w-2 shrink-0 rounded-full"
+                style={{
+                  backgroundColor:
+                    watchActiveContextEvent.tone === 'bear'
+                      ? 'var(--candle-bear)'
+                      : watchActiveContextEvent.tone === 'bull'
+                        ? 'var(--candle-bull)'
+                        : watchActiveContextEvent.tone === 'warn'
+                          ? 'var(--state-warn)'
+                          : 'var(--accent-info)',
+                }}
+              />
+              <span className="shrink-0 font-mono text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                {fmtDateTimeSec(watchActiveContextEvent.time)}
+              </span>
+              <span className="shrink-0 font-semibold" style={{ color: 'var(--text-primary)' }}>
+                {watchActiveContextEvent.title}
+              </span>
+              {watchActiveContextEvent.note ? (
+                <span className="truncate text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                  {watchActiveContextEvent.note}
+                </span>
+              ) : null}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPinnedWatchEvent(null);
+                setWatchVisibleRange(null);
+              }}
+              className="kairos-btn rounded border border-transparent p-0.5"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        ) : null}
+
+        <div className="relative z-40 shrink-0">
+          <TraderOverlayPanel
+            open={traderPanelOpen}
+            onClose={() => setTraderPanelOpen(false)}
+            client={client}
+            activeSymbol={activeSymbol}
+            mode="watch"
+            enabled={traderOverlay.enabled}
+            onToggleEnabled={traderOverlay.toggleEnabled}
+            selected={traderOverlay.selected}
+            recordsByTrader={traderOverlay.recordsByTrader}
+            loadingRecords={traderOverlay.loadingRecords}
+            onToggleTrader={traderOverlay.toggleTrader}
+            onAddCustomTrader={traderOverlay.addCustomTrader}
+            onRefreshRecords={traderOverlay.refreshSelectedRecords}
+            onSwitchSymbol={onSelectSymbol}
+            align="right"
+          />
+          <KeyEventsPopover
+            open={eventsPanelOpen}
+            onClose={() => setEventsPanelOpen(false)}
+            events={allKeyEvents}
+            activeSymbol={activeSymbol}
+            showOnChart={showEventContext}
+            onToggleShowOnChart={setShowEventContext}
+            onAddEvent={handleAddWatchEvent}
+            onDeleteEvent={handleDeleteWatchEvent}
+            onJumpEvent={(ev) => void handleJumpWatchEvent(ev)}
+            align="right"
+          />
+        </div>
         {multiTfMode ? (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <div
@@ -2230,6 +2566,9 @@ export function WatchWorkspace({
                       anomalies={drawerOpen ? symbolAnomalies : []}
                       notices={drawerOpen ? visibleSymbolNotices : []}
                       drawings={drawings}
+                      priceLines={primaryTraderPriceLines}
+                      timeAnnotations={watchTimeAnnotations}
+                      traderDeliveries={primaryTraderDeliveries}
                       loading={slice.loading}
                       loadingMore={Boolean(slice.loadingMore)}
                       error={slotError}
@@ -2268,10 +2607,14 @@ export function WatchWorkspace({
                 anomalies={drawerOpen ? symbolAnomalies : []}
                 notices={drawerOpen ? visibleSymbolNotices : []}
                 drawings={drawings}
+                priceLines={primaryTraderPriceLines}
+                timeAnnotations={watchTimeAnnotations}
+                traderDeliveries={primaryTraderDeliveries}
+                visibleRange={watchVisibleRange}
                 loading={primarySlice.loading}
                 loadingMore={Boolean(primarySlice.loadingMore)}
                 error={primaryError}
-                followLatest
+                followLatest={!watchVisibleRange}
                 onLoadMoreHistory={loadMorePrimary}
                 onUserDrawing={handleUserDrawing}
                 onUpdateDrawing={handleUpdateDrawing}
@@ -2357,6 +2700,7 @@ export function WatchWorkspace({
                 bars={compareSlice.bars}
                 metrics={compareSlice.metrics}
                 drawings={compareDrawings}
+                traderDeliveries={compareTraderDeliveries}
                 loading={compareSlice.loading}
                 loadingMore={Boolean(compareSlice.loadingMore)}
                 error={compareError}
@@ -2383,10 +2727,14 @@ export function WatchWorkspace({
             anomalies={drawerOpen ? symbolAnomalies : []}
             notices={drawerOpen ? visibleSymbolNotices : []}
             drawings={drawings}
+            priceLines={primaryTraderPriceLines}
+            timeAnnotations={watchTimeAnnotations}
+            traderDeliveries={primaryTraderDeliveries}
+            visibleRange={watchVisibleRange}
             loading={primarySlice.loading}
             loadingMore={Boolean(primarySlice.loadingMore)}
             error={primaryError}
-            followLatest
+            followLatest={!watchVisibleRange}
             onLoadMoreHistory={loadMorePrimary}
             onUserDrawing={handleUserDrawing}
             onUpdateDrawing={handleUpdateDrawing}

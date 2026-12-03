@@ -111,6 +111,7 @@ export interface ChartPriceLineSpec {
 export type ChartDrawMode = 'none' | 'ruler' | 'hline' | 'trend' | 'ray' | 'region' | 'fib';
 type DrawMode = ChartDrawMode;
 const EMPTY_TIME_ANNOTATIONS: readonly ChartTimeAnnotation[] = [];
+const EMPTY_TRADER_DELIVERIES: readonly ChartTraderDelivery[] = [];
 
 const TWO_POINT_HINT_KEYS: Partial<Record<DrawMode, TranslationKey>> = {
   trend: 'chart.hintTrend',
@@ -135,6 +136,23 @@ export interface ChartTimeAnnotation {
   tone?: 'info' | 'warn' | 'bear' | 'bull';
 }
 
+export interface ChartTraderDelivery {
+  id: string;
+  traderId: string;
+  traderName: string;
+  source: string;
+  color: string;
+  side: 'long' | 'short';
+  openTime: number;
+  closeTime: number;
+  entryPrice: number;
+  exitPrice: number;
+  leverage: number;
+  realizedPnl: number;
+  roiPct: number;
+  status: string;
+}
+
 export interface KairosChartProps {
   chartId?: string;
   symbol: string;
@@ -152,6 +170,7 @@ export interface KairosChartProps {
   ticketSignalAt?: number | null;
   drawings?: ChartDrawingItem[];
   timeAnnotations?: readonly ChartTimeAnnotation[];
+  traderDeliveries?: readonly ChartTraderDelivery[];
   loading?: boolean;
   error?: string | null;
   statusSlot?: ReactNode;
@@ -220,12 +239,38 @@ function snapTimestampToBars(bars: readonly Bar[], tsSec: number): number | null
   return bar ? bar.time : null;
 }
 
+function resolveThemeColor(colorOrVar: string, theme: ChartTheme): string {
+  switch (colorOrVar) {
+    case 'var(--accent-info)':
+      return theme.accentInfo;
+    case 'var(--accent-brand)':
+      return theme.accentBrand;
+    case 'var(--state-warn)':
+      return theme.stateWarn;
+    case 'var(--candle-bull)':
+    case 'var(--pnl-pos)':
+      return theme.candleBull;
+    case 'var(--candle-bear)':
+    case 'var(--pnl-neg)':
+      return theme.candleBear;
+    default:
+      return colorOrVar.startsWith('var(') ? theme.accentInfo : colorOrVar;
+  }
+}
+
+function shortTraderTag(name: string): string {
+  const clean = name.trim();
+  if (!clean) return 'T';
+  return clean.length > 7 ? clean.slice(0, 7) : clean;
+}
+
 function buildChartMarkers(
   bars: readonly Bar[],
   anomalies: readonly AnomalyItem[],
   notices: readonly Notice[],
   fills: readonly TradeFillItem[],
   ticketSignalAt: number | null | undefined,
+  traderDeliveries: readonly ChartTraderDelivery[],
   theme: ChartTheme,
   translate: TranslateFn,
 ): { markers: SeriesMarker<Time>[]; notesByTime: Map<number, string[]> } {
@@ -347,6 +392,45 @@ function buildChartMarkers(
     }
   }
 
+  for (const td of traderDeliveries) {
+    const markerColor = resolveThemeColor(td.color, theme);
+    const tag = shortTraderTag(td.traderName);
+    const sideCode = td.side === 'long' ? 'L' : 'S';
+    const levText = td.leverage > 0 ? ` ${Math.round(td.leverage)}x` : '';
+    const openSnapped = snapTimestampToBars(bars, td.openTime);
+    if (openSnapped != null) {
+      markers.push({
+        time: openSnapped as Time,
+        position: td.side === 'long' ? 'belowBar' : 'aboveBar',
+        color: markerColor,
+        shape: td.side === 'long' ? 'arrowUp' : 'arrowDown',
+        text: `${tag} ${sideCode}`,
+      });
+      pushNote(
+        openSnapped,
+        `[${td.source.toUpperCase()} · ${td.traderName}] ${translate('traders.openAction')} ${sideCode}${levText} @ ${fmtPrice(td.entryPrice)} (${fmtDateTimeSec(td.openTime)})`,
+      );
+    }
+    if (td.closeTime > 0 && td.exitPrice > 0) {
+      const closeSnapped = snapTimestampToBars(bars, td.closeTime);
+      if (closeSnapped != null) {
+        const roiSign = td.roiPct >= 0 ? '+' : '';
+        const pnlSign = td.realizedPnl >= 0 ? '+' : '';
+        markers.push({
+          time: closeSnapped as Time,
+          position: td.side === 'long' ? 'aboveBar' : 'belowBar',
+          color: markerColor,
+          shape: 'circle',
+          text: `${tag} ${roiSign}${td.roiPct.toFixed(0)}%`,
+        });
+        pushNote(
+          closeSnapped,
+          `[${td.source.toUpperCase()} · ${td.traderName}] ${translate('traders.closeAction')} ${sideCode}${levText} ${fmtPrice(td.entryPrice)} -> ${fmtPrice(td.exitPrice)} | PnL ${pnlSign}$${td.realizedPnl.toFixed(1)} (${roiSign}${td.roiPct.toFixed(1)}%)`,
+        );
+      }
+    }
+  }
+
   markers.sort((a, b) => Number(a.time) - Number(b.time));
   return { markers, notesByTime };
 }
@@ -435,6 +519,7 @@ const KairosChart = memo(function KairosChart({
   ticketSignalAt = null,
   drawings = [],
   timeAnnotations = EMPTY_TIME_ANNOTATIONS,
+  traderDeliveries = EMPTY_TRADER_DELIVERIES,
   loading = false,
   error = null,
   statusSlot,
@@ -1438,6 +1523,7 @@ const KairosChart = memo(function KairosChart({
       notices,
       fills,
       ticketSignalAt,
+      traderDeliveries,
       theme,
       t,
     );
@@ -1458,7 +1544,7 @@ const KairosChart = memo(function KairosChart({
         ? { timeSec: prev.timeSec, items: nextItems }
         : null;
     });
-  }, [markerBarKey, anomalies, notices, fills, ticketSignalAt, timeAnnotations, theme, t, chartEpoch]);
+  }, [markerBarKey, anomalies, notices, fills, ticketSignalAt, timeAnnotations, traderDeliveries, theme, t, chartEpoch]);
 
   const smcOverlay = useMemo(
     () => (smcOpen && smcBarKey ? computeSmcOverlay(bars) : null),

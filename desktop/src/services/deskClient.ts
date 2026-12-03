@@ -8,6 +8,9 @@ import type {
   ReplayStateResponse,
   StatsPayload,
   Timeframe,
+  TraderListResponse,
+  TraderRecordsResponse,
+  TraderSource,
   TrainBlockSummary,
   TrainCommitRequest,
   TrainDecision,
@@ -287,6 +290,58 @@ export class DeskClient {
       ...res,
       bars: res.bars ?? [],
       metrics: res.metrics ?? [],
+    };
+  }
+
+  async getPublicTraders(params?: {
+    source?: TraderSource | 'all';
+    sort?: 'roi' | 'pnl' | 'winrate' | 'aum';
+    q?: string;
+    page?: number;
+    limit?: number;
+    signal?: AbortSignal;
+  }): Promise<TraderListResponse> {
+    const res = await this.request<TraderListResponse>('/api/v1/traders', {
+      params: {
+        source: params?.source ?? 'all',
+        sort: params?.sort ?? 'roi',
+        q: params?.q?.trim() || undefined,
+        page: params?.page,
+        limit: params?.limit,
+      },
+      signal: params?.signal,
+    });
+    return {
+      ...res,
+      traders: res.traders ?? [],
+      warnings: res.warnings ?? [],
+    };
+  }
+
+  async getPublicTraderRecords(params: {
+    source: TraderSource;
+    id: string;
+    name?: string;
+    symbol?: string;
+    limit?: number;
+    force?: boolean;
+    signal?: AbortSignal;
+  }): Promise<TraderRecordsResponse> {
+    const res = await this.request<TraderRecordsResponse>('/api/v1/traders/records', {
+      params: {
+        source: params.source,
+        id: params.id,
+        name: params.name,
+        symbol: params.symbol || undefined,
+        limit: params.limit,
+        force: params.force ? 1 : undefined,
+      },
+      signal: params.signal,
+    });
+    return {
+      ...res,
+      deliveries: res.deliveries ?? [],
+      positions: res.positions ?? [],
     };
   }
 
