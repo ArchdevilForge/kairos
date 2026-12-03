@@ -20,7 +20,7 @@ import type {
   TraderRecordsResponse,
   TraderSource,
 } from '../types/kairos';
-import type { SelectedTraderEntry } from '../utils/traderOverlayStore';
+import { MAX_SELECTED_TRADERS, type SelectedTraderEntry } from '../utils/traderOverlayStore';
 import { fmtPrice, fmtUsd } from '../utils/format';
 
 export interface TraderOverlayPanelProps {
@@ -36,6 +36,10 @@ export interface TraderOverlayPanelProps {
   recordsByTrader: Record<string, TraderRecordsResponse>;
   loadingRecords: boolean;
   onToggleTrader: (trader: Pick<TraderProfile, 'id' | 'source' | 'external_id' | 'nickname'>) => void;
+  onSelectTraders: (
+    traders: readonly Pick<TraderProfile, 'id' | 'source' | 'external_id' | 'nickname'>[],
+  ) => void;
+  onClearTraders: () => void;
   onAddCustomTrader: (source: TraderSource, externalId: string) => void;
   onRefreshRecords: (force?: boolean) => void;
   onJumpToDelivery?: (symbol: string, openTimeSec: number, traderName: string) => void;
@@ -82,6 +86,8 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
   recordsByTrader,
   loadingRecords,
   onToggleTrader,
+  onSelectTraders,
+  onClearTraders,
   onAddCustomTrader,
   onRefreshRecords,
   onJumpToDelivery,
@@ -285,18 +291,9 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
         {selected.length > 0 ? (
           <div className="flex flex-wrap items-center gap-1">
             {selected.map((sel) => (
-              <button
+              <span
                 key={sel.id}
-                type="button"
-                onClick={() =>
-                  onToggleTrader({
-                    id: sel.externalId ? sel.id : sel.id,
-                    source: sel.source,
-                    external_id: sel.externalId,
-                    nickname: sel.nickname,
-                  })
-                }
-                className="flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 text-[10px]"
+                className="flex items-center gap-1 rounded-[4px] border py-0.5 pr-0.5 pl-1.5 text-[10px]"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
                   borderColor: 'var(--border-hairline)',
@@ -308,8 +305,24 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                   style={{ backgroundColor: sel.colorVar }}
                 />
                 <span className="max-w-[82px] truncate">{sel.nickname}</span>
-                <X className="h-2.5 w-2.5 opacity-60" />
-              </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onToggleTrader({
+                      id: sel.id,
+                      source: sel.source,
+                      external_id: sel.externalId,
+                      nickname: sel.nickname,
+                    })
+                  }
+                  aria-label={t('traders.removeTrader', { name: sel.nickname })}
+                  title={t('traders.removeTrader', { name: sel.nickname })}
+                  className="kairos-btn rounded-[3px] p-0.5"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </span>
             ))}
           </div>
         ) : null}
@@ -428,6 +441,41 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
               <Plus className="h-3 w-3" />
               <span>{t('traders.customAdd')}</span>
             </button>
+          </div>
+
+          {/* Selection shortcuts + cap hint */}
+          <div className="flex items-center justify-between gap-2">
+            <span style={{ color: 'var(--text-muted)' }}>
+              {t('traders.maxSelected', { count: MAX_SELECTED_TRADERS })}
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                disabled={boardList.length === 0}
+                onClick={() => onSelectTraders(boardList)}
+                className="kairos-btn rounded-[5px] border px-2 py-0.5 font-medium disabled:opacity-40"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-hairline)',
+                  color: 'var(--accent-brand)',
+                }}
+              >
+                {t('traders.selectAll')}
+              </button>
+              <button
+                type="button"
+                disabled={selected.length === 0}
+                onClick={onClearTraders}
+                className="kairos-btn rounded-[5px] border px-2 py-0.5 font-medium disabled:opacity-40"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-hairline)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                {t('traders.clearAll')}
+              </button>
+            </div>
           </div>
 
           {/* Board rows */}
@@ -549,7 +597,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
 
           {selected.length === 0 ? (
             <div className="py-8 text-center" style={{ color: 'var(--text-muted)' }}>
-              {t('traders.emptySelected')}
+              {t('traders.emptySelected', { count: MAX_SELECTED_TRADERS })}
             </div>
           ) : (
             <div

@@ -197,7 +197,10 @@ export const shellZh = {
   'traders.loadingList': '正在拉取多平台公开实盘榜单…',
   'traders.loadingRecords': '正在同步实盘交割单…',
   'traders.emptyBoard': '未找到匹配的公开交易员，可切换交易所或粘贴地址添加',
-  'traders.emptySelected': '请先从榜单勾选或手动添加交易员（最多同屏 6 位）',
+  'traders.emptySelected': '默认叠加榜单前 {count} 位交易员；可勾选或手动添加，也可清空后重选',
+  'traders.selectAll': '全选',
+  'traders.clearAll': '清空',
+  'traders.removeTrader': '移除 {name}',
   'traders.hiddenRecords': '该交易员隐藏了实盘明细',
   'traders.filterSymbol': '仅当前币种',
   'traders.filterAllSymbols': '全部币种',
@@ -213,7 +216,7 @@ export const shellZh = {
   'traders.aum': '规模',
   'traders.openAction': '开仓',
   'traders.closeAction': '交割',
-  'traders.maxSelected': '最多同时叠加 6 位交易员',
+  'traders.maxSelected': '最多同时叠加 {count} 位（默认全选榜单前列）',
 } as const;
 
 export const shellEn: Record<keyof typeof shellZh, string> = {
@@ -415,7 +418,11 @@ export const shellEn: Record<keyof typeof shellZh, string> = {
   'traders.loadingList': 'Fetching public perpetual lead traders…',
   'traders.loadingRecords': 'Syncing public delivery orders…',
   'traders.emptyBoard': 'No matching public traders found; switch exchange or paste an ID/address',
-  'traders.emptySelected': 'Select or add up to 6 public traders from the Leaderboard tab first',
+  'traders.emptySelected':
+    'The top {count} leaderboard traders are overlaid by default; pick rows or add an ID, or clear and re-select',
+  'traders.selectAll': 'Select All',
+  'traders.clearAll': 'Clear',
+  'traders.removeTrader': 'Remove {name}',
   'traders.hiddenRecords': 'Trader disabled public position sharing',
   'traders.filterSymbol': 'Current Pair',
   'traders.filterAllSymbols': 'All Pairs',
@@ -431,5 +438,5 @@ export const shellEn: Record<keyof typeof shellZh, string> = {
   'traders.aum': 'AUM',
   'traders.openAction': 'OPEN',
   'traders.closeAction': 'CLOSE',
-  'traders.maxSelected': 'Up to 6 traders can be overlaid simultaneously',
+  'traders.maxSelected': 'Up to {count} traders overlaid (leaderboard all-selected by default)',
 };

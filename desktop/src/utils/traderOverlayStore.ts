@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DeskClient } from '../services/deskClient';
 import type {
   TraderProfile,
@@ -17,11 +17,21 @@ export interface SelectedTraderEntry {
 export interface TraderOverlayPersisted {
   enabled: boolean;
   selected: SelectedTraderEntry[];
+  /** True once the default leaderboard seed or any manual edit has been persisted. */
+  seeded: boolean;
 }
 
 export const TRADER_OVERLAY_STORAGE_KEY = 'kairos.desk.traderOverlay.v1';
 export const TRADER_OVERLAY_CHANGED_EVENT = 'kairos-trader-overlay-changed';
-export const MAX_SELECTED_TRADERS = 6;
+
+/** The default board fetched for the very first run (all sources, ROI ranked). */
+export const TRADER_DEFAULT_SEED_QUERY = {
+  source: 'all',
+  sort: 'roi',
+  limit: 80,
+} as const;
+
+export const MAX_SELECTED_TRADERS = 12;
 
 export const TRADER_COLOR_PALETTE: readonly string[] = [
   'var(--accent-info)',
@@ -39,7 +49,8 @@ function isTraderSource(raw: unknown): raw is TraderSource {
 export function loadTraderOverlayState(): TraderOverlayPersisted {
   try {
     const raw = window.localStorage.getItem(TRADER_OVERLAY_STORAGE_KEY);
-    if (!raw) return { enabled: false, selected: [] };
+    // First run: overlay starts on and waits for the leaderboard seed.
+    if (!raw) return { enabled: true, selected: [], seeded: false };
     const parsed = JSON.parse(raw) as Partial<TraderOverlayPersisted>;
     const enabled = Boolean(parsed?.enabled);
     const list = Array.isArray(parsed?.selected)
@@ -56,9 +67,11 @@ export function loadTraderOverlayState(): TraderOverlayPersisted {
           )
           .slice(0, MAX_SELECTED_TRADERS)
       : [];
-    return { enabled, selected: list };
+    // Legacy payloads (no seeded flag) already carry a user choice: never re-seed them.
+    const seeded = typeof parsed?.seeded === 'boolean' ? parsed.seeded : true;
+    return { enabled, selected: list, seeded };
   } catch {
-    return { enabled: false, selected: [] };
+    return { enabled: false, selected: [], seeded: false };
   }
 }
 
@@ -67,6 +80,7 @@ export function saveTraderOverlayState(state: TraderOverlayPersisted): void {
     const trimmed: TraderOverlayPersisted = {
       enabled: Boolean(state.enabled),
       selected: state.selected.slice(0, MAX_SELECTED_TRADERS),
+      seeded: Boolean(state.seeded),
     };
     window.localStorage.setItem(TRADER_OVERLAY_STORAGE_KEY, JSON.stringify(trimmed));
     window.dispatchEvent(new CustomEvent(TRADER_OVERLAY_CHANGED_EVENT));
@@ -130,10 +144,11 @@ export function useTraderOverlay(client: DeskClient) {
           return {
             ...prev,
             selected: prev.selected.filter((e) => e.id !== trader.id),
+            seeded: true,
           };
         }
         if (prev.selected.length >= MAX_SELECTED_TRADERS) {
-          return prev;
+          return { ...prev, seeded: true };
         }
         const entry: SelectedTraderEntry = {
           id: trader.id,
@@ -145,11 +160,89 @@ export function useTraderOverlay(client: DeskClient) {
         return {
           enabled: true,
           selected: [...prev.selected, entry],
+          seeded: true,
         };
       });
     },
     [commitState],
   );
+
+  /** Add every given trader that is not selected yet, honouring MAX_SELECTED_TRADERS. */
+  const selectTraders = useCallback(
+    (traders: readonly Pick<TraderProfile, 'id' | 'source' | 'external_id' | 'nickname'>[]) => {
+      commitState((prev) => {
+        const selected = [...prev.selected];
+        const seen = new Set(selected.map((e) => e.id));
+        let added = 0;
+        for (const trader of traders) {
+          if (selected.length >= MAX_SELECTED_TRADERS) break;
+          if (seen.has(trader.id)) continue;
+          seen.add(trader.id);
+          added += 1;
+          selected.push({
+            id: trader.id,
+            source: trader.source,
+            externalId: trader.external_id,
+            nickname: trader.nickname,
+            colorVar: pickNextTraderColor(selected),
+          });
+        }
+        if (added === 0) {
+          return { ...prev, seeded: true };
+        }
+        return {
+          enabled: selected.length > 0 ? true : prev.enabled,
+          selected,
+          seeded: true,
+        };
+      });
+    },
+    [commitState],
+  );
+
+  const clearTraders = useCallback(() => {
+    commitState((prev) => ({ ...prev, selected: [], seeded: true }));
+  }, [commitState]);
+
+  // First run: seed the overlay with the top of the default leaderboard (select-all by default).
+  const seedAttemptedRef = useRef(false);
+  useEffect(() => {
+    if (overlayState.seeded) return;
+    if (overlayState.selected.length > 0) return;
+    if (seedAttemptedRef.current) return;
+    seedAttemptedRef.current = true;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await client.getPublicTraders({ ...TRADER_DEFAULT_SEED_QUERY });
+        if (cancelled) return;
+        const entries: SelectedTraderEntry[] = [];
+        for (const trader of res.traders.slice(0, MAX_SELECTED_TRADERS)) {
+          entries.push({
+            id: trader.id,
+            source: trader.source,
+            externalId: trader.external_id,
+            nickname: trader.nickname,
+            colorVar: pickNextTraderColor(entries),
+          });
+        }
+        if (entries.length === 0) {
+          // Empty board: stay unseeded so a later mount can retry.
+          seedAttemptedRef.current = false;
+          return;
+        }
+        commitState((prev) => {
+          if (prev.seeded || prev.selected.length > 0) return prev;
+          return { enabled: true, selected: entries, seeded: true };
+        });
+      } catch {
+        if (!cancelled) seedAttemptedRef.current = false;
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [client, commitState, overlayState.seeded, overlayState.selected.length]);
 
   const addCustomTrader = useCallback(
     (source: TraderSource, externalId: string, nickname?: string) => {
@@ -222,6 +315,8 @@ export function useTraderOverlay(client: DeskClient) {
     toggleEnabled,
     setEnabled,
     toggleTrader,
+    selectTraders,
+    clearTraders,
     addCustomTrader,
     refreshSelectedRecords,
   };

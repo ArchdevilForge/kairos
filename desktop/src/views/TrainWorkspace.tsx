@@ -1718,19 +1718,25 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
           <button
             type="button"
             onClick={() => {
-              setTraderPanelOpen((v) => !v);
+              // Show/hide toggle: one click flips the chart overlay and the panel together.
+              if (traderOverlay.enabled) {
+                traderOverlay.setEnabled(false);
+                setTraderPanelOpen(false);
+              } else {
+                traderOverlay.setEnabled(true);
+                setTraderPanelOpen(true);
+              }
               setEventsPanelOpen(false);
             }}
             title={t('train.tradersTitle')}
-            aria-pressed={traderOverlay.enabled || traderPanelOpen}
+            aria-pressed={traderOverlay.enabled}
             className="kairos-btn flex items-center gap-1 rounded-[6px] border px-2 py-0.5 text-[10px] font-medium"
             style={{
-              backgroundColor:
-                traderOverlay.enabled || traderPanelOpen ? 'var(--accent-brand-soft)' : 'var(--bg-elevated)',
-              borderColor:
-                traderOverlay.enabled || traderPanelOpen ? 'var(--accent-brand)' : 'var(--border-hairline)',
-              color:
-                traderOverlay.enabled || traderPanelOpen ? 'var(--accent-brand)' : 'var(--text-secondary)',
+              backgroundColor: traderOverlay.enabled
+                ? 'var(--accent-brand-soft)'
+                : 'var(--bg-elevated)',
+              borderColor: traderOverlay.enabled ? 'var(--accent-brand)' : 'var(--border-hairline)',
+              color: traderOverlay.enabled ? 'var(--accent-brand)' : 'var(--text-secondary)',
             }}
           >
             <Users className="h-3 w-3" />
@@ -1979,6 +1985,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
           recordsByTrader={traderOverlay.recordsByTrader}
           loadingRecords={traderOverlay.loadingRecords}
           onToggleTrader={traderOverlay.toggleTrader}
+          onSelectTraders={traderOverlay.selectTraders}
+          onClearTraders={traderOverlay.clearTraders}
           onAddCustomTrader={traderOverlay.addCustomTrader}
           onRefreshRecords={traderOverlay.refreshSelectedRecords}
           onJumpToDelivery={handleJumpTraderDelivery}
