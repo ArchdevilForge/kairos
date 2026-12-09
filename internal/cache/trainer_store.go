@@ -43,10 +43,10 @@ type TrainerAttemptRow struct {
 
 // UpsertTrainerSession saves or updates a training session row.
 func (s *Store) UpsertTrainerSession(ctx context.Context, row TrainerSessionRow) error {
-	if s == nil || s.db == nil {
+	if s == nil || s.writeDB == nil {
 		return nil
 	}
-	_, err := s.db.ExecContext(ctx, `
+	_, err := s.writeDB.ExecContext(ctx, `
 		INSERT INTO trainer_sessions (
 			id, pack_id, mode, focus_bucket, batch_size, bankroll_usd, default_risk_usd,
 			consecutive_a_miss, created_at, updated_at
@@ -61,11 +61,11 @@ func (s *Store) UpsertTrainerSession(ctx context.Context, row TrainerSessionRow)
 
 // GetTrainerSession fetches a single training session by ID.
 func (s *Store) GetTrainerSession(ctx context.Context, id string) (TrainerSessionRow, bool, error) {
-	if s == nil || s.db == nil {
+	if s == nil || s.readDB == nil {
 		return TrainerSessionRow{}, false, nil
 	}
 	var r TrainerSessionRow
-	err := s.db.QueryRowContext(ctx, `
+	err := s.readDB.QueryRowContext(ctx, `
 		SELECT id, pack_id, mode, focus_bucket, batch_size, bankroll_usd, default_risk_usd,
 		       consecutive_a_miss, created_at, updated_at
 		FROM trainer_sessions WHERE id = ?
@@ -82,13 +82,13 @@ func (s *Store) GetTrainerSession(ctx context.Context, id string) (TrainerSessio
 
 // ListTrainerSessions lists recent training sessions ordered newest first.
 func (s *Store) ListTrainerSessions(ctx context.Context, limit int) ([]TrainerSessionRow, error) {
-	if s == nil || s.db == nil {
+	if s == nil || s.readDB == nil {
 		return nil, nil
 	}
 	if limit <= 0 {
 		limit = 20
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.readDB.QueryContext(ctx, `
 		SELECT id, pack_id, mode, focus_bucket, batch_size, bankroll_usd, default_risk_usd,
 		       consecutive_a_miss, created_at, updated_at
 		FROM trainer_sessions ORDER BY updated_at DESC LIMIT ?
@@ -111,14 +111,14 @@ func (s *Store) ListTrainerSessions(ctx context.Context, limit int) ([]TrainerSe
 
 // UpsertTrainerAttempt saves or updates one training attempt row.
 func (s *Store) UpsertTrainerAttempt(ctx context.Context, row TrainerAttemptRow) error {
-	if s == nil || s.db == nil {
+	if s == nil || s.writeDB == nil {
 		return nil
 	}
 	contam := 0
 	if row.Contaminated {
 		contam = 1
 	}
-	_, err := s.db.ExecContext(ctx, `
+	_, err := s.writeDB.ExecContext(ctx, `
 		INSERT INTO trainer_attempts (
 			id, session_id, seq_no, scenario_id, bucket, stage, blind_profile_json,
 			stage1_json, stage2_json, commit_json, process_json, reveal_json,
@@ -143,14 +143,14 @@ func (s *Store) UpsertTrainerAttempt(ctx context.Context, row TrainerAttemptRow)
 // UpdateTrainerAttemptContaminated atomically toggles the contaminated flag on an attempt row
 // without overwriting stage or JSON payload columns.
 func (s *Store) UpdateTrainerAttemptContaminated(ctx context.Context, id string, contaminated bool) error {
-	if s == nil || s.db == nil {
+	if s == nil || s.writeDB == nil {
 		return nil
 	}
 	contam := 0
 	if contaminated {
 		contam = 1
 	}
-	res, err := s.db.ExecContext(ctx, `UPDATE trainer_attempts SET contaminated = ? WHERE id = ?`, contam, id)
+	res, err := s.writeDB.ExecContext(ctx, `UPDATE trainer_attempts SET contaminated = ? WHERE id = ?`, contam, id)
 	if err != nil {
 		return err
 	}
@@ -163,12 +163,12 @@ func (s *Store) UpdateTrainerAttemptContaminated(ctx context.Context, id string,
 
 // GetTrainerAttempt fetches one attempt by ID.
 func (s *Store) GetTrainerAttempt(ctx context.Context, id string) (TrainerAttemptRow, bool, error) {
-	if s == nil || s.db == nil {
+	if s == nil || s.readDB == nil {
 		return TrainerAttemptRow{}, false, nil
 	}
 	var r TrainerAttemptRow
 	var contam int
-	err := s.db.QueryRowContext(ctx, `
+	err := s.readDB.QueryRowContext(ctx, `
 		SELECT id, session_id, seq_no, scenario_id, bucket, stage, blind_profile_json,
 		       stage1_json, stage2_json, commit_json, process_json, reveal_json,
 		       contaminated, started_at_ms, committed_at_ms, revealed_at_ms
@@ -188,10 +188,10 @@ func (s *Store) GetTrainerAttempt(ctx context.Context, id string) (TrainerAttemp
 
 // ListTrainerAttempts lists all attempts in a session ordered by seq_no ascending.
 func (s *Store) ListTrainerAttempts(ctx context.Context, sessionID string) ([]TrainerAttemptRow, error) {
-	if s == nil || s.db == nil {
+	if s == nil || s.readDB == nil {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.readDB.QueryContext(ctx, `
 		SELECT id, session_id, seq_no, scenario_id, bucket, stage, blind_profile_json,
 		       stage1_json, stage2_json, commit_json, process_json, reveal_json,
 		       contaminated, started_at_ms, committed_at_ms, revealed_at_ms
@@ -219,11 +219,11 @@ func (s *Store) ListTrainerAttempts(ctx context.Context, sessionID string) ([]Tr
 // RecentTrainerScenarioIDs returns scenario IDs seen within the last `days` days (for 14-day dedup).
 func (s *Store) RecentTrainerScenarioIDs(ctx context.Context, days int) (map[string]bool, error) {
 	out := make(map[string]bool)
-	if s == nil || s.db == nil || days <= 0 {
+	if s == nil || s.readDB == nil || days <= 0 {
 		return out, nil
 	}
 	cutoffMs := (sqlNowUnix() - int64(days)*86400) * 1000
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.readDB.QueryContext(ctx, `
 		SELECT DISTINCT scenario_id FROM trainer_attempts WHERE started_at_ms >= ?
 	`, cutoffMs)
 	if err != nil {

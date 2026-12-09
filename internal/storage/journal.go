@@ -36,6 +36,11 @@ type Journal struct {
 	path string
 	mu   sync.Mutex
 	meta ResearchMeta
+
+	cachedLines   []journalLine
+	cachedSize    int64
+	cachedModNano int64
+	cachedValid   bool
 }
 
 // SetMetadata attaches reproducibility metadata to all subsequently appended
@@ -105,7 +110,11 @@ func (j *Journal) append(kind, id string, payload any) error {
 		StrategyVersion: j.meta.StrategyVersion,
 		ExperimentID:    j.meta.ExperimentID, Mode: j.meta.Mode,
 	}
-	return appendJSONLLine(j.path, rec)
+	err = appendJSONLLine(j.path, rec)
+	if err == nil {
+		j.cachedValid = false
+	}
+	return err
 }
 
 // SaveSession persists an opportunity session.
@@ -258,12 +267,8 @@ type CooldownStats struct {
 	CumulativeTrialLoss24hR float64
 }
 
-// SameSymbolCooldownStats computes the dual-track cooldown inputs for symbol as of now (Work Item 9).
-func (j *Journal) SameSymbolCooldownStats(symbol string, now time.Time) (CooldownStats, error) {
-	outs, err := j.ListOutcomes()
-	if err != nil {
-		return CooldownStats{}, err
-	}
+// SameSymbolCooldownStatsFromOutcomes computes dual-track cooldown inputs for symbol from preloaded outcomes.
+func SameSymbolCooldownStatsFromOutcomes(outs []CounterfactualOutcome, symbol string, now time.Time) CooldownStats {
 	type timedOutcome struct {
 		end int64
 		out CounterfactualOutcome
@@ -316,7 +321,16 @@ func (j *Journal) SameSymbolCooldownStats(symbol string, now time.Time) (Cooldow
 	if latestLoss > 0 {
 		stats.LastLossAt = time.Unix(latestLoss, 0)
 	}
-	return stats, nil
+	return stats
+}
+
+// SameSymbolCooldownStats computes the dual-track cooldown inputs for symbol as of now (Work Item 9).
+func (j *Journal) SameSymbolCooldownStats(symbol string, now time.Time) (CooldownStats, error) {
+	outs, err := j.ListOutcomes()
+	if err != nil {
+		return CooldownStats{}, err
+	}
+	return SameSymbolCooldownStatsFromOutcomes(outs, symbol, now), nil
 }
 
 // SessionCandidates is the ranked board attached to a session (may have 0 tickets).
@@ -387,6 +401,15 @@ func (j *Journal) readAll() ([]journalLine, error) {
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	info, statErr := os.Stat(j.path)
+	if statErr == nil && j.cachedValid && info.Size() == j.cachedSize && info.ModTime().UnixNano() == j.cachedModNano {
+		return j.cachedLines, nil
+	}
+	if os.IsNotExist(statErr) {
+		j.cachedLines = nil
+		j.cachedValid = false
+		return nil, nil
+	}
 	var lines []journalLine
 	err := scanJSONLLines(j.path, 2*1024*1024, func(line string) {
 		var rec journalLine
@@ -396,7 +419,17 @@ func (j *Journal) readAll() ([]journalLine, error) {
 		lines = append(lines, rec)
 	})
 	if os.IsNotExist(err) {
+		j.cachedLines = nil
+		j.cachedValid = false
 		return nil, nil
+	}
+	if err == nil {
+		if postInfo, pErr := os.Stat(j.path); pErr == nil {
+			j.cachedLines = lines
+			j.cachedSize = postInfo.Size()
+			j.cachedModNano = postInfo.ModTime().UnixNano()
+			j.cachedValid = true
+		}
 	}
 	return lines, err
 }

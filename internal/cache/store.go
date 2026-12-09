@@ -23,15 +23,25 @@ func DBPath(cfg types.StorageConfig) string {
 	return filepath.Join(storage.Dir(cfg), "desktop-cache.db")
 }
 
-// Store wraps a WAL-mode SQLite connection for derived desktop cache tables.
+// Store wraps WAL-mode SQLite handles for derived desktop cache tables:
+// writeDB serializes writes on a single connection while readDB serves concurrent reads.
 type Store struct {
-	db   *sql.DB
-	path string
+	writeDB *sql.DB
+	readDB  *sql.DB
+	path    string
 }
 
 // OpenFromStorageConfig opens or creates desktop-cache.db under storage.Dir(cfg).
 func OpenFromStorageConfig(cfg types.StorageConfig) (*Store, error) {
 	return Open(DBPath(cfg))
+}
+
+func buildReadOnlyDSN(path string) string {
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
+	return path + sep + "_busy_timeout=5000&_query_only=1&_pragma=temp_store(MEMORY)&_pragma=cache_size(-16000)&_pragma=mmap_size(67108864)"
 }
 
 // Open opens or creates the SQLite cache database at path with WAL mode enabled.
@@ -40,12 +50,12 @@ func Open(path string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("cache mkdir %s: %w", dir, err)
 	}
-	db, err := sql.Open("sqlite", path)
+	writeDB, err := sql.Open("sqlite", path)
 	if err != nil {
 		return nil, fmt.Errorf("cache open %s: %w", path, err)
 	}
 	// Single writer/connection in-process avoids SQLITE_BUSY under concurrent goroutines.
-	db.SetMaxOpenConns(1)
+	writeDB.SetMaxOpenConns(1)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -56,19 +66,36 @@ func Open(path string) (*Store, error) {
 		"PRAGMA busy_timeout=5000;",
 		"PRAGMA foreign_keys=ON;",
 		"PRAGMA temp_store=MEMORY;",
-		"PRAGMA cache_size=-8000;",
+		"PRAGMA cache_size=-16000;",
+		"PRAGMA mmap_size=67108864;",
 	}
 	for _, p := range pragmas {
-		if _, err := db.ExecContext(ctx, p); err != nil {
-			_ = db.Close()
+		if _, err := writeDB.ExecContext(ctx, p); err != nil {
+			_ = writeDB.Close()
 			return nil, fmt.Errorf("cache pragma %q: %w", p, err)
 		}
 	}
 
-	s := &Store{db: db, path: path}
+	s := &Store{writeDB: writeDB, readDB: writeDB, path: path}
 	if err := s.initSchema(ctx); err != nil {
-		_ = db.Close()
+		_ = writeDB.Close()
 		return nil, err
+	}
+
+	if path != ":memory:" && !strings.Contains(path, "mode=memory") {
+		readDB, err := sql.Open("sqlite", buildReadOnlyDSN(path))
+		if err != nil {
+			_ = writeDB.Close()
+			return nil, fmt.Errorf("cache open read pool %s: %w", path, err)
+		}
+		readDB.SetMaxOpenConns(4)
+		readDB.SetMaxIdleConns(4)
+		if _, err := readDB.ExecContext(ctx, "SELECT 1"); err != nil {
+			_ = readDB.Close()
+			_ = writeDB.Close()
+			return nil, fmt.Errorf("cache read pool ping %s: %w", path, err)
+		}
+		s.readDB = readDB
 	}
 	return s, nil
 }
@@ -81,12 +108,21 @@ func (s *Store) Path() string {
 	return s.path
 }
 
-// Close closes the underlying SQLite database handle.
+// Close closes the underlying SQLite database handles.
 func (s *Store) Close() error {
-	if s == nil || s.db == nil {
+	if s == nil {
 		return nil
 	}
-	return s.db.Close()
+	var err error
+	if s.readDB != nil && s.readDB != s.writeDB {
+		err = s.readDB.Close()
+	}
+	if s.writeDB != nil {
+		if wErr := s.writeDB.Close(); err == nil {
+			err = wErr
+		}
+	}
+	return err
 }
 
 func (s *Store) initSchema(ctx context.Context) error {
@@ -217,7 +253,7 @@ func (s *Store) initSchema(ctx context.Context) error {
 		);`,
 	}
 	for _, stmt := range createStmts {
-		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
+		if _, err := s.writeDB.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("cache init schema: %w", err)
 		}
 	}
@@ -226,8 +262,12 @@ func (s *Store) initSchema(ctx context.Context) error {
 		return err
 	}
 
+	// Drop legacy index that duplicated PRIMARY KEY (symbol, tf, source, time_sec).
+	if _, err := s.writeDB.ExecContext(ctx, `DROP INDEX IF EXISTS idx_klines_sym_tf_src_time;`); err != nil {
+		return fmt.Errorf("cache drop redundant klines index: %w", err)
+	}
+
 	indexStmts := []string{
-		`CREATE INDEX IF NOT EXISTS idx_klines_sym_tf_src_time ON klines(symbol, tf, source, time_sec);`,
 		`CREATE INDEX IF NOT EXISTS idx_trade_fills_sym_time ON trade_fills(symbol, time_ms);`,
 		`CREATE INDEX IF NOT EXISTS idx_trade_fills_trade_id ON trade_fills(trade_id);`,
 		`CREATE INDEX IF NOT EXISTS idx_trade_fills_ex_sym_time ON trade_fills(exchange, symbol, time_ms);`,
@@ -241,14 +281,14 @@ func (s *Store) initSchema(ctx context.Context) error {
 		`CREATE INDEX IF NOT EXISTS idx_trainer_attempts_scenario ON trainer_attempts(scenario_id, started_at_ms);`,
 	}
 	for _, stmt := range indexStmts {
-		if _, err := s.db.ExecContext(ctx, stmt); err != nil {
+		if _, err := s.writeDB.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("cache init indexes: %w", err)
 		}
 	}
 
 	// Seed binance:* account meta from legacy unprefixed keys non-destructively.
 	for _, legacyKey := range []string{"wallet_balance_usd", "unrealized_pnl_usd", "last_sync_at", "sync_error"} {
-		if _, err := s.db.ExecContext(ctx, `
+		if _, err := s.writeDB.ExecContext(ctx, `
 			INSERT OR IGNORE INTO account_meta (key, value)
 			SELECT ?, value FROM account_meta WHERE key = ?
 		`, "binance:"+legacyKey, legacyKey); err != nil {
@@ -264,7 +304,7 @@ type tableColInfo struct {
 }
 
 func (s *Store) tableColumns(ctx context.Context, table string) (map[string]tableColInfo, error) {
-	rows, err := s.db.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s);", table))
+	rows, err := s.writeDB.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%s);", table))
 	if err != nil {
 		return nil, fmt.Errorf("pragma table_info(%s): %w", table, err)
 	}
@@ -307,7 +347,7 @@ func (s *Store) migrateSchema(ctx context.Context) error {
 			return err
 		}
 		if _, ok := cols["exchange"]; !ok {
-			if _, err := s.db.ExecContext(ctx, fmt.Sprintf(
+			if _, err := s.writeDB.ExecContext(ctx, fmt.Sprintf(
 				"ALTER TABLE %s ADD COLUMN exchange TEXT NOT NULL DEFAULT 'binance';", tbl,
 			)); err != nil {
 				return fmt.Errorf("cache migrate %s add exchange: %w", tbl, err)
@@ -332,7 +372,7 @@ func (s *Store) migrateSchema(ctx context.Context) error {
 	// d) open_positions: add Bybit/enriched position fields non-destructively.
 	for _, col := range []string{"stop_loss", "take_profit", "position_value", "break_even_price", "cur_realised_pnl"} {
 		if _, ok := opCols[col]; !ok {
-			if _, err := s.db.ExecContext(ctx, fmt.Sprintf(
+			if _, err := s.writeDB.ExecContext(ctx, fmt.Sprintf(
 				"ALTER TABLE open_positions ADD COLUMN %s REAL NOT NULL DEFAULT 0;", col,
 			)); err != nil {
 				return fmt.Errorf("cache migrate open_positions add %s: %w", col, err)
@@ -343,7 +383,7 @@ func (s *Store) migrateSchema(ctx context.Context) error {
 }
 
 func (s *Store) migrateKlinesPK(ctx context.Context, hasSource bool) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("cache migrate klines begin: %w", err)
 	}
@@ -393,7 +433,7 @@ func (s *Store) migrateKlinesPK(ctx context.Context, hasSource bool) error {
 }
 
 func (s *Store) migrateOpenPositionsPK(ctx context.Context, hasExchange bool) error {
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("cache migrate open_positions begin: %w", err)
 	}
@@ -448,40 +488,78 @@ func (s *Store) migrateOpenPositionsPK(ctx context.Context, hasExchange bool) er
 // Klines
 // -----------------------------------------------------------------------------
 
-// UpsertKlines inserts or replaces candles in a single transaction.
+func buildKlinesUpsertSQL(rows int) string {
+	var b strings.Builder
+	b.WriteString(`INSERT INTO klines (symbol, tf, time_sec, open, high, low, close, volume, quote_vol, source) VALUES `)
+	for i := 0; i < rows; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`(?,?,?,?,?,?,?,?,?,?)`)
+	}
+	b.WriteString(` ON CONFLICT(symbol, tf, source, time_sec) DO UPDATE SET
+		open = excluded.open,
+		high = excluded.high,
+		low = excluded.low,
+		close = excluded.close,
+		volume = excluded.volume,
+		quote_vol = excluded.quote_vol`)
+	return b.String()
+}
+
+// UpsertKlines inserts or replaces candles in batched multi-row statements inside a single transaction.
 func (s *Store) UpsertKlines(ctx context.Context, symbol, tf, source string, candles []types.Candle) error {
 	if s == nil || len(candles) == 0 {
 		return nil
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	stmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO klines (symbol, tf, time_sec, open, high, low, close, volume, quote_vol, source)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(symbol, tf, source, time_sec) DO UPDATE SET
-			open = excluded.open,
-			high = excluded.high,
-			low = excluded.low,
-			close = excluded.close,
-			volume = excluded.volume,
-			quote_vol = excluded.quote_vol
-	`)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = stmt.Close() }()
-
+	valid := make([]types.Candle, 0, len(candles))
 	for _, c := range candles {
 		ts := normalizeSec(c.Timestamp)
 		if ts <= 0 {
 			continue
 		}
-		if _, err := stmt.ExecContext(ctx, symbol, tf, ts, c.Open, c.High, c.Low, c.Close, c.Volume, c.QuoteVol, source); err != nil {
+		c.Timestamp = ts
+		valid = append(valid, c)
+	}
+	if len(valid) == 0 {
+		return nil
+	}
+
+	tx, err := s.writeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	const maxBatchRows = 90
+	var fullStmt *sql.Stmt
+	if len(valid) >= maxBatchRows {
+		fullStmt, err = tx.PrepareContext(ctx, buildKlinesUpsertSQL(maxBatchRows))
+		if err != nil {
 			return err
+		}
+		defer func() { _ = fullStmt.Close() }()
+	}
+
+	args := make([]any, 0, maxBatchRows*10)
+	for i := 0; i < len(valid); i += maxBatchRows {
+		end := i + maxBatchRows
+		if end > len(valid) {
+			end = len(valid)
+		}
+		chunk := valid[i:end]
+		args = args[:0]
+		for _, c := range chunk {
+			args = append(args, symbol, tf, c.Timestamp, c.Open, c.High, c.Low, c.Close, c.Volume, c.QuoteVol, source)
+		}
+		if len(chunk) == maxBatchRows && fullStmt != nil {
+			if _, err := fullStmt.ExecContext(ctx, args...); err != nil {
+				return err
+			}
+		} else {
+			if _, err := tx.ExecContext(ctx, buildKlinesUpsertSQL(len(chunk)), args...); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit()
@@ -496,7 +574,7 @@ func (s *Store) UpsertKline(ctx context.Context, symbol, tf, source string, c ty
 	if ts <= 0 {
 		return nil
 	}
-	_, err := s.db.ExecContext(ctx, `
+	_, err := s.writeDB.ExecContext(ctx, `
 		INSERT INTO klines (symbol, tf, time_sec, open, high, low, close, volume, quote_vol, source)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(symbol, tf, source, time_sec) DO UPDATE SET
@@ -542,7 +620,7 @@ func (s *Store) GetKlinesForSource(ctx context.Context, symbol, tf, source strin
 	q += ` ORDER BY time_sec DESC LIMIT ?`
 	args = append(args, limit)
 
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	rows, err := s.readDB.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -578,7 +656,7 @@ func (s *Store) GetKlinesUpToForSource(ctx context.Context, symbol, tf, source s
 	q += ` ORDER BY time_sec DESC LIMIT ?`
 	args = append(args, limit)
 
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	rows, err := s.readDB.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -609,7 +687,7 @@ func (s *Store) GetKlinesRangeForSource(ctx context.Context, symbol, tf, source 
 	}
 	q += ` ORDER BY time_sec ASC`
 
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	rows, err := s.readDB.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -639,11 +717,11 @@ func (s *Store) LatestKlineTimeForSource(ctx context.Context, symbol, tf, source
 	var ts sql.NullInt64
 	var err error
 	if source != "" {
-		err = s.db.QueryRowContext(ctx, `
+		err = s.readDB.QueryRowContext(ctx, `
 			SELECT MAX(time_sec) FROM klines WHERE symbol = ? AND tf = ? AND source = ?
 		`, symbol, tf, source).Scan(&ts)
 	} else {
-		err = s.db.QueryRowContext(ctx, `
+		err = s.readDB.QueryRowContext(ctx, `
 			SELECT MAX(time_sec) FROM klines WHERE symbol = ? AND tf = ?
 		`, symbol, tf).Scan(&ts)
 	}
@@ -671,9 +749,9 @@ func (s *Store) ListCachedSymbolsForSource(ctx context.Context, source string) (
 		err  error
 	)
 	if source != "" {
-		rows, err = s.db.QueryContext(ctx, `SELECT DISTINCT symbol FROM klines WHERE source = ? ORDER BY symbol ASC`, source)
+		rows, err = s.readDB.QueryContext(ctx, `SELECT DISTINCT symbol FROM klines WHERE source = ? ORDER BY symbol ASC`, source)
 	} else {
-		rows, err = s.db.QueryContext(ctx, `SELECT DISTINCT symbol FROM klines ORDER BY symbol ASC`)
+		rows, err = s.readDB.QueryContext(ctx, `SELECT DISTINCT symbol FROM klines ORDER BY symbol ASC`)
 	}
 	if err != nil {
 		return nil, err
@@ -745,7 +823,7 @@ func (s *Store) upsertTradeFills(ctx context.Context, forcedExchange string, fil
 	if s == nil || len(fills) == 0 {
 		return nil
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -799,7 +877,7 @@ func (s *Store) DeleteFlipTradeFillsForExchange(ctx context.Context, exchange st
 		return nil
 	}
 	ex := normalizeCacheExchange(exchange, "")
-	_, err := s.db.ExecContext(ctx, `DELETE FROM trade_fills WHERE exchange = ? AND fill_id LIKE '%:flip'`, ex)
+	_, err := s.writeDB.ExecContext(ctx, `DELETE FROM trade_fills WHERE exchange = ? AND fill_id LIKE '%:flip'`, ex)
 	return err
 }
 
@@ -842,7 +920,7 @@ func (s *Store) listTradeFills(ctx context.Context, exchange, symbol string, max
 	}
 	q += " ORDER BY time_ms ASC, fill_id ASC"
 
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	rows, err := s.readDB.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -868,7 +946,7 @@ func (s *Store) ListTradeFillsByTradeID(ctx context.Context, tradeID string) ([]
 	if s == nil || tradeID == "" {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.readDB.QueryContext(ctx, `
 		SELECT exchange, fill_id, order_id, symbol, side, position_side, price, qty, quote_qty,
 			commission, commission_asset, realized_pnl, time_ms, trade_id
 		FROM trade_fills
@@ -926,7 +1004,7 @@ func (s *Store) latestFillTimeMs(ctx context.Context, exchange, symbol string) (
 		q += " WHERE " + strings.Join(clauses, " AND ")
 	}
 	var ts sql.NullInt64
-	if err := s.db.QueryRowContext(ctx, q, args...).Scan(&ts); err != nil {
+	if err := s.readDB.QueryRowContext(ctx, q, args...).Scan(&ts); err != nil {
 		return 0, err
 	}
 	if !ts.Valid {
@@ -949,7 +1027,7 @@ func (s *Store) upsertIncomeRecords(ctx context.Context, forcedExchange string, 
 	if s == nil || len(recs) == 0 {
 		return nil
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -993,12 +1071,12 @@ func (s *Store) ListIncomeRecords(ctx context.Context, incomeType string) ([]Inc
 		err  error
 	)
 	if incomeType != "" {
-		rows, err = s.db.QueryContext(ctx, `
+		rows, err = s.readDB.QueryContext(ctx, `
 			SELECT exchange, tran_id, symbol, income_type, income, asset, time_ms
 			FROM account_income WHERE income_type = ? ORDER BY time_ms ASC, tran_id ASC
 		`, incomeType)
 	} else {
-		rows, err = s.db.QueryContext(ctx, `
+		rows, err = s.readDB.QueryContext(ctx, `
 			SELECT exchange, tran_id, symbol, income_type, income, asset, time_ms
 			FROM account_income ORDER BY time_ms ASC, tran_id ASC
 		`)
@@ -1030,12 +1108,12 @@ func (s *Store) ListIncomeRecordsForExchange(ctx context.Context, exchange, symb
 		err  error
 	)
 	if symbol != "" {
-		rows, err = s.db.QueryContext(ctx, `
+		rows, err = s.readDB.QueryContext(ctx, `
 			SELECT exchange, tran_id, symbol, income_type, income, asset, time_ms
 			FROM account_income WHERE exchange = ? AND symbol = ? ORDER BY time_ms ASC, tran_id ASC
 		`, ex, symbol)
 	} else {
-		rows, err = s.db.QueryContext(ctx, `
+		rows, err = s.readDB.QueryContext(ctx, `
 			SELECT exchange, tran_id, symbol, income_type, income, asset, time_ms
 			FROM account_income WHERE exchange = ? ORDER BY time_ms ASC, tran_id ASC
 		`, ex)
@@ -1061,7 +1139,7 @@ func (s *Store) LatestIncomeTimeMs(ctx context.Context) (int64, error) {
 		return 0, nil
 	}
 	var ts sql.NullInt64
-	if err := s.db.QueryRowContext(ctx, `SELECT MAX(time_ms) FROM account_income`).Scan(&ts); err != nil {
+	if err := s.readDB.QueryRowContext(ctx, `SELECT MAX(time_ms) FROM account_income`).Scan(&ts); err != nil {
 		return 0, err
 	}
 	if !ts.Valid {
@@ -1077,7 +1155,7 @@ func (s *Store) LatestIncomeTimeMsForExchange(ctx context.Context, exchange stri
 	}
 	ex := normalizeCacheExchange(exchange, "")
 	var ts sql.NullInt64
-	if err := s.db.QueryRowContext(ctx, `SELECT MAX(time_ms) FROM account_income WHERE exchange = ?`, ex).Scan(&ts); err != nil {
+	if err := s.readDB.QueryRowContext(ctx, `SELECT MAX(time_ms) FROM account_income WHERE exchange = ?`, ex).Scan(&ts); err != nil {
 		return 0, err
 	}
 	if !ts.Valid {
@@ -1091,7 +1169,7 @@ func (s *Store) ReplaceAllSyncedTrades(ctx context.Context, trades []SyncedTrade
 	if s == nil {
 		return nil
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -1161,7 +1239,7 @@ func (s *Store) ReplaceSyncedTradesForExchange(ctx context.Context, exchange str
 		return nil
 	}
 	ex := normalizeCacheExchange(exchange, "")
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -1232,7 +1310,7 @@ func (s *Store) listSyncedTrades(ctx context.Context, exchange, symbol string) (
 	}
 	q += " ORDER BY entry_time_ms DESC, id DESC"
 
-	rows, err := s.db.QueryContext(ctx, q, args...)
+	rows, err := s.readDB.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -1268,7 +1346,7 @@ func (s *Store) replaceOpenPositions(ctx context.Context, forcedExchange string,
 	if s == nil {
 		return nil
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.writeDB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -1333,7 +1411,7 @@ func (s *Store) listOpenPositions(ctx context.Context, exchange string) ([]OpenP
 		err  error
 	)
 	if exchange != "" {
-		rows, err = s.db.QueryContext(ctx, `
+		rows, err = s.readDB.QueryContext(ctx, `
 			SELECT exchange, symbol, position_side, margin_mode, leverage, qty,
 				entry_price, mark_price, unrealized_pnl, liq_price, isolated_wallet,
 				stop_loss, take_profit, position_value, break_even_price, cur_realised_pnl,
@@ -1343,7 +1421,7 @@ func (s *Store) listOpenPositions(ctx context.Context, exchange string) ([]OpenP
 			ORDER BY symbol ASC, position_side ASC
 		`, exchange)
 	} else {
-		rows, err = s.db.QueryContext(ctx, `
+		rows, err = s.readDB.QueryContext(ctx, `
 			SELECT exchange, symbol, position_side, margin_mode, leverage, qty,
 				entry_price, mark_price, unrealized_pnl, liq_price, isolated_wallet,
 				stop_loss, take_profit, position_value, break_even_price, cur_realised_pnl,
@@ -1396,7 +1474,7 @@ func (s *Store) CreateDrawing(ctx context.Context, d ChartDrawing) (ChartDrawing
 	if err != nil {
 		return d, err
 	}
-	res, err := s.db.ExecContext(ctx, `
+	res, err := s.writeDB.ExecContext(ctx, `
 		INSERT INTO chart_drawings (symbol, kind, points_json, label, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?)
 	`, d.Symbol, d.Kind, string(ptsJSON), d.Label, d.CreatedAt, d.UpdatedAt)
@@ -1427,13 +1505,13 @@ func (s *Store) UpdateDrawing(ctx context.Context, id int64, points []ChartDrawi
 
 	var res sql.Result
 	if label != nil {
-		res, err = s.db.ExecContext(ctx, `
+		res, err = s.writeDB.ExecContext(ctx, `
 			UPDATE chart_drawings
 			SET points_json = ?, label = ?, updated_at = ?
 			WHERE id = ?
 		`, string(ptsJSON), *label, now, id)
 	} else {
-		res, err = s.db.ExecContext(ctx, `
+		res, err = s.writeDB.ExecContext(ctx, `
 			UPDATE chart_drawings
 			SET points_json = ?, updated_at = ?
 			WHERE id = ?
@@ -1454,7 +1532,7 @@ func (s *Store) UpdateDrawing(ctx context.Context, id int64, points []ChartDrawi
 		d          ChartDrawing
 		rawPtsJSON string
 	)
-	err = s.db.QueryRowContext(ctx, `
+	err = s.writeDB.QueryRowContext(ctx, `
 		SELECT id, symbol, kind, points_json, label, created_at, updated_at
 		FROM chart_drawings
 		WHERE id = ?
@@ -1481,14 +1559,14 @@ func (s *Store) ListDrawings(ctx context.Context, symbol string, maxTimeSec int6
 		err  error
 	)
 	if symbol != "" {
-		rows, err = s.db.QueryContext(ctx, `
+		rows, err = s.readDB.QueryContext(ctx, `
 			SELECT id, symbol, kind, points_json, label, created_at, updated_at
 			FROM chart_drawings
 			WHERE symbol = ?
 			ORDER BY id ASC
 		`, symbol)
 	} else {
-		rows, err = s.db.QueryContext(ctx, `
+		rows, err = s.readDB.QueryContext(ctx, `
 			SELECT id, symbol, kind, points_json, label, created_at, updated_at
 			FROM chart_drawings
 			ORDER BY id ASC
@@ -1538,7 +1616,7 @@ func (s *Store) DeleteDrawing(ctx context.Context, id int64) error {
 	if s == nil {
 		return nil
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM chart_drawings WHERE id = ?`, id)
+	_, err := s.writeDB.ExecContext(ctx, `DELETE FROM chart_drawings WHERE id = ?`, id)
 	return err
 }
 
@@ -1547,7 +1625,7 @@ func (s *Store) DeleteDrawingsForSymbol(ctx context.Context, symbol string) erro
 	if s == nil {
 		return nil
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM chart_drawings WHERE symbol = ?`, symbol)
+	_, err := s.writeDB.ExecContext(ctx, `DELETE FROM chart_drawings WHERE symbol = ?`, symbol)
 	return err
 }
 
@@ -1560,7 +1638,7 @@ func (s *Store) SetAccountMeta(ctx context.Context, key, value string) error {
 	if s == nil {
 		return nil
 	}
-	_, err := s.db.ExecContext(ctx, `
+	_, err := s.writeDB.ExecContext(ctx, `
 		INSERT INTO account_meta (key, value) VALUES (?, ?)
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value
 	`, key, value)
@@ -1573,7 +1651,7 @@ func (s *Store) GetAccountMeta(ctx context.Context, key string) (string, error) 
 		return "", nil
 	}
 	var val string
-	err := s.db.QueryRowContext(ctx, `SELECT value FROM account_meta WHERE key = ?`, key).Scan(&val)
+	err := s.readDB.QueryRowContext(ctx, `SELECT value FROM account_meta WHERE key = ?`, key).Scan(&val)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}
@@ -1586,7 +1664,7 @@ func (s *Store) GetAllAccountMeta(ctx context.Context) (map[string]string, error
 	if s == nil {
 		return out, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT key, value FROM account_meta`)
+	rows, err := s.readDB.QueryContext(ctx, `SELECT key, value FROM account_meta`)
 	if err != nil {
 		return nil, err
 	}
@@ -1618,7 +1696,7 @@ func (s *Store) GetExchangeMeta(ctx context.Context, exchange, key string) (stri
 	}
 	ex := normalizeCacheExchange(exchange, "")
 	var val string
-	err := s.db.QueryRowContext(ctx, `SELECT value FROM account_meta WHERE key = ?`, ex+":"+key).Scan(&val)
+	err := s.readDB.QueryRowContext(ctx, `SELECT value FROM account_meta WHERE key = ?`, ex+":"+key).Scan(&val)
 	if err == nil {
 		return val, nil
 	}
@@ -1641,7 +1719,7 @@ func (s *Store) GetAllExchangeMeta(ctx context.Context, exchange string) (map[st
 	}
 	ex := normalizeCacheExchange(exchange, "")
 	if ex == "binance" {
-		legacyRows, err := s.db.QueryContext(ctx, `
+		legacyRows, err := s.readDB.QueryContext(ctx, `
 			SELECT key, value FROM account_meta
 			WHERE instr(key, ':') = 0 AND substr(key, 1, 8) != 'setting_'
 		`)
@@ -1664,7 +1742,7 @@ func (s *Store) GetAllExchangeMeta(ctx context.Context, exchange string) (map[st
 	}
 
 	prefix := ex + ":"
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := s.readDB.QueryContext(ctx, `
 		SELECT key, value FROM account_meta
 		WHERE substr(key, 1, ?) = ?
 	`, len(prefix), prefix)
