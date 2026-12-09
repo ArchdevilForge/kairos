@@ -168,50 +168,152 @@ func cloneTradableCatalogResult(catalog []TradableInstrument, allow map[string]b
 	return append([]TradableInstrument(nil), catalog...), allowCopy
 }
 
+// TryGetTradablePerpCatalog returns cached catalog metadata immediately without blocking on network I/O.
+func TryGetTradablePerpCatalog(exchangeName string) ([]TradableInstrument, map[string]bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(exchangeName)) {
+	case "binance":
+		return tryGetBinanceTradableCatalog()
+	case "okx":
+		return tryGetOKXTradableCatalog()
+	default:
+		return tryGetBybitTradableCatalog()
+	}
+}
+
+// ResolveTradableSymbolNonBlocking resolves sym against the cached catalog without performing network I/O.
+func ResolveTradableSymbolNonBlocking(exchangeName, sym string) (string, bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(exchangeName)) {
+	case "binance":
+		return resolveBinanceSymbolNonBlocking(sym)
+	case "okx":
+		return resolveOKXSymbolNonBlocking(sym)
+	default:
+		return resolveBybitSymbolNonBlocking(sym)
+	}
+}
+
+// ResolveTradableSymbolCached resolves and validates sym against the in-memory exchange catalog
+// without deep-copying the catalog or blocking when stale entries are already present.
+func ResolveTradableSymbolCached(ctx context.Context, exchangeName, sym string) (string, bool, bool) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	switch strings.ToLower(strings.TrimSpace(exchangeName)) {
+	case "binance":
+		return resolveBinanceSymbolCached(ctx, sym)
+	case "okx":
+		return resolveOKXSymbolCached(ctx, sym)
+	default:
+		return resolveBybitSymbolCached(ctx, sym)
+	}
+}
+
+func tryGetBybitTradableCatalog() ([]TradableInstrument, map[string]bool, bool) {
+	bybitTradableCache.mu.Lock()
+	if len(bybitTradableCache.allow) == 0 {
+		bybitTradableCache.mu.Unlock()
+		return nil, nil, false
+	}
+	catalogCopy, allowCopy := cloneTradableCatalogResult(bybitTradableCache.catalog, bybitTradableCache.allow)
+	if time.Since(bybitTradableCache.fetchedAt) >= cryptoCacheTTL {
+		_ = startBybitCatalogFetchLocked()
+	}
+	bybitTradableCache.mu.Unlock()
+	return catalogCopy, allowCopy, true
+}
+
+func resolveBybitSymbolNonBlocking(sym string) (string, bool, bool) {
+	bybitTradableCache.mu.Lock()
+	if len(bybitTradableCache.allow) == 0 {
+		bybitTradableCache.mu.Unlock()
+		return sym, false, false
+	}
+	allowed := bybitTradableCache.allow[sym]
+	resolved := sym
+	if !allowed {
+		if r, ok := ResolveTradableSymbol(bybitTradableCache.catalog, sym); ok && bybitTradableCache.allow[r] {
+			resolved = r
+			allowed = true
+		}
+	}
+	if time.Since(bybitTradableCache.fetchedAt) >= cryptoCacheTTL {
+		_ = startBybitCatalogFetchLocked()
+	}
+	bybitTradableCache.mu.Unlock()
+	return resolved, true, allowed
+}
+
+func resolveBybitSymbolCached(ctx context.Context, sym string) (string, bool, bool) {
+	if resolved, allowKnown, allowed := resolveBybitSymbolNonBlocking(sym); allowKnown {
+		return resolved, true, allowed
+	}
+
+	catalog, allow, err := FetchBybitTradablePerpCatalog(ctx)
+	if err != nil || len(allow) == 0 {
+		return sym, false, false
+	}
+	if allow[sym] {
+		return sym, true, true
+	}
+	if resolved, ok := ResolveTradableSymbol(catalog, sym); ok && allow[resolved] {
+		return resolved, true, true
+	}
+	return sym, true, false
+}
+
+func startBybitCatalogFetchLocked() *tradableFetchCall {
+	call := bybitTradableCache.inFlight
+	if call != nil {
+		return call
+	}
+	gen := bybitTradableCache.gen
+	call = &tradableFetchCall{done: make(chan struct{})}
+	bybitTradableCache.inFlight = call
+	cli := newBybitPooledHTTPClient(bybitExchangeInfoTimeout)
+	restBase := strings.TrimRight(currentBybitRESTEndpoint(), "/")
+	go func() {
+		fetchCtx, cancel := context.WithTimeout(context.Background(), bybitExchangeInfoTimeout)
+		defer cancel()
+
+		catalog, allow, err := fetchBybitTradableCatalogUpstream(fetchCtx, cli, restBase)
+
+		bybitTradableCache.mu.Lock()
+		if err == nil && bybitTradableCache.gen == gen {
+			bybitTradableCache.allow = allow
+			bybitTradableCache.catalog = catalog
+			bybitTradableCache.fetchedAt = time.Now()
+		}
+		if bybitTradableCache.inFlight == call {
+			bybitTradableCache.inFlight = nil
+		}
+		call.catalog = catalog
+		call.allow = allow
+		call.err = err
+		close(call.done)
+		bybitTradableCache.mu.Unlock()
+	}()
+	return call
+}
+
 // FetchBybitTradablePerpCatalog returns all active Bybit USDT linear perpetual
 // instruments with rich metadata sorted by 24h quote turnover descending (cached 1h).
-// Concurrent callers share a single in-flight fetch; instruments-info and tickers
-// are fetched concurrently so cold discovery completes well within UI bootstrap budgets.
+// Concurrent callers share a single in-flight fetch; stale cached entries return
+// immediately while refreshing in the background.
 func FetchBybitTradablePerpCatalog(ctx context.Context) ([]TradableInstrument, map[string]bool, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
 	bybitTradableCache.mu.Lock()
-	if len(bybitTradableCache.allow) > 0 && time.Since(bybitTradableCache.fetchedAt) < cryptoCacheTTL {
+	if len(bybitTradableCache.allow) > 0 {
 		catalogCopy, allowCopy := cloneTradableCatalogResult(bybitTradableCache.catalog, bybitTradableCache.allow)
+		if time.Since(bybitTradableCache.fetchedAt) >= cryptoCacheTTL {
+			_ = startBybitCatalogFetchLocked()
+		}
 		bybitTradableCache.mu.Unlock()
 		return catalogCopy, allowCopy, nil
 	}
-	call := bybitTradableCache.inFlight
-	if call == nil {
-		gen := bybitTradableCache.gen
-		call = &tradableFetchCall{done: make(chan struct{})}
-		bybitTradableCache.inFlight = call
-		cli := newBybitPooledHTTPClient(bybitExchangeInfoTimeout)
-		restBase := strings.TrimRight(currentBybitRESTEndpoint(), "/")
-		go func() {
-			fetchCtx, cancel := context.WithTimeout(context.Background(), bybitExchangeInfoTimeout)
-			defer cancel()
-
-			catalog, allow, err := fetchBybitTradableCatalogUpstream(fetchCtx, cli, restBase)
-
-			bybitTradableCache.mu.Lock()
-			if err == nil && bybitTradableCache.gen == gen {
-				bybitTradableCache.allow = allow
-				bybitTradableCache.catalog = catalog
-				bybitTradableCache.fetchedAt = time.Now()
-			}
-			if bybitTradableCache.inFlight == call {
-				bybitTradableCache.inFlight = nil
-			}
-			call.catalog = catalog
-			call.allow = allow
-			call.err = err
-			close(call.done)
-			bybitTradableCache.mu.Unlock()
-		}()
-	}
+	call := startBybitCatalogFetchLocked()
 	bybitTradableCache.mu.Unlock()
 
 	select {

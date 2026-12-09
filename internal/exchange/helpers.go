@@ -41,6 +41,9 @@ func cloneBaseTransport() *http.Transport {
 var sharedExchangeTransport = func() *http.Transport {
 	tr := cloneBaseTransport()
 	tr.Proxy = proxyFromConfigOrEnv
+	tr.MaxIdleConns = 64
+	tr.MaxIdleConnsPerHost = 16
+	tr.IdleConnTimeout = 90 * time.Second
 	return tr
 }()
 
@@ -90,6 +93,7 @@ func SetProxyURL(raw string) error {
 	sharedWSTransport.CloseIdleConnections()
 	sharedBinanceTransport.CloseIdleConnections()
 	sharedBybitTransport.CloseIdleConnections()
+	resetKlineMuxes()
 	ResetTradableCaches()
 	return nil
 }

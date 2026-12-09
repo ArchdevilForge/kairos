@@ -46,6 +46,92 @@ func FetchOKXCryptoPerpSymbols(ctx context.Context) ([]string, map[string]bool, 
 	return syms, allow, nil
 }
 
+func tryGetOKXTradableCatalog() ([]TradableInstrument, map[string]bool, bool) {
+	okxTradableCache.mu.Lock()
+	if len(okxTradableCache.allow) == 0 {
+		okxTradableCache.mu.Unlock()
+		return nil, nil, false
+	}
+	catalogCopy, allowCopy := cloneTradableCatalogResult(okxTradableCache.catalog, okxTradableCache.allow)
+	if time.Since(okxTradableCache.fetchedAt) >= cryptoCacheTTL {
+		_ = startOKXCatalogFetchLocked()
+	}
+	okxTradableCache.mu.Unlock()
+	return catalogCopy, allowCopy, true
+}
+
+func resolveOKXSymbolNonBlocking(sym string) (string, bool, bool) {
+	okxTradableCache.mu.Lock()
+	if len(okxTradableCache.allow) == 0 {
+		okxTradableCache.mu.Unlock()
+		return sym, false, false
+	}
+	allowed := okxTradableCache.allow[sym]
+	resolved := sym
+	if !allowed {
+		if r, ok := ResolveTradableSymbol(okxTradableCache.catalog, sym); ok && okxTradableCache.allow[r] {
+			resolved = r
+			allowed = true
+		}
+	}
+	if time.Since(okxTradableCache.fetchedAt) >= cryptoCacheTTL {
+		_ = startOKXCatalogFetchLocked()
+	}
+	okxTradableCache.mu.Unlock()
+	return resolved, true, allowed
+}
+
+func resolveOKXSymbolCached(ctx context.Context, sym string) (string, bool, bool) {
+	if resolved, allowKnown, allowed := resolveOKXSymbolNonBlocking(sym); allowKnown {
+		return resolved, true, allowed
+	}
+
+	catalog, allow, err := FetchOKXTradablePerpCatalog(ctx)
+	if err != nil || len(allow) == 0 {
+		return sym, false, false
+	}
+	if allow[sym] {
+		return sym, true, true
+	}
+	if resolved, ok := ResolveTradableSymbol(catalog, sym); ok && allow[resolved] {
+		return resolved, true, true
+	}
+	return sym, true, false
+}
+
+func startOKXCatalogFetchLocked() *tradableFetchCall {
+	call := okxTradableCache.inFlight
+	if call != nil {
+		return call
+	}
+	gen := okxTradableCache.gen
+	call = &tradableFetchCall{done: make(chan struct{})}
+	okxTradableCache.inFlight = call
+	cli := newHTTPClient()
+	go func() {
+		fetchCtx, cancel := context.WithTimeout(context.Background(), okxExchangeInfoTimeout)
+		defer cancel()
+
+		catalog, allow, err := fetchOKXTradableCatalogUpstream(fetchCtx, cli)
+
+		okxTradableCache.mu.Lock()
+		if err == nil && okxTradableCache.gen == gen {
+			okxTradableCache.allow = allow
+			okxTradableCache.catalog = catalog
+			okxTradableCache.fetchedAt = time.Now()
+		}
+		if okxTradableCache.inFlight == call {
+			okxTradableCache.inFlight = nil
+		}
+		call.catalog = catalog
+		call.allow = allow
+		call.err = err
+		close(call.done)
+		okxTradableCache.mu.Unlock()
+	}()
+	return call
+}
+
 // FetchOKXTradablePerpCatalog returns all active OKX crypto USDT-M perpetual swaps
 // sorted by 24h quote turnover descending with an O(1) allowlist map (cached 1h).
 func FetchOKXTradablePerpCatalog(ctx context.Context) ([]TradableInstrument, map[string]bool, error) {
@@ -54,39 +140,15 @@ func FetchOKXTradablePerpCatalog(ctx context.Context) ([]TradableInstrument, map
 	}
 
 	okxTradableCache.mu.Lock()
-	if len(okxTradableCache.allow) > 0 && time.Since(okxTradableCache.fetchedAt) < cryptoCacheTTL {
+	if len(okxTradableCache.allow) > 0 {
 		catalogCopy, allowCopy := cloneTradableCatalogResult(okxTradableCache.catalog, okxTradableCache.allow)
+		if time.Since(okxTradableCache.fetchedAt) >= cryptoCacheTTL {
+			_ = startOKXCatalogFetchLocked()
+		}
 		okxTradableCache.mu.Unlock()
 		return catalogCopy, allowCopy, nil
 	}
-	call := okxTradableCache.inFlight
-	if call == nil {
-		gen := okxTradableCache.gen
-		call = &tradableFetchCall{done: make(chan struct{})}
-		okxTradableCache.inFlight = call
-		cli := newHTTPClient()
-		go func() {
-			fetchCtx, cancel := context.WithTimeout(context.Background(), okxExchangeInfoTimeout)
-			defer cancel()
-
-			catalog, allow, err := fetchOKXTradableCatalogUpstream(fetchCtx, cli)
-
-			okxTradableCache.mu.Lock()
-			if err == nil && okxTradableCache.gen == gen {
-				okxTradableCache.allow = allow
-				okxTradableCache.catalog = catalog
-				okxTradableCache.fetchedAt = time.Now()
-			}
-			if okxTradableCache.inFlight == call {
-				okxTradableCache.inFlight = nil
-			}
-			call.catalog = catalog
-			call.allow = allow
-			call.err = err
-			close(call.done)
-			okxTradableCache.mu.Unlock()
-		}()
-	}
+	call := startOKXCatalogFetchLocked()
 	okxTradableCache.mu.Unlock()
 
 	select {

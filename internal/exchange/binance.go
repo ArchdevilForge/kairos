@@ -22,10 +22,11 @@ const (
 var binanceWSEndpoint = "wss://fstream.binance.com/market/ws"
 
 var binanceCryptoCache = struct {
-	mu        sync.Mutex
-	fetchedAt time.Time
-	allow     map[string]bool
-	sorted    []string
+	mu         sync.Mutex
+	fetchedAt  time.Time
+	allow      map[string]bool
+	sorted     []string
+	refreshing bool
 }{}
 
 var sharedBinanceTransport = func() *http.Transport {
@@ -401,6 +402,87 @@ func fetchCryptoAllowlistFrom(ctx context.Context, cli *http.Client, restBase st
 		return nil, fmt.Errorf("binance exchangeInfo: zero crypto perpetuals")
 	}
 	return allow, nil
+}
+
+func triggerBinanceCatalogRefreshAsync() {
+	go func() {
+		defer func() {
+			binanceCryptoCache.mu.Lock()
+			binanceCryptoCache.refreshing = false
+			binanceCryptoCache.mu.Unlock()
+		}()
+		bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_, _, _ = FetchBinanceCryptoPerpSymbols(bgCtx)
+	}()
+}
+
+func tryGetBinanceTradableCatalog() ([]TradableInstrument, map[string]bool, bool) {
+	binanceCryptoCache.mu.Lock()
+	if len(binanceCryptoCache.allow) == 0 {
+		binanceCryptoCache.mu.Unlock()
+		return nil, nil, false
+	}
+	allowCopy := make(map[string]bool, len(binanceCryptoCache.allow))
+	for k, v := range binanceCryptoCache.allow {
+		allowCopy[k] = v
+	}
+	var syms []string
+	if len(binanceCryptoCache.sorted) > 0 {
+		syms = append([]string(nil), binanceCryptoCache.sorted...)
+	} else {
+		syms = make([]string, 0, len(binanceCryptoCache.allow))
+		for sym := range binanceCryptoCache.allow {
+			syms = append(syms, sym)
+		}
+		sort.Strings(syms)
+	}
+	shouldRefresh := time.Since(binanceCryptoCache.fetchedAt) >= cryptoCacheTTL && !binanceCryptoCache.refreshing
+	if shouldRefresh {
+		binanceCryptoCache.refreshing = true
+	}
+	binanceCryptoCache.mu.Unlock()
+	if shouldRefresh {
+		triggerBinanceCatalogRefreshAsync()
+	}
+	catalog := make([]TradableInstrument, 0, len(syms))
+	for _, sym := range syms {
+		catalog = append(catalog, TradableInstrument{
+			Symbol:     sym,
+			SymbolType: "crypto",
+		})
+	}
+	return catalog, allowCopy, true
+}
+
+func resolveBinanceSymbolNonBlocking(sym string) (string, bool, bool) {
+	binanceCryptoCache.mu.Lock()
+	if len(binanceCryptoCache.allow) == 0 {
+		binanceCryptoCache.mu.Unlock()
+		return sym, false, false
+	}
+	allowed := binanceCryptoCache.allow[sym]
+	shouldRefresh := time.Since(binanceCryptoCache.fetchedAt) >= cryptoCacheTTL && !binanceCryptoCache.refreshing
+	if shouldRefresh {
+		binanceCryptoCache.refreshing = true
+	}
+	binanceCryptoCache.mu.Unlock()
+	if shouldRefresh {
+		triggerBinanceCatalogRefreshAsync()
+	}
+	return sym, true, allowed
+}
+
+func resolveBinanceSymbolCached(ctx context.Context, sym string) (string, bool, bool) {
+	if resolved, allowKnown, allowed := resolveBinanceSymbolNonBlocking(sym); allowKnown {
+		return resolved, true, allowed
+	}
+
+	_, allow, err := FetchBinanceCryptoPerpSymbols(ctx)
+	if err != nil || len(allow) == 0 {
+		return sym, false, false
+	}
+	return sym, true, allow[sym]
 }
 
 // FetchBinanceCryptoPerpSymbols returns active Binance USDT-M crypto perpetual symbols

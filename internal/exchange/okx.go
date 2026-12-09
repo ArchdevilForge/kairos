@@ -258,8 +258,10 @@ func okxIsCryptoUSDTSwap(instID string, cryptoIDs map[string]struct{}) bool {
 func (o *okxExchange) FetchOHLCV(ctx context.Context, symbol, timeframe string, limit int, beforeMs int64) ([]types.Candle, error) {
 	instID := normalizeSymbol(symbol)
 	bar := mapTimeframe(timeframe)
-	if limit <= 0 || limit > 300 {
-		limit = 100 // OKX max is 300
+	if limit <= 0 {
+		limit = 100
+	} else if limit > 300 {
+		limit = 300 // OKX max is 300
 	}
 
 	// Recent bars for scanner; history-candles for backtest pagination.

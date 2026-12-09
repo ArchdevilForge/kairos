@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ArchdevilForge/kairos/internal/types"
@@ -16,8 +17,348 @@ const DefaultOKXBusinessWSEndpoint = "wss://ws.okx.com:443/ws/v5/business"
 
 var _ KlineSubscriber = (*okxExchange)(nil)
 
+type okxTopicKey struct {
+	channel string
+	instID  string
+}
+
+type okxKlineSub struct {
+	id uint64
+	cb func(types.Candle, bool)
+}
+
+type okxKlineMux struct {
+	endpoint string
+
+	mu         sync.Mutex
+	subs       map[okxTopicKey][]okxKlineSub
+	nextID     uint64
+	running    bool
+	closed     bool
+	idleTimer  *time.Timer
+	activeConn *websocket.Conn
+	writeMu    sync.Mutex
+	loopCancel context.CancelFunc
+	wg         sync.WaitGroup
+}
+
+var (
+	okxKlineMuxMu sync.Mutex
+	okxKlineMuxes = make(map[string]*okxKlineMux)
+)
+
+func getOKXKlineMux(ep string) *okxKlineMux {
+	okxKlineMuxMu.Lock()
+	defer okxKlineMuxMu.Unlock()
+	if m, ok := okxKlineMuxes[ep]; ok && !m.isClosed() {
+		return m
+	}
+	m := &okxKlineMux{
+		endpoint: ep,
+		subs:     make(map[okxTopicKey][]okxKlineSub),
+	}
+	okxKlineMuxes[ep] = m
+	return m
+}
+
+func (m *okxKlineMux) isClosed() bool {
+	m.mu.Lock()
+	c := m.closed
+	m.mu.Unlock()
+	return c
+}
+
+func (m *okxKlineMux) writeFrame(ctx context.Context, conn *websocket.Conn, payload any) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	m.writeMu.Lock()
+	defer m.writeMu.Unlock()
+	return conn.Write(ctx, websocket.MessageText, raw)
+}
+
+func (m *okxKlineMux) shutdown() {
+	m.mu.Lock()
+	m.closed = true
+	if m.idleTimer != nil {
+		m.idleTimer.Stop()
+		m.idleTimer = nil
+	}
+	cancel := m.loopCancel
+	conn := m.activeConn
+	m.activeConn = nil
+	m.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if conn != nil {
+		_ = conn.CloseNow()
+	}
+	m.wg.Wait()
+}
+
+func (m *okxKlineMux) closeIfIdle() {
+	m.mu.Lock()
+	if len(m.subs) > 0 || m.closed {
+		m.idleTimer = nil
+		m.mu.Unlock()
+		return
+	}
+	m.closed = true
+	m.idleTimer = nil
+	cancel := m.loopCancel
+	conn := m.activeConn
+	m.activeConn = nil
+	m.mu.Unlock()
+
+	okxKlineMuxMu.Lock()
+	if okxKlineMuxes[m.endpoint] == m {
+		delete(okxKlineMuxes, m.endpoint)
+	}
+	okxKlineMuxMu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if conn != nil {
+		_ = conn.CloseNow()
+	}
+}
+
+func (m *okxKlineMux) subscribe(ctx context.Context, key okxTopicKey, onKline func(types.Candle, bool)) error {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return fmt.Errorf("okx kline mux closed")
+	}
+	if m.idleTimer != nil {
+		m.idleTimer.Stop()
+		m.idleTimer = nil
+	}
+	m.nextID++
+	subID := m.nextID
+	wasEmpty := len(m.subs[key]) == 0
+	m.subs[key] = append(m.subs[key], okxKlineSub{id: subID, cb: onKline})
+	conn := m.activeConn
+	if !m.running {
+		m.running = true
+		loopCtx, loopCancel := context.WithCancel(context.Background())
+		m.loopCancel = loopCancel
+		m.wg.Add(1)
+		go m.runLoop(loopCtx)
+	}
+	m.mu.Unlock()
+
+	if wasEmpty && conn != nil {
+		wCtx, wCancel := context.WithTimeout(ctx, 3*time.Second)
+		err := m.writeFrame(wCtx, conn, map[string]any{
+			"op":   "subscribe",
+			"args": []map[string]string{{"channel": key.channel, "instId": key.instID}},
+		})
+		wCancel()
+		if err != nil {
+			_ = conn.CloseNow()
+		}
+	}
+
+	<-ctx.Done()
+
+	m.mu.Lock()
+	list := m.subs[key]
+	for i := range list {
+		if list[i].id == subID {
+			list = append(list[:i], list[i+1:]...)
+			break
+		}
+	}
+	lastForTopic := len(list) == 0
+	if lastForTopic {
+		delete(m.subs, key)
+	} else {
+		m.subs[key] = list
+	}
+	emptyAll := len(m.subs) == 0
+	conn = m.activeConn
+	if emptyAll && m.idleTimer == nil && !m.closed && m.running {
+		m.idleTimer = time.AfterFunc(klineMuxIdleGrace, m.closeIfIdle)
+	}
+	m.mu.Unlock()
+
+	if lastForTopic && conn != nil {
+		uCtx, uCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = m.writeFrame(uCtx, conn, map[string]any{
+			"op":   "unsubscribe",
+			"args": []map[string]string{{"channel": key.channel, "instId": key.instID}},
+		})
+		uCancel()
+	}
+	return ctx.Err()
+}
+
+func (m *okxKlineMux) runLoop(loopCtx context.Context) {
+	defer m.wg.Done()
+	backoff := wsInitialBackoff
+	flog := newFeedLog("okx-kline")
+
+	for {
+		m.mu.Lock()
+		if m.closed || loopCtx.Err() != nil || len(m.subs) == 0 {
+			m.running = false
+			m.activeConn = nil
+			m.mu.Unlock()
+			return
+		}
+		m.mu.Unlock()
+
+		conn, _, err := websocket.Dial(loopCtx, m.endpoint, newWSDialOptions())
+		if err != nil {
+			if loopCtx.Err() != nil {
+				continue
+			}
+			flog.Warn("dial", "kline ws dial failed, retrying",
+				"endpoint", m.endpoint, "error", err, "backoff", backoff)
+			if sleepErr := ctxSleep(loopCtx, backoff); sleepErr != nil {
+				continue
+			}
+			backoff = nextWSBackoff(backoff)
+			continue
+		}
+
+		m.mu.Lock()
+		if m.closed || loopCtx.Err() != nil || len(m.subs) == 0 {
+			m.running = false
+			m.activeConn = nil
+			m.mu.Unlock()
+			_ = conn.CloseNow()
+			return
+		}
+		args := make([]map[string]string, 0, len(m.subs))
+		for k := range m.subs {
+			args = append(args, map[string]string{"channel": k.channel, "instId": k.instID})
+		}
+		m.activeConn = conn
+		m.mu.Unlock()
+
+		if err := m.writeFrame(loopCtx, conn, map[string]any{"op": "subscribe", "args": args}); err != nil {
+			m.mu.Lock()
+			if m.activeConn == conn {
+				m.activeConn = nil
+			}
+			m.mu.Unlock()
+			_ = conn.CloseNow()
+			if loopCtx.Err() == nil {
+				flog.Warn("subscribe", "kline ws subscribe failed, retrying",
+					"endpoint", m.endpoint, "topics", len(args), "error", err, "backoff", backoff)
+			}
+			if sleepErr := ctxSleep(loopCtx, backoff); sleepErr != nil {
+				continue
+			}
+			backoff = nextWSBackoff(backoff)
+			continue
+		}
+
+		pingStop := make(chan struct{})
+		go func(c *websocket.Conn) {
+			ticker := time.NewTicker(20 * time.Second)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-loopCtx.Done():
+					return
+				case <-pingStop:
+					return
+				case <-ticker.C:
+					m.writeMu.Lock()
+					_ = c.Write(loopCtx, websocket.MessageText, []byte("ping"))
+					m.writeMu.Unlock()
+				}
+			}
+		}(conn)
+
+		gotData, err := m.readLoop(loopCtx, conn)
+		close(pingStop)
+		_ = conn.CloseNow()
+
+		m.mu.Lock()
+		if m.activeConn == conn {
+			m.activeConn = nil
+		}
+		done := m.closed || loopCtx.Err() != nil || len(m.subs) == 0
+		if done {
+			m.running = false
+		}
+		m.mu.Unlock()
+		if done {
+			return
+		}
+		if gotData {
+			backoff = wsInitialBackoff
+		}
+		if err != nil {
+			flog.Warn("read", "kline ws read ended, reconnecting",
+				"endpoint", m.endpoint, "error", err, "backoff", backoff)
+		}
+		if sleepErr := ctxSleep(loopCtx, backoff); sleepErr != nil {
+			continue
+		}
+		backoff = nextWSBackoff(backoff)
+	}
+}
+
+func (m *okxKlineMux) readLoop(ctx context.Context, conn *websocket.Conn) (bool, error) {
+	gotData := false
+	for {
+		_, msg, err := conn.Read(ctx)
+		if err != nil {
+			return gotData, err
+		}
+		trimmed := strings.TrimSpace(string(msg))
+		if trimmed == "pong" || trimmed == "" {
+			continue
+		}
+		var payload struct {
+			Event string `json:"event"`
+			Arg   struct {
+				Channel string `json:"channel"`
+				InstID  string `json:"instId"`
+			} `json:"arg"`
+			Data [][]string `json:"data"`
+		}
+		if json.Unmarshal(msg, &payload) != nil || payload.Event != "" || len(payload.Data) == 0 {
+			continue
+		}
+		key := okxTopicKey{channel: payload.Arg.Channel, instID: payload.Arg.InstID}
+		m.mu.Lock()
+		subs := m.subs[key]
+		var cbs []func(types.Candle, bool)
+		if len(subs) > 0 {
+			cbs = make([]func(types.Candle, bool), 0, len(subs))
+			for _, s := range subs {
+				if s.cb != nil {
+					cbs = append(cbs, s.cb)
+				}
+			}
+		}
+		m.mu.Unlock()
+
+		for _, row := range payload.Data {
+			parsed := parseOKXCandleRows([][]string{row})
+			if len(parsed) == 0 || parsed[0].Timestamp <= 0 {
+				continue
+			}
+			gotData = true
+			closed := len(row) >= 9 && row[8] == "1"
+			for _, cb := range cbs {
+				cb(parsed[0], closed)
+			}
+		}
+	}
+}
+
 // SubscribeKline subscribes to OKX V5 USDT-SWAP public candlestick channel on
-// wss://ws.okx.com:443/ws/v5/business until ctx is cancelled.
+// wss://ws.okx.com:443/ws/v5/business over a shared multiplexed connection until ctx is cancelled.
 func (o *okxExchange) SubscribeKline(ctx context.Context, symbol, tf string, onKline func(types.Candle, bool)) error {
 	if o.ws.isClosed() {
 		return fmt.Errorf("okx: exchange closed")
@@ -31,115 +372,21 @@ func (o *okxExchange) SubscribeKline(ctx context.Context, symbol, tf string, onK
 		return fmt.Errorf("okx kline ws: empty symbol")
 	}
 
-	channel := "candle" + mapTimeframe(tf)
-	ep := DefaultOKXBusinessWSEndpoint
-	backoff := wsInitialBackoff
-	flog := newFeedLog("okx-kline")
-
+	key := okxTopicKey{
+		channel: "candle" + mapTimeframe(tf),
+		instID:  instID,
+	}
 	for {
+		mux := getOKXKlineMux(DefaultOKXBusinessWSEndpoint)
+		err := mux.subscribe(ctx, key, onKline)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if o.ws.isClosed() {
 			return fmt.Errorf("okx: exchange closed")
 		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-
-		conn, _, err := websocket.Dial(ctx, ep, newWSDialOptions())
-		if err != nil {
-			flog.Warn("dial", "kline ws dial failed, retrying",
-				"endpoint", ep, "symbol", symbol, "tf", tf, "error", err, "backoff", backoff)
-			if sleepErr := ctxSleep(ctx, backoff); sleepErr != nil {
-				return sleepErr
-			}
-			backoff = nextWSBackoff(backoff)
-			continue
-		}
-
-		sub := map[string]any{
-			"op": "subscribe",
-			"args": []map[string]string{
-				{"channel": channel, "instId": instID},
-			},
-		}
-		raw, _ := json.Marshal(sub)
-		if err := conn.Write(ctx, websocket.MessageText, raw); err != nil {
-			_ = conn.CloseNow()
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			flog.Warn("subscribe", "kline ws subscribe failed, retrying",
-				"endpoint", ep, "symbol", symbol, "tf", tf, "error", err, "backoff", backoff)
-			if sleepErr := ctxSleep(ctx, backoff); sleepErr != nil {
-				return sleepErr
-			}
-			backoff = nextWSBackoff(backoff)
-			continue
-		}
-
-		pingStop := make(chan struct{})
-		go func(c *websocket.Conn) {
-			ticker := time.NewTicker(20 * time.Second)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				case <-pingStop:
-					return
-				case <-ticker.C:
-					_ = c.Write(ctx, websocket.MessageText, []byte("ping"))
-				}
-			}
-		}(conn)
-
-		gotData, err := readOKXKlineLoop(ctx, conn, onKline)
-		close(pingStop)
-		_ = conn.CloseNow()
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if gotData {
-			backoff = wsInitialBackoff
-		}
-		if err != nil {
-			flog.Warn("read", "kline ws read ended, reconnecting",
-				"endpoint", ep, "symbol", symbol, "tf", tf, "error", err, "backoff", backoff)
-		}
-		if sleepErr := ctxSleep(ctx, backoff); sleepErr != nil {
-			return sleepErr
-		}
-		backoff = nextWSBackoff(backoff)
-	}
-}
-
-func readOKXKlineLoop(ctx context.Context, conn *websocket.Conn, onKline func(types.Candle, bool)) (bool, error) {
-	gotData := false
-	for {
-		_, msg, err := conn.Read(ctx)
-		if err != nil {
-			return gotData, err
-		}
-		trimmed := strings.TrimSpace(string(msg))
-		if trimmed == "pong" || trimmed == "" {
-			continue
-		}
-		var payload struct {
-			Event string     `json:"event"`
-			Data  [][]string `json:"data"`
-		}
-		if json.Unmarshal(msg, &payload) != nil || payload.Event != "" || len(payload.Data) == 0 {
-			continue
-		}
-		for _, row := range payload.Data {
-			parsed := parseOKXCandleRows([][]string{row})
-			if len(parsed) == 0 || parsed[0].Timestamp <= 0 {
-				continue
-			}
-			gotData = true
-			closed := len(row) >= 9 && row[8] == "1"
-			if onKline != nil {
-				onKline(parsed[0], closed)
-			}
+		if err == nil {
+			return nil
 		}
 	}
 }

@@ -110,6 +110,7 @@ func resetBybitTestCaches() {
 	bybitCryptoCache.mu.Unlock()
 
 	ResetTradableCaches()
+	resetKlineMuxes()
 
 	bybitUniverseInfoCache.mu.Lock()
 	bybitUniverseInfoCache.fetchedAt = time.Time{}
