@@ -392,17 +392,6 @@ func SubscribeKlineForExchange(ctx context.Context, exchangeName, symbol, tf str
 	}
 }
 
-func parseBybitKlineWSMessage(msg []byte, wantTopic string) ([]types.Candle, []bool, bool) {
-	topic, candles, confirms, ok := parseBybitKlineWSTopicMessage(msg)
-	if !ok {
-		return nil, nil, false
-	}
-	if wantTopic != "" && topic != wantTopic {
-		return nil, nil, false
-	}
-	return candles, confirms, true
-}
-
 func parseBybitKlineWSTopicMessage(msg []byte) (string, []types.Candle, []bool, bool) {
 	var payload struct {
 		Topic string `json:"topic"`

@@ -745,8 +745,33 @@ func (s *Server) loadBarsWithFallback(ctx context.Context, sym, tf string, limit
 		}
 
 		if bgFetchLim > 0 {
-			s.refreshBarsAsync(source, sym, tf, bgFetchLim, markGap, markFill)
-			return cached, true
+			if s.isBackgroundLoopsRunning() {
+				s.refreshBarsAsync(source, sym, tf, bgFetchLim, markGap, markFill)
+				return cached, true
+			}
+			if ex := s.ohlcvFetcher(); ex != nil {
+				fetched, err := s.fetchOHLCVDedup(ctx, ex, source, sym, tf, bgFetchLim, 0, 10*time.Second)
+				if err == nil {
+					s.markBarsCacheFetched(sym, tf)
+					if markGap != "" {
+						s.markKeyFetched(markGap)
+					}
+					if markFill != "" {
+						s.markKeyFetched(markFill)
+					}
+				}
+				if err == nil && len(fetched) > 0 {
+					merged := mergeCandlesAscending(cached, fetched, limit)
+					if s.klineMem != nil {
+						s.klineMem.put(source, sym, tf, merged)
+					}
+					if s.cache != nil {
+						_ = s.cache.UpsertKlines(ctx, sym, tf, source, fetched)
+					}
+					return merged, false
+				}
+			}
+			return cached, false
 		}
 		return cached, false
 	}
