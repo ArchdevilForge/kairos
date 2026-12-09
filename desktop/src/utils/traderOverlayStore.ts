@@ -21,7 +21,8 @@ interface TraderOverlayPersisted {
   seeded: boolean;
 }
 
-const TRADER_OVERLAY_STORAGE_KEY = 'kairos.desk.traderOverlay.v1';
+const TRADER_OVERLAY_STORAGE_KEY = 'kairos.desk.traderOverlay.v2';
+const LEGACY_TRADER_OVERLAY_STORAGE_KEY = 'kairos.desk.traderOverlay.v1';
 const TRADER_OVERLAY_CHANGED_EVENT = 'kairos-trader-overlay-changed';
 
 /** The default board fetched for the very first run (all sources, ROI ranked). */
@@ -46,27 +47,38 @@ function isTraderSource(raw: unknown): raw is TraderSource {
   return raw === 'binance' || raw === 'okx' || raw === 'hyperliquid';
 }
 
+function parseSelectedTraderList(rawSelected: unknown): SelectedTraderEntry[] {
+  return Array.isArray(rawSelected)
+    ? rawSelected
+        .filter(
+          (s): s is SelectedTraderEntry =>
+            Boolean(s) &&
+            typeof s.id === 'string' &&
+            isTraderSource(s.source) &&
+            typeof s.externalId === 'string' &&
+            s.externalId.length > 0 &&
+            typeof s.nickname === 'string' &&
+            typeof s.colorVar === 'string',
+        )
+        .slice(0, MAX_SELECTED_TRADERS)
+    : [];
+}
+
 function loadTraderOverlayState(): TraderOverlayPersisted {
   try {
     const raw = window.localStorage.getItem(TRADER_OVERLAY_STORAGE_KEY);
-    // First run: overlay starts on and waits for the leaderboard seed.
-    if (!raw) return { enabled: true, selected: [], seeded: false };
+    if (!raw) {
+      // Check legacy v1 payload: preserve selected list and seeded flag, but default enabled to false.
+      const legacyRaw = window.localStorage.getItem(LEGACY_TRADER_OVERLAY_STORAGE_KEY);
+      if (!legacyRaw) return { enabled: false, selected: [], seeded: false };
+      const legacyParsed = JSON.parse(legacyRaw) as Partial<TraderOverlayPersisted>;
+      const legacyList = parseSelectedTraderList(legacyParsed?.selected);
+      const legacySeeded = typeof legacyParsed?.seeded === 'boolean' ? legacyParsed.seeded : true;
+      return { enabled: false, selected: legacyList, seeded: legacySeeded };
+    }
     const parsed = JSON.parse(raw) as Partial<TraderOverlayPersisted>;
     const enabled = Boolean(parsed?.enabled);
-    const list = Array.isArray(parsed?.selected)
-      ? parsed.selected
-          .filter(
-            (s): s is SelectedTraderEntry =>
-              Boolean(s) &&
-              typeof s.id === 'string' &&
-              isTraderSource(s.source) &&
-              typeof s.externalId === 'string' &&
-              s.externalId.length > 0 &&
-              typeof s.nickname === 'string' &&
-              typeof s.colorVar === 'string',
-          )
-          .slice(0, MAX_SELECTED_TRADERS)
-      : [];
+    const list = parseSelectedTraderList(parsed?.selected);
     // Legacy payloads (no seeded flag) already carry a user choice: never re-seed them.
     const seeded = typeof parsed?.seeded === 'boolean' ? parsed.seeded : true;
     return { enabled, selected: list, seeded };
@@ -218,8 +230,9 @@ export function useTraderOverlay(client: DeskClient) {
     commitState((prev) => ({ ...prev, selected: [], seeded: true }));
   }, [commitState]);
 
-  // First run: seed the overlay with the top of the default leaderboard (select-all by default).
+  // First run: seed the overlay only after the user enables it.
   useEffect(() => {
+    if (!overlayState.enabled) return;
     if (overlayState.seeded) return;
     if (overlayState.selected.length > 0) return;
     const controller = new AbortController();
@@ -253,7 +266,7 @@ export function useTraderOverlay(client: DeskClient) {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [client, commitState, overlayState.seeded, overlayState.selected.length]);
+  }, [client, commitState, overlayState.enabled, overlayState.seeded, overlayState.selected.length]);
 
   const addCustomTrader = useCallback(
     (source: TraderSource, externalId: string, nickname?: string) => {

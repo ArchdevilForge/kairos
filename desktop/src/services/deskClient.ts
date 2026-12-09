@@ -1,9 +1,11 @@
 import { t } from '../i18n';
 import type {
   AccountSyncResponse,
+  Bar,
   BootstrapPayload,
   ChartDrawingItem,
   CreateDrawingRequest,
+  CycleMap,
   MarketBarsResponse,
   ReplayStateResponse,
   StatsPayload,
@@ -45,6 +47,45 @@ export interface DeskClientOptions {
   token?: string;
 }
 
+export interface CachedBarsEntry {
+  bars: Bar[];
+  marketCycle: CycleMap | null;
+  symbolCycle: CycleMap | null;
+  updatedAt: number;
+  fullLoaded?: boolean;
+}
+
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(
+      signal.reason instanceof Error
+        ? signal.reason
+        : new DOMException('Aborted', 'AbortError'),
+    );
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(
+        signal.reason instanceof Error
+          ? signal.reason
+          : new DOMException('Aborted', 'AbortError'),
+      );
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (val) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 export class DeskClient {
   private baseUrl: string;
   private wsUrl: string;
@@ -58,6 +99,8 @@ export class DeskClient {
   private closedByCaller = false;
   private wsConnected = false;
   private activeSubs: Array<{ symbol: string; tfs: Timeframe[] }> = [];
+  private barCache = new Map<string, CachedBarsEntry>();
+  private inFlightBars = new Map<string, Promise<MarketBarsResponse>>();
 
   constructor(opts: DeskClientOptions = {}) {
     this.baseUrl = (opts.baseUrl ?? '').replace(/\/+$/, '');
@@ -270,27 +313,84 @@ export class DeskClient {
     };
   }
 
+  private barCacheKey(symbol: string, tf: Timeframe): string {
+    return `${symbol.trim().toUpperCase()}|${tf}`;
+  }
+
+  getCachedBars(symbol: string, tf: Timeframe): CachedBarsEntry | undefined {
+    const key = this.barCacheKey(symbol, tf);
+    const existing = this.barCache.get(key);
+    if (!existing) return undefined;
+    // Promote hit for true LRU eviction ordering.
+    this.barCache.delete(key);
+    this.barCache.set(key, existing);
+    return existing;
+  }
+
+  setCachedBars(
+    symbol: string,
+    tf: Timeframe,
+    entry: Omit<CachedBarsEntry, 'updatedAt'> & { updatedAt?: number },
+  ): void {
+    const key = this.barCacheKey(symbol, tf);
+    const next: CachedBarsEntry = {
+      ...entry,
+      updatedAt: entry.updatedAt ?? Date.now(),
+    };
+    if (this.barCache.has(key)) {
+      this.barCache.delete(key);
+    }
+    this.barCache.set(key, next);
+    while (this.barCache.size > 200) {
+      const oldest = this.barCache.keys().next().value;
+      if (oldest === undefined) break;
+      this.barCache.delete(oldest);
+    }
+  }
+
+  clearBarCache(): void {
+    this.barCache.clear();
+  }
+
   async getMarketBars(params: {
     symbol: string;
     tf: Timeframe;
     limit?: number;
     beforeTs?: number;
+    includeCycle?: boolean;
     signal?: AbortSignal;
   }): Promise<MarketBarsResponse> {
-    const res = await this.request<MarketBarsResponse>('/api/v1/market/bars', {
-      params: {
-        symbol: params.symbol,
-        tf: params.tf,
-        limit: params.limit,
-        before_ts: params.beforeTs,
-      },
-      signal: params.signal,
-    });
-    return {
-      ...res,
-      bars: res.bars ?? [],
-      metrics: res.metrics ?? [],
-    };
+    if (params.signal?.aborted) {
+      throw params.signal.reason instanceof Error
+        ? params.signal.reason
+        : new DOMException('Aborted', 'AbortError');
+    }
+    const includeCycleFlag = params.includeCycle === false ? 0 : 1;
+    const dedupKey = `${this.barCacheKey(params.symbol, params.tf)}|${params.limit ?? ''}|${params.beforeTs ?? ''}|${includeCycleFlag}`;
+    let shared = this.inFlightBars.get(dedupKey);
+    if (!shared) {
+      shared = this.request<MarketBarsResponse>('/api/v1/market/bars', {
+        params: {
+          symbol: params.symbol,
+          tf: params.tf,
+          limit: params.limit,
+          before_ts: params.beforeTs,
+          include_cycle: params.includeCycle === false ? 0 : undefined,
+        },
+      })
+        .then((res) => ({
+          ...res,
+          bars: res.bars ?? [],
+          metrics: res.metrics ?? [],
+        }))
+        .finally(() => {
+          if (this.inFlightBars.get(dedupKey) === shared) {
+            this.inFlightBars.delete(dedupKey);
+          }
+        });
+      this.inFlightBars.set(dedupKey, shared);
+    }
+    return raceWithAbort(shared, params.signal);
   }
 
   async getPublicTraders(params?: {
@@ -446,10 +546,14 @@ export class DeskClient {
   async updateSettings(
     req: UpdateSettingsRequest,
   ): Promise<{ ok: boolean }> {
-    return this.request<{ ok: boolean }>('/api/v1/settings', {
+    const res = await this.request<{ ok: boolean }>('/api/v1/settings', {
       method: 'PUT',
       body: JSON.stringify(req),
     });
+    if (req.market_exchange !== undefined || req.proxy_url !== undefined) {
+      this.clearBarCache();
+    }
+    return res;
   }
 
   async wake(): Promise<{ ok: boolean }> {

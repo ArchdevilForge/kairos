@@ -595,6 +595,17 @@ export function ReviewWorkspace({
       try {
         const baseKey = `${symbol}|${activeTf}|latest`;
         let baseBars = reviewBarCacheRef.current.get(baseKey);
+        if (!baseBars || baseBars.length === 0) {
+          const sharedCached = client.getCachedBars(symbol, activeTf);
+          if (
+            sharedCached &&
+            sharedCached.bars.length > 0 &&
+            Date.now() - sharedCached.updatedAt < 60_000
+          ) {
+            baseBars = sharedCached.bars;
+            reviewBarCacheRef.current.set(baseKey, baseBars);
+          }
+        }
         let latestMetrics: MetricsPoint[] = [];
         if (!baseBars || baseBars.length === 0) {
           const barsRes = await client.getMarketBars({ symbol, tf: activeTf, limit: 800, signal: ac.signal });
@@ -603,6 +614,12 @@ export function ReviewWorkspace({
           latestMetrics = barsRes.metrics ?? [];
           if (baseBars.length > 0) {
             reviewBarCacheRef.current.set(baseKey, baseBars);
+            client.setCachedBars(symbol, activeTf, {
+              bars: baseBars,
+              marketCycle: barsRes.market_cycle ?? null,
+              symbolCycle: barsRes.symbol_cycle ?? null,
+              fullLoaded: true,
+            });
           }
         }
 
@@ -618,6 +635,7 @@ export function ReviewWorkspace({
             tf: activeTf,
             limit: 800,
             beforeTs: targetEnd + 200 * tfStepSec,
+            includeCycle: false,
             signal: ac.signal,
           });
           if (cancelled) return;
@@ -697,7 +715,7 @@ export function ReviewWorkspace({
       reviewHistoryRef.current.inFlight = true;
       setLoadingMoreBars(true);
       client
-        .getMarketBars({ symbol, tf: activeTf, limit: 800, beforeTs: oldestTimeSec })
+        .getMarketBars({ symbol, tf: activeTf, limit: 800, beforeTs: oldestTimeSec, includeCycle: false })
         .then((res) => {
           if (reviewHistoryRef.current.key !== sliceKey) return;
           const older = (res.bars ?? []).filter((b) => b.time < oldestTimeSec);

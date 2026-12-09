@@ -27,6 +27,7 @@ import type {
   ChartDrawingItem,
   ChartDrawingPoint,
   DrawingKind,
+  MarketBarsResponse,
   Timeframe,
   TradeFillItem,
   TrainWorkspaceProps,
@@ -828,18 +829,62 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       const nowSec = Math.floor(Date.now() / 1000);
       const targetTs = Math.min(nowSec - 300, Math.max(1546300800, Math.floor(rawTargetTs / 300) * 300));
       const fetchBefore5m = Math.min(nowSec, targetTs + 400 * 300);
+      const speculativeHigher = Boolean(opts?.exact || targetTs >= nowSec - 180 * 86400);
 
       try {
-        let res5m = await client.getMarketBars({
-          symbol,
-          tf: '5m',
-          limit: 1000,
-          beforeTs: fetchBefore5m,
-          signal,
-        });
+        let hitListingFallback = false;
+        let specRes15m: MarketBarsResponse | null = null;
+        let specRes1h: MarketBarsResponse | null = null;
+
+        let res5m: MarketBarsResponse;
+        if (speculativeHigher) {
+          const [r5m, r15m, r1h] = await Promise.all([
+            client.getMarketBars({
+              symbol,
+              tf: '5m',
+              limit: 1000,
+              beforeTs: fetchBefore5m,
+              includeCycle: false,
+              signal,
+            }),
+            client
+              .getMarketBars({
+                symbol,
+                tf: '15m',
+                limit: 1000,
+                beforeTs: targetTs - 900 + 1,
+                includeCycle: false,
+                signal,
+              })
+              .catch(() => null),
+            client
+              .getMarketBars({
+                symbol,
+                tf: '1h',
+                limit: 1000,
+                beforeTs: targetTs - 3600 + 1,
+                includeCycle: false,
+                signal,
+              })
+              .catch(() => null),
+          ]);
+          res5m = r5m;
+          specRes15m = r15m;
+          specRes1h = r1h;
+        } else {
+          res5m = await client.getMarketBars({
+            symbol,
+            tf: '5m',
+            limit: 1000,
+            beforeTs: fetchBefore5m,
+            includeCycle: false,
+            signal,
+          });
+        }
         if (loadReqIdRef.current !== reqId) return;
 
         if (res5m.bars.length === 0 && fetchBefore5m < nowSec - 600) {
+          hitListingFallback = true;
           // Progressively fall back (730d -> 365d -> 180d -> 90d -> now) when date precedes listing.
           for (const fallbackDays of [730, 365, 180, 90]) {
             if (targetTs < nowSec - (fallbackDays + 5) * 86400) {
@@ -849,6 +894,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                 tf: '5m',
                 limit: 1000,
                 beforeTs: fallbackBefore,
+                includeCycle: false,
                 signal,
               });
               if (loadReqIdRef.current !== reqId) return;
@@ -861,6 +907,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
               tf: '5m',
               limit: 1000,
               beforeTs: nowSec,
+              includeCycle: false,
               signal,
             });
             if (loadReqIdRef.current !== reqId) return;
@@ -897,23 +944,38 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
         }
         const effectiveCursorTs = bars5m[chosenIdx].time + 300;
 
+        const useSpeculative =
+          !hitListingFallback &&
+          Math.abs(effectiveCursorTs - targetTs) <= 900 &&
+          specRes15m !== null &&
+          specRes1h !== null;
+
         // Fetch strictly closed 15m and 1h bars up to effectiveCursorTs (zero lookahead)
-        const [res15m, res1h] = await Promise.all([
-          client.getMarketBars({
-            symbol,
-            tf: '15m',
-            limit: 1000,
-            beforeTs: effectiveCursorTs - 900 + 1,
-            signal,
-          }),
-          client.getMarketBars({
-            symbol,
-            tf: '1h',
-            limit: 1000,
-            beforeTs: effectiveCursorTs - 3600 + 1,
-            signal,
-          }),
-        ]);
+        let res15m: MarketBarsResponse;
+        let res1h: MarketBarsResponse;
+        if (useSpeculative && specRes15m && specRes1h) {
+          res15m = specRes15m;
+          res1h = specRes1h;
+        } else {
+          [res15m, res1h] = await Promise.all([
+            client.getMarketBars({
+              symbol,
+              tf: '15m',
+              limit: 1000,
+              beforeTs: effectiveCursorTs - 900 + 1,
+              includeCycle: false,
+              signal,
+            }),
+            client.getMarketBars({
+              symbol,
+              tf: '1h',
+              limit: 1000,
+              beforeTs: effectiveCursorTs - 3600 + 1,
+              includeCycle: false,
+              signal,
+            }),
+          ]);
+        }
         if (loadReqIdRef.current !== reqId) return;
 
         const bars15m = mergeBarsSorted(

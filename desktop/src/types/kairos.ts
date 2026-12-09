@@ -165,6 +165,7 @@ export interface MarketBarsResponse {
   symbol_cycle?: CycleMap | null;
   box?: BoxPattern | null;
   metrics: MetricsPoint[];
+  stale?: boolean;
 }
 
 export interface AnomalyItem {
@@ -811,6 +812,12 @@ export type WsEvent =
       tf: Timeframe;
       bar: Bar;
       closed: boolean;
+    }
+  | {
+      type: 'bars_updated';
+      symbol: string;
+      tf: Timeframe;
+      bars: Bar[];
     }
   | {
       type: 'pulse';
