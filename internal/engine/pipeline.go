@@ -2216,10 +2216,11 @@ func severityRank(s string) int {
 
 // DesktopObserver receives live telemetry from Pipeline without blocking it.
 type DesktopObserver struct {
-	OnTicker  func(exchangeName string, ticker types.Ticker)
-	OnPulse   func(view MarketPulseView)
-	OnAnomaly func(evt types.AnomalyEvent)
-	OnNotice  func(notice types.Notice)
+	OnTicker     func(exchangeName string, ticker types.Ticker)
+	OnPulse      func(view MarketPulseView)
+	OnAnomaly    func(evt types.AnomalyEvent)
+	OnNotice     func(notice types.Notice)
+	OnKlineBatch func(exchangeName, symbol, tf string, candles []types.Candle)
 }
 
 // MarketPulseView is a thread-safe snapshot of MarketPulse and causal SeasonRegime.
@@ -2232,12 +2233,32 @@ type MarketPulseView struct {
 	SeasonRegime types.SeasonRegime   `json:"season_regime,omitempty"`
 }
 
+func (p *Pipeline) wireSeasonCandleSink() {
+	if p == nil || p.seasonFeed == nil {
+		return
+	}
+	p.seasonFeed.setCandleSink(func(ctx context.Context, source, sym string, candles []types.Candle) {
+		if source == "" || len(candles) == 0 {
+			return
+		}
+		if p.cacheStore != nil {
+			wCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			_ = p.cacheStore.UpsertKlines(wCtx, sym, "5m", source, candles)
+			cancel()
+		}
+		if obs := p.getDesktopObserver(); obs != nil && obs.OnKlineBatch != nil {
+			obs.OnKlineBatch(source, sym, "5m", candles)
+		}
+	})
+}
+
 // SetCacheStore attaches the derived SQLite cache store for startup/wake kline backfill.
 func (p *Pipeline) SetCacheStore(cs *cache.Store) {
 	if p == nil {
 		return
 	}
 	p.cacheStore = cs
+	p.wireSeasonCandleSink()
 }
 
 // SetDesktopObserver registers live callbacks for the local desktop API.
@@ -2249,6 +2270,7 @@ func (p *Pipeline) SetDesktopObserver(obs DesktopObserver) {
 	cp := obs
 	p.observer = &cp
 	p.obsMu.Unlock()
+	p.wireSeasonCandleSink()
 }
 
 func (p *Pipeline) getDesktopObserver() *DesktopObserver {

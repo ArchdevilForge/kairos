@@ -1,12 +1,14 @@
 package deskapi
 
 import (
+	"container/list"
 	"context"
 	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -67,18 +69,224 @@ type Server struct {
 
 	cycleCacheMu sync.Mutex
 	cycleCache   map[string]cachedCycle
-	cycleWarming map[string]bool
 
-	barsFetchMu sync.Mutex
-	barsFetchAt map[string]time.Time
-	barsWarming map[string]bool
+	klineMem     *klineMemCache
+	barsFetchMu  sync.Mutex
+	barsFetchAt  map[string]time.Time
+	barsWarming  map[string]bool
+	barsInFlight map[string]*barsFetchCall
 
 	trainer *trainer.Service
 }
 
 type cachedCycle struct {
 	cm types.CycleMap
+	ok bool
 	at time.Time
+}
+
+type barsFetchCall struct {
+	done    chan struct{}
+	candles []types.Candle
+	err     error
+}
+
+const (
+	klineMemCacheMaxKeys  = 128
+	klineMemCacheMaxBars  = 1500
+	cyclePositiveCacheTTL = 3 * time.Minute
+	cycleNegativeCacheTTL = 30 * time.Second
+)
+
+type klineMemEntry struct {
+	key     string
+	candles []types.Candle
+	elem    *list.Element
+}
+
+type klineMemCache struct {
+	mu      sync.Mutex
+	maxKeys int
+	maxBars int
+	items   map[string]*klineMemEntry
+	order   *list.List
+}
+
+func newKlineMemCache(maxKeys, maxBars int) *klineMemCache {
+	return &klineMemCache{
+		maxKeys: maxKeys,
+		maxBars: maxBars,
+		items:   make(map[string]*klineMemEntry, maxKeys),
+		order:   list.New(),
+	}
+}
+
+func klineMemKey(source, sym, tf string) string {
+	return source + "|" + sym + "|" + tf
+}
+
+func (c *klineMemCache) get(source, sym, tf string, limit int) ([]types.Candle, bool) {
+	if c == nil {
+		return nil, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ent, ok := c.items[klineMemKey(source, sym, tf)]
+	if !ok || len(ent.candles) == 0 {
+		return nil, false
+	}
+	c.order.MoveToFront(ent.elem)
+	src := ent.candles
+	if limit > 0 && len(src) > limit {
+		src = src[len(src)-limit:]
+	}
+	out := make([]types.Candle, len(src))
+	copy(out, src)
+	return out, true
+}
+
+func (c *klineMemCache) getUpTo(source, sym, tf string, maxOpenSec int64, limit int) ([]types.Candle, bool) {
+	if c == nil {
+		return nil, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ent, ok := c.items[klineMemKey(source, sym, tf)]
+	if !ok || len(ent.candles) == 0 {
+		return nil, false
+	}
+	// Binary search first candle strictly > maxOpenSec.
+	idx := sort.Search(len(ent.candles), func(i int) bool {
+		return ent.candles[i].Timestamp > maxOpenSec
+	})
+	if idx == 0 {
+		return nil, false
+	}
+	start := 0
+	if limit > 0 && idx > limit {
+		start = idx - limit
+	}
+	out := make([]types.Candle, idx-start)
+	copy(out, ent.candles[start:idx])
+	return out, true
+}
+
+func (c *klineMemCache) put(source, sym, tf string, candles []types.Candle) []types.Candle {
+	if c == nil || len(candles) == 0 {
+		return nil
+	}
+	key := klineMemKey(source, sym, tf)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if ent, ok := c.items[key]; ok {
+		ent.candles = mergeCandlesAscending(ent.candles, candles, c.maxBars)
+		c.order.MoveToFront(ent.elem)
+		cp := make([]types.Candle, len(ent.candles))
+		copy(cp, ent.candles)
+		return cp
+	}
+
+	merged := mergeCandlesAscending(nil, candles, c.maxBars)
+	if len(merged) == 0 {
+		return nil
+	}
+	if len(c.items) >= c.maxKeys {
+		if back := c.order.Back(); back != nil {
+			old := back.Value.(*klineMemEntry)
+			delete(c.items, old.key)
+			c.order.Remove(back)
+		}
+	}
+	ent := &klineMemEntry{key: key, candles: merged}
+	ent.elem = c.order.PushFront(ent)
+	c.items[key] = ent
+	cp := make([]types.Candle, len(merged))
+	copy(cp, merged)
+	return cp
+}
+
+func (c *klineMemCache) upsertOne(source, sym, tf string, candle types.Candle) {
+	if c == nil || candle.Timestamp <= 0 {
+		return
+	}
+	key := klineMemKey(source, sym, tf)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ent, ok := c.items[key]
+	if !ok || len(ent.candles) == 0 {
+		return
+	}
+	lastIdx := len(ent.candles) - 1
+	lastTS := ent.candles[lastIdx].Timestamp
+	if candle.Timestamp == lastTS {
+		ent.candles[lastIdx] = candle
+	} else if candle.Timestamp > lastTS {
+		ent.candles = append(ent.candles, candle)
+		if len(ent.candles) > c.maxBars {
+			ent.candles = ent.candles[len(ent.candles)-c.maxBars:]
+		}
+	} else {
+		ent.candles = mergeCandlesAscending(ent.candles, []types.Candle{candle}, c.maxBars)
+	}
+	c.order.MoveToFront(ent.elem)
+}
+
+func (c *klineMemCache) clear() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	clear(c.items)
+	c.order.Init()
+	c.mu.Unlock()
+}
+
+func mergeCandlesAscending(existing, incoming []types.Candle, maxBars int) []types.Candle {
+	if len(existing) == 0 && len(incoming) == 0 {
+		return nil
+	}
+	if len(existing) > 0 && len(incoming) > 0 && incoming[0].Timestamp > existing[len(existing)-1].Timestamp {
+		sorted := true
+		for i := 1; i < len(incoming); i++ {
+			if incoming[i].Timestamp < incoming[i-1].Timestamp {
+				sorted = false
+				break
+			}
+		}
+		if sorted {
+			combined := make([]types.Candle, 0, len(existing)+len(incoming))
+			combined = append(combined, existing...)
+			combined = append(combined, incoming...)
+			if maxBars > 0 && len(combined) > maxBars {
+				combined = combined[len(combined)-maxBars:]
+			}
+			return combined
+		}
+	}
+	byTS := make(map[int64]types.Candle, len(existing)+len(incoming))
+	for _, b := range existing {
+		if b.Timestamp > 0 {
+			byTS[b.Timestamp] = b
+		}
+	}
+	for _, b := range incoming {
+		if b.Timestamp > 0 {
+			byTS[b.Timestamp] = b
+		}
+	}
+	if len(byTS) == 0 {
+		return nil
+	}
+	out := make([]types.Candle, 0, len(byTS))
+	for _, b := range byTS {
+		out = append(out, b)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Timestamp < out[j].Timestamp })
+	if maxBars > 0 && len(out) > maxBars {
+		out = out[len(out)-maxBars:]
+	}
+	return out
 }
 
 // NewServer builds a deskapi Server wired to pipeline, derived cache, and bearer auth token.
@@ -121,9 +329,10 @@ func NewServer(pipeline *engine.Pipeline, cacheStore *cache.Store, token string)
 		syncInFlight:         make(map[string]*accountSyncCall),
 		lastSyncAt:           make(map[string]time.Time),
 		cycleCache:           make(map[string]cachedCycle),
-		cycleWarming:         make(map[string]bool),
+		klineMem:             newKlineMemCache(klineMemCacheMaxKeys, klineMemCacheMaxBars),
 		barsFetchAt:          make(map[string]time.Time),
 		barsWarming:          make(map[string]bool),
+		barsInFlight:         make(map[string]*barsFetchCall),
 		trainer:              trainer.NewService(trainer.NewPackStore(""), cacheStore),
 	}
 	s.wsHub = newWSHub(s)
@@ -481,9 +690,22 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	} else {
 		pulseView.State = types.MarketStateQuiet
 	}
-	availCtx, availCancel := context.WithTimeout(ctx, defaultBootstrapCatalogWait)
-	symbolCatalog, tradableAllow, availErr := exchange.FetchTradablePerpCatalog(availCtx, exName)
-	availCancel()
+	var (
+		symbolCatalog []exchange.TradableInstrument
+		tradableAllow map[string]bool
+		availErr      error
+	)
+	if s.isBackgroundLoopsRunning() {
+		var catalogHit bool
+		symbolCatalog, tradableAllow, catalogHit = exchange.TryGetTradablePerpCatalog(exName)
+		if !catalogHit || len(tradableAllow) == 0 {
+			availErr = context.DeadlineExceeded
+		}
+	} else {
+		availCtx, availCancel := context.WithTimeout(ctx, defaultBootstrapCatalogWait)
+		symbolCatalog, tradableAllow, availErr = exchange.FetchTradablePerpCatalog(availCtx, exName)
+		availCancel()
+	}
 	var availableSymbols []string
 	if availErr == nil && len(tradableAllow) > 0 {
 		availableSymbols = make([]string, 0, len(symbolCatalog))
@@ -1332,42 +1554,28 @@ func (s *Server) accountStatusFor(ctx context.Context, exName string) AccountSta
 
 func (s *Server) getNonBlockingCycle(ctx context.Context, symbol string, nowUnix int64) (types.CycleMap, bool) {
 	s.cycleCacheMu.Lock()
-	cc, hasStale := s.cycleCache[symbol]
-	if hasStale && time.Since(cc.at) < 3*time.Minute {
-		s.cycleCacheMu.Unlock()
-		return cc.cm, true
-	}
-	s.cycleCacheMu.Unlock()
-
-	if s.cache != nil {
-		if cm, ok := s.computeCycleMap(ctx, symbol, nowUnix, true); ok {
-			s.cycleCacheMu.Lock()
-			s.cycleCache[symbol] = cachedCycle{cm: cm, at: time.Now()}
+	cc, hasCached := s.cycleCache[symbol]
+	if hasCached {
+		ttl := cycleNegativeCacheTTL
+		if cc.ok {
+			ttl = cyclePositiveCacheTTL
+		}
+		if time.Since(cc.at) < ttl {
 			s.cycleCacheMu.Unlock()
-			return cm, true
+			return cc.cm, cc.ok
 		}
 	}
-
-	s.cycleCacheMu.Lock()
-	if !s.cycleWarming[symbol] && s.bgCtx.Err() == nil {
-		s.cycleWarming[symbol] = true
-		s.bgWG.Add(1)
-		go func(sym string) {
-			defer s.bgWG.Done()
-			bgCtx, cancel := context.WithTimeout(s.bgCtx, 15*time.Second)
-			defer cancel()
-			cm, ok := s.computeCycleMap(bgCtx, sym, time.Now().Unix(), false)
-			s.cycleCacheMu.Lock()
-			delete(s.cycleWarming, sym)
-			if ok && s.bgCtx.Err() == nil {
-				s.cycleCache[sym] = cachedCycle{cm: cm, at: time.Now()}
-			}
-			s.cycleCacheMu.Unlock()
-		}(symbol)
-	}
 	s.cycleCacheMu.Unlock()
 
-	if hasStale {
+	if s.cache != nil || s.klineMem != nil {
+		cm, ok := s.computeCycleMap(ctx, symbol, nowUnix, true)
+		s.cycleCacheMu.Lock()
+		s.cycleCache[symbol] = cachedCycle{cm: cm, ok: ok, at: time.Now()}
+		s.cycleCacheMu.Unlock()
+		return cm, ok
+	}
+
+	if hasCached && cc.ok {
 		return cc.cm, true
 	}
 	return types.CycleMap{}, false

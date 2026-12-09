@@ -30,28 +30,62 @@ type upstreamKlineSub struct {
 	cancel context.CancelFunc
 }
 
+type closedKlineWrite struct {
+	source string
+	sym    string
+	tf     string
+	candle types.Candle
+}
+
 type wsHub struct {
-	server       *Server
-	ctx          context.Context
-	cancel       context.CancelFunc
-	clientCount  atomic.Int32
-	mu           sync.Mutex
-	closed       bool
-	clients      map[*wsClient]struct{}
-	klineSubs    map[klineSubKey]*upstreamKlineSub
-	lastTickerAt map[string]int64
-	wg           sync.WaitGroup
+	server        *Server
+	ctx           context.Context
+	cancel        context.CancelFunc
+	clientCount   atomic.Int32
+	mu            sync.Mutex
+	closed        bool
+	clients       map[*wsClient]struct{}
+	klineSubs     map[klineSubKey]*upstreamKlineSub
+	lastTickerAt  map[string]int64
+	closedKlineCh chan closedKlineWrite
+	wg            sync.WaitGroup
 }
 
 func newWSHub(srv *Server) *wsHub {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &wsHub{
-		server:       srv,
-		ctx:          ctx,
-		cancel:       cancel,
-		clients:      make(map[*wsClient]struct{}),
-		klineSubs:    make(map[klineSubKey]*upstreamKlineSub),
-		lastTickerAt: make(map[string]int64),
+	h := &wsHub{
+		server:        srv,
+		ctx:           ctx,
+		cancel:        cancel,
+		clients:       make(map[*wsClient]struct{}),
+		klineSubs:     make(map[klineSubKey]*upstreamKlineSub),
+		lastTickerAt:  make(map[string]int64),
+		closedKlineCh: make(chan closedKlineWrite, 256),
+	}
+	if srv != nil && srv.cache != nil {
+		h.wg.Add(1)
+		go h.klineWriteLoop()
+	}
+	return h
+}
+
+func (h *wsHub) klineWriteLoop() {
+	defer h.wg.Done()
+	for {
+		select {
+		case <-h.ctx.Done():
+			return
+		case w, ok := <-h.closedKlineCh:
+			if !ok {
+				return
+			}
+			if h.server == nil || h.server.cache == nil {
+				continue
+			}
+			ctx, cancel := context.WithTimeout(h.ctx, 2*time.Second)
+			_ = h.server.cache.UpsertKline(ctx, w.sym, w.tf, w.source, w.candle)
+			cancel()
+		}
 	}
 }
 
@@ -164,6 +198,15 @@ func (h *wsHub) observer() engine.DesktopObserver {
 				"notice": n,
 			})
 		},
+		OnKlineBatch: func(exName, sym, tf string, candles []types.Candle) {
+			if h.server == nil || len(candles) == 0 {
+				return
+			}
+			if h.server.klineMem != nil {
+				h.server.klineMem.put(exName, sym, tf, candles)
+			}
+			h.server.markBarsCacheFetched(sym, tf)
+		},
 	}
 }
 
@@ -213,11 +256,48 @@ func (h *wsHub) broadcastDiscrete(payload any) {
 	h.mu.Unlock()
 }
 
+func (h *wsHub) broadcastBarsUpdated(sym, tf string, bars []Bar) {
+	if h.hasNoClients() || len(bars) == 0 {
+		return
+	}
+	payload := struct {
+		Type   string `json:"type"`
+		Symbol string `json:"symbol"`
+		TF     string `json:"tf"`
+		Bars   []Bar  `json:"bars"`
+	}{
+		Type:   "bars_updated",
+		Symbol: sym,
+		TF:     tf,
+		Bars:   bars,
+	}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	raw := wsRawJSON(b)
+	h.mu.Lock()
+	for c := range h.clients {
+		if c.wantsKline(sym, tf) {
+			c.enqueueDiscreteRaw(raw)
+		}
+	}
+	h.mu.Unlock()
+}
+
 func (h *wsHub) onUpstreamKline(sym, tf string, candle types.Candle, closed bool) {
-	if h.server != nil && h.server.cache != nil && closed {
-		ctx, cancel := context.WithTimeout(h.ctx, 2*time.Second)
-		_ = h.server.cache.UpsertKline(ctx, sym, tf, h.server.activeExchange(), candle)
-		cancel()
+	if h.server != nil {
+		activeEx := h.server.activeExchange()
+		if h.server.klineMem != nil {
+			h.server.klineMem.upsertOne(activeEx, sym, tf, candle)
+		}
+		h.server.markBarsCacheFetched(sym, tf)
+		if closed && h.server.cache != nil {
+			select {
+			case h.closedKlineCh <- closedKlineWrite{source: activeEx, sym: sym, tf: tf, candle: candle}:
+			default:
+			}
+		}
 	}
 	if h.hasNoClients() {
 		return
@@ -280,29 +360,15 @@ func (h *wsHub) setClientSubscriptions(c *wsClient, subs []wsSubSpec) []wsSubSpe
 	newKlines := make(map[klineSubKey]bool, len(subs)*2)
 	applied := make([]wsSubSpec, 0, len(subs))
 
-	var (
-		catalogLoaded bool
-		catalog       []exchange.TradableInstrument
-		allow         map[string]bool
-	)
 	resolveSym := func(sym string) string {
 		if h.server == nil || sym == "" {
 			return sym
 		}
-		if !catalogLoaded {
-			catalogLoaded = true
-			ctx, cancel := context.WithTimeout(h.ctx, 2*time.Second)
-			c, a, err := exchange.FetchTradablePerpCatalog(ctx, h.server.activeExchange())
-			cancel()
-			if err == nil && len(a) > 0 {
-				catalog = c
-				allow = a
-			}
-		}
-		if len(allow) > 0 && !allow[sym] {
-			if resolved, ok := exchange.ResolveTradableSymbol(catalog, sym); ok && allow[resolved] {
-				return resolved
-			}
+		ctx, cancel := context.WithTimeout(h.ctx, 2*time.Second)
+		resolved, allowKnown, allowed := exchange.ResolveTradableSymbolCached(ctx, h.server.activeExchange(), sym)
+		cancel()
+		if allowKnown && allowed && resolved != "" {
+			return resolved
 		}
 		return sym
 	}

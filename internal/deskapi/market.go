@@ -2,6 +2,7 @@ package deskapi
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
@@ -61,7 +62,7 @@ func (s *Server) handleMarketBars(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	candles := s.loadBarsWithFallback(ctx, sym, tf, limit, queryBeforeTS)
+	candles, stale := s.loadBarsWithFallback(ctx, sym, tf, limit, queryBeforeTS)
 	if cursorTS > 0 {
 		filtered := make([]types.Candle, 0, len(candles))
 		for _, c := range candles {
@@ -84,22 +85,25 @@ func (s *Server) handleMarketBars(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	nowUnix := time.Now().Unix()
 	var mktCycle, symCycle *types.CycleMap
-	if cm, ok := s.getNonBlockingCycle(ctx, "BTC/USDT:USDT", nowUnix); ok {
-		mktCycle = &cm
-	}
-	if sym == "BTC/USDT:USDT" && mktCycle != nil {
-		cp := *mktCycle
-		symCycle = &cp
-	} else if cm, ok := s.getNonBlockingCycle(ctx, sym, nowUnix); ok {
-		symCycle = &cm
+	if r.URL.Query().Get("include_cycle") != "0" {
+		nowUnix := time.Now().Unix()
+		if cm, ok := s.getNonBlockingCycle(ctx, "BTC/USDT:USDT", nowUnix); ok {
+			mktCycle = &cm
+		}
+		if sym == "BTC/USDT:USDT" && mktCycle != nil {
+			cp := *mktCycle
+			symCycle = &cp
+		} else if cm, ok := s.getNonBlockingCycle(ctx, sym, nowUnix); ok {
+			symCycle = &cm
+		}
 	}
 
 	writeJSON(w, http.StatusOK, MarketBarsResponse{
 		Symbol:      sym,
 		TF:          tf,
 		Bars:        bars,
+		Stale:       stale,
 		MarketCycle: mktCycle,
 		SymbolCycle: symCycle,
 		Box:         nil,
@@ -108,8 +112,20 @@ func (s *Server) handleMarketBars(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) resolveMarketSymbol(ctx context.Context, exName, sym string) (string, bool) {
-	if catalog, allow, err := exchange.FetchTradablePerpCatalog(ctx, exName); err == nil && len(allow) > 0 && !allow[sym] {
-		if resolved, ok := exchange.ResolveTradableSymbol(catalog, sym); ok && allow[resolved] {
+	if resolved, allowKnown, allowed := exchange.ResolveTradableSymbolNonBlocking(exName, sym); allowKnown {
+		if allowed {
+			return resolved, true
+		}
+		return sym, s.isAccountSymbol(ctx, s.activeAccountExchange(), sym) || s.isCachedSymbol(ctx, exName, sym)
+	}
+	if s.isBackgroundLoopsRunning() {
+		s.warmCatalogAsync()
+		if strings.Contains(sym, "/") {
+			return sym, true
+		}
+	}
+	if resolved, allowKnown, allowed := exchange.ResolveTradableSymbolCached(ctx, exName, sym); allowKnown {
+		if allowed {
 			return resolved, true
 		}
 		return sym, s.isAccountSymbol(ctx, s.activeAccountExchange(), sym) || s.isCachedSymbol(ctx, exName, sym)
@@ -510,17 +526,82 @@ func (s *Server) clearBarsFetchCache() {
 	s.barsFetchMu.Lock()
 	clear(s.barsFetchAt)
 	s.barsFetchMu.Unlock()
+	if s.klineMem != nil {
+		s.klineMem.clear()
+	}
 }
 
-func (s *Server) warmBarsTailAsync(sym, tf string, fetchLim int) {
-	if s.cache == nil || s.bgCtx.Err() != nil {
+func (s *Server) fetchOHLCVDedup(
+	ctx context.Context,
+	ex exchange.Exchange,
+	source, sym, tf string,
+	fetchLim int,
+	beforeMs int64,
+	timeout time.Duration,
+) ([]types.Candle, error) {
+	if ex == nil {
+		return nil, nil
+	}
+	sfKey := fmt.Sprintf("%s|%s|%s|%d|%d", source, sym, tf, fetchLim, beforeMs)
+	s.barsFetchMu.Lock()
+	if s.barsInFlight == nil {
+		s.barsInFlight = make(map[string]*barsFetchCall)
+	}
+	call := s.barsInFlight[sfKey]
+	if call == nil {
+		call = &barsFetchCall{done: make(chan struct{})}
+		s.barsInFlight[sfKey] = call
+		s.bgWG.Add(1)
+		go func(c *barsFetchCall) {
+			defer s.bgWG.Done()
+			reqCtx, cancel := context.WithTimeout(s.bgCtx, timeout)
+			candles, err := ex.FetchOHLCV(reqCtx, sym, tf, fetchLim, beforeMs)
+			cancel()
+
+			c.candles = candles
+			c.err = err
+			s.barsFetchMu.Lock()
+			if s.barsInFlight[sfKey] == c {
+				delete(s.barsInFlight, sfKey)
+			}
+			s.barsFetchMu.Unlock()
+			close(c.done)
+		}(call)
+	}
+	s.barsFetchMu.Unlock()
+
+	select {
+	case <-call.done:
+		return call.candles, call.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (s *Server) persistKlinesAsync(source, sym, tf string, candles []types.Candle) {
+	if s.cache == nil || len(candles) == 0 || s.bgCtx.Err() != nil {
+		return
+	}
+	cp := make([]types.Candle, len(candles))
+	copy(cp, candles)
+	s.bgWG.Add(1)
+	go func() {
+		defer s.bgWG.Done()
+		bgCtx, cancel := context.WithTimeout(s.bgCtx, 5*time.Second)
+		defer cancel()
+		_ = s.cache.UpsertKlines(bgCtx, sym, tf, source, cp)
+	}()
+}
+
+func (s *Server) refreshBarsAsync(source, sym, tf string, fetchLim int, markGapKey, markFillKey string) {
+	if s.bgCtx.Err() != nil {
 		return
 	}
 	ex := s.ohlcvFetcher()
 	if ex == nil {
 		return
 	}
-	key := sym + "|" + tf
+	key := source + "|" + sym + "|" + tf
 	s.barsFetchMu.Lock()
 	if s.barsWarming[key] || s.bgCtx.Err() != nil {
 		s.barsFetchMu.Unlock()
@@ -530,19 +611,37 @@ func (s *Server) warmBarsTailAsync(sym, tf string, fetchLim int) {
 	s.bgWG.Add(1)
 	s.barsFetchMu.Unlock()
 
-	source := s.activeExchange()
 	go func() {
 		defer s.bgWG.Done()
-		bgCtx, cancel := context.WithTimeout(s.bgCtx, 4*time.Second)
+		defer func() {
+			s.barsFetchMu.Lock()
+			delete(s.barsWarming, key)
+			s.barsFetchMu.Unlock()
+		}()
+
+		bgCtx, cancel := context.WithTimeout(s.bgCtx, 8*time.Second)
 		defer cancel()
-		fetched, err := ex.FetchOHLCV(bgCtx, sym, tf, fetchLim, 0)
-		if err == nil && len(fetched) > 0 && s.bgCtx.Err() == nil {
-			_ = s.cache.UpsertKlines(bgCtx, sym, tf, source, fetched)
+		fetched, err := s.fetchOHLCVDedup(bgCtx, ex, source, sym, tf, fetchLim, 0, 8*time.Second)
+		if err == nil {
 			s.markBarsCacheFetched(sym, tf)
+			if markGapKey != "" {
+				s.markKeyFetched(markGapKey)
+			}
+			if markFillKey != "" {
+				s.markKeyFetched(markFillKey)
+			}
 		}
-		s.barsFetchMu.Lock()
-		delete(s.barsWarming, key)
-		s.barsFetchMu.Unlock()
+		if err == nil && len(fetched) > 0 && s.bgCtx.Err() == nil {
+			if s.klineMem != nil {
+				s.klineMem.put(source, sym, tf, fetched)
+			}
+			if s.cache != nil {
+				_ = s.cache.UpsertKlines(bgCtx, sym, tf, source, fetched)
+			}
+			if s.wsHub != nil {
+				s.wsHub.broadcastBarsUpdated(sym, tf, candlesToBars(fetched))
+			}
+		}
 	}()
 }
 
@@ -559,81 +658,115 @@ func earliestGapPrevTS(candles []types.Candle, tfSec int64) (int64, bool) {
 	return 0, false
 }
 
-func (s *Server) loadBarsWithFallback(ctx context.Context, sym, tf string, limit int, beforeTS int64) []types.Candle {
+func (s *Server) loadBarsWithFallback(ctx context.Context, sym, tf string, limit int, beforeTS int64) ([]types.Candle, bool) {
 	source := s.activeExchange()
-	var cached []types.Candle
-	if s.cache != nil {
-		cached, _ = s.cache.GetKlinesForSource(ctx, sym, tf, source, limit, beforeTS)
-	}
-
-	fetchLim := 0
-	timeout := 8 * time.Second
 	tfSec := maxInt64(60, tfDurationSec(tf))
-	histKey := ""
+
 	if beforeTS > 0 {
-		histKey = "hist|" + sym + "|" + tf + "|" + strconv.FormatInt(beforeTS/(tfSec*50), 10)
-	}
-	if len(cached) < limit {
-		if beforeTS <= 0 || len(cached) == 0 || !s.isKeyFresh(histKey, 5*time.Minute) {
-			fetchLim = limit
+		var cached []types.Candle
+		if s.cache != nil {
+			cached, _ = s.cache.GetKlinesForSource(ctx, sym, tf, source, limit, beforeTS)
 		}
-	} else if beforeTS > 0 && len(cached) > 0 {
-		if _, hasGap := earliestGapPrevTS(cached, tfSec); hasGap || beforeTS-cached[len(cached)-1].Timestamp > tfSec*2 {
-			if !s.isKeyFresh(histKey, 5*time.Minute) {
+		histKey := "hist|" + source + "|" + sym + "|" + tf + "|" + strconv.FormatInt(beforeTS/(tfSec*50), 10)
+		fetchLim := 0
+		if len(cached) < limit {
+			if len(cached) == 0 || !s.isKeyFresh(histKey, 5*time.Minute) {
 				fetchLim = limit
 			}
+		} else if len(cached) > 0 {
+			if _, hasGap := earliestGapPrevTS(cached, tfSec); hasGap || beforeTS-cached[len(cached)-1].Timestamp > tfSec*2 {
+				if !s.isKeyFresh(histKey, 5*time.Minute) {
+					fetchLim = limit
+				}
+			}
 		}
-	} else if beforeTS == 0 && len(cached) >= limit {
-		gapPrevTS, hasGap := earliestGapPrevTS(cached, tfSec)
-		if !hasGap && s.isBarsCacheFresh(sym, tf, 10*time.Second) {
-			return cached
+		if fetchLim > 0 {
+			if ex := s.ohlcvFetcher(); ex != nil {
+				fetched, err := s.fetchOHLCVDedup(ctx, ex, source, sym, tf, fetchLim, beforeTS*1000, 8*time.Second)
+				if err == nil {
+					s.markKeyFetched(histKey)
+				}
+				if err == nil && len(fetched) > 0 {
+					if s.cache != nil {
+						_ = s.cache.UpsertKlines(ctx, sym, tf, source, fetched)
+						if reloaded, rErr := s.cache.GetKlinesForSource(ctx, sym, tf, source, limit, beforeTS); rErr == nil && len(reloaded) > 0 {
+							return reloaded, false
+						}
+					}
+					return fetched, false
+				}
+			}
 		}
-		nowUnix := time.Now().Unix()
-		barAge := nowUnix - cached[len(cached)-1].Timestamp
-		if !hasGap && barAge < tfSec {
-			s.warmBarsTailAsync(sym, tf, 2)
-			return cached
-		}
-		if hasGap && s.isBarsCacheFresh(sym, tf, 10*time.Second) {
-			return cached
-		}
-		sinceTS := cached[len(cached)-1].Timestamp
-		if hasGap && gapPrevTS < sinceTS {
-			sinceTS = gapPrevTS
-		}
-		needed := int((nowUnix-sinceTS)/tfSec) + 2
-		fetchLim = minInt(limit, maxInt(2, needed))
-		timeout = 6 * time.Second
+		return cached, false
 	}
 
-	if fetchLim > 0 {
-		if ex := s.ohlcvFetcher(); ex != nil {
-			reqCtx, cancel := context.WithTimeout(ctx, timeout)
-			var beforeMs int64
-			if beforeTS > 0 {
-				beforeMs = beforeTS * 1000
+	// Live view (beforeTS == 0): check memory LRU first, then SQLite, with true SWR.
+	var cached []types.Candle
+	if mem, ok := s.klineMem.get(source, sym, tf, limit); ok && len(mem) >= limit {
+		cached = mem
+	} else {
+		if s.cache != nil {
+			cached, _ = s.cache.GetKlinesForSource(ctx, sym, tf, source, limit, 0)
+			if len(cached) > 0 && s.klineMem != nil {
+				s.klineMem.put(source, sym, tf, cached)
 			}
-			fetched, err := ex.FetchOHLCV(reqCtx, sym, tf, fetchLim, beforeMs)
-			cancel()
-			if err == nil {
-				if beforeTS > 0 {
-					s.markKeyFetched(histKey)
-				} else {
-					s.markBarsCacheFetched(sym, tf)
-				}
-			}
-			if err == nil && len(fetched) > 0 {
-				if s.cache != nil {
-					_ = s.cache.UpsertKlines(ctx, sym, tf, source, fetched)
-					if reloaded, err := s.cache.GetKlinesForSource(ctx, sym, tf, source, limit, beforeTS); err == nil && len(reloaded) > 0 {
-						return reloaded
-					}
-				}
-				return fetched
+		}
+		if len(cached) == 0 && s.klineMem != nil {
+			if mem, ok := s.klineMem.get(source, sym, tf, limit); ok {
+				cached = mem
 			}
 		}
 	}
-	return cached
+
+	minUsable := minInt(limit, 20)
+	if len(cached) >= minUsable || (len(cached) > 0 && s.isBarsCacheFresh(sym, tf, 30*time.Second)) {
+		fresh := s.isBarsCacheFresh(sym, tf, 30*time.Second)
+		gapPrevTS, hasGap := earliestGapPrevTS(cached, tfSec)
+		gapKey := "gap|" + source + "|" + sym + "|" + tf
+		fillKey := "fill|" + source + "|" + sym + "|" + tf
+		nowUnix := time.Now().Unix()
+		barAge := nowUnix - cached[len(cached)-1].Timestamp
+
+		bgFetchLim := 0
+		markGap := ""
+		markFill := ""
+		if len(cached) < limit && !s.isKeyFresh(fillKey, 2*time.Minute) {
+			bgFetchLim = limit
+			markFill = fillKey
+		} else if hasGap && !s.isKeyFresh(gapKey, 5*time.Minute) {
+			needed := int((nowUnix-gapPrevTS)/tfSec) + 2
+			bgFetchLim = minInt(limit, maxInt(4, needed))
+			markGap = gapKey
+		} else if !fresh && barAge >= tfSec {
+			needed := int(barAge/tfSec) + 2
+			bgFetchLim = minInt(limit, maxInt(4, needed))
+		} else if !fresh && barAge < tfSec {
+			bgFetchLim = 2
+		}
+
+		if bgFetchLim > 0 {
+			s.refreshBarsAsync(source, sym, tf, bgFetchLim, markGap, markFill)
+			return cached, true
+		}
+		return cached, false
+	}
+
+	// Cold path: no usable cache yet. Fetch synchronously via singleflight and persist async.
+	if ex := s.ohlcvFetcher(); ex != nil {
+		fetched, err := s.fetchOHLCVDedup(ctx, ex, source, sym, tf, limit, 0, 10*time.Second)
+		if err == nil {
+			s.markBarsCacheFetched(sym, tf)
+		}
+		if err == nil && len(fetched) > 0 {
+			merged := mergeCandlesAscending(cached, fetched, limit)
+			if s.klineMem != nil {
+				s.klineMem.put(source, sym, tf, merged)
+			}
+			s.persistKlinesAsync(source, sym, tf, fetched)
+			return merged, false
+		}
+	}
+	return cached, false
 }
 
 // loadClosedCandles returns strictly closed bars with close_time <= asOfUnix.
@@ -643,8 +776,14 @@ func (s *Server) loadClosedCandles(ctx context.Context, sym, tf string, limit in
 	if maxOpen < 0 {
 		return nil, nil
 	}
+	source := s.activeExchange()
+	if s.klineMem != nil {
+		if mem, ok := s.klineMem.getUpTo(source, sym, tf, maxOpen, limit); ok && len(mem) >= 40 {
+			return mem, nil
+		}
+	}
 	if s.cache != nil {
-		bars, err := s.cache.GetKlinesUpToForSource(ctx, sym, tf, s.activeExchange(), maxOpen, limit)
+		bars, err := s.cache.GetKlinesUpToForSource(ctx, sym, tf, source, maxOpen, limit)
 		if err == nil && (len(bars) >= 40 || strictCacheOnly) {
 			return bars, nil
 		}
@@ -652,7 +791,7 @@ func (s *Server) loadClosedCandles(ctx context.Context, sym, tf string, limit in
 	if strictCacheOnly {
 		return nil, nil
 	}
-	bars := s.loadBarsWithFallback(ctx, sym, tf, limit+2, 0)
+	bars, _ := s.loadBarsWithFallback(ctx, sym, tf, limit+2, 0)
 	var closed []types.Candle
 	for _, b := range bars {
 		if b.Timestamp+tfSec <= asOfUnix {

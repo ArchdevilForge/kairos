@@ -28,6 +28,7 @@ type MarketBarsResponse struct {
 	Symbol      string                  `json:"symbol"`
 	TF          string                  `json:"tf"`
 	Bars        []Bar                   `json:"bars"`
+	Stale       bool                    `json:"stale,omitempty"`
 	MarketCycle *types.CycleMap         `json:"market_cycle,omitempty"`
 	SymbolCycle *types.CycleMap         `json:"symbol_cycle,omitempty"`
 	Box         *types.BoxPattern       `json:"box,omitempty"`

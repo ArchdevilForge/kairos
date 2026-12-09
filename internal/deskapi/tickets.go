@@ -86,10 +86,7 @@ func (s *Server) buildTicketBundlesAndGateHealth(
 	}
 	sort.Strings(syms)
 	for _, sym := range syms {
-		cdStats, err := j.SameSymbolCooldownStats(sym, now)
-		if err != nil {
-			continue
-		}
+		cdStats := storage.SameSymbolCooldownStatsFromOutcomes(outcomes, sym, now)
 		if cdStats.ConsecutiveStops24h >= 2 || cdStats.CumulativeTrialLoss24hR <= -1.5 {
 			stillIn24h := cdStats.LastLossAt.IsZero() || now.Sub(cdStats.LastLossAt) < 24*time.Hour
 			if stillIn24h {

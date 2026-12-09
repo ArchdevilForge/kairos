@@ -34,7 +34,7 @@ const (
 	defaultSeasonPollInterval = 2 * time.Minute
 
 	defaultSeasonPerSymTimeout = 10 * time.Second
-	seasonFetchConcurrency     = 4
+	seasonFetchConcurrency     = 2
 )
 
 // seasonFeed maintains a bounded rolling window of the latest 24 closed 5m bars
@@ -47,7 +47,17 @@ type seasonFeed struct {
 	barsBySym     map[string][]cycle.SeasonBar5m
 	nowFn         func() time.Time
 	perSymTimeout time.Duration
+	onCandles     func(ctx context.Context, source, sym string, candles []types.Candle)
 	log           *slog.Logger
+}
+
+func (f *seasonFeed) setCandleSink(fn func(ctx context.Context, source, sym string, candles []types.Candle)) {
+	if f == nil {
+		return
+	}
+	f.mu.Lock()
+	f.onCandles = fn
+	f.mu.Unlock()
 }
 
 func newSeasonFeed(log *slog.Logger) *seasonFeed {
@@ -194,9 +204,21 @@ func (f *seasonFeed) pollSymbol(ctx context.Context, fetch opportunity.OHLCVFetc
 		return
 	}
 
+	f.mu.RLock()
+	sink := f.onCandles
+	f.mu.RUnlock()
+
 	f.mu.Lock()
 	f.barsBySym[sym] = mergeBoundedSeasonBars(f.barsBySym[sym], incoming, seasonWindowBars)
 	f.mu.Unlock()
+
+	if sink != nil {
+		source := ""
+		if named, ok := fetch.(interface{ Name() string }); ok {
+			source = named.Name()
+		}
+		sink(ctx, source, sym, closedCandles)
+	}
 }
 
 func ensureCandlesAscending(candles []types.Candle) []types.Candle {
