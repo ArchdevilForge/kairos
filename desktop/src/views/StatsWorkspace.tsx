@@ -983,6 +983,8 @@ function MetricCard({
           ? 'var(--state-warn)'
           : 'var(--border-strong)';
 
+  const subParts = sub.split(' · ').filter(Boolean);
+
   return (
     <div className="kairos-card kairos-card-interactive relative overflow-hidden rounded-[8px] p-3.5">
       <span
@@ -1000,10 +1002,18 @@ function MetricCard({
         {value}
       </div>
       <div
-        className="mt-1 break-words font-mono text-[10px] leading-snug tabular-nums"
+        className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[10px] leading-snug tabular-nums"
         style={{ color: 'var(--text-muted)' }}
       >
-        {sub}
+        {subParts.map((part, idx) => (
+          <span
+            key={`${idx}-${part}`}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap"
+          >
+            {idx > 0 ? <span aria-hidden="true">·</span> : null}
+            <span>{part}</span>
+          </span>
+        ))}
       </div>
     </div>
   );
