@@ -882,7 +882,7 @@ function AppShell() {
               <button
                 type="submit"
                 className="kairos-press rounded-[6px] px-3 py-1.5 text-[12px] font-medium hover:brightness-105"
-                style={{ backgroundColor: 'var(--accent-brand-solid)', color: '#FAF9F5' }}
+                style={{ backgroundColor: 'var(--accent-brand-solid)', color: 'var(--bg-canvas)' }}
               >
                 {t('app.connectRetry')}
               </button>

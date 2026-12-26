@@ -33,6 +33,21 @@ import type {
   TrainWorkspaceProps,
 } from '../types/kairos';
 import { fmtPctPoints, fmtPrice, fmtUsd } from '../utils/format';
+import {
+  DEFAULT_LEVERAGE,
+  DEFAULT_TOTAL_TRANCHES,
+  DEFAULT_TRANCHE_COUNT,
+  LEVERAGE_PRESETS,
+  MAX_PAPER_LEVERAGE,
+  TRANCHE_PRESETS,
+  calcEquivalentTranches,
+  calcTrancheMargin,
+  calcTranchePlan,
+  calcTrancheUsage,
+  formatTrancheCount,
+  validatePaperOrderSizing,
+  type TranchePreset,
+} from '../utils/positionSizing';
 import { useTraderOverlay } from '../utils/traderOverlayStore';
 
 type ReplayTf = '1h' | '15m' | '5m';
@@ -46,6 +61,7 @@ interface PaperPosition {
   entryTime: number;
   margin: number;
   leverage: number;
+  tranches: number;
   qty: number;
   feeRate: number;
   entryFee: number;
@@ -63,6 +79,7 @@ interface PaperTradeRecord {
   exitTime: number;
   margin: number;
   leverage: number;
+  tranches?: number;
   grossPnl: number;
   feeUsd: number;
   netPnl: number;
@@ -274,8 +291,13 @@ interface PersistedPaperAccount {
   balance: number;
   cumulativeFees: number;
   trades: PaperTradeRecord[];
+  selectedTranches: TranchePreset | null;
   marginInput: number;
   leverage: number;
+}
+
+function isTranchePreset(raw: unknown): raw is TranchePreset {
+  return raw === 1 || raw === 2 || raw === 3;
 }
 
 function isValidTradeRecord(raw: unknown): raw is PaperTradeRecord {
@@ -297,6 +319,7 @@ function isValidTradeRecord(raw: unknown): raw is PaperTradeRecord {
     Number.isFinite(r.margin) &&
     typeof r.leverage === 'number' &&
     Number.isFinite(r.leverage) &&
+    (r.tranches === undefined || (typeof r.tranches === 'number' && Number.isFinite(r.tranches))) &&
     typeof r.grossPnl === 'number' &&
     Number.isFinite(r.grossPnl) &&
     typeof r.feeUsd === 'number' &&
@@ -310,12 +333,14 @@ function isValidTradeRecord(raw: unknown): raw is PaperTradeRecord {
 }
 
 function loadPersistedPaperAccount(): PersistedPaperAccount {
+  const defaultMargin = calcTrancheMargin(INITIAL_BALANCE_USD, DEFAULT_TRANCHE_COUNT);
   const defaults: PersistedPaperAccount = {
     balance: INITIAL_BALANCE_USD,
     cumulativeFees: 0,
     trades: [],
-    marginInput: 500,
-    leverage: 5,
+    selectedTranches: DEFAULT_TRANCHE_COUNT,
+    marginInput: defaultMargin,
+    leverage: DEFAULT_LEVERAGE,
   };
   try {
     const raw = window.localStorage.getItem(PAPER_ACCOUNT_STORAGE_KEY);
@@ -332,20 +357,33 @@ function loadPersistedPaperAccount(): PersistedPaperAccount {
       parsed.cumulativeFees >= 0
         ? parsed.cumulativeFees
         : 0;
+    const hasSelectedField = 'selectedTranches' in parsed;
+    const selectedTranches: TranchePreset | null = !hasSelectedField
+      ? DEFAULT_TRANCHE_COUNT
+      : isTranchePreset(parsed.selectedTranches)
+        ? parsed.selectedTranches
+        : parsed.selectedTranches === null
+          ? null
+          : DEFAULT_TRANCHE_COUNT;
     const marginInput =
-      typeof parsed.marginInput === 'number' &&
-      Number.isFinite(parsed.marginInput) &&
-      parsed.marginInput > 0
-        ? parsed.marginInput
-        : 500;
+      selectedTranches !== null
+        ? calcTrancheMargin(balance, selectedTranches)
+        : typeof parsed.marginInput === 'number' &&
+            Number.isFinite(parsed.marginInput) &&
+            parsed.marginInput > 0
+          ? parsed.marginInput
+          : calcTrancheMargin(balance, DEFAULT_TRANCHE_COUNT);
     const leverage =
-      typeof parsed.leverage === 'number' && Number.isFinite(parsed.leverage) && parsed.leverage > 0
+      typeof parsed.leverage === 'number' &&
+      Number.isFinite(parsed.leverage) &&
+      parsed.leverage >= 1 &&
+      parsed.leverage <= MAX_PAPER_LEVERAGE
         ? parsed.leverage
-        : 5;
+        : DEFAULT_LEVERAGE;
     const trades = Array.isArray(parsed.trades)
       ? parsed.trades.filter(isValidTradeRecord).slice(0, MAX_PERSISTED_TRADES)
       : [];
-    return { balance, cumulativeFees, trades, marginInput, leverage };
+    return { balance, cumulativeFees, trades, selectedTranches, marginInput, leverage };
   } catch {
     return defaults;
   }
@@ -487,7 +525,13 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   const initialAccount = useMemo(() => loadPersistedPaperAccount(), []);
   const [balance, setBalance] = useState<number>(() => initialAccount.balance);
   const [cumulativeFees, setCumulativeFees] = useState<number>(() => initialAccount.cumulativeFees);
+  const [selectedTranches, setSelectedTranches] = useState<TranchePreset | null>(
+    () => initialAccount.selectedTranches,
+  );
   const [marginInput, setMarginInput] = useState<number>(() => initialAccount.marginInput);
+  const [marginText, setMarginText] = useState<string>(() =>
+    initialAccount.marginInput > 0 ? initialAccount.marginInput.toFixed(2) : '',
+  );
   const [leverage, setLeverage] = useState<number>(() => initialAccount.leverage);
   const [slInput, setSlInput] = useState<string>('');
   const [tpInput, setTpInput] = useState<string>('');
@@ -501,11 +545,19 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   const drawingIdRef = useRef<number>(1);
 
   useEffect(() => {
+    if (selectedTranches === null) return;
+    const synced = calcTrancheMargin(balance, selectedTranches);
+    setMarginInput(synced);
+    setMarginText(synced > 0 ? synced.toFixed(2) : '');
+  }, [balance, selectedTranches]);
+
+  useEffect(() => {
     try {
       const payload: PersistedPaperAccount = {
         balance,
         cumulativeFees,
         trades: trades.slice(0, MAX_PERSISTED_TRADES),
+        selectedTranches,
         marginInput,
         leverage,
       };
@@ -513,7 +565,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     } catch {
       // Ignore storage error.
     }
-  }, [balance, cumulativeFees, leverage, marginInput, trades]);
+  }, [balance, cumulativeFees, leverage, marginInput, selectedTranches, trades]);
 
   // Refs for race-free async operations and chart sync
   const loadReqIdRef = useRef<number>(0);
@@ -782,6 +834,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
           exitTime,
           margin: targetPos.margin,
           leverage: targetPos.leverage,
+          tranches: targetPos.tranches,
           grossPnl,
           feeUsd,
           netPnl: realizedPnl,
@@ -1242,8 +1295,16 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   const openPaperPosition = useCallback(
     (side: 'long' | 'short') => {
       if (!dataset || markPrice <= 0 || visible5mBars.length === 0 || position) return;
-      if (!Number.isFinite(marginInput) || marginInput <= 0 || marginInput > balance) {
-        setTradeErr(t('train.err.badMargin'));
+      const availableMargin = Math.max(0, balance);
+      const sizingCheck = validatePaperOrderSizing({
+        margin: marginInput,
+        leverage,
+        availableMargin,
+        totalCapital: balance,
+        symbol: dataset.symbol,
+      });
+      if (!sizingCheck.ok && sizingCheck.errorKey) {
+        setTradeErr(t(sizingCheck.errorKey));
         return;
       }
       const slVal = parsePositiveFloat(slInput);
@@ -1272,12 +1333,17 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
         }
       }
 
-      const notional = marginInput * leverage;
+      const effectiveMargin = Math.min(balance, marginInput);
+      const notional = effectiveMargin * leverage;
       const qty = notional / markPrice;
       const feeRate = feeRatePct / 100;
       const entryFee = notional * feeRate;
       const barTime = visible5mBars[visible5mBars.length - 1].time;
       const id = `paper-${Date.now()}`;
+      const tranches =
+        selectedTranches !== null
+          ? selectedTranches
+          : (calcEquivalentTranches(balance, effectiveMargin) ?? sizingCheck.tranches);
 
       setPosition({
         id,
@@ -1285,8 +1351,9 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
         side,
         entryPrice: markPrice,
         entryTime: barTime,
-        margin: marginInput,
+        margin: effectiveMargin,
         leverage,
+        tranches,
         qty,
         feeRate,
         entryFee,
@@ -1313,7 +1380,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       ]);
       setTradeErr(null);
     },
-    [balance, dataset, feeRatePct, leverage, marginInput, markPrice, position, slInput, t, tpInput, visible5mBars],
+    [balance, dataset, feeRatePct, leverage, marginInput, markPrice, position, selectedTranches, slInput, t, tpInput, visible5mBars],
   );
 
   // Sync live SL/TP edits back onto open position
@@ -1560,6 +1627,69 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   const equity = balance + activeUnrealized.netPnl;
   const totalPnl = equity - INITIAL_BALANCE_USD;
   const totalRoePct = (totalPnl / INITIAL_BALANCE_USD) * 100;
+  const tranchePlan = useMemo(() => calcTranchePlan(balance, leverage), [balance, leverage]);
+  const lockedMargin = position ? position.margin : 0;
+  const trancheUsage = useMemo(
+    () => calcTrancheUsage(balance, lockedMargin),
+    [balance, lockedMargin],
+  );
+  const orderValidation = useMemo(
+    () =>
+      validatePaperOrderSizing({
+        margin: marginInput,
+        leverage,
+        availableMargin: trancheUsage.freeMargin,
+        totalCapital: balance,
+        symbol: activeSym,
+      }),
+    [activeSym, balance, leverage, marginInput, trancheUsage.freeMargin],
+  );
+  const plannedTranches =
+    selectedTranches !== null
+      ? selectedTranches
+      : (calcEquivalentTranches(balance, marginInput) ?? 0);
+  const activePosLiqPrice = useMemo(
+    () => (position ? calcLiqPrice(position.entryPrice, position.side, position.leverage) : 0),
+    [position],
+  );
+  const slBeyondLiqWarn = useMemo(() => {
+    const slVal = parsePositiveFloat(slInput);
+    if (!Number.isFinite(slVal) || markPrice <= 0) return false;
+    if (position) {
+      return position.side === 'long'
+        ? slVal <= activePosLiqPrice
+        : slVal >= activePosLiqPrice;
+    }
+    const longLiq = calcLiqPrice(markPrice, 'long', leverage);
+    const shortLiq = calcLiqPrice(markPrice, 'short', leverage);
+    return slVal < markPrice ? slVal <= longLiq : slVal >= shortLiq;
+  }, [activePosLiqPrice, leverage, markPrice, position, slInput]);
+
+  const handleSelectTranche = useCallback(
+    (preset: TranchePreset) => {
+      const nextMargin = calcTrancheMargin(balance, preset);
+      setSelectedTranches(preset);
+      setMarginInput(nextMargin);
+      setMarginText(nextMargin > 0 ? nextMargin.toFixed(2) : '');
+      setTradeErr(null);
+    },
+    [balance],
+  );
+
+  const handleManualMarginChange = useCallback((raw: string) => {
+    setMarginText(raw);
+    setSelectedTranches(null);
+    const parsed = parsePositiveFloat(raw);
+    setMarginInput(Number.isFinite(parsed) ? parsed : 0);
+    setTradeErr(null);
+  }, []);
+
+  const handleManualLeverageChange = useCallback((raw: string) => {
+    const val = Number(raw);
+    if (!Number.isFinite(val)) return;
+    setLeverage(Math.max(1, Math.min(MAX_PAPER_LEVERAGE, Math.round(val))));
+    setTradeErr(null);
+  }, []);
   const { winCount, winRatePct } = useMemo(() => {
     let wins = 0;
     for (const tr of trades) {
@@ -1628,6 +1758,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   const isTpPickActive = sharedDrawMode === 'none' && pickTarget === 'tp';
 
   const handleResetAccount = useCallback(() => {
+    const resetMargin = calcTrancheMargin(INITIAL_BALANCE_USD, DEFAULT_TRANCHE_COUNT);
     setPlaying(false);
     setPosition(null);
     setSlInput('');
@@ -1638,6 +1769,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     setFills([]);
     setBalance(INITIAL_BALANCE_USD);
     setCumulativeFees(0);
+    setSelectedTranches(DEFAULT_TRANCHE_COUNT);
+    setMarginInput(resetMargin);
+    setMarginText(resetMargin.toFixed(2));
+    setLeverage(DEFAULT_LEVERAGE);
     setTradeErr(null);
     try {
       window.localStorage.removeItem(PAPER_ACCOUNT_STORAGE_KEY);
@@ -2083,11 +2218,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
 
         {/* Right Paper Trading Sidebar */}
         <aside
-          className="kairos-contain-panel flex w-[264px] shrink-0 flex-col overflow-y-auto border-l p-2.5 space-y-2.5"
+          className="kairos-contain-panel flex w-[284px] shrink-0 flex-col overflow-y-auto border-l p-2.5 space-y-2.5"
           style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
         >
-          {/* Account HUD */}
-          <div className="kairos-card rounded-[8px] p-2 space-y-1.5">
+          {/* Account & 3-Tranche Position Management HUD */}
+          <div className="kairos-card rounded-[8px] p-2.5 space-y-2">
             <div className="flex items-center justify-between text-[10px]">
               <span style={{ color: 'var(--text-secondary)' }}>{t('train.equity')}</span>
               <button
@@ -2117,12 +2252,95 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                 {fmtUsd(totalPnl, true)} ({fmtPctPoints(totalRoePct, 1)})
               </span>
             </div>
+
+            {/* 3-Tranche Sizing Summary */}
+            <div
+              className="space-y-1.5 rounded-[6px] border p-2"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-hairline)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-1 text-[10px]">
+                <span className="shrink-0 whitespace-nowrap font-semibold" style={{ color: 'var(--accent-brand-text)' }}>
+                  {t('train.trancheRuleTitle')}
+                </span>
+                <span className="shrink-0 whitespace-nowrap font-mono tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                  {t('train.trancheStatus', {
+                    used: formatTrancheCount(trancheUsage.usedTranches),
+                    rem: formatTrancheCount(trancheUsage.remainingTranches),
+                  })}
+                </span>
+              </div>
+
+              {/* 3-Slot Visual Tranche Bar */}
+              <div className="grid grid-cols-3 gap-1" aria-hidden="true">
+                {Array.from({ length: DEFAULT_TOTAL_TRANCHES }, (_, idx) => {
+                  const slot = idx + 1;
+                  const usedFill = Math.max(0, Math.min(1, trancheUsage.usedTranches - idx));
+                  const pendingSelected = !position && plannedTranches >= slot - 0.03;
+                  return (
+                    <div
+                      key={slot}
+                      className="h-1.5 overflow-hidden rounded-full border"
+                      style={{
+                        backgroundColor: pendingSelected
+                          ? 'var(--accent-brand-soft)'
+                          : 'var(--bg-surface)',
+                        borderColor:
+                          usedFill > 0 || pendingSelected
+                            ? 'var(--accent-brand)'
+                            : 'var(--border-hairline)',
+                      }}
+                    >
+                      {usedFill > 0 ? (
+                        <div
+                          className="h-full"
+                          style={{
+                            width: `${Math.round(usedFill * 100)}%`,
+                            backgroundColor: 'var(--accent-brand)',
+                          }}
+                        />
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5 pt-0.5 font-mono text-[10px] tabular-nums">
+                <div>
+                  <div className="text-[9px]" style={{ color: 'var(--text-muted)' }}>
+                    {t('train.totalCapital')}
+                  </div>
+                  <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    {fmtUsd(tranchePlan.totalCapital)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[9px]" style={{ color: 'var(--text-muted)' }}>
+                    {t('train.unitMargin')}
+                  </div>
+                  <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    {fmtUsd(tranchePlan.unitMargin)}
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[9px]" style={{ color: 'var(--text-muted)' }}>
+                    {t('train.unitNotional5x')}
+                  </div>
+                  <div className="font-semibold" style={{ color: 'var(--accent-brand-text)' }}>
+                    {fmtUsd(tranchePlan.unitNotional5x)}
+                  </div>
+                </div>
+              </div>
+            </div>
+
             <div
               className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 border-t pt-1 font-mono text-[10px] tabular-nums"
               style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}
             >
               <span>
-                {t('train.balance')}: {fmtUsd(balance)}
+                {t('train.balance')}: {fmtUsd(trancheUsage.freeMargin)}
               </span>
               <span>
                 {t('train.winRate')}: {winRatePct != null ? `${winRatePct.toFixed(0)}% (${winCount}/${trades.length})` : '--'}
@@ -2179,11 +2397,12 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                       position.side === 'long'
                         ? 'var(--candle-bull-soft)'
                         : 'var(--candle-bear-soft)',
-                    color: position.side === 'long' ? 'var(--candle-bull)' : 'var(--candle-bear)',
+                    color: position.side === 'long' ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
                   }}
                 >
                   {position.side === 'long' ? t('train.dirLong') : t('train.dirShort')}{' '}
-                  {position.leverage}x
+                  {position.leverage}x ·{' '}
+                  {t('train.trancheBadge', { count: formatTrancheCount(position.tranches) })}
                 </span>
                 <span className="font-mono text-[10px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
                   {fmtUsd(position.margin * position.leverage)}
@@ -2212,6 +2431,16 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                   </div>
                 </div>
               </div>
+              <div className="grid grid-cols-2 gap-1 font-mono text-[10px] tabular-nums">
+                <div>
+                  <div style={{ color: 'var(--text-muted)' }}>{t('train.usedMargin')}</div>
+                  <div style={{ color: 'var(--text-primary)' }}>{fmtUsd(position.margin)}</div>
+                </div>
+                <div className="text-right">
+                  <div style={{ color: 'var(--text-muted)' }}>{t('train.liqEst')}</div>
+                  <div style={{ color: 'var(--state-warn)' }}>{fmtPrice(activePosLiqPrice)}</div>
+                </div>
+              </div>
               <div
                 className="flex items-center justify-between font-mono text-[10px] tabular-nums"
                 style={{ color: 'var(--text-muted)' }}
@@ -2227,7 +2456,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
               <div className="grid grid-cols-2 gap-1.5">
                 <div className="space-y-0.5">
                   <div className="flex items-center justify-between text-[10px]">
-                    <span style={{ color: 'var(--candle-bear)' }}>{t('train.stopLoss')}</span>
+                    <span style={{ color: 'var(--pnl-neg)' }}>{t('train.stopLoss')}</span>
                     <button
                       type="button"
                       onClick={() => togglePickMode('sl')}
@@ -2235,7 +2464,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                       style={{
                         backgroundColor:
                           isSlPickActive ? 'var(--candle-bear-soft)' : 'var(--bg-elevated)',
-                        color: isSlPickActive ? 'var(--candle-bear)' : 'var(--text-secondary)',
+                        color: isSlPickActive ? 'var(--pnl-neg)' : 'var(--text-secondary)',
                       }}
                     >
                       <Crosshair className="h-2.5 w-2.5" />
@@ -2258,7 +2487,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                 </div>
                 <div className="space-y-0.5">
                   <div className="flex items-center justify-between text-[10px]">
-                    <span style={{ color: 'var(--candle-bull)' }}>{t('train.takeProfit')}</span>
+                    <span style={{ color: 'var(--pnl-pos)' }}>{t('train.takeProfit')}</span>
                     <button
                       type="button"
                       onClick={() => togglePickMode('tp')}
@@ -2266,7 +2495,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                       style={{
                         backgroundColor:
                           isTpPickActive ? 'var(--candle-bull-soft)' : 'var(--bg-elevated)',
-                        color: isTpPickActive ? 'var(--candle-bull)' : 'var(--text-secondary)',
+                        color: isTpPickActive ? 'var(--pnl-pos)' : 'var(--text-secondary)',
                       }}
                     >
                       <Crosshair className="h-2.5 w-2.5" />
@@ -2288,6 +2517,19 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                   />
                 </div>
               </div>
+
+              {slBeyondLiqWarn ? (
+                <div
+                  className="rounded border px-2 py-1 text-[10px]"
+                  style={{
+                    backgroundColor: 'var(--state-warn-soft)',
+                    borderColor: 'var(--state-warn)',
+                    color: 'var(--state-warn)',
+                  }}
+                >
+                  {t('train.slBeyondLiq')}
+                </div>
+              ) : null}
 
               <div className="grid grid-cols-2 gap-1.5">
                 <button
@@ -2328,58 +2570,137 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
             </div>
           ) : (
             <div className="kairos-card rounded-[8px] p-2.5 space-y-2">
-              {/* Margin & Presets */}
-              <div className="space-y-1">
+              {/* Fixed 1/2/3 Tranche Quick Sizing */}
+              <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-[10px]">
-                  <span style={{ color: 'var(--text-secondary)' }}>{t('train.margin')}</span>
-                  <span className="font-mono tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                    {t('train.notional')}: {fmtUsd(marginInput * leverage)}
+                  <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    {t('train.quickSizeLabel')}
+                  </span>
+                  <span
+                    className="font-mono font-medium tabular-nums"
+                    style={{ color: 'var(--accent-brand-text)' }}
+                  >
+                    {selectedTranches !== null
+                      ? `${t('train.tranchePreset', { count: selectedTranches })} · ${leverage}x`
+                      : t('train.trancheCustom', { count: formatTrancheCount(plannedTranches) })}
                   </span>
                 </div>
-                <div className="grid grid-cols-4 gap-1">
-                  {[200, 500, 1000, 2000].map((amt) => (
-                    <button
-                      key={amt}
-                      type="button"
-                      onClick={() => setMarginInput(amt)}
-                      className="rounded border py-1 font-mono text-[10px] tabular-nums"
-                      style={{
-                        backgroundColor:
-                          marginInput === amt ? 'var(--bg-elevated)' : 'var(--bg-surface)',
-                        borderColor:
-                          marginInput === amt ? 'var(--accent-brand)' : 'var(--border-hairline)',
-                        color:
-                          marginInput === amt ? 'var(--accent-brand)' : 'var(--text-secondary)',
-                      }}
-                    >
-                      ${amt}
-                    </button>
-                  ))}
+                <div className="grid grid-cols-3 gap-1.5">
+                  {TRANCHE_PRESETS.map((units) => {
+                    const active = selectedTranches === units;
+                    const presetMargin = calcTrancheMargin(balance, units);
+                    const presetNotional = presetMargin * leverage;
+                    return (
+                      <button
+                        key={units}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => handleSelectTranche(units)}
+                        className="kairos-press flex flex-col items-center rounded-[6px] border px-1.5 py-1.5 text-center font-mono tabular-nums"
+                        style={{
+                          backgroundColor: active ? 'var(--accent-brand-soft)' : 'var(--bg-canvas)',
+                          borderColor: active ? 'var(--accent-brand)' : 'var(--border-hairline)',
+                          color: active ? 'var(--accent-brand-text)' : 'var(--text-primary)',
+                        }}
+                      >
+                        <span className="text-[11px] font-semibold">
+                          {t('train.tranchePreset', { count: units })}
+                        </span>
+                        <span
+                          className="mt-0.5 text-[9px]"
+                          style={{ color: active ? 'var(--accent-brand-text)' : 'var(--text-muted)' }}
+                        >
+                          {fmtUsd(presetNotional)}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
-              {/* Leverage */}
-              <div className="flex items-center justify-between text-[10px]">
-                <span style={{ color: 'var(--text-secondary)' }}>{t('train.leverage')}</span>
-                <div className="flex gap-1">
-                  {[1, 3, 5, 10].map((lv) => (
-                    <button
-                      key={lv}
-                      type="button"
-                      onClick={() => setLeverage(lv)}
-                      className="rounded border px-2 py-0.5 font-mono tabular-nums"
-                      style={{
-                        backgroundColor:
-                          leverage === lv ? 'var(--bg-elevated)' : 'var(--bg-surface)',
-                        borderColor:
-                          leverage === lv ? 'var(--accent-brand)' : 'var(--border-hairline)',
-                        color: leverage === lv ? 'var(--accent-brand)' : 'var(--text-secondary)',
-                      }}
-                    >
-                      {lv}x
-                    </button>
-                  ))}
+              {/* Manual Margin Fine-Tune + Live Notional */}
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[10px]">
+                  <label htmlFor="train-margin-input" style={{ color: 'var(--text-secondary)' }}>
+                    {t('train.manualFineTune')}
+                  </label>
+                  <span className="font-mono tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                    {t('train.notional')}: {fmtUsd(orderValidation.notional)}
+                  </span>
                 </div>
+                <input
+                  id="train-margin-input"
+                  type="number"
+                  min={0}
+                  step="50"
+                  value={marginText}
+                  onChange={(e) => handleManualMarginChange(e.target.value)}
+                  className="w-full rounded-[6px] border px-2 py-1 font-mono text-[11px] tabular-nums outline-none focus:border-[var(--accent-brand)]"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor:
+                      orderValidation.errorKey === 'train.err.badMargin'
+                        ? 'var(--candle-bear)'
+                        : 'var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+                {orderValidation.errorKey === 'train.err.badMargin' ? (
+                  <div className="text-[10px]" style={{ color: 'var(--pnl-neg)' }}>
+                    {t('train.err.badMargin')}
+                  </div>
+                ) : null}
+              </div>
+
+              {/* Leverage Presets (Default 5x) + Manual Fine-Tune */}
+              <div className="space-y-1 text-[10px]">
+                <div className="flex items-center justify-between gap-1">
+                  <span style={{ color: 'var(--text-secondary)' }}>{t('train.leverage')}</span>
+                  <div className="flex items-center gap-1">
+                    {LEVERAGE_PRESETS.map((lv) => (
+                      <button
+                        key={lv}
+                        type="button"
+                        aria-pressed={leverage === lv}
+                        onClick={() => {
+                          setLeverage(lv);
+                          setTradeErr(null);
+                        }}
+                        className="rounded border px-1.5 py-0.5 font-mono tabular-nums"
+                        style={{
+                          backgroundColor:
+                            leverage === lv ? 'var(--accent-brand-soft)' : 'var(--bg-canvas)',
+                          borderColor:
+                            leverage === lv ? 'var(--accent-brand)' : 'var(--border-hairline)',
+                          color:
+                            leverage === lv ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {lv}x
+                      </button>
+                    ))}
+                    <input
+                      type="number"
+                      aria-label={t('train.leverage')}
+                      min={1}
+                      max={MAX_PAPER_LEVERAGE}
+                      step={1}
+                      value={leverage}
+                      onChange={(e) => handleManualLeverageChange(e.target.value)}
+                      className="w-11 rounded border px-1 py-0.5 text-center font-mono text-[10px] tabular-nums outline-none focus:border-[var(--accent-brand)]"
+                      style={{
+                        backgroundColor: 'var(--bg-canvas)',
+                        borderColor: 'var(--border-hairline)',
+                        color: 'var(--text-primary)',
+                      }}
+                    />
+                  </div>
+                </div>
+                {orderValidation.exceedsRecommendedLev ? (
+                  <div className="text-right text-[10px]" style={{ color: 'var(--state-warn)' }}>
+                    {t('train.levWarn', { max: orderValidation.recommendedMaxLev })}
+                  </div>
+                ) : null}
               </div>
 
               {/* Per-Side Fee Rate & Estimated Round-Trip Cost */}
@@ -2395,10 +2716,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                         className="rounded border px-1.5 py-0.5 font-mono tabular-nums"
                         style={{
                           backgroundColor:
-                            feeRatePct === rate ? 'var(--bg-elevated)' : 'var(--bg-surface)',
+                            feeRatePct === rate ? 'var(--accent-brand-soft)' : 'var(--bg-canvas)',
                           borderColor:
                             feeRatePct === rate ? 'var(--accent-brand)' : 'var(--border-hairline)',
-                          color: feeRatePct === rate ? 'var(--accent-brand)' : 'var(--text-secondary)',
+                          color:
+                            feeRatePct === rate ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
                         }}
                       >
                         {rate}%
@@ -2412,7 +2734,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                 >
                   <span>{t('train.estFee')}</span>
                   <span style={{ color: 'var(--pnl-neg)' }}>
-                    {fmtUsd(-(marginInput * leverage * (feeRatePct / 100) * 2), true)}
+                    {fmtUsd(-(orderValidation.notional * (feeRatePct / 100) * 2), true)}
                   </span>
                 </div>
               </div>
@@ -2421,7 +2743,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
               <div className="grid grid-cols-2 gap-1.5">
                 <div className="space-y-0.5">
                   <div className="flex items-center justify-between text-[10px]">
-                    <span style={{ color: 'var(--candle-bear)' }}>{t('train.stopLoss')}</span>
+                    <span style={{ color: 'var(--pnl-neg)' }}>{t('train.stopLoss')}</span>
                     <button
                       type="button"
                       onClick={() => togglePickMode('sl')}
@@ -2429,7 +2751,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                       style={{
                         backgroundColor:
                           isSlPickActive ? 'var(--candle-bear-soft)' : 'var(--bg-elevated)',
-                        color: isSlPickActive ? 'var(--candle-bear)' : 'var(--text-secondary)',
+                        color: isSlPickActive ? 'var(--pnl-neg)' : 'var(--text-secondary)',
                       }}
                     >
                       <Crosshair className="h-2.5 w-2.5" />
@@ -2444,7 +2766,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     placeholder={isSlPickActive ? t('train.pickingPrice') : '--'}
                     className="w-full rounded border px-2 py-1 font-mono text-[11px] tabular-nums"
                     style={{
-                      backgroundColor: 'var(--bg-surface)',
+                      backgroundColor: 'var(--bg-canvas)',
                       borderColor:
                         isSlPickActive ? 'var(--candle-bear)' : 'var(--border-hairline)',
                       color: 'var(--text-primary)',
@@ -2453,7 +2775,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                 </div>
                 <div className="space-y-0.5">
                   <div className="flex items-center justify-between text-[10px]">
-                    <span style={{ color: 'var(--candle-bull)' }}>{t('train.takeProfit')}</span>
+                    <span style={{ color: 'var(--pnl-pos)' }}>{t('train.takeProfit')}</span>
                     <button
                       type="button"
                       onClick={() => togglePickMode('tp')}
@@ -2461,7 +2783,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                       style={{
                         backgroundColor:
                           isTpPickActive ? 'var(--candle-bull-soft)' : 'var(--bg-elevated)',
-                        color: isTpPickActive ? 'var(--candle-bull)' : 'var(--text-secondary)',
+                        color: isTpPickActive ? 'var(--pnl-pos)' : 'var(--text-secondary)',
                       }}
                     >
                       <Crosshair className="h-2.5 w-2.5" />
@@ -2476,7 +2798,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     placeholder={isTpPickActive ? t('train.pickingPrice') : '--'}
                     className="w-full rounded border px-2 py-1 font-mono text-[11px] tabular-nums"
                     style={{
-                      backgroundColor: 'var(--bg-surface)',
+                      backgroundColor: 'var(--bg-canvas)',
                       borderColor:
                         isTpPickActive ? 'var(--candle-bull)' : 'var(--border-hairline)',
                       color: 'var(--text-primary)',
@@ -2484,6 +2806,19 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                   />
                 </div>
               </div>
+
+              {slBeyondLiqWarn ? (
+                <div
+                  className="rounded border px-2 py-1 text-[10px]"
+                  style={{
+                    backgroundColor: 'var(--state-warn-soft)',
+                    borderColor: 'var(--state-warn)',
+                    color: 'var(--state-warn)',
+                  }}
+                >
+                  {t('train.slBeyondLiq')}
+                </div>
+              ) : null}
 
               <div className="text-[10px] leading-snug" style={{ color: 'var(--text-muted)' }}>
                 {t('train.chartClickHint')}
@@ -2493,13 +2828,13 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
               <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
-                  disabled={loading || markPrice <= 0}
+                  disabled={loading || markPrice <= 0 || !orderValidation.ok}
                   onClick={() => openPaperPosition('long')}
                   className="kairos-press flex items-center justify-center gap-1 rounded-[6px] border py-2 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
                   style={{
                     backgroundColor: 'var(--candle-bull-soft)',
                     borderColor: 'var(--candle-bull)',
-                    color: 'var(--candle-bull)',
+                    color: 'var(--pnl-pos)',
                   }}
                 >
                   <TrendingUp className="h-3.5 w-3.5" />
@@ -2507,13 +2842,13 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                 </button>
                 <button
                   type="button"
-                  disabled={loading || markPrice <= 0}
+                  disabled={loading || markPrice <= 0 || !orderValidation.ok}
                   onClick={() => openPaperPosition('short')}
                   className="kairos-press flex items-center justify-center gap-1 rounded-[6px] border py-2 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
                   style={{
                     backgroundColor: 'var(--candle-bear-soft)',
                     borderColor: 'var(--candle-bear)',
-                    color: 'var(--candle-bear)',
+                    color: 'var(--pnl-neg)',
                   }}
                 >
                   <TrendingDown className="h-3.5 w-3.5" />
@@ -2553,52 +2888,61 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
               </div>
             ) : (
               <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5">
-                {trades.map((tr) => (
-                  <div
-                    key={tr.id}
-                    className="kairos-list-item kairos-row rounded-[6px] border px-2 py-1.5 font-mono text-[10px] tabular-nums"
-                    style={{
-                      backgroundColor: 'var(--bg-canvas)',
-                      borderColor: 'var(--border-hairline)',
-                    }}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span>
-                        <strong
+                {trades.map((tr) => {
+                  const trUnits =
+                    tr.tranches && tr.tranches > 0
+                      ? tr.tranches
+                      : calcEquivalentTranches(INITIAL_BALANCE_USD, tr.margin);
+                  return (
+                    <div
+                      key={tr.id}
+                      className="kairos-list-item kairos-row rounded-[6px] border px-2 py-1.5 font-mono text-[10px] tabular-nums"
+                      style={{
+                        backgroundColor: 'var(--bg-canvas)',
+                        borderColor: 'var(--border-hairline)',
+                      }}
+                    >
+                      <div className="flex items-center justify-between">
+                        <span>
+                          <strong
+                            style={{
+                              color: tr.side === 'long' ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                            }}
+                          >
+                            {tr.side === 'long' ? 'L' : 'S'} {tr.leverage}x
+                            {trUnits != null
+                              ? ` · ${t('train.trancheBadge', { count: formatTrancheCount(trUnits) })}`
+                              : ''}
+                          </strong>{' '}
+                          <span style={{ color: 'var(--text-secondary)' }}>
+                            {stripQuoteSuffix(tr.symbol)}
+                          </span>
+                        </span>
+                        <span
+                          className="font-semibold"
                           style={{
-                            color: tr.side === 'long' ? 'var(--candle-bull)' : 'var(--candle-bear)',
+                            color:
+                              tr.netPnl > 0
+                                ? 'var(--pnl-pos)'
+                                : tr.netPnl < 0
+                                  ? 'var(--pnl-neg)'
+                                  : 'var(--text-secondary)',
                           }}
                         >
-                          {tr.side === 'long' ? 'L' : 'S'} {tr.leverage}x
-                        </strong>{' '}
-                        <span style={{ color: 'var(--text-secondary)' }}>
-                          {stripQuoteSuffix(tr.symbol)}
+                          {fmtUsd(tr.netPnl, true)} ({fmtPctPoints(tr.roePct, 1)})
                         </span>
-                      </span>
-                      <span
-                        className="font-semibold"
-                        style={{
-                          color:
-                            tr.netPnl > 0
-                              ? 'var(--pnl-pos)'
-                              : tr.netPnl < 0
-                                ? 'var(--pnl-neg)'
-                                : 'var(--text-secondary)',
-                        }}
-                      >
-                        {fmtUsd(tr.netPnl, true)} ({fmtPctPoints(tr.roePct, 1)})
-                      </span>
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between" style={{ color: 'var(--text-muted)' }}>
+                        <span>
+                          {fmtPrice(tr.entryPrice)} → {fmtPrice(tr.exitPrice)}
+                        </span>
+                        <span>
+                          {t('train.feePaid')} {fmtUsd(-tr.feeUsd, true)} · {t(`train.reason.${tr.reason}` as Parameters<typeof t>[0])}
+                        </span>
+                      </div>
                     </div>
-                    <div className="mt-0.5 flex items-center justify-between" style={{ color: 'var(--text-muted)' }}>
-                      <span>
-                        {fmtPrice(tr.entryPrice)} → {fmtPrice(tr.exitPrice)}
-                      </span>
-                      <span>
-                        {t('train.feePaid')} {fmtUsd(-tr.feeUsd, true)} · {t(`train.reason.${tr.reason}` as Parameters<typeof t>[0])}
-                      </span>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

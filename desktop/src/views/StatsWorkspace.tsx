@@ -20,6 +20,12 @@ import {
   fmtRatioPct,
   fmtUsd,
 } from '../utils/format';
+import {
+  calcEquivalentTranches,
+  calcTranchePlan,
+  calcTrancheUsage,
+  formatTrancheCount,
+} from '../utils/positionSizing';
 
 interface RecentReviewRow {
   key: string;
@@ -305,6 +311,29 @@ export function StatsWorkspace({
     recon.total_equity_usd && recon.total_equity_usd > 0
       ? recon.total_equity_usd
       : recon.wallet_balance_usd;
+  const trancheRefCapital = equityVal > 0 ? equityVal : recon.trading_bankroll_usd;
+  const openPosUsedMargin = openPositions.reduce((sum, pos) => {
+    const posVal =
+      pos.position_value && pos.position_value > 0
+        ? pos.position_value
+        : Math.abs(pos.qty * pos.entry_price);
+    const m = pos.isolated_wallet > 0 ? pos.isolated_wallet : posVal / Math.max(1, pos.leverage);
+    return sum + m;
+  }, 0);
+  const usedMarginUsd =
+    recon.initial_margin_usd && recon.initial_margin_usd > 0
+      ? recon.initial_margin_usd
+      : openPosUsedMargin;
+  const statsTranchePlan = calcTranchePlan(trancheRefCapital);
+  const statsTrancheUsage = calcTrancheUsage(trancheRefCapital, usedMarginUsd);
+  const trancheSummaryText =
+    trancheRefCapital > 0
+      ? t('stats.metric.trancheSummary', {
+          unit: fmtUsd(statsTranchePlan.unitMargin),
+          notional5x: fmtUsd(statsTranchePlan.unitNotional5x),
+          used: formatTrancheCount(statsTrancheUsage.usedTranches),
+        })
+      : '';
   const pfDisplay =
     rDist.profit_factor >= 99 ? '∞' : rDist.profit_factor.toFixed(2);
   const acctModeBadge = [
@@ -419,11 +448,14 @@ export function StatsWorkspace({
                 ? `${openCount} · ${fmtUsd(recon.unrealized_pnl_usd, true)}`
                 : `${compliance.compliance_score.toFixed(0)}%`
             }
-            sub={t('stats.metric.openRiskSub', {
-              bankroll: fmtUsd(recon.trading_bankroll_usd),
-              upl: fmtUsd(recon.unrealized_pnl_usd, true),
-              compliance: `${compliance.compliance_score.toFixed(0)}%`,
-            })}
+            sub={
+              trancheSummaryText ||
+              t('stats.metric.openRiskSub', {
+                bankroll: fmtUsd(recon.trading_bankroll_usd),
+                upl: fmtUsd(recon.unrealized_pnl_usd, true),
+                compliance: `${compliance.compliance_score.toFixed(0)}%`,
+              })
+            }
             tone={
               openCount > 0
                 ? recon.unrealized_pnl_usd >= 0
@@ -486,6 +518,7 @@ export function StatsWorkspace({
                     pos.isolated_wallet > 0
                       ? pos.isolated_wallet
                       : posVal / Math.max(1, pos.leverage);
+                  const posTranches = calcEquivalentTranches(trancheRefCapital, margin);
                   const roe = margin > 0 ? (pos.unrealized_pnl / margin) * 100 : null;
                   return (
                     <button
@@ -531,6 +564,9 @@ export function StatsWorkspace({
                         </span>
                         <span className="block text-[10px]" style={{ color: 'var(--text-muted)' }}>
                           {fmtUsd(posVal)}
+                          {posTranches != null
+                            ? ` · ${t('stats.positions.trancheTag', { used: formatTrancheCount(posTranches) })}`
+                            : ''}
                         </span>
                       </span>
                       <span className="text-right">

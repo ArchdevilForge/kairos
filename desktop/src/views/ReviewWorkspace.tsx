@@ -54,6 +54,7 @@ import {
   fmtR,
   fmtUsd,
 } from '../utils/format';
+import { calcEquivalentTranches, formatTrancheCount } from '../utils/positionSizing';
 
 type SelectorTab = 'all' | 'positions' | 'closed' | 'tickets';
 
@@ -1243,6 +1244,12 @@ export function ReviewWorkspace({
     () => (activePosition ? findMatchingOpenTrade(bootstrap, activePosition) : null),
     [activePosition, bootstrap],
   );
+  const referenceCapital = useMemo(() => {
+    const acct = bootstrap.status.account;
+    if (acct.total_equity_usd && acct.total_equity_usd > 0) return acct.total_equity_usd;
+    if (acct.wallet_balance_usd > 0) return acct.wallet_balance_usd;
+    return bootstrap.status.risk_config?.trading_bankroll_usd ?? 0;
+  }, [bootstrap.status.account, bootstrap.status.risk_config]);
 
   // Compact active subject summary badge
   const summaryBadge = useMemo(() => {
@@ -1698,6 +1705,7 @@ export function ReviewWorkspace({
                   pos.isolated_wallet > 0
                     ? pos.isolated_wallet
                     : notional / Math.max(1, pos.leverage);
+                const trancheEq = calcEquivalentTranches(referenceCapital, margin);
                 const roe = margin > 0 ? (pos.unrealized_pnl / margin) * 100 : null;
                 const mmLabel =
                   pos.margin_mode === 'isolated'
@@ -1754,6 +1762,15 @@ export function ReviewWorkspace({
                             label={t('review.detail.margin')}
                             value={fmtUsd(margin)}
                           />
+                          {trancheEq != null ? (
+                            <DetailDatum
+                              label={t('review.detail.tranches')}
+                              value={t('review.detail.trancheValue', {
+                                used: formatTrancheCount(trancheEq),
+                              })}
+                              color="var(--accent-brand-text)"
+                            />
+                          ) : null}
                           <DetailDatum
                             label={t('review.detail.entry')}
                             value={fmtPrice(pos.entry_price)}
@@ -1820,6 +1837,16 @@ export function ReviewWorkspace({
                             {fmtPrice(pos.entry_price)}
                             {pos.mark_price > 0 ? ` → ${fmtPrice(pos.mark_price)}` : ''}
                           </span>
+                          {trancheEq != null ? (
+                            <>
+                              <span style={{ color: 'var(--text-muted)' }}>·</span>
+                              <span style={{ color: 'var(--accent-brand-text)' }}>
+                                {t('review.detail.trancheValue', {
+                                  used: formatTrancheCount(trancheEq),
+                                })}
+                              </span>
+                            </>
+                          ) : null}
                           {holdSec != null ? (
                             <>
                               <span style={{ color: 'var(--text-muted)' }}>·</span>
@@ -1856,6 +1883,7 @@ export function ReviewWorkspace({
                 const notional = Math.abs(tr.entry_price * tr.qty);
                 const margin =
                   tr.margin > 0 ? tr.margin : notional / Math.max(1, tr.leverage);
+                const trancheEq = calcEquivalentTranches(referenceCapital, margin);
                 const roe = margin > 0 ? (tr.net_pnl / margin) * 100 : null;
                 const mmLabel =
                   tr.margin_mode === 'isolated'
@@ -1914,6 +1942,15 @@ export function ReviewWorkspace({
                             label={t('review.detail.margin')}
                             value={fmtUsd(margin)}
                           />
+                          {trancheEq != null ? (
+                            <DetailDatum
+                              label={t('review.detail.tranches')}
+                              value={t('review.detail.trancheValue', {
+                                used: formatTrancheCount(trancheEq),
+                              })}
+                              color="var(--accent-brand-text)"
+                            />
+                          ) : null}
                           <DetailDatum
                             label={t('review.detail.entry')}
                             value={fmtPrice(tr.entry_price)}
@@ -1986,6 +2023,16 @@ export function ReviewWorkspace({
                             {fmtPrice(tr.entry_price)}
                             {tr.exit_price > 0 ? ` → ${fmtPrice(tr.exit_price)}` : ''}
                           </span>
+                          {trancheEq != null ? (
+                            <>
+                              <span style={{ color: 'var(--text-muted)' }}>·</span>
+                              <span style={{ color: 'var(--accent-brand-text)' }}>
+                                {t('review.detail.trancheValue', {
+                                  used: formatTrancheCount(trancheEq),
+                                })}
+                              </span>
+                            </>
+                          ) : null}
                           {holdSec != null ? (
                             <>
                               <span style={{ color: 'var(--text-muted)' }}>·</span>
