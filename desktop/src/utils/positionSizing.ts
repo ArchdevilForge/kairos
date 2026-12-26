@@ -182,3 +182,123 @@ export function validatePaperOrderSizing(input: SizingValidationInput): SizingVa
     exceedsRecommendedLev: safeLev > recommendedMaxLev,
   };
 }
+
+export interface PositionMergeInput {
+  existing: {
+    entryPrice: number;
+    margin: number;
+    leverage: number;
+    qty: number;
+    feeRate: number;
+    entryFee: number;
+    tranches: number;
+  };
+  addMargin: number;
+  addPrice: number;
+  totalCapital: number;
+  freeMargin: number;
+  totalTranches?: number;
+}
+
+export interface PositionMergeResult {
+  ok: boolean;
+  errorKey: 'train.err.positionFull' | 'train.err.badAddMargin' | null;
+  addMargin: number;
+  addNotional: number;
+  addQty: number;
+  addFee: number;
+  nextEntryPrice: number;
+  nextMargin: number;
+  nextQty: number;
+  nextEntryFee: number;
+  nextNotional: number;
+  nextTranches: number;
+}
+
+/**
+ * Computes add-on margin for `units` tranches, snapping to exact `freeMargin`
+ * when the remaining dust would be <= $0.05 so 1/3 -> 2/3 -> 3/3 cleanly reaches 100%.
+ */
+export function calcAddOnMarginForUnits(
+  totalCapital: number,
+  freeMargin: number,
+  units: number,
+  totalTranches = DEFAULT_TOTAL_TRANCHES,
+): number {
+  const safeFree = Number.isFinite(freeMargin) && freeMargin > 0 ? floor2(freeMargin) : 0;
+  if (safeFree <= 0 || !Number.isFinite(units) || units <= 0) return 0;
+  const target = calcTrancheMargin(totalCapital, units, totalTranches);
+  if (target <= 0 || target >= safeFree || safeFree - target <= 0.05) {
+    return safeFree;
+  }
+  return target;
+}
+
+export function mergeSameSidePosition(input: PositionMergeInput): PositionMergeResult {
+  const { existing, addMargin, addPrice, totalCapital, freeMargin } = input;
+  const totalTranches =
+    input.totalTranches && input.totalTranches > 0 ? input.totalTranches : DEFAULT_TOTAL_TRANCHES;
+  const safeFree = Number.isFinite(freeMargin) && freeMargin > 0 ? freeMargin : 0;
+  const zeroResult = (
+    errorKey: 'train.err.positionFull' | 'train.err.badAddMargin',
+  ): PositionMergeResult => ({
+    ok: false,
+    errorKey,
+    addMargin: 0,
+    addNotional: 0,
+    addQty: 0,
+    addFee: 0,
+    nextEntryPrice: existing.entryPrice,
+    nextMargin: existing.margin,
+    nextQty: existing.qty,
+    nextEntryFee: existing.entryFee,
+    nextNotional: existing.entryPrice * existing.qty,
+    nextTranches: existing.tranches,
+  });
+
+  if (safeFree <= 0.005 || existing.tranches >= totalTranches - 0.005) {
+    return zeroResult('train.err.positionFull');
+  }
+  if (
+    !Number.isFinite(addMargin) ||
+    addMargin <= 0 ||
+    addMargin > safeFree + 1e-6 ||
+    !Number.isFinite(addPrice) ||
+    addPrice <= 0
+  ) {
+    return zeroResult('train.err.badAddMargin');
+  }
+
+  const effectiveAddMargin = Math.min(safeFree, addMargin);
+  const addNotional = effectiveAddMargin * existing.leverage;
+  const addQty = addNotional / addPrice;
+  const addFee = addNotional * existing.feeRate;
+  const prevCostNotional = existing.entryPrice * existing.qty;
+  const nextQty = existing.qty + addQty;
+  const nextNotional = prevCostNotional + addNotional;
+  const nextEntryPrice = nextQty > 0 ? nextNotional / nextQty : addPrice;
+  const nextMargin = Math.min(
+    Number.isFinite(totalCapital) && totalCapital > 0 ? totalCapital : existing.margin + effectiveAddMargin,
+    round2(existing.margin + effectiveAddMargin),
+  );
+  const nextEntryFee = existing.entryFee + addFee;
+  const rawTranches = calcEquivalentTranches(totalCapital, nextMargin, totalTranches) ?? existing.tranches;
+  const remainingAfter = Math.max(0, totalCapital - nextMargin);
+  const nextTranches =
+    remainingAfter <= 0.02 ? totalTranches : Math.min(totalTranches, rawTranches);
+
+  return {
+    ok: true,
+    errorKey: null,
+    addMargin: effectiveAddMargin,
+    addNotional,
+    addQty,
+    addFee,
+    nextEntryPrice,
+    nextMargin,
+    nextQty,
+    nextEntryFee,
+    nextNotional,
+    nextTranches,
+  };
+}

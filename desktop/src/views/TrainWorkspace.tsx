@@ -40,11 +40,13 @@ import {
   LEVERAGE_PRESETS,
   MAX_PAPER_LEVERAGE,
   TRANCHE_PRESETS,
+  calcAddOnMarginForUnits,
   calcEquivalentTranches,
   calcTrancheMargin,
   calcTranchePlan,
   calcTrancheUsage,
   formatTrancheCount,
+  mergeSameSidePosition,
   validatePaperOrderSizing,
   type TranchePreset,
 } from '../utils/positionSizing';
@@ -532,6 +534,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   const [marginText, setMarginText] = useState<string>(() =>
     initialAccount.marginInput > 0 ? initialAccount.marginInput.toFixed(2) : '',
   );
+  const [addMarginText, setAddMarginText] = useState<string>('');
   const [leverage, setLeverage] = useState<number>(() => initialAccount.leverage);
   const [slInput, setSlInput] = useState<string>('');
   const [tpInput, setTpInput] = useState<string>('');
@@ -844,6 +847,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
         ...prev,
       ]);
       setPosition(null);
+      setAddMarginText('');
       setSlInput('');
       setTpInput('');
       setTradeErr(null);
@@ -1379,8 +1383,62 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
         },
       ]);
       setTradeErr(null);
+      setAddMarginText('');
     },
     [balance, dataset, feeRatePct, leverage, marginInput, markPrice, position, selectedTranches, slInput, t, tpInput, visible5mBars],
+  );
+
+  const addToPaperPosition = useCallback(
+    (addMarginUsd: number) => {
+      if (!dataset || !position || markPrice <= 0 || visible5mBars.length === 0) return;
+      const freeMargin = Math.max(0, balance - position.margin);
+      const merged = mergeSameSidePosition({
+        existing: position,
+        addMargin: addMarginUsd,
+        addPrice: markPrice,
+        totalCapital: balance,
+        freeMargin,
+      });
+      if (!merged.ok && merged.errorKey) {
+        setTradeErr(t(merged.errorKey));
+        return;
+      }
+      const barTime = visible5mBars[visible5mBars.length - 1].time;
+      const fillId = `${position.id}-add-${Date.now()}`;
+      setPosition((prev) =>
+        prev
+          ? {
+              ...prev,
+              entryPrice: merged.nextEntryPrice,
+              margin: merged.nextMargin,
+              qty: merged.nextQty,
+              entryFee: merged.nextEntryFee,
+              tranches: merged.nextTranches,
+            }
+          : prev,
+      );
+      setFills((prev) => [
+        ...prev,
+        {
+          fill_id: fillId,
+          order_id: fillId,
+          symbol: position.symbol,
+          side: position.side === 'long' ? 'BUY' : 'SELL',
+          position_side: position.side === 'long' ? 'LONG' : 'SHORT',
+          price: markPrice,
+          qty: merged.addQty,
+          quote_qty: merged.addNotional,
+          commission: merged.addFee,
+          commission_asset: 'USDT',
+          realized_pnl: 0,
+          time_ms: barTime * 1000,
+          trade_id: fillId,
+        },
+      ]);
+      setAddMarginText('');
+      setTradeErr(null);
+    },
+    [balance, dataset, markPrice, position, t, visible5mBars],
   );
 
   // Sync live SL/TP edits back onto open position
@@ -1652,6 +1710,24 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     () => (position ? calcLiqPrice(position.entryPrice, position.side, position.leverage) : 0),
     [position],
   );
+  const isPositionFull = Boolean(
+    position &&
+      (trancheUsage.freeMargin <= 0.005 || position.tranches >= DEFAULT_TOTAL_TRANCHES - 0.005),
+  );
+  const addOneMargin = useMemo(
+    () => (position ? calcAddOnMarginForUnits(balance, trancheUsage.freeMargin, 1) : 0),
+    [balance, position, trancheUsage.freeMargin],
+  );
+  const addAllMargin = useMemo(
+    () => (position ? calcAddOnMarginForUnits(balance, trancheUsage.freeMargin, DEFAULT_TOTAL_TRANCHES) : 0),
+    [balance, position, trancheUsage.freeMargin],
+  );
+  const parsedCustomAddMargin = parsePositiveFloat(addMarginText);
+  const customAddValid =
+    !isPositionFull &&
+    Number.isFinite(parsedCustomAddMargin) &&
+    parsedCustomAddMargin > 0 &&
+    parsedCustomAddMargin <= trancheUsage.freeMargin + 1e-6;
   const slBeyondLiqWarn = useMemo(() => {
     const slVal = parsePositiveFloat(slInput);
     if (!Number.isFinite(slVal) || markPrice <= 0) return false;
@@ -1761,6 +1837,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     const resetMargin = calcTrancheMargin(INITIAL_BALANCE_USD, DEFAULT_TRANCHE_COUNT);
     setPlaying(false);
     setPosition(null);
+    setAddMarginText('');
     setSlInput('');
     setTpInput('');
     setPickTarget('sl');
@@ -2455,6 +2532,153 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                 <span style={{ color: 'var(--pnl-neg)' }}>
                   {fmtUsd(-activeUnrealized.feeUsd, true)}
                 </span>
+              </div>
+
+              {/* Same-Direction Scale-In Controls */}
+              <div
+                className="space-y-1.5 rounded-[6px] border p-2"
+                style={{
+                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-hairline)',
+                }}
+              >
+                <div className="flex items-center justify-between gap-1 text-[10px]">
+                  <span className="shrink-0 whitespace-nowrap font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    {t('train.addOnTitle')}
+                  </span>
+                  <span
+                    className="shrink-0 whitespace-nowrap font-mono tabular-nums"
+                    style={{ color: isPositionFull ? 'var(--text-muted)' : 'var(--accent-brand-text)' }}
+                  >
+                    {isPositionFull
+                      ? t('train.addOnFull')
+                      : t('train.addOnRemain', {
+                          rem: formatTrancheCount(trancheUsage.remainingTranches),
+                          free: fmtUsd(trancheUsage.freeMargin),
+                        })}
+                  </span>
+                </div>
+
+                {isPositionFull ? (
+                  <div className="space-y-1">
+                    <button
+                      type="button"
+                      disabled
+                      className="w-full rounded-[6px] border py-1.5 font-mono text-[10px] font-medium disabled:cursor-not-allowed disabled:opacity-45"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-hairline)',
+                        color: 'var(--text-muted)',
+                      }}
+                    >
+                      {t('train.addOnOne')}
+                    </button>
+                    <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                      {trancheUsage.freeMargin <= 0.005 && position.tranches < DEFAULT_TOTAL_TRANCHES - 0.005
+                        ? t('train.addOnBlockedBalance')
+                        : t('train.addOnBlockedFull')}
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div
+                      className={`grid gap-1.5 ${
+                        trancheUsage.remainingTranches >= 1.97 ? 'grid-cols-2' : 'grid-cols-1'
+                      }`}
+                    >
+                      {trancheUsage.remainingTranches >= 0.97 ? (
+                        <button
+                          type="button"
+                          disabled={loading || markPrice <= 0 || addOneMargin <= 0}
+                          onClick={() => addToPaperPosition(addOneMargin)}
+                          className="kairos-press flex flex-col items-center rounded-[6px] border px-1.5 py-1.5 font-mono tabular-nums disabled:cursor-not-allowed disabled:opacity-45"
+                          style={{
+                            backgroundColor:
+                              position.side === 'long'
+                                ? 'var(--candle-bull-soft)'
+                                : 'var(--candle-bear-soft)',
+                            borderColor:
+                              position.side === 'long'
+                                ? 'var(--candle-bull)'
+                                : 'var(--candle-bear)',
+                            color: position.side === 'long' ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                          }}
+                        >
+                          <span className="text-[10px] font-semibold whitespace-nowrap">
+                            {trancheUsage.remainingTranches < 1.97
+                              ? t('train.addOnOneFull')
+                              : t('train.addOnOne')}
+                          </span>
+                          <span className="mt-0.5 text-[9px] opacity-85">
+                            +{fmtUsd(addOneMargin * position.leverage)}
+                          </span>
+                        </button>
+                      ) : null}
+
+                      {trancheUsage.remainingTranches >= 1.97 ||
+                      trancheUsage.remainingTranches < 0.97 ? (
+                        <button
+                          type="button"
+                          disabled={loading || markPrice <= 0 || addAllMargin <= 0}
+                          onClick={() => addToPaperPosition(addAllMargin)}
+                          className="kairos-press flex flex-col items-center rounded-[6px] border px-1.5 py-1.5 font-mono tabular-nums disabled:cursor-not-allowed disabled:opacity-45"
+                          style={{
+                            backgroundColor: 'var(--bg-surface)',
+                            borderColor: 'var(--border-hover)',
+                            color: 'var(--text-primary)',
+                          }}
+                        >
+                          <span className="text-[10px] font-semibold whitespace-nowrap">
+                            {t('train.addOnFillAll', {
+                              rem: formatTrancheCount(trancheUsage.remainingTranches),
+                            })}
+                          </span>
+                          <span className="mt-0.5 text-[9px]" style={{ color: 'var(--text-muted)' }}>
+                            +{fmtUsd(addAllMargin * position.leverage)}
+                          </span>
+                        </button>
+                      ) : null}
+                    </div>
+
+                    {/* Manual Fine-Tune Scale-In Input */}
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        aria-label={t('train.addOnCustomPlaceholder')}
+                        min={0}
+                        step="50"
+                        value={addMarginText}
+                        onChange={(e) => {
+                          setAddMarginText(e.target.value);
+                          setTradeErr(null);
+                        }}
+                        placeholder={t('train.addOnCustomPlaceholder')}
+                        className="min-w-0 flex-1 rounded-[5px] border px-2 py-1 font-mono text-[10px] tabular-nums outline-none focus:border-[var(--accent-brand)]"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor:
+                            addMarginText.trim() !== '' && !customAddValid
+                              ? 'var(--candle-bear)'
+                              : 'var(--border-hairline)',
+                          color: 'var(--text-primary)',
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={loading || markPrice <= 0 || !customAddValid}
+                        onClick={() => addToPaperPosition(parsedCustomAddMargin)}
+                        className="kairos-press shrink-0 rounded-[5px] border px-2.5 py-1 text-[10px] font-semibold whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-45"
+                        style={{
+                          backgroundColor: 'var(--accent-brand-soft)',
+                          borderColor: 'var(--accent-brand)',
+                          color: 'var(--accent-brand-text)',
+                        }}
+                      >
+                        {t('train.addOnBtn')}
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-1.5">
