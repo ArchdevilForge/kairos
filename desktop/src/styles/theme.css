@@ -31,9 +31,9 @@
   --pnl-pos: #9FBC80;
   --candle-bull-soft: rgba(126, 154, 98, 0.16);
 
-  --candle-bear: #C45B54;
+  --candle-bear: #D8766F;
   --pnl-neg: #E3827B;
-  --candle-bear-soft: rgba(196, 91, 84, 0.16);
+  --candle-bear-soft: rgba(216, 118, 111, 0.16);
 
   --accent-info: #7EAAD4;
   --accent-info-soft: rgba(126, 170, 212, 0.15);
@@ -46,7 +46,7 @@
 
   --inset-highlight: inset 0 1px 0 rgba(237, 234, 228, 0.06);
   --shadow-floating: 0 18px 44px -12px rgba(14, 12, 10, 0.72), 0 0 0 1px rgba(237, 234, 228, 0.08);
-  --shadow-card: 0 4px 16px -6px rgba(14, 12, 10, 0.45);
+  --shadow-card: 0 1px 3px rgba(14, 12, 10, 0.28);
   --shadow-pill: 0 1px 2px rgba(14, 12, 10, 0.48), inset 0 1px 0 rgba(237, 234, 228, 0.075);
   --kbd-bg-top: #34302B;
   --kbd-bg-bottom: #262320;
@@ -76,18 +76,18 @@
 
   --accent-brand: #AA4624;
   --accent-brand-text: #983B1C;
-  --accent-brand-solid: #B54E2C;
-  --accent-brand-hover: #9F4121;
+  --accent-brand-solid: #A64322;
+  --accent-brand-hover: #913A1C;
   --accent-brand-soft: rgba(193, 95, 60, 0.13);
   --accent-brand-glow: rgba(193, 95, 60, 0.25);
 
-  --candle-bull: #5D7A42;
+  --candle-bull: #4D6835;
   --pnl-pos: #3B5426;
-  --candle-bull-soft: rgba(93, 122, 66, 0.14);
+  --candle-bull-soft: rgba(77, 104, 53, 0.13);
 
-  --candle-bear: #B54844;
+  --candle-bear: #A53F3B;
   --pnl-neg: #94302D;
-  --candle-bear-soft: rgba(181, 72, 68, 0.13);
+  --candle-bear-soft: rgba(165, 63, 59, 0.12);
 
   --accent-info: #2F587F;
   --accent-info-soft: rgba(47, 88, 127, 0.13);
@@ -100,7 +100,7 @@
 
   --inset-highlight: inset 0 1px 0 rgba(250, 249, 245, 0.78);
   --shadow-floating: 0 20px 44px -14px rgba(31, 30, 28, 0.20), 0 0 0 1px rgba(31, 30, 28, 0.08);
-  --shadow-card: 0 2px 10px -4px rgba(31, 30, 28, 0.09);
+  --shadow-card: 0 1px 3px rgba(31, 30, 28, 0.045), 0 1px 1px rgba(31, 30, 28, 0.025);
   --shadow-pill: 0 1px 2px rgba(31, 30, 28, 0.08), inset 0 1px 0 rgba(250, 249, 245, 0.85);
   --kbd-bg-top: #FAF9F5;
   --kbd-bg-bottom: #EBE5DA;
@@ -482,9 +482,9 @@
   /* Motion easing curves */
   --ease-out-expo: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-out-quart: cubic-bezier(0.165, 0.84, 0.44, 1);
-  --dur-instant: 110ms;
-  --dur-fast: 170ms;
-  --dur-base: 220ms;
+  --dur-instant: 120ms;
+  --dur-fast: 150ms;
+  --dur-base: 200ms;
 }
 
 @layer base {
@@ -502,6 +502,12 @@
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    transition:
+      background-color var(--dur-fast) var(--ease-out-expo),
+      color var(--dur-fast) var(--ease-out-expo);
   }
 
   button,
@@ -601,14 +607,14 @@
   border: 1px solid var(--border-hairline);
   box-shadow: var(--inset-highlight), var(--shadow-card);
   transition:
+    background-color var(--dur-fast) var(--ease-out-expo),
     border-color var(--dur-fast) var(--ease-out-expo),
-    transform var(--dur-fast) var(--ease-out-expo),
     box-shadow var(--dur-fast) var(--ease-out-expo);
 }
 
 .kairos-card-interactive:hover {
   border-color: var(--border-hover);
-  transform: translateY(-1px);
+  background-color: color-mix(in srgb, var(--bg-surface) 95%, var(--text-primary) 5%);
 }
 
 /* Floating glass surface (command palette, modal, popover) */

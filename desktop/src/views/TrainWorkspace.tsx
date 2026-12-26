@@ -1855,7 +1855,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
             style={{
               backgroundColor: loading && loadingMeta?.mode === 'random' ? 'var(--accent-brand-soft)' : 'var(--bg-elevated)',
               borderColor: 'var(--accent-brand)',
-              color: 'var(--accent-brand)',
+              color: 'var(--accent-brand-text)',
             }}
           >
             {loading && loadingMeta?.mode === 'random' ? (
@@ -1939,10 +1939,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
           <button
             type="button"
             onClick={() => setFocusedTf(null)}
-            className="rounded px-2 py-0.5 font-mono"
+            className="rounded px-2 py-0.5 font-mono transition-colors duration-150"
             style={{
               backgroundColor: focusedTf === null ? 'var(--bg-elevated)' : 'transparent',
-              color: focusedTf === null ? 'var(--accent-brand)' : 'var(--text-muted)',
+              color: focusedTf === null ? 'var(--accent-brand-text)' : 'var(--text-muted)',
             }}
           >
             {t('train.viewAll3')}
@@ -1954,10 +1954,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                 key={tf}
                 type="button"
                 onClick={() => setFocusedTf(active ? null : tf)}
-                className="rounded px-1.5 py-0.5 font-mono"
+                className="rounded px-1.5 py-0.5 font-mono transition-colors duration-150"
                 style={{
                   backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
-                  color: active ? 'var(--accent-brand)' : 'var(--text-secondary)',
+                  color: active ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
                 }}
               >
                 {tf}
@@ -1976,10 +1976,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
             <button
               type="button"
               onClick={() => setSyncZoom(false)}
-              className="rounded px-1.5 py-0.5 text-[10px]"
+              className="rounded px-1.5 py-0.5 text-[10px] transition-colors duration-150"
               style={{
                 backgroundColor: !syncZoom ? 'var(--bg-elevated)' : 'transparent',
-                color: !syncZoom ? 'var(--accent-brand)' : 'var(--text-secondary)',
+                color: !syncZoom ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
               }}
             >
               {t('train.zoomFree')}
@@ -1987,10 +1987,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
             <button
               type="button"
               onClick={() => setSyncZoom(true)}
-              className="rounded px-1.5 py-0.5 text-[10px]"
+              className="rounded px-1.5 py-0.5 text-[10px] transition-colors duration-150"
               style={{
                 backgroundColor: syncZoom ? 'var(--bg-elevated)' : 'transparent',
-                color: syncZoom ? 'var(--accent-brand)' : 'var(--text-secondary)',
+                color: syncZoom ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
               }}
             >
               {t('train.zoomSync')}
@@ -2282,7 +2282,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                   return (
                     <div
                       key={slot}
-                      className="h-1.5 overflow-hidden rounded-full border"
+                      className="h-1.5 overflow-hidden rounded-full border transition-[background-color,border-color] duration-150"
                       style={{
                         backgroundColor: pendingSelected
                           ? 'var(--accent-brand-soft)'
@@ -2295,7 +2295,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     >
                       {usedFill > 0 ? (
                         <div
-                          className="h-full"
+                          className="h-full transition-[width,background-color] duration-150"
                           style={{
                             width: `${Math.round(usedFill * 100)}%`,
                             backgroundColor: 'var(--accent-brand)',
@@ -2391,7 +2391,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
             >
               <div className="flex items-center justify-between">
                 <span
-                  className="rounded px-1.5 py-0.5 font-mono text-[10px] font-bold"
+                  className="inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold whitespace-nowrap tabular-nums"
                   style={{
                     backgroundColor:
                       position.side === 'long'
@@ -2400,9 +2400,13 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     color: position.side === 'long' ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
                   }}
                 >
-                  {position.side === 'long' ? t('train.dirLong') : t('train.dirShort')}{' '}
-                  {position.leverage}x ·{' '}
-                  {t('train.trancheBadge', { count: formatTrancheCount(position.tranches) })}
+                  <span>
+                    {position.side === 'long' ? t('train.dirLong') : t('train.dirShort')}{' '}
+                    {position.leverage}x
+                  </span>
+                  <span className="font-semibold opacity-80">
+                    {t('train.trancheBadge', { count: formatTrancheCount(position.tranches) })}
+                  </span>
                 </span>
                 <span className="font-mono text-[10px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
                   {fmtUsd(position.margin * position.leverage)}
@@ -2569,19 +2573,19 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
               </div>
             </div>
           ) : (
-            <div className="kairos-card rounded-[8px] p-2.5 space-y-2">
+            <div className="kairos-card rounded-[8px] p-2.5 space-y-2.5">
               {/* Fixed 1/2/3 Tranche Quick Sizing */}
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[10px]">
-                  <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>
+                <div className="flex items-center justify-between gap-2 text-[10px]">
+                  <span className="whitespace-nowrap font-medium" style={{ color: 'var(--text-secondary)' }}>
                     {t('train.quickSizeLabel')}
                   </span>
                   <span
-                    className="font-mono font-medium tabular-nums"
+                    className="whitespace-nowrap font-mono font-medium tabular-nums"
                     style={{ color: 'var(--accent-brand-text)' }}
                   >
                     {selectedTranches !== null
-                      ? `${t('train.tranchePreset', { count: selectedTranches })} · ${leverage}x`
+                      ? `${t('train.tranchePreset', { count: selectedTranches })} ${leverage}x`
                       : t('train.trancheCustom', { count: formatTrancheCount(plannedTranches) })}
                   </span>
                 </div>
@@ -2596,18 +2600,19 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                         type="button"
                         aria-pressed={active}
                         onClick={() => handleSelectTranche(units)}
-                        className="kairos-press flex flex-col items-center rounded-[6px] border px-1.5 py-1.5 text-center font-mono tabular-nums"
+                        className="kairos-press flex flex-col items-center justify-center rounded-[7px] border px-1.5 py-2 text-center font-mono tabular-nums transition-[background-color,border-color,color,box-shadow,transform] duration-150"
                         style={{
                           backgroundColor: active ? 'var(--accent-brand-soft)' : 'var(--bg-canvas)',
                           borderColor: active ? 'var(--accent-brand)' : 'var(--border-hairline)',
+                          boxShadow: active ? '0 0 0 1px var(--accent-brand)' : 'none',
                           color: active ? 'var(--accent-brand-text)' : 'var(--text-primary)',
                         }}
                       >
-                        <span className="text-[11px] font-semibold">
+                        <span className="whitespace-nowrap text-[11px] font-semibold leading-tight">
                           {t('train.tranchePreset', { count: units })}
                         </span>
                         <span
-                          className="mt-0.5 text-[9px]"
+                          className="mt-0.5 whitespace-nowrap text-[10px] leading-tight"
                           style={{ color: active ? 'var(--accent-brand-text)' : 'var(--text-muted)' }}
                         >
                           {fmtUsd(presetNotional)}
@@ -2619,13 +2624,23 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
               </div>
 
               {/* Manual Margin Fine-Tune + Live Notional */}
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-[10px]">
-                  <label htmlFor="train-margin-input" style={{ color: 'var(--text-secondary)' }}>
+              <div
+                className="space-y-1.5 border-t pt-2.5"
+                style={{ borderColor: 'var(--border-hairline)' }}
+              >
+                <div className="flex items-center justify-between gap-2 text-[10px]">
+                  <label
+                    htmlFor="train-margin-input"
+                    className="whitespace-nowrap"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
                     {t('train.manualFineTune')}
                   </label>
-                  <span className="font-mono tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                    {t('train.notional')}: {fmtUsd(orderValidation.notional)}
+                  <span
+                    className="whitespace-nowrap font-mono tabular-nums"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    {t('train.notional')} {fmtUsd(orderValidation.notional)}
                   </span>
                 </div>
                 <input
@@ -2635,7 +2650,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                   step="50"
                   value={marginText}
                   onChange={(e) => handleManualMarginChange(e.target.value)}
-                  className="w-full rounded-[6px] border px-2 py-1 font-mono text-[11px] tabular-nums outline-none focus:border-[var(--accent-brand)]"
+                  className="w-full rounded-[6px] border px-2 py-1.5 font-mono text-[11px] tabular-nums transition-colors duration-150 focus-visible:border-[var(--accent-brand)]"
                   style={{
                     backgroundColor: 'var(--bg-canvas)',
                     borderColor:
@@ -2654,8 +2669,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
 
               {/* Leverage Presets (Default 5x) + Manual Fine-Tune */}
               <div className="space-y-1 text-[10px]">
-                <div className="flex items-center justify-between gap-1">
-                  <span style={{ color: 'var(--text-secondary)' }}>{t('train.leverage')}</span>
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+                    {t('train.leverage')}
+                  </span>
                   <div className="flex items-center gap-1">
                     {LEVERAGE_PRESETS.map((lv) => (
                       <button
@@ -2666,7 +2683,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                           setLeverage(lv);
                           setTradeErr(null);
                         }}
-                        className="rounded border px-1.5 py-0.5 font-mono tabular-nums"
+                        className="rounded border px-1.5 py-0.5 font-mono tabular-nums transition-colors duration-150"
                         style={{
                           backgroundColor:
                             leverage === lv ? 'var(--accent-brand-soft)' : 'var(--bg-canvas)',
@@ -2687,7 +2704,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                       step={1}
                       value={leverage}
                       onChange={(e) => handleManualLeverageChange(e.target.value)}
-                      className="w-11 rounded border px-1 py-0.5 text-center font-mono text-[10px] tabular-nums outline-none focus:border-[var(--accent-brand)]"
+                      className="w-11 rounded border px-1 py-0.5 text-center font-mono text-[10px] tabular-nums transition-colors duration-150 focus-visible:border-[var(--accent-brand)]"
                       style={{
                         backgroundColor: 'var(--bg-canvas)',
                         borderColor: 'var(--border-hairline)',
@@ -2705,15 +2722,18 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
 
               {/* Per-Side Fee Rate & Estimated Round-Trip Cost */}
               <div className="space-y-1 text-[10px]">
-                <div className="flex items-center justify-between">
-                  <span style={{ color: 'var(--text-secondary)' }}>{t('train.feeRate')}</span>
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+                    {t('train.feeRate')}
+                  </span>
                   <div className="flex gap-1">
                     {FEE_RATE_OPTIONS.map((rate) => (
                       <button
                         key={rate}
                         type="button"
+                        aria-pressed={feeRatePct === rate}
                         onClick={() => setFeeRatePct(rate)}
-                        className="rounded border px-1.5 py-0.5 font-mono tabular-nums"
+                        className="rounded border px-1.5 py-0.5 font-mono tabular-nums transition-colors duration-150"
                         style={{
                           backgroundColor:
                             feeRatePct === rate ? 'var(--accent-brand-soft)' : 'var(--bg-canvas)',
@@ -2740,7 +2760,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
               </div>
 
               {/* Optional SL & TP (Opt-in chart pick) */}
-              <div className="grid grid-cols-2 gap-1.5">
+              <div
+                className="grid grid-cols-2 gap-1.5 border-t pt-2.5"
+                style={{ borderColor: 'var(--border-hairline)' }}
+              >
                 <div className="space-y-0.5">
                   <div className="flex items-center justify-between text-[10px]">
                     <span style={{ color: 'var(--pnl-neg)' }}>{t('train.stopLoss')}</span>
@@ -2902,24 +2925,26 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                         borderColor: 'var(--border-hairline)',
                       }}
                     >
-                      <div className="flex items-center justify-between">
-                        <span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5">
                           <strong
                             style={{
                               color: tr.side === 'long' ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
                             }}
                           >
                             {tr.side === 'long' ? 'L' : 'S'} {tr.leverage}x
-                            {trUnits != null
-                              ? ` · ${t('train.trancheBadge', { count: formatTrancheCount(trUnits) })}`
-                              : ''}
-                          </strong>{' '}
+                          </strong>
+                          {trUnits != null ? (
+                            <span style={{ color: 'var(--accent-brand-text)' }}>
+                              {t('train.trancheBadge', { count: formatTrancheCount(trUnits) })}
+                            </span>
+                          ) : null}
                           <span style={{ color: 'var(--text-secondary)' }}>
                             {stripQuoteSuffix(tr.symbol)}
                           </span>
                         </span>
                         <span
-                          className="font-semibold"
+                          className="font-semibold whitespace-nowrap"
                           style={{
                             color:
                               tr.netPnl > 0
@@ -2932,12 +2957,15 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                           {fmtUsd(tr.netPnl, true)} ({fmtPctPoints(tr.roePct, 1)})
                         </span>
                       </div>
-                      <div className="mt-0.5 flex items-center justify-between" style={{ color: 'var(--text-muted)' }}>
-                        <span>
+                      <div className="mt-0.5 flex items-center justify-between gap-2" style={{ color: 'var(--text-muted)' }}>
+                        <span className="whitespace-nowrap">
                           {fmtPrice(tr.entryPrice)} → {fmtPrice(tr.exitPrice)}
                         </span>
-                        <span>
-                          {t('train.feePaid')} {fmtUsd(-tr.feeUsd, true)} · {t(`train.reason.${tr.reason}` as Parameters<typeof t>[0])}
+                        <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                          <span>
+                            {t('train.feePaid')} {fmtUsd(-tr.feeUsd, true)}
+                          </span>
+                          <span>{t(`train.reason.${tr.reason}` as Parameters<typeof t>[0])}</span>
                         </span>
                       </div>
                     </div>

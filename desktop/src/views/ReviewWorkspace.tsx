@@ -1496,7 +1496,7 @@ export function ReviewWorkspace({
                               : 'var(--pnl-neg)',
                         }}
                       >
-                        {dir} · {b.ticket.grade}
+                        {dir} {b.ticket.grade}
                       </span>
                     </div>
                     <div
@@ -1641,8 +1641,11 @@ export function ReviewWorkspace({
                     className="mt-1 flex items-center justify-between font-mono text-[10px] tabular-nums"
                     style={{ color: 'var(--text-secondary)' }}
                   >
-                    <span>
-                      {fmtCompactQty(pos.qty)} {baseCoin(pos.symbol)} · {fmtUsd(posVal)}
+                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                      <span>
+                        {fmtCompactQty(pos.qty)} {baseCoin(pos.symbol)}
+                      </span>
+                      <span style={{ color: 'var(--text-muted)' }}>{fmtUsd(posVal)}</span>
                     </span>
                     <span
                       style={{
@@ -1717,10 +1720,10 @@ export function ReviewWorkspace({
                 const holdSec =
                   entrySec > 0 ? Math.max(0, Math.floor(Date.now() / 1000) - entrySec) : null;
                 return (
-                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span
-                        className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+                        className="whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums"
                         style={{
                           backgroundColor: isShort
                             ? 'var(--candle-bear-soft)'
@@ -1731,20 +1734,14 @@ export function ReviewWorkspace({
                         {dirLabel} {fmtLev(pos.leverage)}
                       </span>
                       <span
-                        className="rounded border px-1.5 py-0.5 text-[10px]"
-                        style={{
-                          borderColor: 'var(--border-hairline)',
-                          color: 'var(--text-secondary)',
-                        }}
+                        className="whitespace-nowrap text-[10px]"
+                        style={{ color: 'var(--text-secondary)' }}
                       >
                         {mmLabel}
                       </span>
                       <span
-                        className="rounded px-1.5 py-0.5 text-[10px] font-medium"
-                        style={{
-                          backgroundColor: 'var(--accent-info-soft, var(--bg-elevated))',
-                          color: 'var(--accent-info)',
-                        }}
+                        className="whitespace-nowrap text-[10px] font-medium"
+                        style={{ color: 'var(--accent-info)' }}
                       >
                         {t('review.detail.openPosition')}
                       </span>
@@ -1822,9 +1819,9 @@ export function ReviewWorkspace({
                           ) : null}
                         </div>
                       ) : (
-                        <div className="ml-1 flex flex-wrap items-center gap-x-2 font-mono text-[11px] tabular-nums">
+                        <div className="ml-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] tabular-nums">
                           <span
-                            className="font-semibold"
+                            className="whitespace-nowrap font-semibold"
                             style={{
                               color: pos.unrealized_pnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
                             }}
@@ -1832,28 +1829,24 @@ export function ReviewWorkspace({
                             {fmtUsd(pos.unrealized_pnl, true)}
                             {roe != null ? ` (${fmtPctPoints(roe, 1)})` : ''}
                           </span>
-                          <span style={{ color: 'var(--text-muted)' }}>·</span>
-                          <span style={{ color: 'var(--text-secondary)' }}>
+                          <span className="whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
                             {fmtPrice(pos.entry_price)}
                             {pos.mark_price > 0 ? ` → ${fmtPrice(pos.mark_price)}` : ''}
                           </span>
                           {trancheEq != null ? (
-                            <>
-                              <span style={{ color: 'var(--text-muted)' }}>·</span>
-                              <span style={{ color: 'var(--accent-brand-text)' }}>
-                                {t('review.detail.trancheValue', {
-                                  used: formatTrancheCount(trancheEq),
-                                })}
-                              </span>
-                            </>
+                            <span
+                              className="whitespace-nowrap"
+                              style={{ color: 'var(--accent-brand-text)' }}
+                            >
+                              {t('review.detail.trancheValue', {
+                                used: formatTrancheCount(trancheEq),
+                              })}
+                            </span>
                           ) : null}
                           {holdSec != null ? (
-                            <>
-                              <span style={{ color: 'var(--text-muted)' }}>·</span>
-                              <span style={{ color: 'var(--text-muted)' }}>
-                                {fmtDurationSec(holdSec)}
-                              </span>
-                            </>
+                            <span className="whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>
+                              {fmtDurationSec(holdSec)}
+                            </span>
                           ) : null}
                         </div>
                       )}
@@ -1895,10 +1888,10 @@ export function ReviewWorkspace({
                     : null;
                 const fillCount = tr.fills?.length ?? 0;
                 return (
-                  <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                       <span
-                        className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+                        className="whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums"
                         style={{
                           backgroundColor: isShort
                             ? 'var(--candle-bear-soft)'
@@ -1909,20 +1902,14 @@ export function ReviewWorkspace({
                         {dirLabel} {fmtLev(tr.leverage)}
                       </span>
                       <span
-                        className="rounded border px-1.5 py-0.5 text-[10px]"
-                        style={{
-                          borderColor: 'var(--border-hairline)',
-                          color: 'var(--text-secondary)',
-                        }}
+                        className="whitespace-nowrap text-[10px]"
+                        style={{ color: 'var(--text-secondary)' }}
                       >
                         {mmLabel}
                       </span>
                       <span
-                        className="rounded px-1.5 py-0.5 text-[10px]"
-                        style={{
-                          backgroundColor: 'var(--bg-elevated)',
-                          color: 'var(--text-secondary)',
-                        }}
+                        className="whitespace-nowrap text-[10px]"
+                        style={{ color: 'var(--text-muted)' }}
                       >
                         {tr.status === 'open'
                           ? t('review.detail.openTrade')
@@ -2003,9 +1990,9 @@ export function ReviewWorkspace({
                           ) : null}
                         </div>
                       ) : (
-                        <div className="ml-1 flex flex-wrap items-center gap-x-2 font-mono text-[11px] tabular-nums">
+                        <div className="ml-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] tabular-nums">
                           <span
-                            className="font-semibold"
+                            className="whitespace-nowrap font-semibold"
                             style={{
                               color:
                                 tr.net_pnl > 0
@@ -2018,28 +2005,24 @@ export function ReviewWorkspace({
                             {fmtUsd(tr.net_pnl, true)}
                             {roe != null ? ` (${fmtPctPoints(roe, 1)})` : ''}
                           </span>
-                          <span style={{ color: 'var(--text-muted)' }}>·</span>
-                          <span style={{ color: 'var(--text-secondary)' }}>
+                          <span className="whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
                             {fmtPrice(tr.entry_price)}
                             {tr.exit_price > 0 ? ` → ${fmtPrice(tr.exit_price)}` : ''}
                           </span>
                           {trancheEq != null ? (
-                            <>
-                              <span style={{ color: 'var(--text-muted)' }}>·</span>
-                              <span style={{ color: 'var(--accent-brand-text)' }}>
-                                {t('review.detail.trancheValue', {
-                                  used: formatTrancheCount(trancheEq),
-                                })}
-                              </span>
-                            </>
+                            <span
+                              className="whitespace-nowrap"
+                              style={{ color: 'var(--accent-brand-text)' }}
+                            >
+                              {t('review.detail.trancheValue', {
+                                used: formatTrancheCount(trancheEq),
+                              })}
+                            </span>
                           ) : null}
                           {holdSec != null ? (
-                            <>
-                              <span style={{ color: 'var(--text-muted)' }}>·</span>
-                              <span style={{ color: 'var(--text-muted)' }}>
-                                {fmtDurationSec(holdSec)}
-                              </span>
-                            </>
+                            <span className="whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>
+                              {fmtDurationSec(holdSec)}
+                            </span>
                           ) : null}
                         </div>
                       )}
@@ -2067,13 +2050,16 @@ export function ReviewWorkspace({
 
         {hideFuture ? (
           <div
-            className="kairos-animate-view flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-1.5 text-[11px]"
+            className="kairos-animate-view flex shrink-0 flex-wrap items-center gap-2.5 border-b px-3 py-1.5 text-[11px]"
             style={{
               backgroundColor: 'var(--bg-surface)',
               borderColor: 'var(--border-hairline)',
             }}
           >
-            <span className="flex items-center gap-1.5 font-mono tabular-nums" style={{ color: 'var(--accent-brand)' }}>
+            <span
+              className="flex items-center gap-1.5 whitespace-nowrap font-mono tabular-nums"
+              style={{ color: 'var(--accent-brand-text)' }}
+            >
               {playing ? (
                 <span className="relative flex h-2 w-2">
                   <span

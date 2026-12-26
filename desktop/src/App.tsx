@@ -859,7 +859,7 @@ function AppShell() {
               value={manualApiUrl}
               onChange={(e) => setManualApiUrl(e.target.value)}
               placeholder={t('app.daemonUrlPlaceholder')}
-              className="tabular-nums w-full rounded-[6px] border px-2.5 py-1.5 text-[12px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+              className="tabular-nums w-full rounded-[6px] border px-2.5 py-1.5 text-[12px] transition-colors duration-150 focus:border-[var(--accent-brand)]"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
@@ -871,7 +871,7 @@ function AppShell() {
               value={manualToken}
               onChange={(e) => setManualToken(e.target.value)}
               placeholder={t('app.tokenPlaceholder')}
-              className="tabular-nums w-full rounded-[6px] border px-2.5 py-1.5 text-[12px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+              className="tabular-nums w-full rounded-[6px] border px-2.5 py-1.5 text-[12px] transition-colors duration-150 focus:border-[var(--accent-brand)]"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
@@ -897,7 +897,7 @@ function AppShell() {
 
   return (
     <div
-      className="flex h-full w-full flex-col overflow-hidden"
+      className="flex h-full w-full flex-col overflow-hidden transition-colors duration-150"
       style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
     >
       <div

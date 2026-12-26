@@ -216,7 +216,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
               />
             ) : null}
             <span
-              className="relative inline-flex h-2 w-2 rounded-full transition-colors duration-300"
+              className="relative inline-flex h-2 w-2 rounded-full transition-colors duration-150"
               style={{
                 backgroundColor: wsConnected ? 'var(--pnl-pos)' : 'var(--state-warn)',
               }}
@@ -266,16 +266,14 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
         <button
           type="button"
           onClick={onOpenSettings}
-          className="kairos-btn hidden h-[27px] shrink-0 items-center gap-1 rounded-[6px] border px-2 font-mono text-[10px] font-semibold uppercase tracking-wide sm:inline-flex"
+          className="kairos-btn hidden h-[27px] shrink-0 items-center gap-1 rounded-[6px] border border-transparent px-2 font-mono text-[10px] font-medium uppercase tracking-wide sm:inline-flex"
           style={{
-            backgroundColor: 'var(--bg-canvas)',
-            borderColor: 'var(--border-hairline)',
-            color: 'var(--text-secondary)',
+            color: 'var(--text-muted)',
           }}
           title={t('top.marketBadgeTitle', { exchange: marketLabel })}
         >
           <span
-            className="inline-block h-1.5 w-1.5 rounded-full"
+            className="inline-block h-1.5 w-1.5 rounded-full opacity-85"
             style={{ backgroundColor: 'var(--accent-brand)' }}
           />
           <span>{marketExchange.toUpperCase()}</span>
@@ -310,13 +308,10 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
 
         {/* Full pulse capsule on md+ */}
         <div
-          className="hidden shrink-0 items-center gap-1.5 rounded-[6px] px-2.5 py-0.5 text-[11px] font-medium tabular-nums transition-colors duration-200 md:flex"
+          className="hidden shrink-0 items-center gap-1.5 rounded-[6px] px-2.5 py-0.5 text-[11px] font-medium tabular-nums transition-colors duration-150 md:flex"
           style={{
             backgroundColor: alertPill.bg,
             color: alertPill.color,
-            border: alertPill.quiet
-              ? '1px solid var(--border-hairline)'
-              : '1px solid transparent',
           }}
           title={alertPill.title}
         >

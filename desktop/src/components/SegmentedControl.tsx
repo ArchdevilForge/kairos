@@ -182,7 +182,7 @@ export function SegmentedControl<T extends string>({
             title={opt.title}
             onClick={() => onChange(opt.value)}
             onKeyDown={(e) => handleKeyDown(e, idx)}
-            className={`relative z-[1] inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-[4px] font-medium transition-colors duration-100 ${padClass} ${
+            className={`relative z-[1] inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-[4px] font-medium transition-colors duration-150 ${padClass} ${
               fullWidth ? 'flex-1' : 'shrink-0'
             } ${mono ? 'font-mono tabular-nums' : ''}`}
             style={{
