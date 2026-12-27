@@ -28,6 +28,10 @@ import {
   fmtR,
   fmtUsd,
 } from '../utils/format';
+import {
+  hasStudyNoteContent,
+  type DeliveryStudyNote,
+} from '../utils/deliveryStudy';
 
 export type ReviewSourceMode = 'mine' | 'traders';
 export type ReviewSelectorTab = 'all' | 'positions' | 'closed' | 'tickets';
@@ -144,6 +148,8 @@ export interface ReviewTapeRailProps {
   deliveriesHidden: boolean;
   onRefreshDeliveries: () => void;
   isDeliveryCached: (delivery: TraderDelivery) => boolean;
+  maskActiveOutcome?: boolean;
+  studyNotes?: Record<string, DeliveryStudyNote>;
 }
 
 export function ReviewTapeRail({
@@ -173,6 +179,8 @@ export function ReviewTapeRail({
   deliveriesHidden,
   onRefreshDeliveries,
   isDeliveryCached,
+  maskActiveOutcome = false,
+  studyNotes,
 }: ReviewTapeRailProps) {
   const { t } = useI18n();
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -812,6 +820,8 @@ export function ReviewTapeRail({
                 const closeSec = toEpochSec(d.close_time);
                 const durSec = closeSec > openSec ? closeSec - openSec : 0;
                 const warm = isDeliveryCached(d);
+                const outcomeMasked = active && maskActiveOutcome;
+                const noted = hasStudyNoteContent(studyNotes?.[d.id]);
 
                 return (
                   <button
@@ -839,6 +849,14 @@ export function ReviewTapeRail({
 
                     <div className="flex w-full items-center justify-between gap-1.5 pl-1">
                       <div className="flex min-w-0 items-center gap-1.5">
+                        {noted ? (
+                          <span
+                            title={t('review.study.hasNote')}
+                            aria-label={t('review.study.hasNote')}
+                            className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: 'var(--accent-brand)' }}
+                          />
+                        ) : null}
                         <span
                           className="truncate font-mono text-[11px] font-semibold tabular-nums"
                           style={{ color: 'var(--text-primary)' }}
@@ -859,10 +877,18 @@ export function ReviewTapeRail({
                       </div>
 
                       <span
+                        title={outcomeMasked ? t('review.study.maskedValue') : undefined}
+                        aria-label={outcomeMasked ? t('review.study.maskedValue') : undefined}
                         className="shrink-0 font-mono text-[11px] font-semibold tabular-nums"
-                        style={{ color: win ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
+                        style={{
+                          color: outcomeMasked
+                            ? 'var(--text-muted)'
+                            : win
+                              ? 'var(--pnl-pos)'
+                              : 'var(--pnl-neg)',
+                        }}
                       >
-                        {fmtUsd(d.realized_pnl, true)}
+                        {outcomeMasked ? '···' : fmtUsd(d.realized_pnl, true)}
                       </span>
                     </div>
 
@@ -872,16 +898,21 @@ export function ReviewTapeRail({
                     >
                       <span className="truncate">
                         {fmtShortStamp(openSec)}
-                        {durSec > 0 ? ` · ${fmtDurationSec(durSec)}` : ''}
+                        {!outcomeMasked && durSec > 0 ? ` · ${fmtDurationSec(durSec)}` : ''}
                       </span>
 
                       <span className="flex shrink-0 items-center gap-1.5">
                         <span
+                          title={outcomeMasked ? t('review.study.maskedValue') : undefined}
                           style={{
-                            color: d.roi_pct >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                            color: outcomeMasked
+                              ? 'var(--text-muted)'
+                              : d.roi_pct >= 0
+                                ? 'var(--pnl-pos)'
+                                : 'var(--pnl-neg)',
                           }}
                         >
-                          {fmtPctPoints(d.roi_pct, 1)}
+                          {outcomeMasked ? '···' : fmtPctPoints(d.roi_pct, 1)}
                         </span>
                         {warm ? (
                           <span
