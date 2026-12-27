@@ -59,6 +59,29 @@ export function fmtUsd(v: number | null | undefined, signed = false): string {
   return `$${absStr}`;
 }
 
+/** Format USD notional/margin cleanly with thousands separators (whole dollars >= $100). */
+export function fmtUsdSizing(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v) || v <= 0) return '—';
+  const decimals = v >= 100 ? 0 : 2;
+  return `$${v.toLocaleString('en-US', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  })}`;
+}
+
+/** Format USD compactly for narrow strips and list rows (e.g. $11.8K, $588, $1.25M). */
+export function fmtCompactUsd(v: number | null | undefined, signed = false): string {
+  if (v == null || !Number.isFinite(v)) return '—';
+  const sign = signed ? (v > 0 ? '+' : v < 0 ? '-' : '') : v < 0 ? '-' : '';
+  const abs = Math.abs(v);
+  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(2)}M`;
+  if (abs >= 100_000) return `${sign}$${(abs / 1_000).toFixed(0)}K`;
+  if (abs >= 1_000) return `${sign}$${(abs / 1_000).toFixed(1)}K`;
+  if (abs >= 100) return `${sign}$${abs.toFixed(0)}`;
+  if (abs > 0 && abs < 1) return `${sign}$${abs.toFixed(2)}`;
+  return `${sign}$${Number(abs.toFixed(1))}`;
+}
+
 /** Format R-multiple (e.g. +1.85R, -1.00R). */
 export function fmtR(v: number | null | undefined, signed = true, decimals = 2): string {
   if (v == null || !Number.isFinite(v)) return '—';

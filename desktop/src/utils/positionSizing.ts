@@ -7,8 +7,75 @@ export const DEFAULT_TOTAL_TRANCHES = 3;
 export const DEFAULT_TRANCHE_COUNT = 1 as const;
 export const DEFAULT_LEVERAGE = 5;
 export const MAX_PAPER_LEVERAGE = 20;
+export const MIN_MEANINGFUL_CAPITAL_USD = 10;
+export const DEFAULT_REVIEW_BANKROLL_USD = 1000;
 export const TRANCHE_PRESETS = [1, 2, 3] as const;
 export const LEVERAGE_PRESETS = [1, 3, 5, 10] as const;
+
+export type ReferenceCapitalSource = 'account' | 'bankroll' | 'default';
+
+export interface ReferenceCapitalResolution {
+  amount: number;
+  source: ReferenceCapitalSource;
+}
+
+/**
+ * Resolves a sane capital baseline for 3-tranche / 5x estimations.
+ * Dust account balances (< $10, e.g. $0.03 leftover after withdrawal) are never
+ * treated as a real trading bankroll; instead we fall back to the configured
+ * trading_bankroll_usd, another funded synced exchange account, or a clear $1,000 baseline.
+ */
+export function resolveReferenceCapital(input: {
+  account?: { total_equity_usd?: number; wallet_balance_usd?: number } | null;
+  accounts?: Record<string, { total_equity_usd?: number; wallet_balance_usd?: number }> | null;
+  risk_config?: { trading_bankroll_usd?: number } | null;
+}): ReferenceCapitalResolution {
+  const acct = input.account;
+  if (acct) {
+    if (
+      typeof acct.total_equity_usd === 'number' &&
+      Number.isFinite(acct.total_equity_usd) &&
+      acct.total_equity_usd >= MIN_MEANINGFUL_CAPITAL_USD
+    ) {
+      return { amount: acct.total_equity_usd, source: 'account' };
+    }
+    if (
+      typeof acct.wallet_balance_usd === 'number' &&
+      Number.isFinite(acct.wallet_balance_usd) &&
+      acct.wallet_balance_usd >= MIN_MEANINGFUL_CAPITAL_USD
+    ) {
+      return { amount: acct.wallet_balance_usd, source: 'account' };
+    }
+  }
+
+  const bankroll = input.risk_config?.trading_bankroll_usd;
+  if (
+    typeof bankroll === 'number' &&
+    Number.isFinite(bankroll) &&
+    bankroll >= MIN_MEANINGFUL_CAPITAL_USD
+  ) {
+    return { amount: bankroll, source: 'bankroll' };
+  }
+
+  if (input.accounts) {
+    let bestOther = 0;
+    for (const other of Object.values(input.accounts)) {
+      if (!other) continue;
+      const candidate =
+        typeof other.total_equity_usd === 'number' && other.total_equity_usd >= MIN_MEANINGFUL_CAPITAL_USD
+          ? other.total_equity_usd
+          : typeof other.wallet_balance_usd === 'number' && other.wallet_balance_usd >= MIN_MEANINGFUL_CAPITAL_USD
+            ? other.wallet_balance_usd
+            : 0;
+      if (candidate > bestOther) bestOther = candidate;
+    }
+    if (bestOther >= MIN_MEANINGFUL_CAPITAL_USD) {
+      return { amount: bestOther, source: 'account' };
+    }
+  }
+
+  return { amount: DEFAULT_REVIEW_BANKROLL_USD, source: 'default' };
+}
 
 export type TranchePreset = (typeof TRANCHE_PRESETS)[number];
 

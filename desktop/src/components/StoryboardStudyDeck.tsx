@@ -13,6 +13,7 @@ import {
   STUDY_CHECKLIST_KEYS,
   computeDeliveryExcursions,
   computeDeliveryMetrics,
+  computeDeliveryPositionSize,
   emptyStudyNote,
   shortTraderSource,
   toEpochSec,
@@ -26,7 +27,9 @@ import {
   fmtPctPoints,
   fmtPrice,
   fmtUsd,
+  fmtUsdSizing,
 } from '../utils/format';
+import type { ReferenceCapitalSource } from '../utils/positionSizing';
 
 function cleanSymbol(sym: string): string {
   return sym.replace(/:USDT$/i, '');
@@ -144,6 +147,7 @@ export interface StudyNotebookRailProps {
   bars: ReadonlyArray<Bar>;
   outcomeMasked: boolean;
   referenceCapital: number;
+  capitalSource?: ReferenceCapitalSource;
   tfStepSec: number;
   note: DeliveryStudyNote | undefined;
   onToggleCheck: (key: StudyChecklistKey) => void;
@@ -160,6 +164,7 @@ export const StudyNotebookRail: React.FC<StudyNotebookRailProps> = ({
   bars,
   outcomeMasked,
   referenceCapital,
+  capitalSource = 'bankroll',
   tfStepSec,
   note,
   onToggleCheck,
@@ -176,10 +181,17 @@ export const StudyNotebookRail: React.FC<StudyNotebookRailProps> = ({
   const openSec = toEpochSec(delivery.open_time);
   const closeSec = toEpochSec(delivery.close_time);
   const metrics = computeDeliveryMetrics(delivery, referenceCapital, tfStepSec);
+  const posSize = computeDeliveryPositionSize(delivery);
   const excursions = useMemo(
-    () => (outcomeMasked ? null : computeDeliveryExcursions(bars, delivery)),
-    [outcomeMasked, bars, delivery],
+    () => (outcomeMasked ? null : computeDeliveryExcursions(bars, delivery, tfStepSec)),
+    [outcomeMasked, bars, delivery, tfStepSec],
   );
+  const capitalSourceTag =
+    capitalSource === 'account'
+      ? t('review.study.equivSourceAccount', { capital: fmtUsdSizing(referenceCapital) })
+      : capitalSource === 'default'
+        ? t('review.study.equivSourceDefault', { capital: fmtUsdSizing(referenceCapital) })
+        : t('review.study.equivSourceBankroll', { capital: fmtUsdSizing(referenceCapital) });
   const lev = Number.isFinite(delivery.leverage) && delivery.leverage > 0 ? delivery.leverage : 1;
   const currentNote = note ?? emptyStudyNote();
 
@@ -345,12 +357,22 @@ export const StudyNotebookRail: React.FC<StudyNotebookRailProps> = ({
 
         {/* Equivalent 3-Tranche 5x Capital Sizing */}
         <section className="space-y-1">
-          <h3
-            className="text-[10px] font-semibold tracking-wider uppercase"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            {t('review.study.equivTitle')}
-          </h3>
+          <div className="flex items-center justify-between gap-1">
+            <h3
+              className="text-[10px] font-semibold tracking-wider uppercase"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              {t('review.study.equivTitle')}
+            </h3>
+            {metrics.equivMargin > 0 ? (
+              <span
+                className="truncate font-mono text-[9.5px] tabular-nums"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                {capitalSourceTag}
+              </span>
+            ) : null}
+          </div>
           <div
             className="rounded-[6px] border p-2"
             style={{
@@ -423,6 +445,16 @@ export const StudyNotebookRail: React.FC<StudyNotebookRailProps> = ({
               borderColor: 'var(--border-hairline)',
             }}
           >
+            <FactCell
+              label={t('review.study.notional')}
+              value={fmtUsdSizing(posSize.notionalUsd)}
+              muted={posSize.notionalUsd == null}
+            />
+            <FactCell
+              label={t('review.study.margin')}
+              value={fmtUsdSizing(posSize.marginUsd)}
+              muted={posSize.marginUsd == null}
+            />
             <FactCell
               label={t('review.detail.holdTime')}
               value={

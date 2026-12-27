@@ -180,6 +180,47 @@ export function computeDeliveryMetrics(
   };
 }
 
+export interface DeliveryPositionSize {
+  marginUsd: number | null;
+  notionalUsd: number | null;
+}
+
+/**
+ * Derives USDT margin and notional position size across Bitlanglang snapshots,
+ * exchange API deliveries, and imported CSV/JSON records without fabricating
+ * values when source fields are missing.
+ */
+export function computeDeliveryPositionSize(
+  delivery: Pick<TraderDelivery, 'entry_price' | 'leverage' | 'size' | 'margin'>,
+): DeliveryPositionSize {
+  const lev =
+    Number.isFinite(delivery.leverage) && delivery.leverage > 0 ? delivery.leverage : 0;
+  const rawMargin =
+    Number.isFinite(delivery.margin) && delivery.margin > 0 ? delivery.margin : null;
+  const rawNotionalFromSize =
+    Number.isFinite(delivery.size) &&
+    delivery.size > 0 &&
+    Number.isFinite(delivery.entry_price) &&
+    delivery.entry_price > 0
+      ? Math.abs(delivery.size * delivery.entry_price)
+      : null;
+
+  let notionalUsd: number | null = null;
+  let marginUsd: number | null = rawMargin;
+
+  if (rawMargin != null && lev > 0) {
+    notionalUsd = rawMargin * lev;
+  } else if (rawNotionalFromSize != null) {
+    notionalUsd = rawNotionalFromSize;
+  }
+
+  if (marginUsd == null && notionalUsd != null && lev > 0) {
+    marginUsd = notionalUsd / lev;
+  }
+
+  return { marginUsd, notionalUsd };
+}
+
 export interface DeliveryExcursions {
   /** Best favorable excursion in price % (>= 0). */
   mfePct: number;
@@ -191,12 +232,13 @@ export interface DeliveryExcursions {
 }
 
 /**
- * Computes pure-data MAE / MFE strictly from candles inside [open_time, close_time].
- * Returns null when delivery prices/timestamps are invalid or no bars fall inside the hold window.
+ * Computes pure-data MAE / MFE strictly from candles intersecting [open_time, close_time].
+ * Returns null when delivery prices/timestamps are invalid or no bars overlap the hold window.
  */
 export function computeDeliveryExcursions(
   bars: ReadonlyArray<Pick<Bar, 'time' | 'high' | 'low'>>,
   delivery: Pick<TraderDelivery, 'side' | 'entry_price' | 'open_time' | 'close_time'>,
+  tfStepSec = 60,
 ): DeliveryExcursions | null {
   const entry = delivery.entry_price;
   if (!bars || bars.length === 0 || !Number.isFinite(entry) || entry <= 0) {
@@ -208,13 +250,14 @@ export function computeDeliveryExcursions(
     return null;
   }
 
+  const step = Number.isFinite(tfStepSec) && tfStepSec > 0 ? tfStepSec : 60;
   let maxHigh = -Infinity;
   let minLow = Infinity;
   let barCount = 0;
 
   for (let i = 0; i < bars.length; i += 1) {
     const b = bars[i];
-    if (b.time < openSec || b.time > closeSec) continue;
+    if (b.time + step <= openSec || b.time > closeSec) continue;
     if (
       !Number.isFinite(b.high) ||
       !Number.isFinite(b.low) ||

@@ -25,6 +25,17 @@ export interface TradeSegmentSpec {
   exitLabel?: string;
 }
 
+export interface BackgroundTradeSegmentSpec {
+  id: string;
+  entryBarTime: number;
+  entryPrice: number;
+  exitBarTime?: number | null;
+  exitPrice?: number | null;
+  profitable?: boolean;
+  side: 'long' | 'short';
+  roiPct?: number | null;
+}
+
 interface PillBox {
   x: number;
   y: number;
@@ -142,6 +153,8 @@ export interface TicketOverlaySpec {
   lastBarTime?: number | null;
   firstBarTime?: number | null;
   tradeSegment?: TradeSegmentSpec | null;
+  backgroundSegments?: readonly BackgroundTradeSegmentSpec[] | null;
+  hoveredBackgroundTradeId?: string | null;
 }
 
 function drawSmcOverlay(
@@ -360,6 +373,47 @@ class KairosOverlayRenderer implements IPrimitivePaneRenderer {
         });
       }
 
+      if (this.spec.backgroundSegments && this.spec.backgroundSegments.length > 0) {
+        const hoveredId = this.spec.hoveredBackgroundTradeId ?? null;
+        const marginPx = 28 * hRatio;
+        for (let i = 0; i < this.spec.backgroundSegments.length; i += 1) {
+          const seg = this.spec.backgroundSegments[i];
+          if (hoveredId != null && seg.id === hoveredId) continue;
+          const c1 = timeScale.timeToCoordinate(seg.entryBarTime as Time);
+          const y1 = yForPrice(seg.entryPrice);
+          const c2 =
+            seg.exitBarTime != null ? timeScale.timeToCoordinate(seg.exitBarTime as Time) : null;
+          const y2 = seg.exitPrice != null ? yForPrice(seg.exitPrice) : null;
+          if (
+            c1 == null ||
+            y1 == null ||
+            c2 == null ||
+            y2 == null ||
+            !Number.isFinite(c1) ||
+            !Number.isFinite(c2)
+          ) {
+            continue;
+          }
+          const x1 = c1 * hRatio;
+          const x2 = c2 * hRatio;
+          if (Math.max(x1, x2) < -marginPx || Math.min(x1, x2) > width + marginPx) continue;
+          const outcomeColor =
+            seg.profitable === false
+              ? this.theme.candleBear
+              : seg.profitable === true
+                ? this.theme.candleBull
+                : this.theme.textMuted;
+          ctx.strokeStyle = withAlpha(outcomeColor, 0.5);
+          ctx.lineWidth = Math.max(1, 1.3 * vRatio);
+          ctx.setLineDash([3 * hRatio, 3 * hRatio]);
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+
       if (this.spec.tradeSegment) {
         const seg = this.spec.tradeSegment;
         const c1 = timeScale.timeToCoordinate(seg.entryBarTime as Time);
@@ -510,7 +564,8 @@ class TradeSegmentCalloutRenderer implements IPrimitivePaneRenderer {
   draw(target: DrawTarget): void {
     const param = this.param;
     const seg = this.spec.tradeSegment;
-    if (!param || !seg) return;
+    const bgList = this.spec.backgroundSegments;
+    if (!param || (!seg && (!bgList || bgList.length === 0))) return;
     const { chart, series } = param;
     const timeScale = chart.timeScale();
 
@@ -528,6 +583,142 @@ class TradeSegmentCalloutRenderer implements IPrimitivePaneRenderer {
         return coord * vRatio;
       };
 
+      ctx.save();
+
+      // Draw restrained background trade dots above candles (under the active highlighted trade).
+      if (bgList && bgList.length > 0) {
+        const hoveredId = this.spec.hoveredBackgroundTradeId ?? null;
+        const marginPx = 28 * hRatio;
+        let hoveredSpec: {
+          seg: BackgroundTradeSegmentSpec;
+          x1: number;
+          y1: number;
+          hasExit: boolean;
+          x2: number;
+          y2: number;
+        } | null = null;
+
+        for (let i = 0; i < bgList.length; i += 1) {
+          const bseg = bgList[i];
+          const bc1 = timeScale.timeToCoordinate(bseg.entryBarTime as Time);
+          const by1 = yForPrice(bseg.entryPrice);
+          const hasBEntry = bc1 != null && by1 != null && Number.isFinite(bc1);
+          const bc2 =
+            bseg.exitBarTime != null ? timeScale.timeToCoordinate(bseg.exitBarTime as Time) : null;
+          const by2 = bseg.exitPrice != null ? yForPrice(bseg.exitPrice) : null;
+          const hasBExit = bc2 != null && by2 != null && Number.isFinite(bc2);
+          if (!hasBEntry && !hasBExit) continue;
+
+          const bx1 = hasBEntry ? bc1 * hRatio : 0;
+          const bx2 = hasBExit ? bc2 * hRatio : bx1;
+          const minX = hasBEntry && hasBExit ? Math.min(bx1, bx2) : hasBEntry ? bx1 : bx2;
+          const maxX = hasBEntry && hasBExit ? Math.max(bx1, bx2) : hasBEntry ? bx1 : bx2;
+          if (maxX < -marginPx || minX > width + marginPx) continue;
+
+          if (hoveredId != null && bseg.id === hoveredId && hasBEntry) {
+            hoveredSpec = { seg: bseg, x1: bx1, y1: by1, hasExit: hasBExit, x2: bx2, y2: by2 ?? by1 };
+            continue;
+          }
+
+          const bEntryColor = bseg.side === 'short' ? this.theme.candleBear : this.theme.candleBull;
+          const bOutcomeColor =
+            bseg.profitable === false
+              ? this.theme.candleBear
+              : bseg.profitable === true
+                ? this.theme.candleBull
+                : this.theme.textMuted;
+
+          if (hasBEntry) {
+            ctx.fillStyle = withAlpha(this.theme.bgCanvas, 0.85);
+            ctx.strokeStyle = withAlpha(bEntryColor, 0.86);
+            ctx.lineWidth = Math.max(1.2, 1.5 * vRatio);
+            ctx.beginPath();
+            ctx.arc(bx1, by1, 3.4 * vRatio, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
+          if (hasBExit) {
+            ctx.fillStyle = withAlpha(bOutcomeColor, 0.82);
+            ctx.strokeStyle = withAlpha(this.theme.bgCanvas, 0.9);
+            ctx.lineWidth = Math.max(1, 1.1 * vRatio);
+            ctx.beginPath();
+            ctx.arc(bx2, by2, 2.7 * vRatio, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
+        }
+
+        if (hoveredSpec) {
+          const { seg: hseg, x1: hx1, y1: hy1, hasExit: hHasExit, x2: hx2, y2: hy2 } = hoveredSpec;
+          const hEntryColor = hseg.side === 'short' ? this.theme.candleBear : this.theme.candleBull;
+          const hOutcomeColor =
+            hseg.profitable === false
+              ? this.theme.candleBear
+              : hseg.profitable === true
+                ? this.theme.candleBull
+                : this.theme.textSecondary;
+
+          if (hHasExit) {
+            ctx.strokeStyle = withAlpha(hOutcomeColor, 0.9);
+            ctx.lineWidth = Math.max(1.5, 1.8 * vRatio);
+            ctx.setLineDash([4 * hRatio, 3 * hRatio]);
+            ctx.beginPath();
+            ctx.moveTo(hx1, hy1);
+            ctx.lineTo(hx2, hy2);
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
+
+          ctx.fillStyle = this.theme.bgCanvas;
+          ctx.strokeStyle = hEntryColor;
+          ctx.lineWidth = Math.max(1.5, 1.9 * vRatio);
+          ctx.beginPath();
+          ctx.arc(hx1, hy1, 4.4 * vRatio, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          if (hHasExit) {
+            ctx.fillStyle = hOutcomeColor;
+            ctx.strokeStyle = this.theme.bgCanvas;
+            ctx.lineWidth = Math.max(1, 1.3 * vRatio);
+            ctx.beginPath();
+            ctx.arc(hx2, hy2, 3.6 * vRatio, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
+
+          const dirSym = hseg.side === 'short' ? '↓' : '↑';
+          const roiTxt =
+            hseg.roiPct != null && Number.isFinite(hseg.roiPct)
+              ? ` ${hseg.roiPct >= 0 ? '+' : ''}${hseg.roiPct.toFixed(1)}%`
+              : '';
+          const hoverLabel = `${dirSym}${roiTxt}`;
+          const fontSize = Math.round(9.5 * vRatio);
+          ctx.font = `600 ${fontSize}px ${this.theme.fontMono}`;
+          const box = computePillBox(ctx, hx1, hy1, hoverLabel, hseg.side === 'short', {
+            hRatio,
+            vRatio,
+            width,
+            height,
+            offsetY: 14 * vRatio,
+            fontSize,
+          });
+          paintPillBadge(ctx, box, hx1, hy1, hoverLabel, {
+            bg: this.theme.bgElevated,
+            border: hHasExit ? hOutcomeColor : hEntryColor,
+            text: this.theme.textPrimary,
+            hRatio,
+            vRatio,
+            nodeRadius: 4.4 * vRatio,
+          });
+        }
+      }
+
+      if (!seg) {
+        ctx.restore();
+        return;
+      }
+
       const c1 = timeScale.timeToCoordinate(seg.entryBarTime as Time);
       const y1 = yForPrice(seg.entryPrice);
       const c2 =
@@ -535,7 +726,10 @@ class TradeSegmentCalloutRenderer implements IPrimitivePaneRenderer {
       const y2 = seg.exitPrice != null ? yForPrice(seg.exitPrice) : null;
       const hasEntry = c1 != null && y1 != null && Number.isFinite(c1);
       const hasExit = c2 != null && y2 != null && Number.isFinite(c2);
-      if (!hasEntry && !hasExit) return;
+      if (!hasEntry && !hasExit) {
+        ctx.restore();
+        return;
+      }
 
       const x1 = hasEntry ? c1 * hRatio : 0;
       const x2 = hasExit ? c2 * hRatio : 0;
@@ -556,7 +750,6 @@ class TradeSegmentCalloutRenderer implements IPrimitivePaneRenderer {
       const outcomeTextColor =
         seg.profitable === false ? this.theme.candleBearWick : this.theme.candleBullWick;
 
-      ctx.save();
       const nodeRadius = 5.5 * vRatio;
       if (hasEntry) {
         ctx.fillStyle = this.theme.bgCanvas;
@@ -720,6 +913,12 @@ export class KairosOverlayPrimitive implements ISeriesPrimitive<Time> {
   setData(spec: TicketOverlaySpec, theme?: ChartTheme): void {
     this._spec = spec;
     if (theme) this._theme = theme;
+    this._param?.requestUpdate();
+  }
+
+  setHoveredBackgroundTradeId(id: string | null): void {
+    if ((this._spec.hoveredBackgroundTradeId ?? null) === id) return;
+    this._spec = { ...this._spec, hoveredBackgroundTradeId: id };
     this._param?.requestUpdate();
   }
 

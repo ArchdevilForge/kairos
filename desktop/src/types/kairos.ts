@@ -160,6 +160,7 @@ export interface MetricsPoint {
 export interface MarketBarsResponse {
   symbol: string;
   tf: Timeframe;
+  exchange?: string;
   bars: Bar[];
   market_cycle?: CycleMap | null;
   symbol_cycle?: CycleMap | null;

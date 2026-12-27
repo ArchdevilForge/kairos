@@ -96,7 +96,11 @@ import {
   timestampToLogical,
   type SyncChartHandle,
 } from './syncCharts';
-import { KairosOverlayPrimitive, type TicketOverlaySpec } from './ticketPrimitive';
+import {
+  KairosOverlayPrimitive,
+  type BackgroundTradeSegmentSpec,
+  type TicketOverlaySpec,
+} from './ticketPrimitive';
 import { computeSmcOverlay } from '../utils/smc';
 
 export interface ChartPriceLineSpec {
@@ -112,6 +116,24 @@ export type ChartDrawMode = 'none' | 'ruler' | 'hline' | 'trend' | 'ray' | 'regi
 type DrawMode = ChartDrawMode;
 const EMPTY_TIME_ANNOTATIONS: readonly ChartTimeAnnotation[] = [];
 const EMPTY_TRADER_DELIVERIES: readonly ChartTraderDelivery[] = [];
+const EMPTY_BACKGROUND_TRADES: readonly ChartBackgroundTradeInput[] = [];
+
+export interface ChartBackgroundTradeInput {
+  id: string;
+  entryTime: number;
+  entryPrice: number;
+  exitTime?: number | null;
+  exitPrice?: number | null;
+  profitable?: boolean;
+  side: 'long' | 'short';
+  roiPct?: number | null;
+}
+
+export interface ChartVisibleRangeRequest {
+  from: Time;
+  to: Time;
+  requestKey?: number | string;
+}
 
 const TWO_POINT_HINT_KEYS: Partial<Record<DrawMode, TranslationKey>> = {
   trend: 'chart.hintTrend',
@@ -168,6 +190,11 @@ export interface KairosChartProps {
   direction?: CycleDirection;
   priceLines?: ChartPriceLineSpec[];
   tradeSegment?: ChartTradeSegmentInput | null;
+  backgroundTrades?: readonly ChartBackgroundTradeInput[];
+  onSelectBackgroundTrade?: (id: string) => void;
+  onVisibleBackgroundTradeCountChange?: (visibleCount: number) => void;
+  viewportOverlayBadge?: string | null;
+  coverageWarning?: string | null;
   anomalies?: AnomalyItem[];
   notices?: Notice[];
   fills?: TradeFillItem[];
@@ -182,7 +209,7 @@ export interface KairosChartProps {
   headerBadge?: string;
   showTimeframeTabs?: boolean;
   showMetricsPane?: boolean;
-  visibleRange?: { from: Time; to: Time } | null;
+  visibleRange?: ChartVisibleRangeRequest | null;
   followLatest?: boolean;
   loadingMore?: boolean;
   sessionKey?: number | string;
@@ -236,11 +263,53 @@ interface PinTooltipInfo {
   items: string[];
 }
 
-function snapTimestampToBars(bars: readonly Bar[], tsSec: number): number | null {
+function snapTimestampToBars(
+  bars: readonly Bar[],
+  tsSec: number,
+  tfSec = 60,
+): number | null {
   if (bars.length === 0 || !Number.isFinite(tsSec) || tsSec <= 0) return null;
-  if (tsSec < bars[0].time) return null;
+  const step = Number.isFinite(tfSec) && tfSec > 0 ? tfSec : 60;
+  if (tsSec < bars[0].time - step || tsSec > bars[bars.length - 1].time + step) {
+    return null;
+  }
   const bar = findBarByTime(bars, tsSec, false);
   return bar ? bar.time : null;
+}
+
+function visibleRangeSignature(vr: ChartVisibleRangeRequest | null | undefined): string | null {
+  if (!vr || vr.from == null || vr.to == null) return null;
+  if (vr.requestKey !== undefined) return `req:${String(vr.requestKey)}`;
+  return `ts:${String(vr.from)}:${String(vr.to)}`;
+}
+
+function barsOverlapVisibleRange(
+  bars: readonly Bar[],
+  vr: ChartVisibleRangeRequest,
+  tfSec: number,
+): boolean {
+  if (bars.length === 0) return false;
+  const fromSec = Number(vr.from);
+  const toSec = Number(vr.to);
+  if (!Number.isFinite(fromSec) || !Number.isFinite(toSec)) return true;
+  const step = Math.max(60, tfSec);
+  return bars[0].time <= toSec + step && bars[bars.length - 1].time >= fromSec - step;
+}
+
+function distPointToSegment(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 1e-6) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
 
 function resolveThemeColor(colorOrVar: string, theme: ChartTheme): string {
@@ -278,6 +347,7 @@ function buildChartMarkers(
   suppressTraderDeliveryMarkers: boolean,
   theme: ChartTheme,
   translate: TranslateFn,
+  tfSec = 60,
 ): { markers: SeriesMarker<Time>[]; notesByTime: Map<number, string[]> } {
   const markers: SeriesMarker<Time>[] = [];
   const notesByTime = new Map<number, string[]>();
@@ -295,7 +365,7 @@ function buildChartMarkers(
   };
 
   for (const a of anomalies) {
-    const snapped = snapTimestampToBars(bars, a.timestamp);
+    const snapped = snapTimestampToBars(bars, a.timestamp, tfSec);
     if (snapped == null) continue;
     const rank = a.severity === 'HIGH' ? 3 : a.severity === 'MEDIUM' ? 2 : 1;
     bumpEventRank(snapped, rank);
@@ -312,7 +382,7 @@ function buildChartMarkers(
   for (const n of notices) {
     const tsMs = Date.parse(n.ts);
     if (!Number.isFinite(tsMs)) continue;
-    const snapped = snapTimestampToBars(bars, Math.floor(tsMs / 1000));
+    const snapped = snapTimestampToBars(bars, Math.floor(tsMs / 1000), tfSec);
     if (snapped == null) continue;
     bumpEventRank(snapped, 0);
     pushNote(
@@ -342,7 +412,7 @@ function buildChartMarkers(
   }
 
   if (ticketSignalAt != null && ticketSignalAt > 0) {
-    const snapped = snapTimestampToBars(bars, ticketSignalAt);
+    const snapped = snapTimestampToBars(bars, ticketSignalAt, tfSec);
     if (snapped != null) {
       markers.push({
         time: snapped as Time,
@@ -362,7 +432,7 @@ function buildChartMarkers(
   const fillsByBar = new Map<number, TradeFillItem[]>();
   for (const f of fills) {
     const sec = Math.floor(f.time_ms / 1000);
-    const snapped = snapTimestampToBars(bars, sec);
+    const snapped = snapTimestampToBars(bars, sec, tfSec);
     if (snapped == null) continue;
     const list = fillsByBar.get(snapped);
     if (list) list.push(f);
@@ -402,7 +472,7 @@ function buildChartMarkers(
     const tag = shortTraderTag(td.traderName);
     const sideCode = td.side === 'long' ? 'L' : 'S';
     const levText = td.leverage > 0 ? ` ${Math.round(td.leverage)}x` : '';
-    const openSnapped = snapTimestampToBars(bars, td.openTime);
+    const openSnapped = snapTimestampToBars(bars, td.openTime, tfSec);
     if (openSnapped != null) {
       if (!suppressTraderDeliveryMarkers) {
         markers.push({
@@ -419,7 +489,7 @@ function buildChartMarkers(
       );
     }
     if (td.closeTime > 0 && td.exitPrice > 0) {
-      const closeSnapped = snapTimestampToBars(bars, td.closeTime);
+      const closeSnapped = snapTimestampToBars(bars, td.closeTime, tfSec);
       if (closeSnapped != null) {
         const roiSign = td.roiPct >= 0 ? '+' : '';
         const pnlSign = td.realizedPnl >= 0 ? '+' : '';
@@ -522,6 +592,11 @@ const KairosChart = memo(function KairosChart({
   direction,
   priceLines = [],
   tradeSegment = null,
+  backgroundTrades = EMPTY_BACKGROUND_TRADES,
+  onSelectBackgroundTrade,
+  onVisibleBackgroundTradeCountChange,
+  viewportOverlayBadge = null,
+  coverageWarning = null,
   anomalies = [],
   notices = [],
   fills = [],
@@ -704,18 +779,75 @@ const KairosChart = memo(function KairosChart({
   onUpdateDrawingRef.current = onUpdateDrawing;
   const onLoadMoreHistoryRef = useRef(onLoadMoreHistory);
   onLoadMoreHistoryRef.current = onLoadMoreHistory;
+  const visibleRangeRef = useRef<ChartVisibleRangeRequest | null>(visibleRange);
+  visibleRangeRef.current = visibleRange;
+  const onSelectBackgroundTradeRef = useRef(onSelectBackgroundTrade);
+  onSelectBackgroundTradeRef.current = onSelectBackgroundTrade;
+  const onVisibleBgCountRef = useRef(onVisibleBackgroundTradeCountChange);
+  onVisibleBgCountRef.current = onVisibleBackgroundTradeCountChange;
+  const backgroundTradesRef = useRef<readonly ChartBackgroundTradeInput[]>(backgroundTrades);
+  backgroundTradesRef.current = backgroundTrades;
+  const snappedBgSegmentsRef = useRef<readonly BackgroundTradeSegmentSpec[]>([]);
+  const hoveredBgTradeIdRef = useRef<string | null>(null);
+  const bgClickCandidateRef = useRef<{ id: string; startX: number; startY: number } | null>(null);
+  const lastReportedBgCountRef = useRef<number>(-1);
 
-  // Incremental update tracking
+  // Incremental update tracking & viewport-lock refs
   const prevSeriesKeyRef = useRef('');
+  const prevBarsSnapshotRef = useRef<Bar[]>([]);
   const prevFirstTimeRef = useRef<number | null>(null);
   const prevFirstOpenRef = useRef<number | null>(null);
   const prevCheckCloseRef = useRef<number | null>(null);
   const prevLenRef = useRef(0);
   const didInitViewRef = useRef(false);
+  const appliedVisibleRangeSigRef = useRef<string | null>(null);
   const followEndRef = useRef(true);
   const isHoveringCrosshairRef = useRef(false);
   const hoveredBarTimeRef = useRef<number | null>(null);
   const isRestoringPrependRef = useRef(false);
+
+  const reportVisibleBgCount = useCallback(() => {
+    const cb = onVisibleBgCountRef.current;
+    if (!cb) return;
+    const list = backgroundTradesRef.current;
+    const bundle = bundleRef.current;
+    if (!bundle || list.length === 0 || barsRef.current.length === 0) {
+      if (lastReportedBgCountRef.current !== 0) {
+        lastReportedBgCountRef.current = 0;
+        cb(0);
+      }
+      return;
+    }
+    let fromSec: number | null = null;
+    let toSec: number | null = null;
+    try {
+      const lr = bundle.chart.timeScale().getVisibleLogicalRange();
+      if (lr && Number.isFinite(lr.from) && Number.isFinite(lr.to)) {
+        const tfSec = TIMEFRAME_SECONDS[timeframeRef.current] ?? 300;
+        fromSec = logicalToTimestamp(barsRef.current, tfSec, lr.from);
+        toSec = logicalToTimestamp(barsRef.current, tfSec, lr.to);
+      }
+    } catch {
+      return;
+    }
+    if (fromSec == null || toSec == null) return;
+    const minT = Math.min(fromSec, toSec);
+    const maxT = Math.max(fromSec, toSec);
+    let count = 0;
+    for (let i = 0; i < list.length; i += 1) {
+      const tr = list[i];
+      const endT = tr.exitTime && tr.exitTime > tr.entryTime ? tr.exitTime : tr.entryTime;
+      if (endT >= minT && tr.entryTime <= maxT) {
+        count += 1;
+      }
+    }
+    if (lastReportedBgCountRef.current !== count) {
+      lastReportedBgCountRef.current = count;
+      cb(count);
+    }
+  }, []);
+  const reportVisibleBgCountRef = useRef(reportVisibleBgCount);
+  reportVisibleBgCountRef.current = reportVisibleBgCount;
   const updateLegend = useCallback(
     (bar?: Bar) => {
       const target = legendRef.current;
@@ -1186,11 +1318,14 @@ const KairosChart = memo(function KairosChart({
       primitive,
     };
     didInitViewRef.current = false;
+    appliedVisibleRangeSigRef.current = null;
     prevSeriesKeyRef.current = '';
+    prevBarsSnapshotRef.current = [];
     prevFirstTimeRef.current = null;
     prevFirstOpenRef.current = null;
     prevCheckCloseRef.current = null;
     prevLenRef.current = 0;
+    lastReportedBgCountRef.current = -1;
     setChartEpoch((e) => e + 1);
 
     const onCrosshairMove = (param: MouseEventParams<Time>) => {
@@ -1234,6 +1369,7 @@ const KairosChart = memo(function KairosChart({
 
     const onLogicalRangeChange = () => {
       schedulePaintOverlay();
+      reportVisibleBgCountRef.current();
       if (isRestoringPrependRef.current) return;
       try {
         const logical = chart.timeScale().getVisibleLogicalRange();
@@ -1388,12 +1524,13 @@ const KairosChart = memo(function KairosChart({
     updateLegend(bar);
   }, [updateLegend, chartEpoch]);
 
-  // Update candle, volume, and metrics data
+  // Update candle, volume, and metrics data without unwanted viewport jumps.
   useEffect(() => {
     const bundle = bundleRef.current;
     if (!bundle) return;
 
     const seriesKey = `${symbol}|${timeframe}|${sessionKey}`;
+    const tfSec = TIMEFRAME_SECONDS[timeframe] ?? 300;
     const firstTime = bars[0]?.time ?? null;
     const firstOpen = bars[0]?.open ?? null;
     const checkIdx = prevLenRef.current >= 2 ? prevLenRef.current - 2 : 0;
@@ -1401,8 +1538,18 @@ const KairosChart = memo(function KairosChart({
     const currentTheme = themeRef.current;
     const bullVolColor = withAlpha(currentTheme.candleBull, 0.22);
     const bearVolColor = withAlpha(currentTheme.candleBear, 0.22);
+
+    const seriesChanged = prevSeriesKeyRef.current !== seriesKey;
+    const vr = visibleRangeRef.current;
+    const vrSig = visibleRangeSignature(vr);
+    const hasPendingFocus =
+      vr != null &&
+      vrSig != null &&
+      vrSig !== appliedVisibleRangeSigRef.current &&
+      barsOverlapVisibleRange(bars, vr, tfSec);
+
     const canIncrementalUpdate =
-      prevSeriesKeyRef.current === seriesKey &&
+      !seriesChanged &&
       prevFirstTimeRef.current === firstTime &&
       prevFirstOpenRef.current === firstOpen &&
       prevLenRef.current > 0 &&
@@ -1412,7 +1559,7 @@ const KairosChart = memo(function KairosChart({
 
     const isPrepend =
       !canIncrementalUpdate &&
-      prevSeriesKeyRef.current === seriesKey &&
+      !seriesChanged &&
       prevFirstTimeRef.current != null &&
       firstTime != null &&
       firstTime < prevFirstTimeRef.current;
@@ -1435,20 +1582,32 @@ const KairosChart = memo(function KairosChart({
         });
       }
     } else {
-      let savedLogical: { from: number; to: number } | null = null;
+      const prevBars = prevBarsSnapshotRef.current;
       const oldFirstTime = prevFirstTimeRef.current;
-      if (isPrepend) {
+      const shouldPreserveViewport =
+        !seriesChanged &&
+        !hasPendingFocus &&
+        didInitViewRef.current &&
+        prevBars.length > 0 &&
+        bars.length > 0;
+
+      let savedLogical: { from: number; to: number } | null = null;
+      let savedFromTs: number | null = null;
+      let savedToTs: number | null = null;
+      if (shouldPreserveViewport) {
         try {
           const lr = bundle.chart.timeScale().getVisibleLogicalRange();
           if (lr && Number.isFinite(lr.from) && Number.isFinite(lr.to)) {
             savedLogical = { from: lr.from, to: lr.to };
+            savedFromTs = logicalToTimestamp(prevBars, tfSec, lr.from);
+            savedToTs = logicalToTimestamp(prevBars, tfSec, lr.to);
           }
         } catch {
           savedLogical = null;
         }
-        isRestoringPrependRef.current = true;
       }
 
+      isRestoringPrependRef.current = true;
       try {
         bundle.candleSeries.setData(
           bars.map((b) => ({
@@ -1466,7 +1625,7 @@ const KairosChart = memo(function KairosChart({
             color: b.close >= b.open ? bullVolColor : bearVolColor,
           })),
         );
-        if (!isPrepend) {
+        if (seriesChanged || hasPendingFocus || !didInitViewRef.current) {
           try {
             bundle.candleSeries.priceScale().applyOptions({ autoScale: true });
           } catch {
@@ -1474,20 +1633,46 @@ const KairosChart = memo(function KairosChart({
           }
         }
 
-        if (isPrepend && savedLogical && oldFirstTime != null) {
-          const shift = bars.findIndex((b) => b.time === oldFirstTime);
-          if (shift > 0) {
-            const nextFrom = savedLogical.from + shift;
-            const nextTo = savedLogical.to + shift;
+        if (shouldPreserveViewport && savedLogical) {
+          let restoredFrom: number | null = null;
+          let restoredTo: number | null = null;
+
+          if (oldFirstTime != null) {
+            const shift = bars.findIndex((b) => b.time === oldFirstTime);
+            if (shift >= 0 && isPrepend) {
+              restoredFrom = savedLogical.from + shift;
+              restoredTo = savedLogical.to + shift;
+            }
+          }
+          if (
+            (restoredFrom == null || restoredTo == null) &&
+            savedFromTs != null &&
+            savedToTs != null
+          ) {
+            const mappedFrom = timestampToLogical(bars, tfSec, savedFromTs);
+            const mappedTo = timestampToLogical(bars, tfSec, savedToTs);
+            if (
+              mappedFrom != null &&
+              mappedTo != null &&
+              Number.isFinite(mappedFrom) &&
+              Number.isFinite(mappedTo) &&
+              mappedTo > mappedFrom
+            ) {
+              restoredFrom = mappedFrom;
+              restoredTo = mappedTo;
+            }
+          }
+
+          if (restoredFrom != null && restoredTo != null) {
             try {
               bundle.chart.timeScale().setVisibleLogicalRange({
-                from: nextFrom,
-                to: nextTo,
+                from: restoredFrom,
+                to: restoredTo,
               });
             } catch {
               // Ignore restore error.
             }
-            if (nextFrom < 120 && bars.length > 0) {
+            if (isPrepend && restoredFrom < 120 && bars.length > 0) {
               queueMicrotask(() => {
                 onLoadMoreHistoryRef.current?.(barsRef.current[0]?.time ?? bars[0].time);
               });
@@ -1500,25 +1685,32 @@ const KairosChart = memo(function KairosChart({
     }
 
     if (bars.length > 0) {
-      const seriesChanged = prevSeriesKeyRef.current !== seriesKey;
-      if (!didInitViewRef.current || seriesChanged) {
-        if (visibleRange && visibleRange.from != null && visibleRange.to != null) {
-          try {
-            bundle.chart.timeScale().setVisibleRange(visibleRange);
-          } catch {
-            bundle.chart.timeScale().fitContent();
+      if (!didInitViewRef.current || seriesChanged || hasPendingFocus) {
+        isRestoringPrependRef.current = true;
+        try {
+          if (vr && vr.from != null && vr.to != null && barsOverlapVisibleRange(bars, vr, tfSec)) {
+            try {
+              bundle.chart.timeScale().setVisibleRange({ from: vr.from, to: vr.to });
+              appliedVisibleRangeSigRef.current = vrSig;
+            } catch {
+              bundle.chart.timeScale().fitContent();
+            }
+          } else if (!didInitViewRef.current || seriesChanged) {
+            if (bars.length > 160) {
+              try {
+                bundle.chart.timeScale().setVisibleLogicalRange({
+                  from: bars.length - 160,
+                  to: bars.length - 1 + 6,
+                });
+              } catch {
+                bundle.chart.timeScale().fitContent();
+              }
+            } else {
+              bundle.chart.timeScale().fitContent();
+            }
           }
-        } else if (bars.length > 160) {
-          try {
-            bundle.chart.timeScale().setVisibleLogicalRange({
-              from: bars.length - 160,
-              to: bars.length - 1 + 6,
-            });
-          } catch {
-            bundle.chart.timeScale().fitContent();
-          }
-        } else {
-          bundle.chart.timeScale().fitContent();
+        } finally {
+          isRestoringPrependRef.current = false;
         }
         didInitViewRef.current = true;
         followEndRef.current = true;
@@ -1530,12 +1722,14 @@ const KairosChart = memo(function KairosChart({
         }
       }
       prevSeriesKeyRef.current = seriesKey;
+      prevBarsSnapshotRef.current = bars;
       prevFirstTimeRef.current = firstTime;
       prevFirstOpenRef.current = firstOpen;
       prevCheckCloseRef.current = bars.length >= 2 ? bars[bars.length - 2].close : firstOpen;
       prevLenRef.current = bars.length;
     } else {
       prevSeriesKeyRef.current = '';
+      prevBarsSnapshotRef.current = [];
       prevFirstTimeRef.current = null;
       prevFirstOpenRef.current = null;
       prevCheckCloseRef.current = null;
@@ -1546,17 +1740,34 @@ const KairosChart = memo(function KairosChart({
       renderLegendRef.current(bars[bars.length - 1]);
     }
     paintOverlayRef.current();
-  }, [bars, symbol, timeframe, sessionKey, visibleRange, followLatest, chartEpoch]);
+    reportVisibleBgCountRef.current();
+  }, [bars, symbol, timeframe, sessionKey, followLatest, chartEpoch]);
 
-  // Apply explicit visibleRange updates when requested by parent (e.g. jump to ticket anchor)
+  // Apply explicit visibleRange updates at most once per requestKey/signature
+  // once loaded bars cover the target window (prevents double-jump & prepend reset).
   useEffect(() => {
     const bundle = bundleRef.current;
-    if (!bundle || !visibleRange || barsRef.current.length === 0) return;
+    const vrSig = visibleRangeSignature(visibleRange);
+    if (!bundle || !visibleRange || !vrSig || vrSig === appliedVisibleRangeSigRef.current) {
+      return;
+    }
+    const list = barsRef.current;
+    if (list.length === 0) return;
+    const tfSec = TIMEFRAME_SECONDS[timeframeRef.current] ?? 300;
+    if (!barsOverlapVisibleRange(list, visibleRange, tfSec)) return;
+    isRestoringPrependRef.current = true;
     try {
-      bundle.chart.timeScale().setVisibleRange(visibleRange);
+      bundle.chart.timeScale().setVisibleRange({
+        from: visibleRange.from,
+        to: visibleRange.to,
+      });
+      appliedVisibleRangeSigRef.current = vrSig;
       paintOverlayRef.current();
+      reportVisibleBgCountRef.current();
     } catch {
       // Ignore invalid range before data settles.
+    } finally {
+      isRestoringPrependRef.current = false;
     }
   }, [visibleRange, chartEpoch]);
 
@@ -1565,10 +1776,11 @@ const KairosChart = memo(function KairosChart({
 
   // Update markers
   const suppressTraderDeliveryMarkers =
-    tradeSegment != null && traderDeliveries.length === 1;
+    tradeSegment != null && (traderDeliveries.length === 1 || backgroundTrades.length > 0);
   useEffect(() => {
     const bundle = bundleRef.current;
     if (!bundle || !markerBarKey) return;
+    const tfSec = TIMEFRAME_SECONDS[timeframeRef.current] ?? 300;
     const { markers, notesByTime } = buildChartMarkers(
       barsRef.current,
       anomalies,
@@ -1579,9 +1791,10 @@ const KairosChart = memo(function KairosChart({
       suppressTraderDeliveryMarkers,
       theme,
       t,
+      tfSec,
     );
     for (const ann of timeAnnotations) {
-      const snapped = snapTimestampToBars(barsRef.current, ann.time);
+      const snapped = snapTimestampToBars(barsRef.current, ann.time, tfSec);
       if (snapped == null) continue;
       const msg = `${ann.title}${ann.note ? ` — ${ann.note}` : ''} (${fmtDateTimeSec(ann.time)})`;
       const prevNotes = notesByTime.get(snapped);
@@ -1605,7 +1818,47 @@ const KairosChart = memo(function KairosChart({
     [smcOpen, smcBarKey],
   );
 
-  // Update single reusable ISeriesPrimitive (SMC + EntryZone + 1R/2R/3R + TradeSegment)
+  // Snap only background trades overlapping the loaded candle range (O(N) scan, zero DOM nodes).
+  const snappedBackgroundSegments = useMemo<BackgroundTradeSegmentSpec[]>(() => {
+    if (backgroundTrades.length === 0 || bars.length === 0) return [];
+    const tfSec = TIMEFRAME_SECONDS[timeframe] ?? 300;
+    const minT = bars[0].time - tfSec;
+    const maxT = bars[bars.length - 1].time + tfSec;
+    const out: BackgroundTradeSegmentSpec[] = [];
+    for (let i = 0; i < backgroundTrades.length; i += 1) {
+      const tr = backgroundTrades[i];
+      const endT = tr.exitTime && tr.exitTime > tr.entryTime ? tr.exitTime : tr.entryTime;
+      if (endT < minT || tr.entryTime > maxT) continue;
+      const entryBarTime = snapTimestampToBars(bars, tr.entryTime, tfSec);
+      if (entryBarTime == null || !Number.isFinite(tr.entryPrice) || tr.entryPrice <= 0) {
+        continue;
+      }
+      const exitBarTime =
+        tr.exitTime && tr.exitPrice && tr.exitPrice > 0
+          ? snapTimestampToBars(bars, tr.exitTime, tfSec)
+          : null;
+      out.push({
+        id: tr.id,
+        entryBarTime,
+        entryPrice: tr.entryPrice,
+        exitBarTime,
+        exitPrice: exitBarTime != null ? tr.exitPrice : null,
+        profitable: tr.profitable,
+        side: tr.side,
+        roiPct: tr.roiPct,
+      });
+    }
+    return out;
+  }, [backgroundTrades, bars, timeframe]);
+
+  snappedBgSegmentsRef.current = snappedBackgroundSegments;
+
+  useEffect(() => {
+    lastReportedBgCountRef.current = -1;
+    reportVisibleBgCountRef.current();
+  }, [backgroundTrades, markerBarKey, chartEpoch]);
+
+  // Update single reusable ISeriesPrimitive (SMC + BackgroundTrades + EntryZone + 1R/2R/3R + TradeSegment)
   useEffect(() => {
     primitiveEmptyRef.current = true;
   }, [chartEpoch]);
@@ -1620,19 +1873,21 @@ const KairosChart = memo(function KairosChart({
       !smcOverlay &&
       !entryZone &&
       !tradeSegment &&
+      snappedBackgroundSegments.length === 0 &&
       !entryLine &&
       !stopLine &&
       !targetLine &&
       !ticketSignalAt;
     if (isEmpty && primitiveEmptyRef.current) return;
     primitiveEmptyRef.current = isEmpty;
+    const tfSec = TIMEFRAME_SECONDS[timeframeRef.current] ?? 300;
     const entryBarTime =
       tradeSegment && bars.length > 0
-        ? snapTimestampToBars(bars, tradeSegment.entryTime)
+        ? snapTimestampToBars(bars, tradeSegment.entryTime, tfSec)
         : null;
     const exitBarTime =
       tradeSegment && tradeSegment.exitTime && bars.length > 0
-        ? snapTimestampToBars(bars, tradeSegment.exitTime)
+        ? snapTimestampToBars(bars, tradeSegment.exitTime, tfSec)
         : null;
     const overlaySpec: TicketOverlaySpec = {
       smc: smcOverlay,
@@ -1645,6 +1900,9 @@ const KairosChart = memo(function KairosChart({
       direction,
       firstBarTime: bars[0]?.time ?? null,
       lastBarTime: bars[bars.length - 1]?.time ?? null,
+      backgroundSegments:
+        snappedBackgroundSegments.length > 0 ? snappedBackgroundSegments : null,
+      hoveredBackgroundTradeId: hoveredBgTradeIdRef.current,
       tradeSegment:
         entryBarTime != null && tradeSegment
           ? {
@@ -1661,7 +1919,18 @@ const KairosChart = memo(function KairosChart({
           : null,
     };
     bundle.primitive.setData(overlaySpec, theme);
-  }, [smcOverlay, entryZone, ticketSignalAt, priceLines, tradeSegment, direction, bars, theme, chartEpoch]);
+  }, [
+    smcOverlay,
+    entryZone,
+    ticketSignalAt,
+    priceLines,
+    tradeSegment,
+    snappedBackgroundSegments,
+    direction,
+    bars,
+    theme,
+    chartEpoch,
+  ]);
 
   // Sync horizontal price lines (Entry / Stop / Target / Liquidation)
   useEffect(() => {
@@ -1940,6 +2209,50 @@ const KairosChart = memo(function KairosChart({
         setSelectedDrawingId(null);
         paintOverlayRef.current();
       }
+
+      // Passive hit-test for background trades in All-Deliveries mode (never blocks chart drag/zoom).
+      bgClickCandidateRef.current = null;
+      if (onSelectBackgroundTradeRef.current && snappedBgSegmentsRef.current.length > 0) {
+        const tsApi = bundle.chart.timeScale();
+        let bestId: string | null = null;
+        let bestDist = 11;
+        for (let i = 0; i < snappedBgSegmentsRef.current.length; i += 1) {
+          const seg = snappedBgSegmentsRef.current[i];
+          const x1 = tsApi.timeToCoordinate(seg.entryBarTime as Time);
+          const y1 = bundle.candleSeries.priceToCoordinate(seg.entryPrice);
+          const hasEntry = x1 != null && y1 != null && Number.isFinite(x1) && Number.isFinite(y1);
+          const x2 =
+            seg.exitBarTime != null ? tsApi.timeToCoordinate(seg.exitBarTime as Time) : null;
+          const y2 =
+            seg.exitPrice != null ? bundle.candleSeries.priceToCoordinate(seg.exitPrice) : null;
+          const hasExit = x2 != null && y2 != null && Number.isFinite(x2) && Number.isFinite(y2);
+          if (!hasEntry && !hasExit) continue;
+          if (hasEntry) {
+            const d1 = Math.hypot(x - x1, y - y1);
+            if (d1 < bestDist) {
+              bestDist = d1;
+              bestId = seg.id;
+            }
+          }
+          if (hasExit) {
+            const d2 = Math.hypot(x - x2, y - y2);
+            if (d2 < bestDist) {
+              bestDist = d2;
+              bestId = seg.id;
+            }
+          }
+          if (hasEntry && hasExit) {
+            const dLine = distPointToSegment(x, y, x1, y1, x2, y2);
+            if (dLine <= 6 && dLine + 2 < bestDist) {
+              bestDist = dLine + 2;
+              bestId = seg.id;
+            }
+          }
+        }
+        if (bestId) {
+          bgClickCandidateRef.current = { id: bestId, startX: x, startY: y };
+        }
+      }
     };
 
     const onPointerMove = (e: PointerEvent) => {
@@ -2147,6 +2460,55 @@ const KairosChart = memo(function KairosChart({
         moveRaf = requestAnimationFrame(() => paintOverlayRef.current());
       }
 
+      let nextBgHoverId: string | null = null;
+      if (
+        !nearCursor &&
+        !nearLine &&
+        !hit &&
+        onSelectBackgroundTradeRef.current &&
+        snappedBgSegmentsRef.current.length > 0
+      ) {
+        const tsApi = bundle.chart.timeScale();
+        let bestDist = 11;
+        for (let i = 0; i < snappedBgSegmentsRef.current.length; i += 1) {
+          const seg = snappedBgSegmentsRef.current[i];
+          const x1 = tsApi.timeToCoordinate(seg.entryBarTime as Time);
+          const y1 = bundle.candleSeries.priceToCoordinate(seg.entryPrice);
+          const hasEntry = x1 != null && y1 != null && Number.isFinite(x1) && Number.isFinite(y1);
+          const x2 =
+            seg.exitBarTime != null ? tsApi.timeToCoordinate(seg.exitBarTime as Time) : null;
+          const y2 =
+            seg.exitPrice != null ? bundle.candleSeries.priceToCoordinate(seg.exitPrice) : null;
+          const hasExit = x2 != null && y2 != null && Number.isFinite(x2) && Number.isFinite(y2);
+          if (!hasEntry && !hasExit) continue;
+          if (hasEntry) {
+            const d1 = Math.hypot(x - x1, y - y1);
+            if (d1 < bestDist) {
+              bestDist = d1;
+              nextBgHoverId = seg.id;
+            }
+          }
+          if (hasExit) {
+            const d2 = Math.hypot(x - x2, y - y2);
+            if (d2 < bestDist) {
+              bestDist = d2;
+              nextBgHoverId = seg.id;
+            }
+          }
+          if (hasEntry && hasExit) {
+            const dLine = distPointToSegment(x, y, x1, y1, x2, y2);
+            if (dLine <= 6 && dLine + 2 < bestDist) {
+              bestDist = dLine + 2;
+              nextBgHoverId = seg.id;
+            }
+          }
+        }
+      }
+      if (hoveredBgTradeIdRef.current !== nextBgHoverId) {
+        hoveredBgTradeIdRef.current = nextBgHoverId;
+        bundle.primitive.setHoveredBackgroundTradeId(nextBgHoverId);
+      }
+
       const wantCursor = nearCursor
         ? 'ew-resize'
         : nearLine
@@ -2155,7 +2517,9 @@ const KairosChart = memo(function KairosChart({
             ? hit.part === 'body'
               ? 'grab'
               : 'pointer'
-            : '';
+            : nextBgHoverId
+              ? 'pointer'
+              : '';
       if (el.style.cursor !== wantCursor) {
         el.style.cursor = wantCursor;
       }
@@ -2245,10 +2609,17 @@ const KairosChart = memo(function KairosChart({
           }
         }
       }
+
+      const bgCand = bgClickCandidateRef.current;
+      bgClickCandidateRef.current = null;
+      if (bgCand && Math.hypot(x - bgCand.startX, y - bgCand.startY) <= 5) {
+        onSelectBackgroundTradeRef.current?.(bgCand.id);
+      }
     };
 
     const onPointerCancel = () => {
       overlayHandledPointerRef.current = false;
+      bgClickCandidateRef.current = null;
       if (
         cursorDragRef.current ||
         dragLineRef.current ||
@@ -2265,6 +2636,11 @@ const KairosChart = memo(function KairosChart({
 
     const onPointerLeave = () => {
       lastPointerRef.current = null;
+      bgClickCandidateRef.current = null;
+      if (hoveredBgTradeIdRef.current !== null) {
+        hoveredBgTradeIdRef.current = null;
+        bundleRef.current?.primitive.setHoveredBackgroundTradeId(null);
+      }
       if (
         !editDragRef.current &&
         !dragLineRef.current &&
@@ -3000,6 +3376,30 @@ const KairosChart = memo(function KairosChart({
               style={{ backgroundColor: 'var(--accent-brand)' }}
             />
             {activeToolHint}
+          </div>
+        ) : viewportOverlayBadge ? (
+          <div
+            className="pointer-events-none absolute top-2 left-2.5 z-[6] rounded-[5px] border px-2 py-0.5 font-mono text-[10px] tabular-nums"
+            style={{
+              backgroundColor: withAlpha(theme.bgSurface, 0.86),
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            {viewportOverlayBadge}
+          </div>
+        ) : null}
+        {!loading && coverageWarning ? (
+          <div
+            role="status"
+            className="kairos-floating pointer-events-none absolute top-2.5 left-1/2 z-[7] flex max-w-[90%] -translate-x-1/2 items-center gap-1.5 rounded-[6px] border px-2.5 py-1 text-[11px]"
+            style={{
+              backgroundColor: withAlpha(theme.bgSurface, 0.94),
+              borderColor: 'var(--state-warn)',
+              color: 'var(--state-warn)',
+            }}
+          >
+            <span className="truncate">{coverageWarning}</span>
           </div>
         ) : null}
         {pinTooltip ? (

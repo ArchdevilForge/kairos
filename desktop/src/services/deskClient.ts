@@ -370,9 +370,11 @@ export class DeskClient {
     limit?: number;
     beforeTs?: number;
     includeCycle?: boolean;
+    exchange?: string;
   }): string {
     const includeCycleFlag = params.includeCycle === false ? 0 : 1;
-    return `${this.barCacheKey(params.symbol, params.tf)}|${params.limit ?? ''}|${params.beforeTs ?? ''}|${includeCycleFlag}`;
+    const ex = params.exchange?.trim().toLowerCase() ?? '';
+    return `${ex}|${this.barCacheKey(params.symbol, params.tf)}|${params.limit ?? ''}|${params.beforeTs ?? ''}|${includeCycleFlag}`;
   }
 
   private readBarWindowCache(key: string): MarketBarsResponse | undefined {
@@ -388,7 +390,7 @@ export class DeskClient {
   }
 
   private writeBarWindowCache(key: string, response: MarketBarsResponse): void {
-    if (response.bars.length === 0) return;
+    if (response.bars.length === 0 || response.stale) return;
     if (this.barWindowCache.has(key)) {
       this.barWindowCache.delete(key);
     }
@@ -406,6 +408,7 @@ export class DeskClient {
     limit?: number;
     beforeTs?: number;
     includeCycle?: boolean;
+    exchange?: string;
   }): boolean {
     const key = this.barWindowCacheKey(params);
     const entry = this.barWindowCache.get(key);
@@ -427,6 +430,7 @@ export class DeskClient {
     limit?: number;
     beforeTs?: number;
     includeCycle?: boolean;
+    exchange?: string;
     useWindowCache?: boolean;
     signal?: AbortSignal;
   }): Promise<MarketBarsResponse> {
@@ -449,6 +453,7 @@ export class DeskClient {
           limit: params.limit,
           before_ts: params.beforeTs,
           include_cycle: params.includeCycle === false ? 0 : undefined,
+          exchange: params.exchange || undefined,
         },
       })
         .then((res) => {

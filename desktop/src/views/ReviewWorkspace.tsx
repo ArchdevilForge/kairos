@@ -20,16 +20,19 @@ import {
   Zap,
 } from 'lucide-react';
 import KairosChart, {
+  type ChartBackgroundTradeInput,
   type ChartPriceLineSpec,
   type ChartTimeAnnotation,
   type ChartTradeSegmentInput,
   type ChartTraderDelivery,
+  type ChartVisibleRangeRequest,
 } from '../chart/KairosChart';
 import { KeyEventsPopover } from '../components/KeyEventsPopover';
 import {
   ReviewTapeRail,
   buildDeliveryWindowParams,
   pickDeliveryTimeframe,
+  resolveDeliveryMarketExchange,
   toEpochSec,
   type ReviewSelectorTab,
   type ReviewSourceMode,
@@ -40,6 +43,7 @@ import { TraderImportModal } from '../components/TraderImportModal';
 import { useToast } from '../components/ToastViewport';
 import {
   computeDeliveryMetrics,
+  computeDeliveryPositionSize,
   emptyStudyNote,
   isDeliveryOutcomeMasked,
   loadStudyNotes,
@@ -78,14 +82,21 @@ import { useI18n } from '../i18n';
 import { sameSymbol } from '../utils/doctrine';
 import {
   TIMEFRAME_SECONDS,
+  fmtCompactUsd,
+  fmtDateTimeSec,
   fmtDateTimeWithSec,
   fmtDurationSec,
   fmtPctPoints,
   fmtPrice,
   fmtR,
   fmtUsd,
+  fmtUsdSizing,
 } from '../utils/format';
-import { calcEquivalentTranches, formatTrancheCount } from '../utils/positionSizing';
+import {
+  calcEquivalentTranches,
+  formatTrancheCount,
+  resolveReferenceCapital,
+} from '../utils/positionSizing';
 import {
   REPLAY_SPEED_OPTIONS,
   STEP_BAR_OPTIONS,
@@ -98,6 +109,27 @@ import {
 const REVIEW_TIMEFRAMES: readonly Timeframe[] = ['1m', '5m', '15m', '1h', '4h'];
 const REVIEW_SOURCE_MODE_KEY = 'kairos.review.sourceMode.v1';
 const REVIEW_ACTIVE_TRADER_KEY = 'kairos.review.activeTraderId.v1';
+const REVIEW_PLOT_MODE_KEY = 'kairos.review.plotMode.v1';
+
+type ReviewPlotMode = 'single' | 'all';
+
+function loadSavedReviewPlotMode(): ReviewPlotMode {
+  try {
+    const raw = window.localStorage.getItem(REVIEW_PLOT_MODE_KEY);
+    if (raw === 'single' || raw === 'all') return raw;
+  } catch {
+    // Ignore storage read failure.
+  }
+  return 'single';
+}
+
+function saveReviewPlotMode(mode: ReviewPlotMode): void {
+  try {
+    window.localStorage.setItem(REVIEW_PLOT_MODE_KEY, mode);
+  } catch {
+    // Ignore storage write failure.
+  }
+}
 
 function loadSavedReviewSourceMode(hasDrilldown: boolean): ReviewSourceMode {
   if (hasDrilldown) return 'mine';
@@ -450,6 +482,8 @@ export function ReviewWorkspace({
   const [lifecycleActive, setLifecycleActive] = useState(false);
   const [storyboardAct, setStoryboardAct] = useState<StoryboardAct>('before');
   const [studyRailOpen, setStudyRailOpen] = useState<boolean>(true);
+  const [plotMode, setPlotMode] = useState<ReviewPlotMode>(() => loadSavedReviewPlotMode());
+  const [visibleBgTradeCount, setVisibleBgTradeCount] = useState<number>(0);
   const [studyNotes, setStudyNotes] = useState<Record<string, DeliveryStudyNote>>(() =>
     loadStudyNotes(),
   );
@@ -458,7 +492,15 @@ export function ReviewWorkspace({
       ? initialCursorTs
       : (initialResolved.anchorSec ?? Math.floor(Date.now() / 1000)),
   );
-  const [resetRangeNonce, setResetRangeNonce] = useState<number>(0);
+  const [resetRangeNonce, setResetRangeNonce] = useState<number>(1);
+  const handleChangePlotMode = useCallback((next: ReviewPlotMode) => {
+    setPlotMode(next);
+    saveReviewPlotMode(next);
+  }, []);
+  const handleChangeTimeframe = useCallback((nextTf: Timeframe) => {
+    setActiveTf(nextTf);
+    setResetRangeNonce((n) => n + 1);
+  }, []);
   const hideFutureRef = useRef<boolean>(false);
   hideFutureRef.current = hideFuture;
   const cursorTsRef = useRef<number>(cursorTs);
@@ -939,16 +981,22 @@ export function ReviewWorkspace({
       if (nextMode === 'mine' && allMySubjects.length > 0) {
         const currentMine = allMySubjects.find((s) => `${s.kind}:${s.id}` === selectedKey);
         const target = currentMine ?? allMySubjects[0];
+        const anchor = anchorTimestampFor(target);
         setSelectedKey(`${target.kind}:${target.id}`);
         setSymbol(subjectSymbol(target));
-        setCursorTs(anchorTimestampFor(target));
+        setCursorTs(anchor);
+        setFrameAnchorTs(anchor);
+        setResetRangeNonce((n) => n + 1);
       } else if (nextMode === 'traders' && deliveries.length > 0) {
         const currentDel = deliveries.find((d) => `delivery:${d.id}` === selectedKey);
         const target = currentDel ?? deliveries[0];
+        const anchor = toEpochSec(target.open_time) || Math.floor(Date.now() / 1000);
         setSelectedKey(`delivery:${target.id}`);
         setSymbol(target.symbol);
         setActiveTf(pickDeliveryTimeframe(target));
-        setCursorTs(toEpochSec(target.open_time) || Math.floor(Date.now() / 1000));
+        setCursorTs(anchor);
+        setFrameAnchorTs(anchor);
+        setResetRangeNonce((n) => n + 1);
       }
     },
     [allMySubjects, deliveries, selectedKey, anchorTimestampFor, stopLifecyclePlayback],
@@ -990,11 +1038,18 @@ export function ReviewWorkspace({
         : { entrySec: 0, exitSec: 0 },
     [subjectMatchesSymbol, selectedSubject, bootstrap],
   );
+  const activeDeliveryExchange = useMemo(
+    () =>
+      activeDelivery && sameSymbol(activeDelivery.symbol, symbol)
+        ? resolveDeliveryMarketExchange(activeDelivery, activeTrader)
+        : undefined,
+    [activeDelivery, activeTrader, symbol],
+  );
   const windowTag =
     subjectMatchesSymbol && selectedSubject && selectedBounds.entrySec > 0
       ? `subj:${selectedSubject.kind}:${selectedSubject.id}`
       : 'latest';
-  const sliceKey = `${symbol}|${activeTf}|${windowTag}`;
+  const sliceKey = `${activeDeliveryExchange ?? ''}|${symbol}|${activeTf}|${windowTag}`;
   const fullBars = useMemo<Bar[]>(() => {
     if (barsSlice.key === sliceKey) return barsSlice.bars;
     return reviewBarCacheRef.current.get(sliceKey) ?? [];
@@ -1004,10 +1059,11 @@ export function ReviewWorkspace({
     (d: TraderDelivery): boolean => {
       // Touch cacheRev so dots react immediately after fetch/prefetch completes.
       void cacheRev;
-      const params = buildDeliveryWindowParams(d, pickDeliveryTimeframe(d));
+      const ex = resolveDeliveryMarketExchange(d, activeTrader);
+      const params = buildDeliveryWindowParams(d, pickDeliveryTimeframe(d), ex);
       return client.hasFreshBarWindow(params);
     },
-    [client, cacheRev],
+    [client, cacheRev, activeTrader],
   );
 
   // Load market bars (LRU barWindowCache enabled for instant 0ms Review switching)
@@ -1021,16 +1077,36 @@ export function ReviewWorkspace({
     const t0 = performance.now();
 
     if (activeDelivery && sameSymbol(activeDelivery.symbol, symbol)) {
-      const winParams = buildDeliveryWindowParams(activeDelivery, activeTf);
+      const winParams = buildDeliveryWindowParams(
+        activeDelivery,
+        activeTf,
+        activeDeliveryExchange,
+      );
       const isWarm = client.hasFreshBarWindow(winParams);
-      if (!isWarm) {
-        const cachedSlice = reviewBarCacheRef.current.get(sliceKey);
-        if (cachedSlice && cachedSlice.length > 0) {
-          setBarsSlice({ key: sliceKey, bars: cachedSlice });
-          setBarsLoading(false);
-        } else {
-          setBarsLoading(true);
+      const cachedSlice = reviewBarCacheRef.current.get(sliceKey);
+      const entrySec = toEpochSec(activeDelivery.open_time);
+      const exitSec =
+        activeDelivery.close_time > 0
+          ? Math.max(entrySec, toEpochSec(activeDelivery.close_time))
+          : entrySec;
+      const sliceCoversTrade =
+        cachedSlice != null &&
+        cachedSlice.length > 0 &&
+        cachedSlice[0].time <= entrySec + tfStepSec &&
+        cachedSlice[cachedSlice.length - 1].time >= exitSec - tfStepSec;
+
+      if (sliceCoversTrade) {
+        setBarsSlice({ key: sliceKey, bars: cachedSlice });
+        setBarsLoading(false);
+        if (isWarm) {
+          setLoadTiming({ key: sliceKey, ms: 0, fromCache: true });
+          return () => {
+            cancelled = true;
+            ac.abort();
+          };
         }
+      } else if (!isWarm) {
+        setBarsLoading(true);
       }
 
       client
@@ -1050,7 +1126,6 @@ export function ReviewWorkspace({
           if (bars.length > 0) {
             const minT = bars[0].time;
             const maxT = bars[bars.length - 1].time;
-            const entrySec = toEpochSec(activeDelivery.open_time);
             setCursorTs((prev) => {
               if (prev <= 0 || prev < minT || prev > maxT) {
                 if (entrySec >= minT && entrySec <= maxT) return entrySec;
@@ -1190,6 +1265,7 @@ export function ReviewWorkspace({
     activeTf,
     sliceKey,
     activeDelivery,
+    activeDeliveryExchange,
     selectedBounds.entrySec,
     selectedBounds.exitSec,
     tfStepSec,
@@ -1205,7 +1281,13 @@ export function ReviewWorkspace({
     const queue = neighborOffsets
       .map((off) => deliveries[activeIdx + off])
       .filter((d): d is TraderDelivery => Boolean(d))
-      .map((d) => buildDeliveryWindowParams(d, pickDeliveryTimeframe(d)))
+      .map((d) =>
+        buildDeliveryWindowParams(
+          d,
+          pickDeliveryTimeframe(d),
+          resolveDeliveryMarketExchange(d, activeTrader),
+        ),
+      )
       .filter((p) => !client.hasFreshBarWindow(p));
     if (queue.length === 0) return;
 
@@ -1242,7 +1324,7 @@ export function ReviewWorkspace({
       ac.abort();
       window.clearTimeout(timer);
     };
-  }, [client, sourceMode, deliveries, activeDelivery]);
+  }, [client, sourceMode, deliveries, activeDelivery, activeTrader]);
 
   // Load drawings only when symbol changes (never on timeframe switch)
   useEffect(() => {
@@ -1280,6 +1362,7 @@ export function ReviewWorkspace({
           limit: 800,
           beforeTs: oldestTimeSec,
           includeCycle: false,
+          exchange: activeDeliveryExchange,
           useWindowCache: true,
         })
         .then((res) => {
@@ -1311,7 +1394,7 @@ export function ReviewWorkspace({
           }
         });
     },
-    [client, hideFuture, symbol, activeTf, sliceKey],
+    [client, hideFuture, symbol, activeTf, sliceKey, activeDeliveryExchange],
   );
 
   // Replay uses 0ms local slicing from fullBars/fullDrawings/subject fills — no per-tick getReplayState calls.
@@ -2060,13 +2143,81 @@ export function ReviewWorkspace({
     t,
   ]);
 
+  const symbolDeliveries = useMemo<TraderDelivery[]>(() => {
+    if (sourceMode !== 'traders' || deliveries.length === 0) return [];
+    return deliveries.filter((d) => sameSymbol(d.symbol, symbol));
+  }, [sourceMode, deliveries, symbol]);
+
+  const backgroundChartTrades = useMemo<ChartBackgroundTradeInput[]>(() => {
+    if (plotMode !== 'all' || sourceMode !== 'traders' || symbolDeliveries.length === 0) {
+      return [];
+    }
+    const activeId = activeDelivery?.id ?? '';
+    const out: ChartBackgroundTradeInput[] = [];
+    for (let i = 0; i < symbolDeliveries.length; i += 1) {
+      const d = symbolDeliveries[i];
+      if (d.id === activeId) continue;
+      const openSec = toEpochSec(d.open_time);
+      if (openSec <= 0 || !Number.isFinite(d.entry_price) || d.entry_price <= 0) continue;
+      // Blind-review protection: never leak deliveries opened after cursorTs.
+      if (hideFuture && openSec > cursorTs) continue;
+      const closeSec = toEpochSec(d.close_time);
+      const revealClose =
+        closeSec > openSec &&
+        Number.isFinite(d.exit_price) &&
+        d.exit_price > 0 &&
+        (!hideFuture || closeSec <= cursorTs);
+      out.push({
+        id: d.id,
+        entryTime: openSec,
+        entryPrice: d.entry_price,
+        exitTime: revealClose ? closeSec : null,
+        exitPrice: revealClose ? d.exit_price : null,
+        profitable: revealClose ? d.realized_pnl >= 0 : undefined,
+        side: d.side,
+        roiPct: revealClose ? d.roi_pct : null,
+      });
+    }
+    return out;
+  }, [plotMode, sourceMode, symbolDeliveries, activeDelivery?.id, hideFuture, cursorTs]);
+
+  const handleSelectBackgroundDelivery = useCallback(
+    (deliveryId: string) => {
+      const target = symbolDeliveries.find((d) => d.id === deliveryId);
+      if (!target) return;
+      stopLifecyclePlayback();
+      setPlaying(false);
+      const nextSliceKey = `${activeDeliveryExchange ?? ''}|${symbol}|${activeTf}|subj:delivery:${target.id}`;
+      // Carry forward the already-loaded candle array seamlessly when it covers the clicked trade,
+      // keeping the user's exact viewport without any jump or reload flash.
+      if (fullBars.length > 0) {
+        const tOpen = toEpochSec(target.open_time);
+        const tClose = target.close_time > 0 ? Math.max(tOpen, toEpochSec(target.close_time)) : tOpen;
+        if (
+          fullBars[0].time <= tOpen + tfStepSec &&
+          fullBars[fullBars.length - 1].time >= tClose - tfStepSec
+        ) {
+          reviewBarCacheRef.current.set(nextSliceKey, fullBars);
+          setBarsSlice({ key: nextSliceKey, bars: fullBars });
+          setLoadTiming({ key: nextSliceKey, ms: 0, fromCache: true });
+        }
+      }
+      setSelectedKey(`delivery:${target.id}`);
+      if (!hideFutureRef.current) {
+        const anchor = toEpochSec(target.open_time);
+        if (anchor > 0) setCursorTs(anchor);
+      }
+    },
+    [symbolDeliveries, stopLifecyclePlayback, activeDeliveryExchange, symbol, activeTf, fullBars, tfStepSec],
+  );
+
   const reviewTraderDeliveries = useMemo<ChartTraderDelivery[]>(() => {
     if (!activeDelivery || !subjectMatchesSymbol || chartBars.length === 0) return [];
     const openSec = toEpochSec(activeDelivery.open_time);
     const closeSec = toEpochSec(activeDelivery.close_time);
     if (hideFuture && openSec > cursorTs) return [];
     const revealClose = closeSec > 0 && !deliveryOutcomeMasked;
-    return [
+    const out: ChartTraderDelivery[] = [
       {
         id: activeDelivery.id,
         traderId: activeDelivery.trader_id,
@@ -2084,13 +2235,47 @@ export function ReviewWorkspace({
         status: activeDelivery.status,
       },
     ];
+    if (plotMode === 'all' && symbolDeliveries.length > 1) {
+      const minT = chartBars[0].time - tfStepSec;
+      const maxT = chartBars[chartBars.length - 1].time + tfStepSec;
+      for (let i = 0; i < symbolDeliveries.length; i += 1) {
+        const d = symbolDeliveries[i];
+        if (d.id === activeDelivery.id) continue;
+        const dOpen = toEpochSec(d.open_time);
+        const dClose = toEpochSec(d.close_time);
+        const endT = dClose > dOpen ? dClose : dOpen;
+        if (endT < minT || dOpen > maxT) continue;
+        if (hideFuture && dOpen > cursorTs) continue;
+        const dReveal = dClose > dOpen && (!hideFuture || dClose <= cursorTs);
+        out.push({
+          id: d.id,
+          traderId: d.trader_id,
+          traderName: d.trader_name,
+          source: d.source,
+          color: d.side === 'short' ? 'var(--candle-bear)' : 'var(--candle-bull)',
+          side: d.side,
+          openTime: dOpen,
+          closeTime: dReveal ? dClose : 0,
+          entryPrice: d.entry_price,
+          exitPrice: dReveal ? d.exit_price : 0,
+          leverage: d.leverage,
+          realizedPnl: dReveal ? d.realized_pnl : 0,
+          roiPct: dReveal ? d.roi_pct : 0,
+          status: d.status,
+        });
+      }
+    }
+    return out;
   }, [
     activeDelivery,
     subjectMatchesSymbol,
-    chartBars.length,
+    chartBars,
     hideFuture,
     cursorTs,
     deliveryOutcomeMasked,
+    plotMode,
+    symbolDeliveries,
+    tfStepSec,
   ]);
 
   const allKeyEvents = useMemo<TrainKeyEvent[]>(
@@ -2141,55 +2326,72 @@ export function ReviewWorkspace({
           ? lastTs + tfStepSec
           : Math.max(ev.time, firstTs) + tfStepSec;
       setCursorTs(clamped);
+      setFrameAnchorTs(clamped);
+      setResetRangeNonce((n) => n + 1);
     },
     [fullBars, tfStepSec, stopLifecyclePlayback],
   );
 
   const firstFullBarTime = fullBars[0]?.time ?? 0;
   const lastFullBarTime = fullBars[fullBars.length - 1]?.time ?? 0;
-  const reviewVisibleRange = useMemo<{ from: Time; to: Time } | null>(() => {
-    void resetRangeNonce;
-    if (
-      !subjectMatchesSymbol ||
-      selectedBounds.entrySec <= 0 ||
-      firstFullBarTime <= 0 ||
-      lastFullBarTime <= firstFullBarTime
-    ) {
+
+  const coverageWarning = useMemo<string | null>(() => {
+    if (barsLoading || barsError || !subjectMatchesSymbol || selectedBounds.entrySec <= 0) {
       return null;
+    }
+    if (fullBars.length === 0) {
+      return t('review.coverage.noBars');
     }
     if (
       selectedBounds.entrySec < firstFullBarTime - tfStepSec ||
       selectedBounds.entrySec > lastFullBarTime + tfStepSec
     ) {
+      return t('review.coverage.missingWindow', {
+        from: fmtDateTimeSec(firstFullBarTime),
+        to: fmtDateTimeSec(lastFullBarTime),
+      });
+    }
+    return null;
+  }, [
+    barsLoading,
+    barsError,
+    subjectMatchesSymbol,
+    selectedBounds.entrySec,
+    fullBars.length,
+    firstFullBarTime,
+    lastFullBarTime,
+    tfStepSec,
+    t,
+  ]);
+
+  // Explicit one-shot viewport request keyed solely by resetRangeNonce so
+  // historical prepends or background refreshes never snap the viewport back.
+  const reviewVisibleRange = useMemo<ChartVisibleRangeRequest | null>(() => {
+    if (!subjectMatchesSymbol || selectedBounds.entrySec <= 0) {
       return null;
     }
+    const requestKey = `${resetRangeNonce}|${symbol}|${activeTf}`;
     if (hideFuture) {
       // Zero-lookahead framing: show 35 bars before entry and 6 bars past the replay anchor without touching exitSec.
-      const anchor = Math.max(firstFullBarTime, Math.min(lastFullBarTime, frameAnchorTs || selectedBounds.entrySec));
+      const anchor = frameAnchorTs || selectedBounds.entrySec;
       const baseLeft = Math.min(selectedBounds.entrySec, anchor);
-      const from = Math.max(firstFullBarTime, baseLeft - 35 * tfStepSec);
+      const from = baseLeft - 35 * tfStepSec;
       const to = Math.max(from + tfStepSec, anchor + 6 * tfStepSec);
-      return { from: from as Time, to: to as Time };
+      return { from: from as Time, to: to as Time, requestKey };
     }
-    const from = Math.max(firstFullBarTime, selectedBounds.entrySec - 35 * tfStepSec);
-    const to = Math.min(
-      lastFullBarTime,
-      Math.max(selectedBounds.exitSec, selectedBounds.entrySec) + 18 * tfStepSec,
-    );
-    if (from >= to) {
-      return { from: firstFullBarTime as Time, to: lastFullBarTime as Time };
-    }
-    return { from: from as Time, to: to as Time };
+    const from = selectedBounds.entrySec - 35 * tfStepSec;
+    const to = Math.max(selectedBounds.exitSec, selectedBounds.entrySec) + 18 * tfStepSec;
+    return { from: from as Time, to: Math.max(from + tfStepSec, to) as Time, requestKey };
   }, [
     resetRangeNonce,
+    symbol,
+    activeTf,
     hideFuture,
     frameAnchorTs,
     subjectMatchesSymbol,
     selectedBounds.entrySec,
     selectedBounds.exitSec,
     tfStepSec,
-    firstFullBarTime,
-    lastFullBarTime,
   ]);
 
   const handleUserDrawing = useCallback(
@@ -2269,14 +2471,40 @@ export function ReviewWorkspace({
     () => (activePosition ? findMatchingOpenTrade(bootstrap, activePosition) : null),
     [activePosition, bootstrap],
   );
-  const referenceCapital = useMemo(() => {
-    const acct = bootstrap.status.account;
-    if (acct.total_equity_usd && acct.total_equity_usd > 0) return acct.total_equity_usd;
-    if (acct.wallet_balance_usd > 0) return acct.wallet_balance_usd;
-    return bootstrap.status.risk_config?.trading_bankroll_usd ?? 0;
-  }, [bootstrap.status.account, bootstrap.status.risk_config]);
+  const capitalResolution = useMemo(
+    () => resolveReferenceCapital(bootstrap.status),
+    [bootstrap.status],
+  );
+  const referenceCapital = capitalResolution.amount;
+  const capitalSource = capitalResolution.source;
 
   const activeLoadBadge = loadTiming && loadTiming.key === sliceKey ? loadTiming : null;
+
+  const totalVisibleTradesCount = useMemo(() => {
+    if (plotMode !== 'all') return 0;
+    const activeVisible =
+      activeDelivery != null &&
+      subjectMatchesSymbol &&
+      (!hideFuture || selectedBounds.entrySec <= cursorTs) &&
+      firstFullBarTime > 0 &&
+      selectedBounds.entrySec >= firstFullBarTime - tfStepSec &&
+      selectedBounds.entrySec <= lastFullBarTime + tfStepSec
+        ? 1
+        : 0;
+    return Math.min(symbolDeliveries.length, visibleBgTradeCount + activeVisible);
+  }, [
+    plotMode,
+    activeDelivery,
+    subjectMatchesSymbol,
+    hideFuture,
+    selectedBounds.entrySec,
+    cursorTs,
+    firstFullBarTime,
+    lastFullBarTime,
+    tfStepSec,
+    symbolDeliveries.length,
+    visibleBgTradeCount,
+  ]);
 
   // Scrub track pin percentages for entry & exit
   const scrubSpan = Math.max(tfStepSec, maxCursorTs - minCursorTs);
@@ -2296,6 +2524,43 @@ export function ReviewWorkspace({
   // Minimal toolbar controls inside KairosChart
   const reviewToolbarSlot = (
     <div className="flex shrink-0 items-center gap-1.5">
+      {sourceMode === 'traders' && symbolDeliveries.length > 0 ? (
+        <div
+          role="group"
+          aria-label={t('review.plotMode.all')}
+          className="flex shrink-0 items-center rounded-[5px] border p-0.5 text-[10px]"
+          style={{
+            backgroundColor: 'var(--bg-canvas)',
+            borderColor: 'var(--border-hairline)',
+          }}
+        >
+          <button
+            type="button"
+            aria-pressed={plotMode === 'single'}
+            onClick={() => handleChangePlotMode('single')}
+            className="rounded-[4px] px-1.5 py-0.5 font-medium whitespace-nowrap transition-colors"
+            style={{
+              backgroundColor: plotMode === 'single' ? 'var(--bg-elevated)' : 'transparent',
+              color: plotMode === 'single' ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
+            }}
+          >
+            {t('review.plotMode.single')}
+          </button>
+          <button
+            type="button"
+            aria-pressed={plotMode === 'all'}
+            onClick={() => handleChangePlotMode('all')}
+            className="rounded-[4px] px-1.5 py-0.5 font-mono font-medium whitespace-nowrap tabular-nums transition-colors"
+            style={{
+              backgroundColor: plotMode === 'all' ? 'var(--accent-brand-soft)' : 'transparent',
+              color: plotMode === 'all' ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
+            }}
+          >
+            {t('review.plotMode.allCount', { count: symbolDeliveries.length })}
+          </button>
+        </div>
+      ) : null}
+
       <button
         type="button"
         onClick={() => setEventsPanelOpen((v) => !v)}
@@ -2410,6 +2675,7 @@ export function ReviewWorkspace({
       const isShort = d.side === 'short';
       const dirLabel = isShort ? t('review.dir.short') : t('review.dir.long');
       const win = d.realized_pnl >= 0;
+      const posSize = computeDeliveryPositionSize(d);
 
       return (
         <div
@@ -2432,7 +2698,7 @@ export function ReviewWorkspace({
               )}
             </span>
             <span
-              className="min-w-0 max-w-[120px] truncate font-sans font-medium"
+              className="min-w-0 max-w-[100px] truncate font-sans font-medium"
               style={{ color: 'var(--text-primary)' }}
             >
               {d.trader_name}
@@ -2453,6 +2719,21 @@ export function ReviewWorkspace({
             >
               {dirLabel} {fmtLev(d.leverage)}
             </span>
+            {posSize.notionalUsd != null ? (
+              <>
+                <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>·</span>
+                <span
+                  className="shrink-0 text-[10.5px]"
+                  style={{ color: 'var(--text-secondary)' }}
+                  title={t('review.tape.marginSizeTooltip', {
+                    notional: fmtUsdSizing(posSize.notionalUsd),
+                    margin: fmtUsdSizing(posSize.marginUsd),
+                  })}
+                >
+                  {t('review.strip.notional', { notional: fmtCompactUsd(posSize.notionalUsd) })}
+                </span>
+              </>
+            ) : null}
             <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>·</span>
             {liveFloatingPnl ? (
               <span
@@ -2913,7 +3194,7 @@ export function ReviewWorkspace({
             symbol={symbol}
             timeframe={activeTf}
             availableTimeframes={REVIEW_TIMEFRAMES}
-            onTimeframeChange={setActiveTf}
+            onTimeframeChange={handleChangeTimeframe}
             statusSlot={reviewToolbarSlot}
             bars={chartBars}
             metrics={hideFuture ? [] : fullMetrics}
@@ -2936,7 +3217,28 @@ export function ReviewWorkspace({
             }
             priceLines={reviewPriceLines}
             tradeSegment={reviewTradeSegment}
+            backgroundTrades={backgroundChartTrades}
+            onSelectBackgroundTrade={
+              plotMode === 'all' && sourceMode === 'traders'
+                ? handleSelectBackgroundDelivery
+                : undefined
+            }
+            onVisibleBackgroundTradeCountChange={
+              plotMode === 'all' && sourceMode === 'traders'
+                ? setVisibleBgTradeCount
+                : undefined
+            }
+            viewportOverlayBadge={
+              plotMode === 'all' && sourceMode === 'traders' && symbolDeliveries.length > 0
+                ? t('review.plotMode.viewportCount', {
+                    shown: totalVisibleTradesCount,
+                    total: symbolDeliveries.length,
+                  })
+                : null
+            }
+            coverageWarning={coverageWarning}
             visibleRange={reviewVisibleRange}
+            sessionKey={activeDeliveryExchange ?? sourceMode}
             fills={activeFills}
             ticketSignalAt={
               activeTicket && (!hideFuture || activeTicket.ticket.signal_at <= cursorTs)
@@ -3314,6 +3616,7 @@ export function ReviewWorkspace({
           bars={fullBars}
           outcomeMasked={deliveryOutcomeMasked}
           referenceCapital={referenceCapital}
+          capitalSource={capitalSource}
           tfStepSec={tfStepSec}
           note={studyNotes[activeDelivery.id]}
           onToggleCheck={handleToggleStudyCheck}

@@ -34,21 +34,34 @@ func (s *Server) handleMarketBars(w http.ResponseWriter, r *http.Request) {
 		cursorTS = parsedCursor
 	}
 
-	exName := s.activeExchange()
+	activeEx := s.activeExchange()
+	exName := activeEx
+	hasExplicitEx := false
+	if norm, ok := normalizeDeskExchange(r.URL.Query().Get("exchange")); ok {
+		exName = norm
+		hasExplicitEx = true
+	}
+
 	resolvedSym, ok := s.resolveMarketSymbol(ctx, exName, sym)
 	if !ok {
-		writeError(w, http.StatusBadRequest, "不支持的永续合约: "+sym, "UNSUPPORTED_SYMBOL")
-		return
+		// Historical pagination (before_ts > 0) may inspect delisted/rebranded contracts (e.g. 2022 FTM/USDT).
+		if beforeTS > 0 && strings.Contains(sym, "/") {
+			resolvedSym = sym
+		} else {
+			writeError(w, http.StatusBadRequest, "不支持的永续合约: "+sym, "UNSUPPORTED_SYMBOL")
+			return
+		}
 	}
 	sym = resolvedSym
 
 	tfSec := tfDurationSec(tf)
 	if cursorTS > 0 && cursorTS < tfSec {
 		writeJSON(w, http.StatusOK, MarketBarsResponse{
-			Symbol:  sym,
-			TF:      tf,
-			Bars:    []Bar{},
-			Metrics: []exchange.MetricsPoint{},
+			Symbol:   sym,
+			TF:       tf,
+			Exchange: exName,
+			Bars:     []Bar{},
+			Metrics:  []exchange.MetricsPoint{},
 		})
 		return
 	}
@@ -62,7 +75,7 @@ func (s *Server) handleMarketBars(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	candles, stale := s.loadBarsWithFallback(ctx, sym, tf, limit, queryBeforeTS)
+	candles, usedSource, stale := s.loadBarsWithFallbackFor(ctx, exName, sym, tf, limit, queryBeforeTS, hasExplicitEx)
 	if cursorTS > 0 {
 		filtered := make([]types.Candle, 0, len(candles))
 		for _, c := range candles {
@@ -77,10 +90,12 @@ func (s *Server) handleMarketBars(w http.ResponseWriter, r *http.Request) {
 	// Historical pagination scroll-back or replay cursor: return bars quickly without live cycles/metrics.
 	if beforeTS > 0 || cursorTS > 0 {
 		writeJSON(w, http.StatusOK, MarketBarsResponse{
-			Symbol:  sym,
-			TF:      tf,
-			Bars:    bars,
-			Metrics: []exchange.MetricsPoint{},
+			Symbol:   sym,
+			TF:       tf,
+			Exchange: usedSource,
+			Bars:     bars,
+			Stale:    stale,
+			Metrics:  []exchange.MetricsPoint{},
 		})
 		return
 	}
@@ -102,6 +117,7 @@ func (s *Server) handleMarketBars(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, MarketBarsResponse{
 		Symbol:      sym,
 		TF:          tf,
+		Exchange:    usedSource,
 		Bars:        bars,
 		Stale:       stale,
 		MarketCycle: mktCycle,
@@ -648,54 +664,6 @@ func (s *Server) refreshBarsAsync(source, sym, tf string, fetchLim int, markGapK
 	}()
 }
 
-func (s *Server) refreshHistBarsAsync(source, sym, tf string, limit int, beforeTS int64, fetchLim int, histKey string) {
-	if s.bgCtx.Err() != nil {
-		return
-	}
-	ex := s.ohlcvFetcher()
-	if ex == nil {
-		return
-	}
-	s.barsFetchMu.Lock()
-	if s.barsWarming[histKey] || s.bgCtx.Err() != nil {
-		s.barsFetchMu.Unlock()
-		return
-	}
-	s.barsWarming[histKey] = true
-	s.bgWG.Add(1)
-	s.barsFetchMu.Unlock()
-
-	go func() {
-		defer s.bgWG.Done()
-		defer func() {
-			s.barsFetchMu.Lock()
-			delete(s.barsWarming, histKey)
-			s.barsFetchMu.Unlock()
-		}()
-
-		bgCtx, cancel := context.WithTimeout(s.bgCtx, 8*time.Second)
-		defer cancel()
-		fetched, err := s.fetchOHLCVDedup(bgCtx, ex, source, sym, tf, fetchLim, beforeTS*1000, 8*time.Second)
-		if err == nil {
-			s.markKeyFetched(histKey)
-		}
-		if err == nil && len(fetched) > 0 && s.bgCtx.Err() == nil {
-			if s.cache != nil {
-				_ = s.cache.UpsertKlines(bgCtx, sym, tf, source, fetched)
-				if reloaded, rErr := s.cache.GetKlinesForSource(bgCtx, sym, tf, source, limit, beforeTS); rErr == nil && len(reloaded) > 0 {
-					if s.histMem != nil {
-						s.histMem.put(source, sym, tf, limit, beforeTS, reloaded)
-					}
-					return
-				}
-			}
-			if s.histMem != nil {
-				s.histMem.put(source, sym, tf, limit, beforeTS, fetched)
-			}
-		}
-	}()
-}
-
 func earliestGapPrevTS(candles []types.Candle, tfSec int64) (int64, bool) {
 	if tfSec <= 0 || len(candles) < 2 {
 		return 0, false
@@ -709,74 +677,146 @@ func earliestGapPrevTS(candles []types.Candle, tfSec int64) (int64, bool) {
 	return 0, false
 }
 
+func (s *Server) fetchHistoricalPages(
+	ctx context.Context,
+	ex exchange.Exchange,
+	source, sym, tf string,
+	limit int,
+	beforeTS int64,
+) ([]types.Candle, error) {
+	if ex == nil || limit <= 0 || beforeTS <= 0 {
+		return nil, nil
+	}
+	const maxPages = 5
+	cursorSec := beforeTS
+	var collected []types.Candle
+	var lastErr error
+
+	for page := 0; page < maxPages && len(collected) < limit; page++ {
+		remaining := limit - len(collected)
+		if remaining < 50 {
+			remaining = 50
+		}
+		batch, err := s.fetchOHLCVDedup(ctx, ex, source, sym, tf, remaining, cursorSec*1000, 8*time.Second)
+		if err != nil {
+			lastErr = err
+			break
+		}
+		older := copyCandlesBefore(batch, cursorSec)
+		if len(older) == 0 {
+			break
+		}
+		collected = mergeCandlesAscending(collected, older, limit)
+		oldestTS := older[0].Timestamp
+		if oldestTS >= cursorSec || len(older) < 2 {
+			break
+		}
+		cursorSec = oldestTS
+	}
+	if len(collected) == 0 && lastErr != nil {
+		return nil, lastErr
+	}
+	return collected, nil
+}
+
+func (s *Server) loadHistWindowForSource(
+	ctx context.Context,
+	source, sym, tf string,
+	limit int,
+	beforeTS, tfSec int64,
+) ([]types.Candle, bool) {
+	if s.histMem != nil {
+		if mem, ok := s.histMem.get(source, sym, tf, limit, beforeTS); ok && len(mem) > 0 {
+			return mem, true
+		}
+	}
+
+	var cached []types.Candle
+	if s.cache != nil {
+		cached, _ = s.cache.GetKlinesForSource(ctx, sym, tf, source, limit, beforeTS)
+		cached = copyCandlesBefore(cached, beforeTS)
+	}
+
+	coveredRight := len(cached) > 0 && beforeTS-cached[len(cached)-1].Timestamp <= tfSec*2
+	_, hasGap := earliestGapPrevTS(cached, tfSec)
+	complete := len(cached) >= limit && coveredRight && !hasGap
+
+	if complete {
+		if s.histMem != nil {
+			s.histMem.put(source, sym, tf, limit, beforeTS, cached)
+		}
+		return cached, true
+	}
+
+	histKey := fmt.Sprintf("hist|%s|%s|%s|%d|%d", source, sym, tf, limit, beforeTS)
+	if len(cached) > 0 && s.isKeyFresh(histKey, 5*time.Minute) {
+		if s.histMem != nil {
+			s.histMem.put(source, sym, tf, limit, beforeTS, cached)
+		}
+		return cached, coveredRight
+	}
+
+	// Historical windows never return uncovered stale ranges via async SWR because
+	// there is no WS push for historical windows; fetch synchronously so the trade
+	// window is covered on the first response.
+	ex := s.ohlcvFetcherFor(source)
+	if ex != nil {
+		fetched, err := s.fetchHistoricalPages(ctx, ex, source, sym, tf, limit, beforeTS)
+		if err == nil {
+			s.markKeyFetched(histKey)
+		}
+		if err == nil && len(fetched) > 0 {
+			if s.cache != nil {
+				_ = s.cache.UpsertKlines(ctx, sym, tf, source, fetched)
+				if reloaded, rErr := s.cache.GetKlinesForSource(ctx, sym, tf, source, limit, beforeTS); rErr == nil && len(reloaded) > 0 {
+					reloaded = copyCandlesBefore(reloaded, beforeTS)
+					if s.histMem != nil {
+						s.histMem.put(source, sym, tf, limit, beforeTS, reloaded)
+					}
+					return reloaded, true
+				}
+			}
+			filtered := copyCandlesBefore(fetched, beforeTS)
+			if limit > 0 && len(filtered) > limit {
+				filtered = filtered[len(filtered)-limit:]
+			}
+			if s.histMem != nil && len(filtered) > 0 {
+				s.histMem.put(source, sym, tf, limit, beforeTS, filtered)
+			}
+			return filtered, len(filtered) > 0
+		}
+	}
+
+	return cached, coveredRight && len(cached) > 0
+}
+
 func (s *Server) loadBarsWithFallback(ctx context.Context, sym, tf string, limit int, beforeTS int64) ([]types.Candle, bool) {
-	source := s.activeExchange()
+	candles, _, stale := s.loadBarsWithFallbackFor(ctx, s.activeExchange(), sym, tf, limit, beforeTS, false)
+	return candles, stale
+}
+
+func (s *Server) loadBarsWithFallbackFor(ctx context.Context, source, sym, tf string, limit int, beforeTS int64, allowActiveFallback bool) ([]types.Candle, string, bool) {
+	if source == "" {
+		source = s.activeExchange()
+	}
 	tfSec := maxInt64(60, tfDurationSec(tf))
 
 	if beforeTS > 0 {
-		var cached []types.Candle
-		fromHistMem := false
-		if s.histMem != nil {
-			if mem, ok := s.histMem.get(source, sym, tf, limit, beforeTS); ok && len(mem) > 0 {
-				cached = mem
-				fromHistMem = true
+		bars, ok := s.loadHistWindowForSource(ctx, source, sym, tf, limit, beforeTS, tfSec)
+		if ok && len(bars) > 0 {
+			return bars, source, false
+		}
+		activeEx := s.activeExchange()
+		if allowActiveFallback && source != activeEx {
+			fbBars, fbOK := s.loadHistWindowForSource(ctx, activeEx, sym, tf, limit, beforeTS, tfSec)
+			if fbOK && len(fbBars) > 0 {
+				return fbBars, activeEx, false
+			}
+			if len(fbBars) > len(bars) {
+				return fbBars, activeEx, false
 			}
 		}
-		if !fromHistMem && s.cache != nil {
-			cached, _ = s.cache.GetKlinesForSource(ctx, sym, tf, source, limit, beforeTS)
-			if len(cached) > 0 && s.histMem != nil {
-				s.histMem.put(source, sym, tf, limit, beforeTS, cached)
-			}
-		}
-		cached = copyCandlesBefore(cached, beforeTS)
-
-		histKey := "hist|" + source + "|" + sym + "|" + tf + "|" + strconv.FormatInt(beforeTS/(tfSec*50), 10)
-		fetchLim := 0
-		if len(cached) < limit {
-			if len(cached) == 0 || !s.isKeyFresh(histKey, 5*time.Minute) {
-				fetchLim = limit
-			}
-		} else if len(cached) > 0 {
-			if _, hasGap := earliestGapPrevTS(cached, tfSec); hasGap || beforeTS-cached[len(cached)-1].Timestamp > tfSec*2 {
-				if !s.isKeyFresh(histKey, 5*time.Minute) {
-					fetchLim = limit
-				}
-			}
-		}
-		if fetchLim > 0 {
-			if ex := s.ohlcvFetcher(); ex != nil {
-				minUsable := minInt(limit, 20)
-				if len(cached) >= minUsable && s.isBackgroundLoopsRunning() {
-					s.refreshHistBarsAsync(source, sym, tf, limit, beforeTS, fetchLim, histKey)
-					return cached, true
-				}
-				fetched, err := s.fetchOHLCVDedup(ctx, ex, source, sym, tf, fetchLim, beforeTS*1000, 8*time.Second)
-				if err == nil {
-					s.markKeyFetched(histKey)
-				}
-				if err == nil && len(fetched) > 0 {
-					if s.cache != nil {
-						_ = s.cache.UpsertKlines(ctx, sym, tf, source, fetched)
-						if reloaded, rErr := s.cache.GetKlinesForSource(ctx, sym, tf, source, limit, beforeTS); rErr == nil && len(reloaded) > 0 {
-							reloaded = copyCandlesBefore(reloaded, beforeTS)
-							if s.histMem != nil {
-								s.histMem.put(source, sym, tf, limit, beforeTS, reloaded)
-							}
-							return reloaded, false
-						}
-					}
-					filtered := copyCandlesBefore(fetched, beforeTS)
-					if limit > 0 && len(filtered) > limit {
-						filtered = filtered[len(filtered)-limit:]
-					}
-					if s.histMem != nil && len(filtered) > 0 {
-						s.histMem.put(source, sym, tf, limit, beforeTS, filtered)
-					}
-					return filtered, false
-				}
-			}
-		}
-		return cached, false
+		return bars, source, false
 	}
 
 	// Live view (beforeTS == 0): check memory LRU first, then SQLite, with true SWR.
@@ -824,11 +864,11 @@ func (s *Server) loadBarsWithFallback(ctx context.Context, sym, tf string, limit
 		}
 
 		if bgFetchLim > 0 {
-			if s.isBackgroundLoopsRunning() {
+			if s.isBackgroundLoopsRunning() && source == s.activeExchange() {
 				s.refreshBarsAsync(source, sym, tf, bgFetchLim, markGap, markFill)
-				return cached, true
+				return cached, source, true
 			}
-			if ex := s.ohlcvFetcher(); ex != nil {
+			if ex := s.ohlcvFetcherFor(source); ex != nil {
 				fetched, err := s.fetchOHLCVDedup(ctx, ex, source, sym, tf, bgFetchLim, 0, 10*time.Second)
 				if err == nil {
 					s.markBarsCacheFetched(sym, tf)
@@ -847,16 +887,16 @@ func (s *Server) loadBarsWithFallback(ctx context.Context, sym, tf string, limit
 					if s.cache != nil {
 						_ = s.cache.UpsertKlines(ctx, sym, tf, source, fetched)
 					}
-					return merged, false
+					return merged, source, false
 				}
 			}
-			return cached, false
+			return cached, source, false
 		}
-		return cached, false
+		return cached, source, false
 	}
 
 	// Cold path: no usable cache yet. Fetch synchronously via singleflight and persist async.
-	if ex := s.ohlcvFetcher(); ex != nil {
+	if ex := s.ohlcvFetcherFor(source); ex != nil {
 		fetched, err := s.fetchOHLCVDedup(ctx, ex, source, sym, tf, limit, 0, 10*time.Second)
 		if err == nil {
 			s.markBarsCacheFetched(sym, tf)
@@ -867,10 +907,10 @@ func (s *Server) loadBarsWithFallback(ctx context.Context, sym, tf string, limit
 				s.klineMem.put(source, sym, tf, merged)
 			}
 			s.persistKlinesAsync(source, sym, tf, fetched)
-			return merged, false
+			return merged, source, false
 		}
 	}
-	return cached, false
+	return cached, source, false
 }
 
 // loadClosedCandles returns strictly closed bars with close_time <= asOfUnix.

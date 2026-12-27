@@ -607,3 +607,123 @@ func TestBitlanglangSnapshotAPI_DefaultFirstAndImmutable(t *testing.T) {
 		t.Fatalf("expected 400 when attempting to delete bundled snapshot, got %d", respDel.StatusCode)
 	}
 }
+
+func TestHistoricalBarsSyncFetchCoversLaterWindow(t *testing.T) {
+	// Reproduces Anomaly A: SQLite already holds 600 1m candles ending at 03:14,
+	// then a later trade requests before_ts=06:21 (limit=600) while background loops run.
+	// The endpoint must fetch synchronously and return candles covering 04:15..06:20,
+	// never returning the stale 03:14 cache.
+	const (
+		earlyEndSec  int64 = 1653419640 // 2022-05-25 03:14:00 UTC+8
+		laterEndSec  int64 = 1653430860 // 2022-05-25 06:21:00 UTC+8
+		entrySec     int64 = 1653423300 // 2022-05-25 04:15:00 UTC+8
+		exitSec      int64 = 1653423660 // 2022-05-25 04:21:00 UTC+8
+		perPageLimit       = 250
+	)
+
+	var klineCalls atomic.Int32
+	rt := fnRT(func(req *http.Request) (*http.Response, error) {
+		var body string
+		switch req.URL.Path {
+		case "/v5/market/instruments-info":
+			body = `{"retCode":0,"result":{"nextPageCursor":"","list":[
+				{"symbol":"BTCUSDT","contractType":"LinearPerpetual","status":"Trading","quoteCoin":"USDT","settleCoin":"USDT","launchTime":"1600000000000"}
+			]}}`
+		case "/v5/market/tickers":
+			body = `{"retCode":0,"result":{"list":[{"symbol":"BTCUSDT","turnover24h":"5000000000"}]}}`
+		case "/v5/market/kline":
+			klineCalls.Add(1)
+			endMs := laterEndSec * 1000
+			if rawEnd := req.URL.Query().Get("end"); rawEnd != "" {
+				var parsed int64
+				for _, ch := range rawEnd {
+					if ch >= '0' && ch <= '9' {
+						parsed = parsed*10 + int64(ch-'0')
+					}
+				}
+				if parsed > 0 {
+					endMs = parsed
+				}
+			}
+			endSec := (endMs / 1000 / 60) * 60
+			rows := make([]string, 0, perPageLimit)
+			for i := 0; i < perPageLimit; i++ {
+				tsSec := endSec - int64(i)*60
+				msRaw, _ := json.Marshal(tsSec * 1000)
+				rows = append(rows, `["`+string(msRaw)+`","29390.0","29405.0","29310.0","29350.0","100","2935000"]`)
+			}
+			body = `{"retCode":0,"result":{"list":[` + strings.Join(rows, ",") + `]}}`
+		default:
+			body = `{"retCode":0,"result":{"list":[]}}`
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}, nil
+	})
+	cleanup := exchange.SetBybitTestHooks(rt, "")
+	defer cleanup()
+
+	store, err := cache.Open(filepath.Join(t.TempDir(), "desk-hist.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	// Pre-seed 600 earlier 1m bars ending at 03:14 (just like a prior trade cached them).
+	seed := make([]types.Candle, 0, 600)
+	for i := 599; i >= 0; i-- {
+		seed = append(seed, types.Candle{
+			Timestamp: earlyEndSec - int64(i)*60,
+			Open:      29230,
+			High:      29240,
+			Low:       29220,
+			Close:     29236.5,
+			Volume:    10,
+			QuoteVol:  292365,
+		})
+	}
+	if err := store.UpsertKlines(context.Background(), "BTC/USDT:USDT", "1m", "bybit", seed); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := deskapi.NewServer(nil, store, "tok")
+	srv.StartBackgroundLoops()
+	defer srv.Close()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	req, _ := http.NewRequest(
+		http.MethodGet,
+		ts.URL+"/api/v1/market/bars?symbol=BTC/USDT:USDT&tf=1m&limit=600&before_ts=1653430860&include_cycle=0",
+		nil,
+	)
+	req.Header.Set("Authorization", "Bearer tok")
+	resp, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatalf("GET historical bars: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d", resp.StatusCode)
+	}
+	var out deskapi.MarketBarsResponse
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Stale {
+		t.Fatalf("expected non-stale historical response, got stale=true")
+	}
+	if len(out.Bars) < 500 {
+		t.Fatalf("expected multi-page historical bars (>=500), got len=%d (klineCalls=%d)", len(out.Bars), klineCalls.Load())
+	}
+	firstT := out.Bars[0].Time
+	lastT := out.Bars[len(out.Bars)-1].Time
+	if firstT > entrySec || lastT < exitSec {
+		t.Fatalf("expected bars [%d..%d] to cover trade [%d..%d]", firstT, lastT, entrySec, exitSec)
+	}
+	if laterEndSec-lastT > 120 {
+		t.Fatalf("expected right edge near before_ts=%d, got lastT=%d", laterEndSec, lastT)
+	}
+}

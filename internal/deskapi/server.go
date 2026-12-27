@@ -1590,7 +1590,14 @@ func (s *Server) activeAccountClient() exchange.AccountClient {
 }
 
 func (s *Server) ohlcvFetcher() exchange.Exchange {
-	exName := s.activeExchange()
+	return s.ohlcvFetcherFor(s.activeExchange())
+}
+
+func (s *Server) ohlcvFetcherFor(exName string) exchange.Exchange {
+	exName = strings.ToLower(strings.TrimSpace(exName))
+	if exName == "" {
+		exName = s.activeExchange()
+	}
 	if s.pipeline != nil && strings.EqualFold(s.pipeline.PrimaryExchange(), exName) {
 		if ex := s.pipeline.PrimaryExchangeClient(); ex != nil {
 			return ex
@@ -1612,7 +1619,10 @@ func (s *Server) ohlcvFetcher() exchange.Exchange {
 		s.marketClients[exName] = cli
 		return cli
 	}
-	return s.restFallback
+	if strings.EqualFold(exName, s.activeExchange()) {
+		return s.restFallback
+	}
+	return nil
 }
 
 func (s *Server) trackedSymbols(ctx context.Context) []string {

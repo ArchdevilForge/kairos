@@ -23,14 +23,17 @@ import type {
 } from '../types/kairos';
 import {
   TIMEFRAME_SECONDS,
+  fmtCompactUsd,
   fmtDateTimeSec,
   fmtDurationSec,
   fmtPctPoints,
   fmtPrice,
   fmtR,
   fmtUsd,
+  fmtUsdSizing,
 } from '../utils/format';
 import {
+  computeDeliveryPositionSize,
   hasStudyNoteContent,
   type DeliveryStudyNote,
 } from '../utils/deliveryStudy';
@@ -52,6 +55,20 @@ export interface DeliveryWindowParams {
   limit: number;
   beforeTs?: number;
   includeCycle: boolean;
+  exchange?: string;
+}
+
+export function resolveDeliveryMarketExchange(
+  delivery: Pick<TraderDelivery, 'source'>,
+  trader?: Pick<TraderProfile, 'venue'> | null,
+): string | undefined {
+  if (delivery.source === 'okx') return 'okx';
+  if (delivery.source === 'binance') return 'binance';
+  if (delivery.source === 'snapshot') {
+    const v = trader?.venue?.trim().toLowerCase();
+    if (v === 'okx' || v === 'binance' || v === 'bybit') return v;
+  }
+  return undefined;
 }
 
 export function toEpochSec(ts: number | null | undefined): number {
@@ -73,19 +90,34 @@ export function pickDeliveryTimeframe(delivery: TraderDelivery): Timeframe {
 export function buildDeliveryWindowParams(
   delivery: TraderDelivery,
   tf: Timeframe,
+  exchange?: string,
 ): DeliveryWindowParams {
   const entrySec = toEpochSec(delivery.open_time);
   const exitSec =
     delivery.close_time > 0 ? Math.max(entrySec, toEpochSec(delivery.close_time)) : entrySec;
   const tfSec = TIMEFRAME_SECONDS[tf] ?? 900;
-  const spanSec = Math.max(exitSec - entrySec, 20 * tfSec);
-  const padAfter = Math.min(240 * tfSec, Math.max(120 * tfSec, Math.round(spanSec * 1.1)));
+  const holdBars =
+    entrySec > 0 && exitSec > entrySec ? Math.ceil((exitSec - entrySec) / tfSec) : 0;
+  const leadInBars = 60;
+  const trailOutBars = Math.min(180, Math.max(60, Math.round(Math.max(holdBars, 20) * 0.4)));
+  const limit = Math.min(1500, Math.max(600, holdBars + leadInBars + trailOutBars));
+  const effectiveTrail =
+    holdBars + leadInBars + trailOutBars > 1500
+      ? Math.max(30, 1500 - holdBars - leadInBars)
+      : trailOutBars;
+  const beforeTs =
+    delivery.status === 'open' || exitSec <= 0
+      ? undefined
+      : effectiveTrail > 0
+        ? exitSec + effectiveTrail * tfSec
+        : entrySec + 1200 * tfSec;
   return {
     symbol: delivery.symbol,
     tf,
-    limit: 600,
-    beforeTs: delivery.status === 'open' || exitSec <= 0 ? undefined : exitSec + padAfter,
+    limit,
+    beforeTs,
     includeCycle: false,
+    exchange,
   };
 }
 
@@ -117,15 +149,6 @@ function fmtShortStamp(epochSec: number): string {
 
 const DELIVERY_ROW_HEIGHT = 54;
 const DELIVERY_OVERSCAN = 10;
-
-function fmtCompactUsd(v: number, signed = false): string {
-  if (!Number.isFinite(v)) return '—';
-  const sign = signed ? (v > 0 ? '+' : v < 0 ? '-' : '') : v < 0 ? '-' : '';
-  const abs = Math.abs(v);
-  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(2)}M`;
-  if (abs >= 1_000) return `${sign}$${(abs / 1_000).toFixed(1)}K`;
-  return `${sign}$${abs.toFixed(0)}`;
-}
 
 function sourceTag(src: TraderSource, importedLabel: string, snapshotLabel: string): string {
   if (src === 'binance') return 'BN';
@@ -1203,6 +1226,7 @@ export function ReviewTapeRail({
                     const openSec = toEpochSec(d.open_time);
                     const closeSec = toEpochSec(d.close_time);
                     const durSec = closeSec > openSec ? closeSec - openSec : 0;
+                    const posSize = computeDeliveryPositionSize(d);
                     const warm = isDeliveryCached(d);
                     const outcomeMasked = active && maskActiveOutcome;
                     const noted = hasStudyNoteContent(studyNotes?.[d.id]);
@@ -1282,12 +1306,26 @@ export function ReviewTapeRail({
                           className="flex w-full items-center justify-between gap-1 pl-1 font-mono text-[10px] tabular-nums"
                           style={{ color: 'var(--text-muted)' }}
                         >
-                          <span className="truncate">
-                            {fmtShortStamp(openSec)}
-                            {!outcomeMasked && durSec > 0 ? ` · ${fmtDurationSec(durSec)}` : ''}
-                          </span>
+                          <div className="flex min-w-0 items-center gap-1 overflow-hidden">
+                            <span className="truncate">
+                              {fmtShortStamp(openSec)}
+                              {!outcomeMasked && durSec > 0 ? ` · ${fmtDurationSec(durSec)}` : ''}
+                            </span>
+                            {posSize.notionalUsd != null ? (
+                              <span
+                                className="shrink-0"
+                                style={{ color: 'var(--text-secondary)' }}
+                                title={t('review.tape.marginSizeTooltip', {
+                                  notional: fmtUsdSizing(posSize.notionalUsd),
+                                  margin: fmtUsdSizing(posSize.marginUsd),
+                                })}
+                              >
+                                · {t('review.tape.sizeTag', { notional: fmtCompactUsd(posSize.notionalUsd) })}
+                              </span>
+                            ) : null}
+                          </div>
 
-                          <span className="flex shrink-0 items-center gap-1.5">
+                          <span className="flex shrink-0 items-center gap-1">
                             <span
                               title={outcomeMasked ? t('review.study.maskedValue') : undefined}
                               style={{
@@ -1311,7 +1349,6 @@ export function ReviewTapeRail({
                                   className="inline-block h-1.5 w-1.5 rounded-full"
                                   style={{ backgroundColor: 'var(--accent-info)' }}
                                 />
-                                <span>{t('review.tape.cached')}</span>
                               </span>
                             ) : null}
                           </span>
