@@ -149,19 +149,19 @@ export default function EquityCurve({
       width: Math.max(1, el.clientWidth),
       height,
       layout: {
-        background: { type: ColorType.Solid, color: currentTheme.bgSurface },
+        background: { type: ColorType.Solid, color: currentTheme.bgCanvas },
         textColor: currentTheme.textSecondary,
         fontFamily: currentTheme.fontMono,
         fontSize: 11,
       },
       grid: {
-        vertLines: { color: currentTheme.gridLine },
+        vertLines: { visible: false },
         horzLines: { color: currentTheme.gridLine },
       },
       rightPriceScale: {
-        borderColor: currentTheme.borderHairline,
-        minimumWidth: 88,
-        scaleMargins: { top: 0.18, bottom: 0.14 },
+        borderColor: 'transparent',
+        minimumWidth: 96,
+        scaleMargins: { top: 0.24, bottom: 0.18 },
       },
       timeScale: {
         borderColor: currentTheme.borderHairline,
@@ -181,8 +181,8 @@ export default function EquityCurve({
       AreaSeries,
       {
         lineColor: currentTheme.candleBull,
-        topColor: withAlpha(currentTheme.candleBull, 0.18),
-        bottomColor: withAlpha(currentTheme.candleBull, 0.01),
+        topColor: withAlpha(currentTheme.candleBull, 0.10),
+        bottomColor: withAlpha(currentTheme.candleBull, 0),
         lineWidth: 2,
         priceLineVisible: false,
         lastValueVisible: true,
@@ -193,8 +193,8 @@ export default function EquityCurve({
     const walletSeries = chart.addSeries(
       LineSeries,
       {
-        color: currentTheme.accentInfo,
-        lineWidth: 2,
+        color: withAlpha(currentTheme.accentInfo, 0.85),
+        lineWidth: 1,
         priceLineVisible: false,
         lastValueVisible: false,
       },
@@ -205,8 +205,8 @@ export default function EquityCurve({
       AreaSeries,
       {
         lineColor: currentTheme.candleBear,
-        topColor: withAlpha(currentTheme.candleBear, 0.02),
-        bottomColor: withAlpha(currentTheme.candleBear, 0.2),
+        topColor: withAlpha(currentTheme.candleBear, 0),
+        bottomColor: withAlpha(currentTheme.candleBear, 0.12),
         lineWidth: 2,
         priceLineVisible: false,
         lastValueVisible: true,
@@ -260,18 +260,18 @@ export default function EquityCurve({
     if (!chart) return;
     chart.applyOptions({
       layout: {
-        background: { type: ColorType.Solid, color: theme.bgSurface },
+        background: { type: ColorType.Solid, color: theme.bgCanvas },
         textColor: theme.textSecondary,
         fontFamily: theme.fontMono,
       },
       grid: {
-        vertLines: { color: theme.gridLine },
+        vertLines: { visible: false },
         horzLines: { color: theme.gridLine },
       },
       rightPriceScale: {
-        borderColor: theme.borderHairline,
-        minimumWidth: 88,
-        scaleMargins: { top: 0.18, bottom: 0.14 },
+        borderColor: 'transparent',
+        minimumWidth: 96,
+        scaleMargins: { top: 0.24, bottom: 0.18 },
       },
       timeScale: { borderColor: theme.borderHairline },
       localization: {
@@ -282,17 +282,17 @@ export default function EquityCurve({
     });
     bankrollRef.current?.applyOptions({
       lineColor: theme.candleBull,
-      topColor: withAlpha(theme.candleBull, 0.18),
-      bottomColor: withAlpha(theme.candleBull, 0.01),
+      topColor: withAlpha(theme.candleBull, 0.10),
+      bottomColor: withAlpha(theme.candleBull, 0),
     });
     walletRef.current?.applyOptions({
-      color: theme.accentInfo,
+      color: withAlpha(theme.accentInfo, 0.85),
       lastValueVisible: false,
     });
     ddRef.current?.applyOptions({
       lineColor: theme.candleBear,
-      topColor: withAlpha(theme.candleBear, 0.02),
-      bottomColor: withAlpha(theme.candleBear, 0.2),
+      topColor: withAlpha(theme.candleBear, 0),
+      bottomColor: withAlpha(theme.candleBear, 0.12),
     });
   }, [theme, locale, formatAxisPrice, hasEnoughPoints]);
 
@@ -347,14 +347,17 @@ export default function EquityCurve({
 
   if (!hasEnoughPoints) {
     return (
-      <div className="kairos-card rounded-[8px] p-4">
-        <div className="mb-3 space-y-1">
-          <h2 className="font-editorial text-base font-medium" style={{ color: 'var(--text-primary)' }}>
+      <section className="flex flex-col">
+        <div
+          className="mb-4 flex flex-col gap-1.5 border-b pb-3"
+          style={{ borderColor: 'var(--border-hairline)' }}
+        >
+          <h2 className="font-editorial text-[19px] font-medium tracking-[-0.015em]" style={{ color: 'var(--text-primary)' }}>
             {t('equity.title')}
           </h2>
           {walletSummaryParts.length > 0 ? (
             <div
-              className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 font-mono text-[11px] tabular-nums"
+              className="flex flex-wrap items-baseline gap-x-4 gap-y-1 font-mono text-[11px] tabular-nums"
               style={{ color: 'var(--text-muted)' }}
             >
               {walletSummaryParts.map((part, idx) => (
@@ -366,41 +369,41 @@ export default function EquityCurve({
           ) : null}
         </div>
         <div
-          className="flex items-center justify-center rounded-[6px] border px-4 py-10 text-xs"
+          className="flex items-center justify-center rounded-[4px] border border-dashed px-4 py-12 text-xs"
           style={{
             height,
-            backgroundColor: 'var(--bg-canvas)',
+            backgroundColor: 'transparent',
             borderColor: 'var(--border-hairline)',
             color: 'var(--text-muted)',
           }}
         >
           {resolvedEmptyHint}
         </div>
-      </div>
+      </section>
     );
   }
 
   return (
-    <div className="kairos-card flex flex-col rounded-[8px] p-4">
-      <div className="flex min-h-[28px] shrink-0 flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-          <h2 className="shrink-0 font-editorial text-base font-medium" style={{ color: 'var(--text-primary)' }}>
+    <section className="flex flex-col">
+      <div className="flex min-h-[30px] shrink-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-5 gap-y-1.5">
+          <h2 className="shrink-0 font-editorial text-[19px] font-medium tracking-[-0.015em]" style={{ color: 'var(--text-primary)' }}>
             {t('equity.title')}
           </h2>
           {mode === 'equity' ? (
-            <div className="flex items-center gap-3 text-[11px]">
+            <div className="flex items-center gap-4 text-[11px]">
               <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
-                <span className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: 'var(--candle-bull)' }} />
+                <span className="inline-block h-[2px] w-3 rounded-full" style={{ backgroundColor: 'var(--candle-bull)' }} />
                 {t('equity.legendBankroll')}
               </span>
               <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
-                <span className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: 'var(--accent-info)' }} />
+                <span className="inline-block h-[1.5px] w-3 rounded-full" style={{ backgroundColor: 'var(--accent-info)' }} />
                 {t('equity.legendWallet')}
               </span>
             </div>
           ) : (
             <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-              <span className="inline-block h-2 w-2 rounded-full" style={{ backgroundColor: 'var(--candle-bear)' }} />
+              <span className="inline-block h-[2px] w-3 rounded-full" style={{ backgroundColor: 'var(--candle-bear)' }} />
               {t('equity.modeDrawdown')}
             </span>
           )}
@@ -416,7 +419,7 @@ export default function EquityCurve({
 
       {walletSummaryParts.length > 0 ? (
         <div
-          className="mt-1 mb-2.5 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 font-mono text-[11px] tabular-nums"
+          className="mt-1.5 mb-3 flex flex-wrap items-baseline gap-x-5 gap-y-1 font-mono text-[11px] tabular-nums"
           style={{ color: 'var(--text-muted)' }}
         >
           {walletSummaryParts.map((part, idx) => (
@@ -426,11 +429,11 @@ export default function EquityCurve({
           ))}
         </div>
       ) : (
-        <div className="mb-2" />
+        <div className="mb-3" />
       )}
 
       <div
-        className="mb-2 flex min-h-[24px] shrink-0 flex-wrap items-center gap-x-3.5 gap-y-1 border-b pb-2 font-mono text-[11px] tabular-nums"
+        className="mb-2 flex min-h-[26px] shrink-0 flex-wrap items-center gap-x-5 gap-y-1 border-b pb-2.5 font-mono text-[11px] tabular-nums"
         style={{ borderColor: 'var(--border-hairline)' }}
       >
         <span ref={timeSlotRef} className="whitespace-nowrap" style={{ color: 'var(--text-muted)' }} />
@@ -441,7 +444,9 @@ export default function EquityCurve({
         <span ref={ddSlotRef} className="whitespace-nowrap" style={{ color: 'var(--pnl-neg)' }} />
       </div>
 
-      <div ref={containerRef} style={{ height }} className="w-full" />
-    </div>
+      <div className="pt-2 pb-1">
+        <div ref={containerRef} style={{ height }} className="w-full" />
+      </div>
+    </section>
   );
 }

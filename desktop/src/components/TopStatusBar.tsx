@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useRef } from 'react';
 import {
   Activity,
   BarChart3,
@@ -22,7 +22,6 @@ import {
   sameSymbol,
 } from '../utils/doctrine';
 import { isLightTheme, type ThemeId } from '../utils/themes';
-import { SegmentedControl, type SegmentedOption } from './SegmentedControl';
 
 export type WorkspaceTab = 'watch' | 'review' | 'stats' | 'train';
 
@@ -87,13 +86,16 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
           .slice(0, 3)
       : [];
 
-  const tabOptions = useMemo<ReadonlyArray<SegmentedOption<WorkspaceTab>>>(
+  const tabButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const tabOptions = useMemo<
+    ReadonlyArray<{ value: WorkspaceTab; label: React.ReactNode }>
+  >(
     () => [
       {
         value: 'watch',
         label: (
           <>
-            <Eye className="hidden h-3 w-3 sm:inline-block" />
+            <Eye className="hidden h-3 w-3 opacity-80 sm:inline-block" />
             <span>{t('top.tab.watch')}</span>
           </>
         ),
@@ -102,7 +104,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
         value: 'review',
         label: (
           <>
-            <History className="hidden h-3 w-3 sm:inline-block" />
+            <History className="hidden h-3 w-3 opacity-80 sm:inline-block" />
             <span>{t('top.tab.review')}</span>
           </>
         ),
@@ -111,7 +113,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
         value: 'stats',
         label: (
           <>
-            <BarChart3 className="hidden h-3 w-3 sm:inline-block" />
+            <BarChart3 className="hidden h-3 w-3 opacity-80 sm:inline-block" />
             <span>{t('top.tab.stats')}</span>
           </>
         ),
@@ -120,7 +122,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
         value: 'train',
         label: (
           <>
-            <Crosshair className="hidden h-3 w-3 sm:inline-block" />
+            <Crosshair className="hidden h-3 w-3 opacity-80 sm:inline-block" />
             <span>{t('top.tab.train')}</span>
           </>
         ),
@@ -128,6 +130,20 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
     ],
     [t],
   );
+
+  const handleTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    const count = tabOptions.length;
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % count;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + count) % count;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = count - 1;
+    if (nextIdx !== null) {
+      e.preventDefault();
+      onChangeView(tabOptions[nextIdx].value);
+      tabButtonRefs.current[nextIdx]?.focus();
+    }
+  };
 
   let alertPill: {
     text: string;
@@ -195,20 +211,19 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
 
   return (
     <header
-      className="flex h-[40px] shrink-0 items-center justify-between gap-1.5 border-b px-2 select-none sm:gap-2.5 sm:px-3"
+      className="flex h-[44px] shrink-0 items-center justify-between gap-2 border-b px-3 select-none sm:gap-4 sm:px-5"
       style={{
-        backgroundColor: 'var(--bg-surface)',
+        backgroundColor: 'var(--bg-canvas)',
         borderColor: 'var(--border-hairline)',
-        boxShadow: 'var(--inset-highlight)',
       }}
     >
-      {/* Left: Brand + WS Link + Sliding Workspace Switcher + Command Trigger */}
-      <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
+      {/* Left: Brand + WS Link + Editorial Underline Tabs + Command Trigger */}
+      <div className="flex h-full min-w-0 items-center gap-2 sm:gap-4">
         <div
-          className="hidden items-center gap-2 pr-0.5 min-[440px]:flex sm:pr-1"
+          className="hidden items-center gap-2 pr-1 min-[440px]:flex sm:pr-2"
           title={wsConnected ? t('top.wsConnectedTitle') : t('top.wsDisconnectedTitle')}
         >
-          <span className="relative flex h-2 w-2 shrink-0 items-center justify-center">
+          <span className="relative flex h-1.5 w-1.5 shrink-0 items-center justify-center">
             {!wsConnected ? (
               <span
                 className="kairos-pulse-ring absolute inline-flex h-full w-full rounded-full"
@@ -216,36 +231,70 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
               />
             ) : null}
             <span
-              className="relative inline-flex h-2 w-2 rounded-full transition-colors duration-150"
+              className="relative inline-flex h-1.5 w-1.5 rounded-full transition-colors duration-150"
               style={{
                 backgroundColor: wsConnected ? 'var(--pnl-pos)' : 'var(--state-warn)',
               }}
             />
           </span>
           <span
-            className="font-editorial text-[15px] font-medium tracking-tight"
+            className="font-editorial text-[17px] font-medium tracking-[-0.02em]"
             style={{ color: 'var(--text-primary)' }}
           >
             Kairos
           </span>
         </div>
 
-        <SegmentedControl<WorkspaceTab>
-          options={tabOptions}
-          value={activeView}
-          onChange={onChangeView}
-          ariaLabel={t('top.workspaceSwitcherAria')}
-          variant="tabs"
-          size="sm"
+        <nav
+          role="tablist"
+          aria-label={t('top.workspaceSwitcherAria')}
+          className="flex h-full shrink-0 items-stretch gap-1 sm:gap-3"
+        >
+          {tabOptions.map((opt, idx) => {
+            const active = opt.value === activeView;
+            return (
+              <button
+                key={opt.value}
+                ref={(el) => {
+                  tabButtonRefs.current[idx] = el;
+                }}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                tabIndex={active ? 0 : -1}
+                onClick={() => onChangeView(opt.value)}
+                onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                className="relative inline-flex h-full shrink-0 items-center gap-1.5 px-1.5 text-[12px] whitespace-nowrap transition-colors duration-150 hover:text-[var(--text-primary)] sm:px-2"
+                style={{
+                  color: active ? 'var(--text-primary)' : 'var(--text-muted)',
+                  fontWeight: active ? 600 : 400,
+                }}
+              >
+                {opt.label}
+                {active ? (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute right-0.5 bottom-[-1px] left-0.5 h-[1.5px] rounded-full"
+                    style={{ backgroundColor: 'var(--accent-brand)' }}
+                  />
+                ) : null}
+              </button>
+            );
+          })}
+        </nav>
+
+        <span
+          aria-hidden="true"
+          className="hidden h-4 w-px shrink-0 sm:inline-block"
+          style={{ backgroundColor: 'var(--border-hairline)' }}
         />
 
         <button
           type="button"
           onClick={onOpenCommandPalette}
-          className="kairos-btn flex h-[27px] min-w-0 items-center gap-1.5 rounded-[6px] border px-2 text-[12px]"
+          className="kairos-btn flex h-[27px] min-w-0 items-center gap-1.5 rounded-[5px] border border-transparent px-2 text-[12px]"
           style={{
-            backgroundColor: 'var(--bg-canvas)',
-            borderColor: 'var(--border-hairline)',
+            backgroundColor: 'transparent',
             color: 'var(--text-primary)',
           }}
           title={t('top.commandPaletteTitle')}
@@ -266,14 +315,14 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
         <button
           type="button"
           onClick={onOpenSettings}
-          className="kairos-btn hidden h-[27px] shrink-0 items-center gap-1 rounded-[6px] border border-transparent px-2 font-mono text-[10px] font-medium uppercase tracking-wide sm:inline-flex"
+          className="kairos-btn hidden h-[27px] shrink-0 items-center gap-1 rounded-[5px] border border-transparent px-1.5 font-mono text-[10px] font-medium uppercase tracking-wider sm:inline-flex"
           style={{
             color: 'var(--text-muted)',
           }}
           title={t('top.marketBadgeTitle', { exchange: marketLabel })}
         >
           <span
-            className="inline-block h-1.5 w-1.5 rounded-full opacity-85"
+            className="inline-block h-1.5 w-1.5 rounded-full opacity-75"
             style={{ backgroundColor: 'var(--accent-brand)' }}
           />
           <span>{marketExchange.toUpperCase()}</span>
@@ -372,11 +421,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
         <button
           type="button"
           onClick={toggleLocale}
-          className="kairos-btn flex h-7 items-center gap-0.5 rounded-[6px] border px-1.5 text-[11px] font-medium"
-          style={{
-            backgroundColor: 'var(--bg-canvas)',
-            borderColor: 'var(--border-hairline)',
-          }}
+          className="kairos-btn flex h-7 items-center gap-0.5 rounded-[5px] border border-transparent px-2 text-[11px] font-medium"
           title={t('top.langToggleTitle')}
           aria-label={t('top.langToggleAria')}
         >

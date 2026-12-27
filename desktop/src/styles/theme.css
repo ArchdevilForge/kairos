@@ -44,9 +44,9 @@
   --chart-grid: rgba(237, 234, 228, 0.055);
   --chart-crosshair: rgba(237, 234, 228, 0.26);
 
-  --inset-highlight: inset 0 1px 0 rgba(237, 234, 228, 0.06);
+  --inset-highlight: inset 0 1px 0 rgba(237, 234, 228, 0.05);
   --shadow-floating: 0 18px 44px -12px rgba(14, 12, 10, 0.72), 0 0 0 1px rgba(237, 234, 228, 0.08);
-  --shadow-card: 0 1px 3px rgba(14, 12, 10, 0.28);
+  --shadow-card: 0 1px 2px rgba(14, 12, 10, 0.16);
   --shadow-pill: 0 1px 2px rgba(14, 12, 10, 0.48), inset 0 1px 0 rgba(237, 234, 228, 0.075);
   --kbd-bg-top: #34302B;
   --kbd-bg-bottom: #262320;
@@ -98,9 +98,9 @@
   --chart-grid: rgba(31, 30, 28, 0.06);
   --chart-crosshair: rgba(31, 30, 28, 0.26);
 
-  --inset-highlight: inset 0 1px 0 rgba(250, 249, 245, 0.78);
-  --shadow-floating: 0 20px 44px -14px rgba(31, 30, 28, 0.20), 0 0 0 1px rgba(31, 30, 28, 0.08);
-  --shadow-card: 0 1px 3px rgba(31, 30, 28, 0.045), 0 1px 1px rgba(31, 30, 28, 0.025);
+  --inset-highlight: inset 0 1px 0 rgba(250, 249, 245, 0.72);
+  --shadow-floating: 0 20px 44px -14px rgba(31, 30, 28, 0.18), 0 0 0 1px rgba(31, 30, 28, 0.07);
+  --shadow-card: 0 1px 2px rgba(31, 30, 28, 0.03);
   --shadow-pill: 0 1px 2px rgba(31, 30, 28, 0.08), inset 0 1px 0 rgba(250, 249, 245, 0.85);
   --kbd-bg-top: #FAF9F5;
   --kbd-bg-bottom: #EBE5DA;
@@ -545,7 +545,13 @@
 
 .font-editorial {
   font-family: var(--font-serif);
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
+}
+
+.editorial-figure {
+  font-family: var(--font-serif);
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: -0.02em;
 }
 
 .tabular-nums {

@@ -359,20 +359,20 @@ export function StatsWorkspace({
       className="h-full w-full overflow-y-auto"
       style={{ backgroundColor: 'var(--bg-canvas)' }}
     >
-      <div className="mx-auto max-w-5xl space-y-4 p-3 sm:space-y-5 sm:p-6">
+      <div className="mx-auto max-w-[1120px] space-y-8 px-4 py-6 sm:space-y-10 sm:px-8 sm:py-9">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
               <h1
-                className="font-editorial text-xl font-medium"
+                className="font-editorial text-[26px] leading-tight font-medium tracking-[-0.02em]"
                 style={{ color: 'var(--text-primary)' }}
               >
                 {t('stats.title')}
               </h1>
               {acctModeParts.length > 1 ? (
                 <div
-                  className="flex items-center gap-x-1.5 font-mono text-[11px]"
+                  className="flex items-center gap-x-2 font-mono text-[11px] uppercase tracking-wider"
                   style={{ color: 'var(--text-muted)' }}
                 >
                   {acctModeParts.map((part, idx) => (
@@ -383,7 +383,7 @@ export function StatsWorkspace({
                 </div>
               ) : null}
             </div>
-            <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+            <p className="mt-1 text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
               {t('stats.subtitle', { exchange: exchangeLabel })}
             </p>
           </div>
@@ -391,11 +391,11 @@ export function StatsWorkspace({
             type="button"
             disabled={syncingAccount}
             onClick={() => void handleSyncAndRefresh()}
-            className="kairos-btn flex items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-xs font-medium disabled:opacity-70"
+            className="kairos-btn flex items-center gap-1.5 rounded-[5px] border px-3 py-1.5 text-xs font-medium disabled:opacity-65"
             style={{
-              backgroundColor: 'var(--bg-surface)',
+              backgroundColor: 'transparent',
               borderColor: 'var(--border-hairline)',
-              color: 'var(--text-primary)',
+              color: 'var(--text-secondary)',
             }}
           >
             <RefreshCw
@@ -405,8 +405,11 @@ export function StatsWorkspace({
           </button>
         </div>
 
-        {/* 4 Bybit-Centric Metric Cards */}
-        <div className="grid grid-cols-1 gap-2.5 min-[420px]:grid-cols-2 sm:gap-3 lg:grid-cols-4">
+        {/* Open-Air KPI Ledger Band */}
+        <div
+          className="grid grid-cols-1 border-y min-[480px]:grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-[var(--border-hairline)]"
+          style={{ borderColor: 'var(--border-hairline)' }}
+        >
           <MetricCard
             label={t('stats.metric.netPnl')}
             value={fmtUsd(recon.net_pnl_usd, true)}
@@ -485,7 +488,7 @@ export function StatsWorkspace({
         {/* Equity Curve */}
         <EquityCurve
           points={stats.equity_curve ?? []}
-          height={240}
+          height={252}
           walletSummary={t('stats.walletSummary', {
             exchange: exchangeLabel,
             balance: fmtUsd(recon.wallet_balance_usd),
@@ -494,19 +497,19 @@ export function StatsWorkspace({
           })}
         />
 
-        {/* Live Open Positions (Bybit Positions Table) */}
+        {/* Live Open Positions */}
         {openPositions.length > 0 ? (
-          <div className="kairos-card kairos-contain-panel rounded-[8px] p-4">
+          <section className="kairos-contain-panel">
             <h2
-              className="mb-3 font-editorial text-base font-medium"
-              style={{ color: 'var(--text-primary)' }}
+              className="mb-3 border-b pb-2.5 font-editorial text-[19px] font-medium tracking-[-0.015em]"
+              style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
             >
               {t('stats.positions.title')}
             </h2>
             <div className="overflow-x-auto">
               <div className="min-w-[600px]">
                 <div
-                  className="grid grid-cols-[1.15fr_1fr_1.1fr_1.2fr_1.1fr_0.9fr_1.2fr] gap-2 border-b px-2.5 pb-2 text-[10.5px] font-medium"
+                  className="grid grid-cols-[1.15fr_1fr_1.1fr_1.2fr_1.1fr_0.9fr_1.2fr] gap-3 border-b px-2.5 pb-2.5 text-[10.5px] font-medium tracking-[0.02em]"
                   style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }}
                 >
                   <span>{t('stats.positions.colSymbol')}</span>
@@ -540,7 +543,7 @@ export function StatsWorkspace({
                       key={`${pos.symbol}:${pos.position_side}`}
                       type="button"
                       onClick={() => handleDrillPosition(pos)}
-                      className="group grid w-full grid-cols-[1.15fr_1fr_1.1fr_1.2fr_1.1fr_0.9fr_1.2fr] items-center gap-2 rounded-[5px] px-2.5 py-2.5 text-left font-mono text-[11px] tabular-nums transition-colors duration-150 hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
+                      className="group grid w-full grid-cols-[1.15fr_1fr_1.1fr_1.2fr_1.1fr_0.9fr_1.2fr] items-center gap-3 px-2.5 py-3.5 text-left font-mono text-[11.5px] tabular-nums transition-colors duration-150 hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
                       title={t('stats.recent.openReview')}
                     >
                       <span
@@ -630,23 +633,23 @@ export function StatsWorkspace({
                 </div>
               </div>
             </div>
-          </div>
+          </section>
         ) : null}
 
         {/* Per-Symbol Breakdown + Recent Records Grid */}
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-8 lg:grid-cols-5 lg:gap-10">
           {/* Performance by Symbol */}
-          <div className="kairos-card kairos-contain-panel rounded-[8px] p-4 lg:col-span-3">
+          <section className="kairos-contain-panel lg:col-span-3">
             <h2
-              className="mb-3 font-editorial text-base font-medium"
-              style={{ color: 'var(--text-primary)' }}
+              className="mb-3 border-b pb-2.5 font-editorial text-[19px] font-medium tracking-[-0.015em]"
+              style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
             >
               {t('stats.bySymbol.title')}
             </h2>
 
             {bySymbol.length === 0 ? (
               <div
-                className="py-10 text-center text-xs"
+                className="py-12 text-center text-xs"
                 style={{ color: 'var(--text-muted)' }}
               >
                 {t('stats.bySymbol.empty')}
@@ -655,7 +658,7 @@ export function StatsWorkspace({
               <div className="overflow-x-auto">
                 <div className="min-w-[440px]">
                   <div
-                    className="grid grid-cols-[1.25fr_0.65fr_0.75fr_0.65fr_0.95fr_0.8fr_1.05fr] gap-2 border-b px-2.5 pb-2 text-[10.5px] font-medium"
+                    className="grid grid-cols-[1.25fr_0.65fr_0.75fr_0.65fr_0.95fr_0.8fr_1.05fr] gap-2 border-b px-2 pb-2.5 text-[10.5px] font-medium tracking-[0.02em]"
                     style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }}
                   >
                     <span>{t('stats.bySymbol.colSymbol')}</span>
@@ -675,7 +678,7 @@ export function StatsWorkspace({
                         key={row.symbol}
                         type="button"
                         onClick={() => handleDrillSymbolRow(row)}
-                        className="group grid w-full grid-cols-[1.25fr_0.65fr_0.75fr_0.65fr_0.95fr_0.8fr_1.05fr] items-center gap-2 rounded-[5px] px-2.5 py-2.5 text-left font-mono text-[11px] tabular-nums transition-colors duration-150 hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
+                        className="group grid w-full grid-cols-[1.25fr_0.65fr_0.75fr_0.65fr_0.95fr_0.8fr_1.05fr] items-center gap-2 px-2 py-3 text-left font-mono text-[11px] tabular-nums transition-colors duration-150 hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
                         title={t('stats.recent.openReview')}
                       >
                         <span className="flex min-w-0 items-center gap-1.5">
@@ -747,20 +750,20 @@ export function StatsWorkspace({
                 </div>
               </div>
             )}
-          </div>
+          </section>
 
           {/* Recent Records Drill-Down to Review */}
-          <div className="kairos-card kairos-contain-panel rounded-[8px] p-4 lg:col-span-2">
+          <section className="kairos-contain-panel lg:col-span-2">
             <h2
-              className="mb-3 font-editorial text-base font-medium"
-              style={{ color: 'var(--text-primary)' }}
+              className="mb-3 border-b pb-2.5 font-editorial text-[19px] font-medium tracking-[-0.015em]"
+              style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
             >
               {t('stats.recent.title')}
             </h2>
 
             {recentRecords.length === 0 ? (
               <div
-                className="py-10 text-center text-xs"
+                className="py-12 text-center text-xs"
                 style={{ color: 'var(--text-muted)' }}
               >
                 {t('stats.recent.empty')}
@@ -797,7 +800,7 @@ export function StatsWorkspace({
                           row.subjectId,
                         )
                       }
-                      className="group flex w-full items-center justify-between gap-2 rounded-[5px] px-2.5 py-2.5 text-left transition-colors duration-150 hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
+                      className="group flex w-full items-center justify-between gap-3 px-2 py-3 text-left transition-colors duration-150 hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
                       title={t('stats.recent.openReview')}
                     >
                       <div className="min-w-0">
@@ -844,15 +847,18 @@ export function StatsWorkspace({
                 })}
               </div>
             )}
-          </div>
+          </section>
         </div>
 
         {/* R-Multiple Distribution */}
-        <div className="kairos-card kairos-contain-panel rounded-[8px] p-4">
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2">
+        <section className="kairos-contain-panel">
+          <div
+            className="mb-4 flex items-baseline justify-between gap-2 border-b pb-2.5"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <div className="flex flex-wrap items-baseline gap-3">
               <h2
-                className="font-editorial text-base font-medium"
+                className="font-editorial text-[19px] font-medium tracking-[-0.015em]"
                 style={{ color: 'var(--text-primary)' }}
               >
                 {t('stats.rDist.title')}
@@ -881,13 +887,13 @@ export function StatsWorkspace({
 
           {rBuckets.length === 0 ? (
             <div
-              className="py-8 text-center text-xs"
+              className="py-10 text-center text-xs"
               style={{ color: 'var(--text-muted)' }}
             >
               {t('stats.rDist.empty')}
             </div>
           ) : (
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               {rBuckets.map((b) => {
                 const pct = (b.count / maxBucketCount) * 100;
                 const sharePct =
@@ -909,10 +915,10 @@ export function StatsWorkspace({
                       setHoveredBucket((prev) => (prev === b.label ? null : b.label))
                     }
                     aria-label={`${b.label}: ${t('stats.rDist.tradeCount', { count: b.count })}, ${t('stats.rDist.share', { pct: sharePct })}, ${fmtUsd(b.net_pnl_usd, true)}`}
-                    className="grid cursor-default grid-cols-[64px_1fr_64px_64px] items-center gap-1.5 rounded-[5px] px-1.5 py-1 font-mono text-[11px] tabular-nums transition-colors duration-150 sm:grid-cols-[92px_1fr_92px_78px] sm:gap-2"
+                    className="grid cursor-default grid-cols-[64px_1fr_64px_64px] items-center gap-2 rounded-[4px] px-2 py-1.5 font-mono text-[11px] tabular-nums transition-colors duration-150 sm:grid-cols-[96px_1fr_96px_84px] sm:gap-3"
                     style={{
                       backgroundColor: isHovered ? 'var(--bg-hover)' : 'transparent',
-                      opacity: dimmed ? 0.55 : 1,
+                      opacity: dimmed ? 0.5 : 1,
                     }}
                   >
                     <span
@@ -924,13 +930,13 @@ export function StatsWorkspace({
                       {b.label}
                     </span>
                     <div
-                      className="h-3.5 overflow-hidden rounded-[4px]"
-                      style={{ backgroundColor: 'var(--bg-canvas)' }}
+                      className="h-2.5 overflow-hidden rounded-[2px]"
+                      style={{ backgroundColor: 'var(--bg-hover)' }}
                     >
                       <div
-                        className="h-full rounded-[4px] transition-[width] duration-300"
+                        className="h-full rounded-[2px] transition-[width] duration-300"
                         style={{
-                          width: `${Math.max(b.count > 0 ? 4 : 0, pct)}%`,
+                          width: `${Math.max(b.count > 0 ? 3 : 0, pct)}%`,
                           backgroundColor: pos
                             ? 'var(--candle-bull)'
                             : 'var(--candle-bear)',
@@ -942,7 +948,7 @@ export function StatsWorkspace({
                       style={{ color: 'var(--text-primary)' }}
                     >
                       {t('stats.rDist.tradeCount', { count: b.count })}
-                      <span className="ml-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                      <span className="ml-1.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>
                         {sharePct}%
                       </span>
                     </span>
@@ -960,7 +966,7 @@ export function StatsWorkspace({
               })}
             </div>
           )}
-        </div>
+        </section>
       </div>
     </div>
   );
@@ -1019,14 +1025,17 @@ function MetricCard({
   const resolvedSubItems = (subItems ?? sub.split(' · ')).filter(Boolean);
 
   return (
-    <div className="kairos-card flex flex-col justify-between rounded-[8px] p-4 hover:border-[var(--border-hover)]">
+    <div className="flex flex-col justify-between px-0 py-5 sm:px-5 lg:py-6 lg:first:pl-0 lg:last:pr-0">
       <div>
-        <div className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+        <div
+          className="text-[11px] font-medium tracking-[0.02em]"
+          style={{ color: 'var(--text-secondary)' }}
+        >
           {label}
         </div>
-        <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <div className="mt-2 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
           <span
-            className="font-mono text-[22px] leading-tight font-semibold tracking-tight tabular-nums whitespace-nowrap"
+            className="editorial-figure text-[28px] leading-[1.12] font-normal whitespace-nowrap"
             style={{ color: valueColor }}
           >
             {value}
@@ -1042,11 +1051,13 @@ function MetricCard({
         </div>
       </div>
       <div
-        className="mt-2.5 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 font-mono text-[10.5px] leading-snug tabular-nums"
+        className="mt-3 flex flex-col gap-0.5 font-mono text-[10.5px] leading-[1.45] tabular-nums"
         style={{ color: 'var(--text-muted)' }}
       >
         {resolvedSubItems.map((part, idx) => (
-          <span key={`${idx}-${part}`}>{renderSubSegment(part)}</span>
+          <div key={`${idx}-${part}`} className="whitespace-nowrap">
+            {renderSubSegment(part)}
+          </div>
         ))}
       </div>
     </div>
