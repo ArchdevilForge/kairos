@@ -529,6 +529,9 @@ func (s *Server) clearBarsFetchCache() {
 	if s.klineMem != nil {
 		s.klineMem.clear()
 	}
+	if s.histMem != nil {
+		s.histMem.clear()
+	}
 }
 
 func (s *Server) fetchOHLCVDedup(
@@ -645,6 +648,54 @@ func (s *Server) refreshBarsAsync(source, sym, tf string, fetchLim int, markGapK
 	}()
 }
 
+func (s *Server) refreshHistBarsAsync(source, sym, tf string, limit int, beforeTS int64, fetchLim int, histKey string) {
+	if s.bgCtx.Err() != nil {
+		return
+	}
+	ex := s.ohlcvFetcher()
+	if ex == nil {
+		return
+	}
+	s.barsFetchMu.Lock()
+	if s.barsWarming[histKey] || s.bgCtx.Err() != nil {
+		s.barsFetchMu.Unlock()
+		return
+	}
+	s.barsWarming[histKey] = true
+	s.bgWG.Add(1)
+	s.barsFetchMu.Unlock()
+
+	go func() {
+		defer s.bgWG.Done()
+		defer func() {
+			s.barsFetchMu.Lock()
+			delete(s.barsWarming, histKey)
+			s.barsFetchMu.Unlock()
+		}()
+
+		bgCtx, cancel := context.WithTimeout(s.bgCtx, 8*time.Second)
+		defer cancel()
+		fetched, err := s.fetchOHLCVDedup(bgCtx, ex, source, sym, tf, fetchLim, beforeTS*1000, 8*time.Second)
+		if err == nil {
+			s.markKeyFetched(histKey)
+		}
+		if err == nil && len(fetched) > 0 && s.bgCtx.Err() == nil {
+			if s.cache != nil {
+				_ = s.cache.UpsertKlines(bgCtx, sym, tf, source, fetched)
+				if reloaded, rErr := s.cache.GetKlinesForSource(bgCtx, sym, tf, source, limit, beforeTS); rErr == nil && len(reloaded) > 0 {
+					if s.histMem != nil {
+						s.histMem.put(source, sym, tf, limit, beforeTS, reloaded)
+					}
+					return
+				}
+			}
+			if s.histMem != nil {
+				s.histMem.put(source, sym, tf, limit, beforeTS, fetched)
+			}
+		}
+	}()
+}
+
 func earliestGapPrevTS(candles []types.Candle, tfSec int64) (int64, bool) {
 	if tfSec <= 0 || len(candles) < 2 {
 		return 0, false
@@ -664,9 +715,21 @@ func (s *Server) loadBarsWithFallback(ctx context.Context, sym, tf string, limit
 
 	if beforeTS > 0 {
 		var cached []types.Candle
-		if s.cache != nil {
-			cached, _ = s.cache.GetKlinesForSource(ctx, sym, tf, source, limit, beforeTS)
+		fromHistMem := false
+		if s.histMem != nil {
+			if mem, ok := s.histMem.get(source, sym, tf, limit, beforeTS); ok && len(mem) > 0 {
+				cached = mem
+				fromHistMem = true
+			}
 		}
+		if !fromHistMem && s.cache != nil {
+			cached, _ = s.cache.GetKlinesForSource(ctx, sym, tf, source, limit, beforeTS)
+			if len(cached) > 0 && s.histMem != nil {
+				s.histMem.put(source, sym, tf, limit, beforeTS, cached)
+			}
+		}
+		cached = copyCandlesBefore(cached, beforeTS)
+
 		histKey := "hist|" + source + "|" + sym + "|" + tf + "|" + strconv.FormatInt(beforeTS/(tfSec*50), 10)
 		fetchLim := 0
 		if len(cached) < limit {
@@ -682,6 +745,11 @@ func (s *Server) loadBarsWithFallback(ctx context.Context, sym, tf string, limit
 		}
 		if fetchLim > 0 {
 			if ex := s.ohlcvFetcher(); ex != nil {
+				minUsable := minInt(limit, 20)
+				if len(cached) >= minUsable && s.isBackgroundLoopsRunning() {
+					s.refreshHistBarsAsync(source, sym, tf, limit, beforeTS, fetchLim, histKey)
+					return cached, true
+				}
 				fetched, err := s.fetchOHLCVDedup(ctx, ex, source, sym, tf, fetchLim, beforeTS*1000, 8*time.Second)
 				if err == nil {
 					s.markKeyFetched(histKey)
@@ -690,10 +758,21 @@ func (s *Server) loadBarsWithFallback(ctx context.Context, sym, tf string, limit
 					if s.cache != nil {
 						_ = s.cache.UpsertKlines(ctx, sym, tf, source, fetched)
 						if reloaded, rErr := s.cache.GetKlinesForSource(ctx, sym, tf, source, limit, beforeTS); rErr == nil && len(reloaded) > 0 {
+							reloaded = copyCandlesBefore(reloaded, beforeTS)
+							if s.histMem != nil {
+								s.histMem.put(source, sym, tf, limit, beforeTS, reloaded)
+							}
 							return reloaded, false
 						}
 					}
-					return fetched, false
+					filtered := copyCandlesBefore(fetched, beforeTS)
+					if limit > 0 && len(filtered) > limit {
+						filtered = filtered[len(filtered)-limit:]
+					}
+					if s.histMem != nil && len(filtered) > 0 {
+						s.histMem.put(source, sym, tf, limit, beforeTS, filtered)
+					}
+					return filtered, false
 				}
 			}
 		}

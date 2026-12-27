@@ -71,6 +71,7 @@ type Server struct {
 	cycleCache   map[string]cachedCycle
 
 	klineMem     *klineMemCache
+	histMem      *histMemCache
 	barsFetchMu  sync.Mutex
 	barsFetchAt  map[string]time.Time
 	barsWarming  map[string]bool
@@ -94,9 +95,119 @@ type barsFetchCall struct {
 const (
 	klineMemCacheMaxKeys  = 128
 	klineMemCacheMaxBars  = 1500
+	histMemCacheMaxKeys   = 128
+	histMemCacheTTL       = 5 * time.Minute
 	cyclePositiveCacheTTL = 3 * time.Minute
 	cycleNegativeCacheTTL = 30 * time.Second
 )
+
+type histMemEntry struct {
+	key     string
+	candles []types.Candle
+	at      time.Time
+	elem    *list.Element
+}
+
+type histMemCache struct {
+	mu      sync.Mutex
+	maxKeys int
+	ttl     time.Duration
+	items   map[string]*histMemEntry
+	order   *list.List
+}
+
+func newHistMemCache(maxKeys int, ttl time.Duration) *histMemCache {
+	return &histMemCache{
+		maxKeys: maxKeys,
+		ttl:     ttl,
+		items:   make(map[string]*histMemEntry, maxKeys),
+		order:   list.New(),
+	}
+}
+
+func histMemKey(source, sym, tf string, limit int, beforeTS int64) string {
+	return source + "|" + sym + "|" + tf + "|" + strconv.Itoa(limit) + "|" + strconv.FormatInt(beforeTS, 10)
+}
+
+func copyCandlesBefore(candles []types.Candle, beforeTS int64) []types.Candle {
+	if len(candles) == 0 {
+		return nil
+	}
+	if beforeTS <= 0 {
+		out := make([]types.Candle, len(candles))
+		copy(out, candles)
+		return out
+	}
+	out := make([]types.Candle, 0, len(candles))
+	for _, c := range candles {
+		if c.Timestamp < beforeTS {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func (c *histMemCache) get(source, sym, tf string, limit int, beforeTS int64) ([]types.Candle, bool) {
+	if c == nil || beforeTS <= 0 {
+		return nil, false
+	}
+	key := histMemKey(source, sym, tf, limit, beforeTS)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ent, ok := c.items[key]
+	if !ok || len(ent.candles) == 0 {
+		return nil, false
+	}
+	if time.Since(ent.at) >= c.ttl {
+		delete(c.items, key)
+		c.order.Remove(ent.elem)
+		return nil, false
+	}
+	c.order.MoveToFront(ent.elem)
+	return copyCandlesBefore(ent.candles, beforeTS), true
+}
+
+func (c *histMemCache) put(source, sym, tf string, limit int, beforeTS int64, candles []types.Candle) {
+	if c == nil || beforeTS <= 0 || len(candles) == 0 {
+		return
+	}
+	filtered := copyCandlesBefore(candles, beforeTS)
+	if len(filtered) == 0 {
+		return
+	}
+	if limit > 0 && len(filtered) > limit {
+		filtered = filtered[len(filtered)-limit:]
+	}
+	key := histMemKey(source, sym, tf, limit, beforeTS)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if ent, ok := c.items[key]; ok {
+		ent.candles = filtered
+		ent.at = time.Now()
+		c.order.MoveToFront(ent.elem)
+		return
+	}
+	if len(c.items) >= c.maxKeys {
+		if back := c.order.Back(); back != nil {
+			old := back.Value.(*histMemEntry)
+			delete(c.items, old.key)
+			c.order.Remove(back)
+		}
+	}
+	ent := &histMemEntry{key: key, candles: filtered, at: time.Now()}
+	ent.elem = c.order.PushFront(ent)
+	c.items[key] = ent
+}
+
+func (c *histMemCache) clear() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	clear(c.items)
+	c.order.Init()
+	c.mu.Unlock()
+}
 
 type klineMemEntry struct {
 	key     string
@@ -330,6 +441,7 @@ func NewServer(pipeline *engine.Pipeline, cacheStore *cache.Store, token string)
 		lastSyncAt:           make(map[string]time.Time),
 		cycleCache:           make(map[string]cachedCycle),
 		klineMem:             newKlineMemCache(klineMemCacheMaxKeys, klineMemCacheMaxBars),
+		histMem:              newHistMemCache(histMemCacheMaxKeys, histMemCacheTTL),
 		barsFetchAt:          make(map[string]time.Time),
 		barsWarming:          make(map[string]bool),
 		barsInFlight:         make(map[string]*barsFetchCall),
