@@ -126,6 +126,10 @@ export interface ChartTradeSegmentInput {
   exitTime?: number | null;
   exitPrice?: number | null;
   profitable?: boolean;
+  side?: 'long' | 'short';
+  roiPct?: number | null;
+  entryLabel?: string;
+  exitLabel?: string;
 }
 
 export interface ChartTimeAnnotation {
@@ -271,6 +275,7 @@ function buildChartMarkers(
   fills: readonly TradeFillItem[],
   ticketSignalAt: number | null | undefined,
   traderDeliveries: readonly ChartTraderDelivery[],
+  suppressTraderDeliveryMarkers: boolean,
   theme: ChartTheme,
   translate: TranslateFn,
 ): { markers: SeriesMarker<Time>[]; notesByTime: Map<number, string[]> } {
@@ -399,13 +404,15 @@ function buildChartMarkers(
     const levText = td.leverage > 0 ? ` ${Math.round(td.leverage)}x` : '';
     const openSnapped = snapTimestampToBars(bars, td.openTime);
     if (openSnapped != null) {
-      markers.push({
-        time: openSnapped as Time,
-        position: td.side === 'long' ? 'belowBar' : 'aboveBar',
-        color: markerColor,
-        shape: td.side === 'long' ? 'arrowUp' : 'arrowDown',
-        text: `${tag} ${sideCode}`,
-      });
+      if (!suppressTraderDeliveryMarkers) {
+        markers.push({
+          time: openSnapped as Time,
+          position: td.side === 'long' ? 'belowBar' : 'aboveBar',
+          color: markerColor,
+          shape: td.side === 'long' ? 'arrowUp' : 'arrowDown',
+          text: `${tag} ${sideCode}`,
+        });
+      }
       pushNote(
         openSnapped,
         `[${td.source.toUpperCase()} · ${td.traderName}] ${translate('traders.openAction')} ${sideCode}${levText} @ ${fmtPrice(td.entryPrice)} (${fmtDateTimeSec(td.openTime)})`,
@@ -416,13 +423,15 @@ function buildChartMarkers(
       if (closeSnapped != null) {
         const roiSign = td.roiPct >= 0 ? '+' : '';
         const pnlSign = td.realizedPnl >= 0 ? '+' : '';
-        markers.push({
-          time: closeSnapped as Time,
-          position: td.side === 'long' ? 'aboveBar' : 'belowBar',
-          color: markerColor,
-          shape: 'circle',
-          text: `${tag} ${roiSign}${td.roiPct.toFixed(0)}%`,
-        });
+        if (!suppressTraderDeliveryMarkers) {
+          markers.push({
+            time: closeSnapped as Time,
+            position: td.side === 'long' ? 'aboveBar' : 'belowBar',
+            color: markerColor,
+            shape: 'circle',
+            text: `${tag} ${roiSign}${td.roiPct.toFixed(0)}%`,
+          });
+        }
         pushNote(
           closeSnapped,
           `[${td.source.toUpperCase()} · ${td.traderName}] ${translate('traders.closeAction')} ${sideCode}${levText} ${fmtPrice(td.entryPrice)} -> ${fmtPrice(td.exitPrice)} | PnL ${pnlSign}$${td.realizedPnl.toFixed(1)} (${roiSign}${td.roiPct.toFixed(1)}%)`,
@@ -1514,6 +1523,8 @@ const KairosChart = memo(function KairosChart({
   const smcBarKey = `${bars.length}|${bars[0]?.time ?? 0}|${bars[bars.length - 1]?.time ?? 0}|${bars.length >= 2 ? bars[bars.length - 2].close : 0}`;
 
   // Update markers
+  const suppressTraderDeliveryMarkers =
+    tradeSegment != null && traderDeliveries.length === 1;
   useEffect(() => {
     const bundle = bundleRef.current;
     if (!bundle || !markerBarKey) return;
@@ -1524,6 +1535,7 @@ const KairosChart = memo(function KairosChart({
       fills,
       ticketSignalAt,
       traderDeliveries,
+      suppressTraderDeliveryMarkers,
       theme,
       t,
     );
@@ -1544,7 +1556,7 @@ const KairosChart = memo(function KairosChart({
         ? { timeSec: prev.timeSec, items: nextItems }
         : null;
     });
-  }, [markerBarKey, anomalies, notices, fills, ticketSignalAt, timeAnnotations, traderDeliveries, theme, t, chartEpoch]);
+  }, [markerBarKey, anomalies, notices, fills, ticketSignalAt, timeAnnotations, traderDeliveries, suppressTraderDeliveryMarkers, theme, t, chartEpoch]);
 
   const smcOverlay = useMemo(
     () => (smcOpen && smcBarKey ? computeSmcOverlay(bars) : null),
@@ -1600,6 +1612,10 @@ const KairosChart = memo(function KairosChart({
               exitBarTime,
               exitPrice: tradeSegment.exitPrice,
               profitable: tradeSegment.profitable,
+              side: tradeSegment.side,
+              roiPct: tradeSegment.roiPct,
+              entryLabel: tradeSegment.entryLabel,
+              exitLabel: tradeSegment.exitLabel,
             }
           : null,
     };
@@ -1621,9 +1637,10 @@ const KairosChart = memo(function KairosChart({
     for (const spec of priceLines) {
       if (!Number.isFinite(spec.price) || spec.price <= 0) continue;
       try {
+        const resolvedColor = resolveThemeColor(spec.color, theme);
         const created = bundle.candleSeries.createPriceLine({
           price: spec.price,
-          color: withAlpha(spec.color, 0.72),
+          color: withAlpha(resolvedColor, 0.72),
           lineWidth: 1,
           lineStyle: spec.dashed ? LineStyle.Dashed : LineStyle.Dotted,
           axisLabelVisible: true,
@@ -1634,7 +1651,7 @@ const KairosChart = memo(function KairosChart({
         // Series disposed.
       }
     }
-  }, [priceLines, chartEpoch]);
+  }, [priceLines, theme, chartEpoch]);
 
   // Repaint overlay canvas when drawings, timeAnnotations, cursorTs, theme, or locale change
   useEffect(() => {

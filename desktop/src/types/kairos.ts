@@ -881,6 +881,7 @@ export interface ReviewWorkspaceProps {
   initialSubjectKind?: ReviewSubjectType;
   initialSubjectId?: string;
   onSelectSymbol: (sym: string) => void;
+  onActiveSymbolChange?: (sym: string | null) => void;
   onRefreshBootstrap: () => Promise<void>;
   syncingAccount?: boolean;
   onSyncAccount?: () => Promise<AccountSyncResponse | undefined>;

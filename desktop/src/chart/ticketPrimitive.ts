@@ -19,6 +19,115 @@ export interface TradeSegmentSpec {
   exitBarTime?: number | null;
   exitPrice?: number | null;
   profitable?: boolean;
+  side?: 'long' | 'short';
+  roiPct?: number | null;
+  entryLabel?: string;
+  exitLabel?: string;
+}
+
+interface PillBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
+function computePillBox(
+  ctx: CanvasRenderingContext2D,
+  anchorX: number,
+  anchorY: number,
+  label: string,
+  placeAbove: boolean,
+  opts: {
+    hRatio: number;
+    vRatio: number;
+    width: number;
+    height: number;
+    offsetY: number;
+    fontSize: number;
+  },
+): PillBox {
+  const padX = 6 * opts.hRatio;
+  const h = Math.round(opts.fontSize + 7 * opts.vRatio);
+  const w = Math.ceil(ctx.measureText(label).width + padX * 2);
+  const rawX = anchorX - w / 2;
+  const x = Math.max(4 * opts.hRatio, Math.min(opts.width - w - 4 * opts.hRatio, rawX));
+  const rawY = placeAbove ? anchorY - opts.offsetY - h : anchorY + opts.offsetY;
+  const y = Math.max(4 * opts.vRatio, Math.min(opts.height - h - 4 * opts.vRatio, rawY));
+  return { x, y, w, h };
+}
+
+function boxesOverlap(a: PillBox, b: PillBox, pad: number): boolean {
+  return !(
+    a.x + a.w + pad <= b.x ||
+    b.x + b.w + pad <= a.x ||
+    a.y + a.h + pad <= b.y ||
+    b.y + b.h + pad <= a.y
+  );
+}
+
+function paintPillBadge(
+  ctx: CanvasRenderingContext2D,
+  box: PillBox,
+  anchorX: number,
+  anchorY: number,
+  label: string,
+  opts: {
+    bg: string;
+    border: string;
+    text: string;
+    hRatio: number;
+    vRatio: number;
+    nodeRadius: number;
+  },
+): void {
+  // Subtle stem connecting ringed node to callout pill
+  const targetX = Math.max(box.x, Math.min(box.x + box.w, anchorX));
+  const targetY = anchorY < box.y ? box.y : anchorY > box.y + box.h ? box.y + box.h : box.y + box.h / 2;
+  const dx = targetX - anchorX;
+  const dy = targetY - anchorY;
+  const dist = Math.hypot(dx, dy);
+  if (dist > opts.nodeRadius + 2 * opts.vRatio) {
+    const startX = anchorX + (dx / dist) * opts.nodeRadius;
+    const startY = anchorY + (dy / dist) * opts.nodeRadius;
+    ctx.strokeStyle = withAlpha(opts.border, 0.55);
+    ctx.lineWidth = Math.max(1, 1.1 * opts.vRatio);
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(startX, startY);
+    ctx.lineTo(targetX, targetY);
+    ctx.stroke();
+  }
+
+  drawRoundedRectPath(ctx, box.x, box.y, box.w, box.h, 4 * opts.vRatio);
+  ctx.fillStyle = withAlpha(opts.bg, 0.94);
+  ctx.fill();
+  ctx.strokeStyle = withAlpha(opts.border, 0.72);
+  ctx.lineWidth = Math.max(1, opts.vRatio);
+  ctx.stroke();
+
+  ctx.fillStyle = opts.text;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, box.x + box.w / 2, box.y + box.h / 2 + 0.5 * opts.vRatio);
 }
 
 export interface TicketOverlaySpec {
@@ -259,40 +368,37 @@ class KairosOverlayRenderer implements IPrimitivePaneRenderer {
           seg.exitBarTime != null ? timeScale.timeToCoordinate(seg.exitBarTime as Time) : null;
         const y2 = seg.exitPrice != null ? yForPrice(seg.exitPrice) : null;
 
-        if (
-          c1 != null &&
-          c2 != null &&
-          y1 != null &&
-          y2 != null &&
-          Number.isFinite(c1) &&
-          Number.isFinite(c2)
-        ) {
-          ctx.strokeStyle = seg.profitable === false ? this.theme.candleBear : this.theme.candleBull;
-          ctx.lineWidth = Math.max(1.5, 1.6 * vRatio);
-          ctx.setLineDash([5 * hRatio, 4 * hRatio]);
+        const hasEntry = c1 != null && y1 != null && Number.isFinite(c1);
+        const hasExit = c2 != null && y2 != null && Number.isFinite(c2);
+        const x1 = hasEntry ? c1 * hRatio : 0;
+        const x2 = hasExit ? c2 * hRatio : 0;
+
+        const outcomeColor =
+          seg.profitable === false ? this.theme.candleBear : this.theme.candleBull;
+
+        // Subtle semi-transparent holding zone ONLY when both entry and exit are revealed
+        if (hasEntry && hasExit) {
+          const zoneLeft = Math.min(x1, x2);
+          const zoneTop = Math.min(y1, y2);
+          const zoneW = Math.max(2 * hRatio, Math.abs(x2 - x1));
+          const zoneH = Math.max(2 * vRatio, Math.abs(y2 - y1));
+
+          ctx.fillStyle = withAlpha(outcomeColor, 0.09);
+          ctx.fillRect(zoneLeft, zoneTop, zoneW, zoneH);
+          ctx.strokeStyle = withAlpha(outcomeColor, 0.25);
+          ctx.lineWidth = Math.max(1, vRatio);
+          ctx.setLineDash([]);
+          ctx.strokeRect(zoneLeft, zoneTop, zoneW, zoneH);
+
+          // Bold 2.4px connector line across the holding zone
+          ctx.strokeStyle = outcomeColor;
+          ctx.lineWidth = Math.max(2, 2.4 * vRatio);
+          ctx.setLineDash([6 * hRatio, 4 * hRatio]);
           ctx.beginPath();
-          ctx.moveTo(c1 * hRatio, y1);
-          ctx.lineTo(c2 * hRatio, y2);
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
           ctx.stroke();
           ctx.setLineDash([]);
-        }
-        if (c1 != null && y1 != null && Number.isFinite(c1)) {
-          ctx.fillStyle = this.theme.bgCanvas;
-          ctx.strokeStyle = '#D97757';
-          ctx.lineWidth = Math.max(1.5, 1.8 * vRatio);
-          ctx.beginPath();
-          ctx.arc(c1 * hRatio, y1, 3.5 * hRatio, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-        }
-        if (c2 != null && y2 != null && Number.isFinite(c2)) {
-          ctx.fillStyle = this.theme.bgCanvas;
-          ctx.strokeStyle = '#6A9BCC';
-          ctx.lineWidth = Math.max(1.5, 1.8 * vRatio);
-          ctx.beginPath();
-          ctx.arc(c2 * hRatio, y2, 3.5 * hRatio, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
         }
       }
 
@@ -386,6 +492,174 @@ class KairosOverlayRenderer implements IPrimitivePaneRenderer {
   }
 }
 
+class TradeSegmentCalloutRenderer implements IPrimitivePaneRenderer {
+  private readonly spec: TicketOverlaySpec;
+  private readonly param: SeriesAttachedParameter<Time> | null;
+  private readonly theme: ChartTheme;
+
+  constructor(
+    spec: TicketOverlaySpec,
+    param: SeriesAttachedParameter<Time> | null,
+    theme: ChartTheme,
+  ) {
+    this.spec = spec;
+    this.param = param;
+    this.theme = theme;
+  }
+
+  draw(target: DrawTarget): void {
+    const param = this.param;
+    const seg = this.spec.tradeSegment;
+    if (!param || !seg) return;
+    const { chart, series } = param;
+    const timeScale = chart.timeScale();
+
+    target.useBitmapCoordinateSpace((scope) => {
+      const ctx = scope.context;
+      const hRatio = scope.horizontalPixelRatio;
+      const vRatio = scope.verticalPixelRatio;
+      const width = scope.bitmapSize.width;
+      const height = scope.bitmapSize.height;
+
+      const yForPrice = (p: number | null | undefined): number | null => {
+        if (p == null || !Number.isFinite(p) || p <= 0) return null;
+        const coord = series.priceToCoordinate(p);
+        if (coord == null || !Number.isFinite(coord)) return null;
+        return coord * vRatio;
+      };
+
+      const c1 = timeScale.timeToCoordinate(seg.entryBarTime as Time);
+      const y1 = yForPrice(seg.entryPrice);
+      const c2 =
+        seg.exitBarTime != null ? timeScale.timeToCoordinate(seg.exitBarTime as Time) : null;
+      const y2 = seg.exitPrice != null ? yForPrice(seg.exitPrice) : null;
+      const hasEntry = c1 != null && y1 != null && Number.isFinite(c1);
+      const hasExit = c2 != null && y2 != null && Number.isFinite(c2);
+      if (!hasEntry && !hasExit) return;
+
+      const x1 = hasEntry ? c1 * hRatio : 0;
+      const x2 = hasExit ? c2 * hRatio : 0;
+      const entryColor =
+        seg.side === 'short'
+          ? this.theme.candleBear
+          : seg.side === 'long'
+            ? this.theme.candleBull
+            : this.theme.accentBrand;
+      const entryTextColor =
+        seg.side === 'short'
+          ? this.theme.candleBearWick
+          : seg.side === 'long'
+            ? this.theme.candleBullWick
+            : this.theme.textPrimary;
+      const outcomeColor =
+        seg.profitable === false ? this.theme.candleBear : this.theme.candleBull;
+      const outcomeTextColor =
+        seg.profitable === false ? this.theme.candleBearWick : this.theme.candleBullWick;
+
+      ctx.save();
+      const nodeRadius = 5.5 * vRatio;
+      if (hasEntry) {
+        ctx.fillStyle = this.theme.bgCanvas;
+        ctx.strokeStyle = entryColor;
+        ctx.lineWidth = Math.max(2, 2.2 * vRatio);
+        ctx.beginPath();
+        ctx.arc(x1, y1, nodeRadius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      if (hasExit) {
+        ctx.fillStyle = this.theme.bgCanvas;
+        ctx.strokeStyle = outcomeColor;
+        ctx.lineWidth = Math.max(2, 2.2 * vRatio);
+        ctx.beginPath();
+        ctx.arc(x2, y2, nodeRadius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      const fontSize = Math.round(10 * vRatio);
+      ctx.font = `600 ${fontSize}px ${this.theme.fontMono}`;
+      const badgeOpts = {
+        hRatio,
+        vRatio,
+        width,
+        height,
+        offsetY: 22 * vRatio,
+        fontSize,
+      };
+      const entryAbove = seg.side === 'short';
+      const exitAbove = !entryAbove;
+
+      const entryBox =
+        hasEntry && seg.entryLabel
+          ? computePillBox(ctx, x1, y1, seg.entryLabel, entryAbove, badgeOpts)
+          : null;
+      let exitBox =
+        hasExit && seg.exitLabel
+          ? computePillBox(ctx, x2, y2, seg.exitLabel, exitAbove, badgeOpts)
+          : null;
+
+      if (entryBox && exitBox && y2 != null && seg.exitLabel && boxesOverlap(entryBox, exitBox, 4 * vRatio)) {
+        const flipped = computePillBox(ctx, x2, y2, seg.exitLabel, !exitAbove, badgeOpts);
+        if (!boxesOverlap(entryBox, flipped, 4 * vRatio)) {
+          exitBox = flipped;
+        } else {
+          const shiftedY = exitAbove
+            ? Math.max(4 * vRatio, entryBox.y - exitBox.h - 6 * vRatio)
+            : Math.min(height - exitBox.h - 4 * vRatio, entryBox.y + entryBox.h + 6 * vRatio);
+          exitBox = { ...exitBox, y: shiftedY };
+        }
+      }
+
+      if (entryBox && hasEntry && seg.entryLabel) {
+        paintPillBadge(ctx, entryBox, x1, y1, seg.entryLabel, {
+          bg: this.theme.bgElevated,
+          border: entryColor,
+          text: entryTextColor,
+          hRatio,
+          vRatio,
+          nodeRadius,
+        });
+      }
+      if (exitBox && hasExit && seg.exitLabel) {
+        paintPillBadge(ctx, exitBox, x2, y2, seg.exitLabel, {
+          bg: this.theme.bgElevated,
+          border: outcomeColor,
+          text: outcomeTextColor,
+          hRatio,
+          vRatio,
+          nodeRadius,
+        });
+      }
+      ctx.restore();
+    });
+  }
+}
+
+class TradeSegmentTopPaneView implements IPrimitivePaneView {
+  private readonly getSpec: () => TicketOverlaySpec;
+  private readonly getParam: () => SeriesAttachedParameter<Time> | null;
+  private readonly getTheme: () => ChartTheme;
+
+  constructor(
+    getSpec: () => TicketOverlaySpec,
+    getParam: () => SeriesAttachedParameter<Time> | null,
+    getTheme: () => ChartTheme,
+  ) {
+    this.getSpec = getSpec;
+    this.getParam = getParam;
+    this.getTheme = getTheme;
+  }
+
+  zOrder(): PrimitivePaneViewZOrder {
+    return 'top';
+  }
+
+  renderer(): IPrimitivePaneRenderer {
+    return new TradeSegmentCalloutRenderer(this.getSpec(), this.getParam(), this.getTheme());
+  }
+}
+
 class KairosOverlayPaneView implements IPrimitivePaneView {
   private readonly getSpec: () => TicketOverlaySpec;
   private readonly getParam: () => SeriesAttachedParameter<Time> | null;
@@ -423,6 +697,11 @@ export class KairosOverlayPrimitive implements ISeriesPrimitive<Time> {
   constructor() {
     this._views = [
       new KairosOverlayPaneView(
+        () => this._spec,
+        () => this._param,
+        () => this._theme,
+      ),
+      new TradeSegmentTopPaneView(
         () => this._spec,
         () => this._param,
         () => this._theme,

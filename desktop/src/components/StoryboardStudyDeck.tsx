@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   Check,
   ChevronLeft,
@@ -8,9 +8,10 @@ import {
   PanelRightClose,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
-import type { TraderDelivery } from '../types/kairos';
+import type { Bar, TraderDelivery } from '../types/kairos';
 import {
   STUDY_CHECKLIST_KEYS,
+  computeDeliveryExcursions,
   computeDeliveryMetrics,
   emptyStudyNote,
   shortTraderSource,
@@ -140,6 +141,7 @@ export const StoryboardActBar: React.FC<StoryboardActBarProps> = ({
 
 export interface StudyNotebookRailProps {
   delivery: TraderDelivery;
+  bars: ReadonlyArray<Bar>;
   outcomeMasked: boolean;
   referenceCapital: number;
   tfStepSec: number;
@@ -155,6 +157,7 @@ export interface StudyNotebookRailProps {
 
 export const StudyNotebookRail: React.FC<StudyNotebookRailProps> = ({
   delivery,
+  bars,
   outcomeMasked,
   referenceCapital,
   tfStepSec,
@@ -173,6 +176,11 @@ export const StudyNotebookRail: React.FC<StudyNotebookRailProps> = ({
   const openSec = toEpochSec(delivery.open_time);
   const closeSec = toEpochSec(delivery.close_time);
   const metrics = computeDeliveryMetrics(delivery, referenceCapital, tfStepSec);
+  const excursions = useMemo(
+    () => (outcomeMasked ? null : computeDeliveryExcursions(bars, delivery)),
+    [outcomeMasked, bars, delivery],
+  );
+  const lev = Number.isFinite(delivery.leverage) && delivery.leverage > 0 ? delivery.leverage : 1;
   const currentNote = note ?? emptyStudyNote();
 
   const checklistLabels: Record<StudyChecklistKey, string> = {
@@ -184,27 +192,27 @@ export const StudyNotebookRail: React.FC<StudyNotebookRailProps> = ({
 
   return (
     <aside
-      className="kairos-contain-panel flex h-full w-[260px] shrink-0 flex-col border-l"
+      className="kairos-contain-panel flex h-full w-[244px] shrink-0 flex-col border-l xl:w-[260px]"
       style={{
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-hairline)',
       }}
     >
-      {/* Header */}
+      {/* Compact Header (single home for entry/exit prices & timestamps) */}
       <div
-        className="shrink-0 space-y-2 border-b px-3 py-2.5"
+        className="shrink-0 space-y-1.5 border-b px-3 py-2"
         style={{ borderColor: 'var(--border-hairline)' }}
       >
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-1.5">
           <span
             className="font-editorial text-[14px] font-medium"
             style={{ color: 'var(--text-primary)' }}
           >
-            {t('review.study.notebookTitle')}
+            {t('review.study.notebookFullTitle')}
           </span>
           <div className="flex min-w-0 items-center gap-1">
             <span
-              className="max-w-[116px] truncate rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold"
+              className="max-w-[106px] truncate rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 color: 'var(--text-secondary)',
@@ -233,11 +241,14 @@ export const StudyNotebookRail: React.FC<StudyNotebookRailProps> = ({
             {cleanSymbol(delivery.symbol)}
           </span>
           <span
-            className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums"
+            className="rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums"
             style={{
               backgroundColor: isShort
                 ? 'var(--candle-bear-soft)'
                 : 'var(--candle-bull-soft)',
+              borderColor: isShort
+                ? 'color-mix(in srgb, var(--candle-bear) 32%, transparent)'
+                : 'color-mix(in srgb, var(--candle-bull) 32%, transparent)',
               color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
             }}
           >
@@ -246,7 +257,21 @@ export const StudyNotebookRail: React.FC<StudyNotebookRailProps> = ({
         </div>
 
         <div
-          className="font-mono text-[10px] tabular-nums"
+          className="flex items-center justify-between gap-1 font-mono text-[10px] tabular-nums"
+          style={{ color: 'var(--text-secondary)' }}
+        >
+          <span className="truncate">
+            {fmtPrice(delivery.entry_price)} →{' '}
+            <span style={{ color: revealOutcome ? 'var(--text-primary)' : 'var(--text-muted)' }}>
+              {revealOutcome && delivery.exit_price > 0
+                ? fmtPrice(delivery.exit_price)
+                : t('review.study.maskedValue')}
+            </span>
+          </span>
+        </div>
+
+        <div
+          className="truncate font-mono text-[10px] tabular-nums"
           style={{ color: 'var(--text-muted)' }}
         >
           {openSec > 0 ? fmtDateTimeSec(openSec) : '—'}
@@ -254,100 +279,72 @@ export const StudyNotebookRail: React.FC<StudyNotebookRailProps> = ({
         </div>
       </div>
 
-      {/* Scrollable Body */}
-      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-2.5 text-[11px]">
-        {/* Key Delivery Facts */}
-        <section className="space-y-1.5">
-          <h3
-            className="text-[10px] font-semibold tracking-wider uppercase"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            {t('review.study.factsTitle')}
-          </h3>
+      {/* Scrollable Body — Deduplicated, MAE/MFE & Tacit Knowledge First */}
+      <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-3 py-2.5 text-[11px]">
+        {/* MAE / MFE Excursions (strictly masked while blind) */}
+        <section className="space-y-1">
+          <div className="flex items-center justify-between">
+            <h3
+              className="text-[10px] font-semibold tracking-wider uppercase"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              {t('review.study.excursionsTitle')}
+            </h3>
+            {revealOutcome && excursions?.rewardRisk != null ? (
+              <span
+                className="font-mono text-[10px] font-medium tabular-nums"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                {t('review.study.excursionRr', { rr: excursions.rewardRisk.toFixed(2) })}
+              </span>
+            ) : null}
+          </div>
           <div
-            className="grid grid-cols-2 gap-x-2 gap-y-2 rounded-[6px] border p-2 font-mono tabular-nums"
+            className="rounded-[6px] border p-2 font-mono tabular-nums"
             style={{
               backgroundColor: 'var(--bg-canvas)',
               borderColor: 'var(--border-hairline)',
             }}
           >
-            <FactCell
-              label={t('review.detail.entry')}
-              value={fmtPrice(delivery.entry_price)}
-            />
-            <FactCell
-              label={t('review.detail.exit')}
-              value={
-                revealOutcome && delivery.exit_price > 0
-                  ? fmtPrice(delivery.exit_price)
-                  : t('review.study.maskedValue')
-              }
-              muted={!revealOutcome}
-            />
-            <FactCell
-              label={t('review.detail.holdTime')}
-              value={
-                revealOutcome && metrics.holdDurationSec > 0
-                  ? fmtDurationSec(metrics.holdDurationSec)
-                  : revealOutcome
-                    ? t('review.study.openDelivery')
-                    : t('review.study.maskedValue')
-              }
-              muted={!revealOutcome}
-            />
-            <FactCell
-              label={t('review.study.priceMove')}
-              value={
-                revealOutcome && metrics.priceMovePct != null
-                  ? fmtPctPoints(metrics.priceMovePct, 2)
-                  : t('review.study.maskedValue')
-              }
-              color={
-                revealOutcome && metrics.priceMovePct != null
-                  ? metrics.priceMovePct >= 0
-                    ? 'var(--pnl-pos)'
-                    : 'var(--pnl-neg)'
-                  : undefined
-              }
-              muted={!revealOutcome}
-            />
-            <FactCell
-              label={t('review.study.realizedPnl')}
-              value={
-                revealOutcome
-                  ? fmtUsd(delivery.realized_pnl, true)
-                  : t('review.study.maskedValue')
-              }
-              color={
-                revealOutcome
-                  ? delivery.realized_pnl >= 0
-                    ? 'var(--pnl-pos)'
-                    : 'var(--pnl-neg)'
-                  : undefined
-              }
-              muted={!revealOutcome}
-            />
-            <FactCell
-              label={t('review.detail.roe')}
-              value={
-                revealOutcome
-                  ? fmtPctPoints(delivery.roi_pct, 1)
-                  : t('review.study.maskedValue')
-              }
-              color={
-                revealOutcome
-                  ? delivery.roi_pct >= 0
-                    ? 'var(--pnl-pos)'
-                    : 'var(--pnl-neg)'
-                  : undefined
-              }
-              muted={!revealOutcome}
-            />
+            {outcomeMasked ? (
+              <div className="font-sans text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                {t('review.study.maskedValue')}
+              </div>
+            ) : excursions ? (
+              <>
+                <div className="grid grid-cols-2 gap-2">
+                  <FactCell
+                    label={t('review.study.mfeLabel')}
+                    value={`+${excursions.mfePct.toFixed(2)}%`}
+                    color="var(--pnl-pos)"
+                  />
+                  <FactCell
+                    label={t('review.study.maeLabel')}
+                    value={`${excursions.maePct.toFixed(2)}%`}
+                    color="var(--pnl-neg)"
+                  />
+                </div>
+                <div
+                  className="mt-1.5 font-sans text-[10px]"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  {t('review.study.excursionMeta', {
+                    lev: Number(lev.toFixed(1)),
+                    mfe: `+${(excursions.mfePct * lev).toFixed(1)}%`,
+                    mae: `${(excursions.maePct * lev).toFixed(1)}%`,
+                  })}
+                </div>
+              </>
+            ) : (
+              <div className="font-sans text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                {t('review.study.excursionEmpty')}
+              </div>
+            )}
           </div>
         </section>
 
         {/* Equivalent 3-Tranche 5x Capital Sizing */}
-        <section className="space-y-1.5">
+        <section className="space-y-1">
           <h3
             className="text-[10px] font-semibold tracking-wider uppercase"
             style={{ color: 'var(--text-muted)' }}
@@ -411,8 +408,85 @@ export const StudyNotebookRail: React.FC<StudyNotebookRailProps> = ({
           </div>
         </section>
 
+        {/* Compact Non-Repetitive Delivery Outcome Facts */}
+        <section className="space-y-1">
+          <h3
+            className="text-[10px] font-semibold tracking-wider uppercase"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            {t('review.study.factsTitle')}
+          </h3>
+          <div
+            className="grid grid-cols-2 gap-x-2 gap-y-1.5 rounded-[6px] border p-2 font-mono tabular-nums"
+            style={{
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-hairline)',
+            }}
+          >
+            <FactCell
+              label={t('review.detail.holdTime')}
+              value={
+                revealOutcome && metrics.holdDurationSec > 0
+                  ? fmtDurationSec(metrics.holdDurationSec)
+                  : revealOutcome
+                    ? t('review.study.openDelivery')
+                    : t('review.study.maskedValue')
+              }
+              muted={!revealOutcome}
+            />
+            <FactCell
+              label={t('review.study.priceMove')}
+              value={
+                revealOutcome && metrics.priceMovePct != null
+                  ? fmtPctPoints(metrics.priceMovePct, 2)
+                  : t('review.study.maskedValue')
+              }
+              color={
+                revealOutcome && metrics.priceMovePct != null
+                  ? metrics.priceMovePct >= 0
+                    ? 'var(--pnl-pos)'
+                    : 'var(--pnl-neg)'
+                  : undefined
+              }
+              muted={!revealOutcome}
+            />
+            <FactCell
+              label={t('review.study.realizedPnl')}
+              value={
+                revealOutcome
+                  ? fmtUsd(delivery.realized_pnl, true)
+                  : t('review.study.maskedValue')
+              }
+              color={
+                revealOutcome
+                  ? delivery.realized_pnl >= 0
+                    ? 'var(--pnl-pos)'
+                    : 'var(--pnl-neg)'
+                  : undefined
+              }
+              muted={!revealOutcome}
+            />
+            <FactCell
+              label={t('review.detail.roe')}
+              value={
+                revealOutcome
+                  ? fmtPctPoints(delivery.roi_pct, 1)
+                  : t('review.study.maskedValue')
+              }
+              color={
+                revealOutcome
+                  ? delivery.roi_pct >= 0
+                    ? 'var(--pnl-pos)'
+                    : 'var(--pnl-neg)'
+                  : undefined
+              }
+              muted={!revealOutcome}
+            />
+          </div>
+        </section>
+
         {/* Tacit-Knowledge Checklist */}
-        <section className="space-y-1.5">
+        <section className="space-y-1">
           <h3
             className="text-[10px] font-semibold tracking-wider uppercase"
             style={{ color: 'var(--text-muted)' }}
@@ -453,7 +527,7 @@ export const StudyNotebookRail: React.FC<StudyNotebookRailProps> = ({
         </section>
 
         {/* 1-Line Takeaway Note */}
-        <section className="space-y-1.5">
+        <section className="space-y-1">
           <div className="flex items-center justify-between">
             <h3
               className="text-[10px] font-semibold tracking-wider uppercase"

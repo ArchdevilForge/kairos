@@ -189,6 +189,7 @@ function AppShell() {
     subjectKind?: ReviewSubjectType;
     subjectId?: string;
   }>({ symbol: 'BTC/USDT:USDT' });
+  const [reviewDisplaySymbol, setReviewDisplaySymbol] = useState<string | null>(null);
 
   const [theme, setTheme] = useState<ThemeId>(readInitialTheme);
   const [chimeEnabled, setChimeEnabled] = useState<boolean>(readInitialChime);
@@ -689,7 +690,7 @@ function AppShell() {
           key === 'Delete' ||
           key === 'Backspace' ||
           (key >= '1' && key <= '5') ||
-          ['s', 'm', 'j', 'k', 'a', 'n'].includes(key.toLowerCase())
+          ['s', 'm', 'j', 'k', 'a', 'n', 'e', 'x', 'r'].includes(key.toLowerCase())
         ) {
           const target = e.target;
           if (!isEditableElement(target)) {
@@ -908,7 +909,11 @@ function AppShell() {
           activeView={activeView}
           onChangeView={setActiveView}
           status={bootstrap.status}
-          activeSymbol={activeSymbol}
+          activeSymbol={
+            activeView === 'review' && reviewDisplaySymbol
+              ? reviewDisplaySymbol
+              : activeSymbol
+          }
           wsConnected={wsConnected}
           theme={theme}
           onToggleTheme={handleToggleTheme}
@@ -970,6 +975,7 @@ function AppShell() {
                   initialSubjectKind={reviewTarget.subjectKind}
                   initialSubjectId={reviewTarget.subjectId}
                   onSelectSymbol={selectTradeableSymbol}
+                  onActiveSymbolChange={setReviewDisplaySymbol}
                   onRefreshBootstrap={() => refreshBootstrap()}
                   syncingAccount={syncingAccount}
                   onSyncAccount={handleSyncAccount}

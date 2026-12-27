@@ -35,10 +35,7 @@ import {
   type ReviewSourceMode,
   type ReviewTapeSubject,
 } from '../components/ReviewTapeRail';
-import {
-  StoryboardActBar,
-  StudyNotebookRail,
-} from '../components/StoryboardStudyDeck';
+import { StudyNotebookRail } from '../components/StoryboardStudyDeck';
 import { TraderImportModal } from '../components/TraderImportModal';
 import { useToast } from '../components/ToastViewport';
 import {
@@ -328,6 +325,7 @@ export function ReviewWorkspace({
   initialSubjectKind,
   initialSubjectId,
   onSelectSymbol,
+  onActiveSymbolChange,
   syncingAccount = false,
 }: ReviewWorkspaceProps) {
   const { t } = useI18n();
@@ -409,10 +407,28 @@ export function ReviewWorkspace({
   const [studyNotes, setStudyNotes] = useState<Record<string, DeliveryStudyNote>>(() =>
     loadStudyNotes(),
   );
+  const [frameAnchorTs, setFrameAnchorTs] = useState<number>(() =>
+    initialCursorTs && initialCursorTs > 0
+      ? initialCursorTs
+      : (initialResolved.anchorSec ?? Math.floor(Date.now() / 1000)),
+  );
+  const [resetRangeNonce, setResetRangeNonce] = useState<number>(0);
   const hideFutureRef = useRef<boolean>(false);
   hideFutureRef.current = hideFuture;
   const cursorTsRef = useRef<number>(cursorTs);
   cursorTsRef.current = cursorTs;
+
+  // Sync TopStatusBar symbol while reviewing without mutating Watch's persisted symbol
+  useEffect(() => {
+    if (!onActiveSymbolChange) return;
+    onActiveSymbolChange(symbol);
+  }, [symbol, onActiveSymbolChange]);
+  useEffect(() => {
+    if (!onActiveSymbolChange) return;
+    return () => {
+      onActiveSymbolChange(null);
+    };
+  }, [onActiveSymbolChange]);
   const lifecycleRef = useRef<{
     active: boolean;
     entrySec: number;
@@ -606,10 +622,13 @@ export function ReviewWorkspace({
             sorted.some((d) => `delivery:${d.id}` === prevKey);
           if (!stillExists) {
             const first = sorted[0];
+            const firstAnchor = toEpochSec(first.open_time) || Math.floor(Date.now() / 1000);
             setSelectedKey(`delivery:${first.id}`);
             setSymbol(first.symbol);
             setActiveTf(pickDeliveryTimeframe(first));
-            setCursorTs(toEpochSec(first.open_time) || Math.floor(Date.now() / 1000));
+            setCursorTs(firstAnchor);
+            setFrameAnchorTs(firstAnchor);
+            setResetRangeNonce((n) => n + 1);
           }
         }
       } catch (err) {
@@ -855,7 +874,10 @@ export function ReviewWorkspace({
       } else {
         onSelectSymbol(nextSym);
       }
-      setCursorTs(anchorTimestampFor(subj));
+      const anchor = anchorTimestampFor(subj);
+      setCursorTs(anchor);
+      setFrameAnchorTs(anchor);
+      setResetRangeNonce((n) => n + 1);
     },
     [anchorTimestampFor, onSelectSymbol, stopLifecyclePlayback],
   );
@@ -1410,14 +1432,24 @@ export function ReviewWorkspace({
           if (selectedBounds.entrySec >= minT && selectedBounds.entrySec <= maxT) {
             if (cursorTs >= maxT - tfStepSec || cursorTs < minT) {
               setCursorTs(selectedBounds.entrySec);
+              setFrameAnchorTs(selectedBounds.entrySec);
+            } else {
+              setFrameAnchorTs(cursorTs);
             }
           } else if (fullBars.length > 60 && cursorTs >= maxT - tfStepSec) {
-            setCursorTs(fullBars[Math.max(0, fullBars.length - 60)].time);
+            const fallbackTs = fullBars[Math.max(0, fullBars.length - 60)].time;
+            setCursorTs(fallbackTs);
+            setFrameAnchorTs(fallbackTs);
+          } else {
+            setFrameAnchorTs(cursorTs);
           }
+        } else {
+          setFrameAnchorTs(cursorTs);
         }
       } else {
         setStoryboardAct('reveal');
       }
+      setResetRangeNonce((n) => n + 1);
       return next;
     });
   }, [fullBars, cursorTs, tfStepSec, selectedBounds.entrySec, stopLifecyclePlayback]);
@@ -1431,18 +1463,26 @@ export function ReviewWorkspace({
       const openSec = toEpochSec(activeDelivery.open_time);
       const closeSec = toEpochSec(activeDelivery.close_time);
       if (nextAct === 'before') {
+        const ts = openSec > 0 ? openSec : Math.floor(Date.now() / 1000);
         setHideFuture(true);
-        setCursorTs(openSec > 0 ? openSec : Math.floor(Date.now() / 1000));
+        setCursorTs(ts);
+        setFrameAnchorTs(ts);
+        setResetRangeNonce((n) => n + 1);
         return;
       }
       if (nextAct === 'during') {
         const metrics = computeDeliveryMetrics(activeDelivery, 0, tfStepSec);
         setHideFuture(true);
         setCursorTs(metrics.midpointTs);
+        setFrameAnchorTs(metrics.midpointTs);
+        setResetRangeNonce((n) => n + 1);
         return;
       }
+      const revealTs = closeSec > 0 ? closeSec : openSec;
       setHideFuture(false);
-      setCursorTs(closeSec > 0 ? closeSec : openSec);
+      setCursorTs(revealTs);
+      setFrameAnchorTs(revealTs);
+      setResetRangeNonce((n) => n + 1);
     },
     [activeDelivery, tfStepSec, stopLifecyclePlayback],
   );
@@ -1498,11 +1538,51 @@ export function ReviewWorkspace({
       setHideFuture(true);
       const clamped = Math.max(minCursorTs, Math.min(maxCursorTs, targetSec));
       setCursorTs(clamped);
+      setFrameAnchorTs(clamped);
+      setResetRangeNonce((n) => n + 1);
     },
     [minCursorTs, maxCursorTs, stopLifecyclePlayback],
   );
 
-  // Hotkeys: J/K/Up/Down cycle, [ collapse rail, 1/2/3 storyboard act, Space play/pause, Left/Right step, a/n anomaly
+  const handleJumpEntry = useCallback(() => {
+    if (selectedBounds.entrySec <= 0 || fullBars.length === 0) return;
+    handleJumpToTs(selectedBounds.entrySec);
+  }, [selectedBounds.entrySec, fullBars.length, handleJumpToTs]);
+
+  const handleJumpExit = useCallback(() => {
+    if (fullBars.length === 0) return;
+    if (selectedBounds.exitSec <= selectedBounds.entrySec) return;
+    const isMaskedNow =
+      (activeDelivery != null &&
+        isDeliveryOutcomeMasked(activeDelivery, hideFutureRef.current, cursorTsRef.current)) ||
+      (selectedSubject?.kind === 'trade' &&
+        hideFutureRef.current &&
+        selectedBounds.exitSec > selectedBounds.entrySec &&
+        cursorTsRef.current < selectedBounds.exitSec);
+    if (isMaskedNow) return;
+    stopLifecyclePlayback();
+    setPlaying(false);
+    const clamped = Math.max(minCursorTs, Math.min(maxCursorTs, selectedBounds.exitSec));
+    setCursorTs(clamped);
+    setFrameAnchorTs(clamped);
+    setResetRangeNonce((n) => n + 1);
+  }, [
+    fullBars.length,
+    selectedBounds.entrySec,
+    selectedBounds.exitSec,
+    activeDelivery,
+    selectedSubject,
+    stopLifecyclePlayback,
+    minCursorTs,
+    maxCursorTs,
+  ]);
+
+  const handleResetRange = useCallback(() => {
+    setFrameAnchorTs(cursorTsRef.current);
+    setResetRangeNonce((n) => n + 1);
+  }, []);
+
+  // Hotkeys: J/K/Up/Down cycle, [ collapse rail, 1/2/3 storyboard act, E/X/R jump & reset, Space play/pause, Left/Right step, a/n anomaly
   const replayKeyRef = useRef({
     playing,
     hideFuture,
@@ -1512,6 +1592,9 @@ export function ReviewWorkspace({
     eventsPanelOpen,
     isDeliverySubject,
     selectAct: handleSelectStoryboardAct,
+    jumpEntry: handleJumpEntry,
+    jumpExit: handleJumpExit,
+    resetRange: handleResetRange,
   });
   replayKeyRef.current = {
     playing,
@@ -1522,6 +1605,9 @@ export function ReviewWorkspace({
     eventsPanelOpen,
     isDeliverySubject,
     selectAct: handleSelectStoryboardAct,
+    jumpEntry: handleJumpEntry,
+    jumpExit: handleJumpExit,
+    resetRange: handleResetRange,
   };
 
   useEffect(() => {
@@ -1556,6 +1642,21 @@ export function ReviewWorkspace({
       }
 
       const lower = e.key.toLowerCase();
+      if (lower === 'e') {
+        e.preventDefault();
+        replayKeyRef.current.jumpEntry();
+        return;
+      }
+      if (lower === 'x') {
+        e.preventDefault();
+        replayKeyRef.current.jumpExit();
+        return;
+      }
+      if (lower === 'r') {
+        e.preventDefault();
+        replayKeyRef.current.resetRange();
+        return;
+      }
       if (e.key === '[') {
         e.preventDefault();
         setRailOpen((v) => !v);
@@ -1705,12 +1806,15 @@ export function ReviewWorkspace({
       const d = selectedSubject.delivery;
       const openSec = toEpochSec(d.open_time);
       const closeSec = toEpochSec(d.close_time);
+      const isShort = d.side === 'short';
+      const entryColor = isShort ? 'var(--candle-bear)' : 'var(--candle-bull)';
+      const outcomeColor = d.realized_pnl >= 0 ? 'var(--candle-bull)' : 'var(--candle-bear)';
       if (d.entry_price > 0 && (!hideFuture || openSec <= cursorTs)) {
         lines.push({
           id: 'entry',
           price: d.entry_price,
           title: t('review.priceLine.entry'),
-          color: '#D97757',
+          color: entryColor,
         });
       }
       if (d.exit_price > 0 && closeSec > 0 && !deliveryOutcomeMasked) {
@@ -1718,7 +1822,7 @@ export function ReviewWorkspace({
           id: 'exit',
           price: d.exit_price,
           title: t('review.priceLine.exit'),
-          color: '#6A9BCC',
+          color: outcomeColor,
           dashed: true,
         });
       }
@@ -1750,12 +1854,15 @@ export function ReviewWorkspace({
       }
     } else if (selectedSubject.kind === 'trade') {
       const tr = selectedSubject.trade;
+      const isShort = tr.direction === 'short' || tr.direction === 'down';
+      const entryColor = isShort ? 'var(--candle-bear)' : 'var(--candle-bull)';
+      const outcomeColor = tr.net_pnl >= 0 ? 'var(--candle-bull)' : 'var(--candle-bear)';
       if (tr.entry_price > 0 && (!hideFuture || selectedBounds.entrySec <= cursorTs)) {
         lines.push({
           id: 'entry',
           price: tr.entry_price,
           title: t('review.priceLine.entry'),
-          color: '#D97757',
+          color: entryColor,
         });
       }
       if (tr.exit_price > 0 && (!hideFuture || tr.exit_time_ms / 1000 <= cursorTs)) {
@@ -1763,7 +1870,7 @@ export function ReviewWorkspace({
           id: 'exit',
           price: tr.exit_price,
           title: t('review.priceLine.exit'),
-          color: '#6A9BCC',
+          color: outcomeColor,
           dashed: true,
         });
       }
@@ -1837,31 +1944,58 @@ export function ReviewWorkspace({
     if (selectedSubject.kind === 'delivery') {
       const d = selectedSubject.delivery;
       if (d.entry_price <= 0 || selectedBounds.entrySec <= 0) return null;
+      const isShort = d.side === 'short';
       const showExit =
         d.exit_price > 0 &&
         selectedBounds.exitSec > selectedBounds.entrySec &&
         !deliveryOutcomeMasked;
+      const dirBadgeText = isShort
+        ? `↓ ${t('review.dir.short')}`
+        : `↑ ${t('review.dir.long')}`;
       return {
         entryTime: selectedBounds.entrySec,
         entryPrice: d.entry_price,
         exitTime: showExit ? selectedBounds.exitSec : null,
         exitPrice: showExit ? d.exit_price : null,
         profitable: showExit ? d.realized_pnl >= 0 : undefined,
+        side: d.side,
+        roiPct: showExit ? d.roi_pct : null,
+        entryLabel: t('review.study.entryBadge', { dir: dirBadgeText }),
+        exitLabel: showExit
+          ? t('review.study.exitBadge', { pct: fmtPctPoints(d.roi_pct, 1) })
+          : undefined,
       };
     }
     if (selectedSubject.kind === 'trade') {
       const tr = selectedSubject.trade;
       if (tr.entry_price <= 0 || selectedBounds.entrySec <= 0) return null;
+      const isShort = tr.direction === 'short' || tr.direction === 'down';
+      const side: 'long' | 'short' = isShort ? 'short' : 'long';
       const showExit =
         tr.exit_price > 0 &&
         selectedBounds.exitSec > 0 &&
         (!hideFuture || selectedBounds.exitSec <= cursorTs);
+      const notional = Math.abs(tr.entry_price * tr.qty);
+      const margin = tr.margin > 0 ? tr.margin : notional / Math.max(1, tr.leverage);
+      const roiPct = showExit && margin > 0 ? (tr.net_pnl / margin) * 100 : null;
+      const dirBadgeText = isShort
+        ? `↓ ${t('review.dir.short')}`
+        : `↑ ${t('review.dir.long')}`;
       return {
         entryTime: selectedBounds.entrySec,
         entryPrice: tr.entry_price,
         exitTime: showExit ? selectedBounds.exitSec : null,
         exitPrice: showExit ? tr.exit_price : null,
         profitable: showExit ? tr.net_pnl >= 0 : undefined,
+        side,
+        roiPct,
+        entryLabel: t('review.study.entryBadge', { dir: dirBadgeText }),
+        exitLabel:
+          showExit && roiPct != null
+            ? t('review.study.exitBadge', { pct: fmtPctPoints(roiPct, 1) })
+            : showExit
+              ? t('review.priceLine.exit')
+              : undefined,
       };
     }
     return null;
@@ -1874,6 +2008,7 @@ export function ReviewWorkspace({
     hideFuture,
     cursorTs,
     deliveryOutcomeMasked,
+    t,
   ]);
 
   const reviewTraderDeliveries = useMemo<ChartTraderDelivery[]>(() => {
@@ -1964,8 +2099,8 @@ export function ReviewWorkspace({
   const firstFullBarTime = fullBars[0]?.time ?? 0;
   const lastFullBarTime = fullBars[fullBars.length - 1]?.time ?? 0;
   const reviewVisibleRange = useMemo<{ from: Time; to: Time } | null>(() => {
+    void resetRangeNonce;
     if (
-      hideFuture ||
       !subjectMatchesSymbol ||
       selectedBounds.entrySec <= 0 ||
       firstFullBarTime <= 0 ||
@@ -1979,19 +2114,27 @@ export function ReviewWorkspace({
     ) {
       return null;
     }
-    const span = Math.max(selectedBounds.exitSec - selectedBounds.entrySec, 16 * tfStepSec);
-    const pad = Math.max(40 * tfStepSec, Math.round(span * 0.75));
-    const from = Math.max(firstFullBarTime, selectedBounds.entrySec - pad);
+    if (hideFuture) {
+      // Zero-lookahead framing: show 35 bars before entry and 6 bars past the replay anchor without touching exitSec.
+      const anchor = Math.max(firstFullBarTime, Math.min(lastFullBarTime, frameAnchorTs || selectedBounds.entrySec));
+      const baseLeft = Math.min(selectedBounds.entrySec, anchor);
+      const from = Math.max(firstFullBarTime, baseLeft - 35 * tfStepSec);
+      const to = Math.max(from + tfStepSec, anchor + 6 * tfStepSec);
+      return { from: from as Time, to: to as Time };
+    }
+    const from = Math.max(firstFullBarTime, selectedBounds.entrySec - 35 * tfStepSec);
     const to = Math.min(
       lastFullBarTime,
-      Math.max(selectedBounds.exitSec, selectedBounds.entrySec) + pad,
+      Math.max(selectedBounds.exitSec, selectedBounds.entrySec) + 18 * tfStepSec,
     );
     if (from >= to) {
       return { from: firstFullBarTime as Time, to: lastFullBarTime as Time };
     }
     return { from: from as Time, to: to as Time };
   }, [
+    resetRangeNonce,
     hideFuture,
+    frameAnchorTs,
     subjectMatchesSymbol,
     selectedBounds.entrySec,
     selectedBounds.exitSec,
@@ -2217,60 +2360,50 @@ export function ReviewWorkspace({
       const d = activeDelivery;
       const isShort = d.side === 'short';
       const dirLabel = isShort ? t('review.dir.short') : t('review.dir.long');
-      const openSec = toEpochSec(d.open_time);
-      const closeSec = toEpochSec(d.close_time);
-      const holdSec = closeSec > openSec ? closeSec - openSec : null;
       const win = d.realized_pnl >= 0;
 
       return (
         <div
-          className="kairos-no-scrollbar flex h-9 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b px-2.5 text-[11px]"
+          className="flex h-9 shrink-0 items-center justify-between gap-2 overflow-hidden border-b px-2.5 text-[11px]"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-hairline)',
           }}
         >
-          <div className="flex min-w-0 shrink-0 items-center gap-2 whitespace-nowrap font-mono tabular-nums">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden whitespace-nowrap font-mono tabular-nums">
             {expandRailBtn}
             <span
-              className="rounded px-1 py-0.5 text-[9px] font-semibold"
+              className="shrink-0 rounded px-1 py-0.5 text-[9px] font-semibold"
               style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}
             >
               {sourceShort(d.source, t('review.tape.sourceImported'))}
             </span>
-            <span className="max-w-[120px] truncate font-sans font-medium" style={{ color: 'var(--text-primary)' }}>
+            <span
+              className="min-w-0 max-w-[120px] truncate font-sans font-medium"
+              style={{ color: 'var(--text-primary)' }}
+            >
               {d.trader_name}
             </span>
-            <span style={{ color: 'var(--text-muted)' }}>·</span>
-            <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+            <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>·</span>
+            <span className="shrink-0 font-semibold" style={{ color: 'var(--text-primary)' }}>
               {cleanSymbol(d.symbol)}
             </span>
             <span
-              className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+              className="shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold"
               style={{
                 backgroundColor: isShort ? 'var(--candle-bear-soft)' : 'var(--candle-bull-soft)',
+                borderColor: isShort
+                  ? 'color-mix(in srgb, var(--candle-bear) 32%, transparent)'
+                  : 'color-mix(in srgb, var(--candle-bull) 32%, transparent)',
                 color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
               }}
             >
               {dirLabel} {fmtLev(d.leverage)}
             </span>
-            <span style={{ color: 'var(--text-secondary)' }}>
-              {subjectPreEntryMasked
-                ? '···'
-                : `${fmtPrice(d.entry_price)}${
-                    deliveryOutcomeMasked
-                      ? ` → ${t('review.study.maskedValue')}`
-                      : d.exit_price > 0
-                        ? ` → ${fmtPrice(d.exit_price)}`
-                        : ''
-                  }`}
-            </span>
-            {!deliveryOutcomeMasked && holdSec != null ? (
-              <span style={{ color: 'var(--text-muted)' }}>· {fmtDurationSec(holdSec)}</span>
-            ) : null}
+            <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>·</span>
             {liveFloatingPnl ? (
               <span
-                className="font-semibold"
+                className="shrink-0 font-semibold"
                 style={{
                   color: liveFloatingPnl.roePct >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
                 }}
@@ -2279,7 +2412,7 @@ export function ReviewWorkspace({
               </span>
             ) : (
               <span
-                className="font-semibold"
+                className="shrink-0 font-semibold"
                 style={{
                   color: deliveryOutcomeMasked
                     ? 'var(--text-muted)'
@@ -2295,7 +2428,7 @@ export function ReviewWorkspace({
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1">
             {cacheBadge}
             {cycleButtons}
             {hideFutureBtn}
@@ -2303,6 +2436,7 @@ export function ReviewWorkspace({
               type="button"
               onClick={() => setStudyRailOpen((v) => !v)}
               aria-pressed={studyRailOpen}
+              title={t('review.study.notebookFullTitle')}
               className="kairos-btn flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 py-0.5 text-[11px] font-medium"
               style={{
                 backgroundColor: studyRailOpen ? 'var(--accent-brand-soft)' : 'var(--bg-canvas)',
@@ -2337,13 +2471,13 @@ export function ReviewWorkspace({
 
       return (
         <div
-          className="kairos-no-scrollbar flex h-9 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b px-2.5 text-[11px]"
+          className="flex h-9 shrink-0 items-center justify-between gap-2 overflow-hidden border-b px-2.5 text-[11px]"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-hairline)',
           }}
         >
-          <div className="flex min-w-0 shrink-0 items-center gap-2 whitespace-nowrap font-mono tabular-nums">
+          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap font-mono tabular-nums">
             {expandRailBtn}
             <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
               {cleanSymbol(pos.symbol)}
@@ -2413,13 +2547,13 @@ export function ReviewWorkspace({
 
       return (
         <div
-          className="kairos-no-scrollbar flex h-9 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b px-2.5 text-[11px]"
+          className="flex h-9 shrink-0 items-center justify-between gap-2 overflow-hidden border-b px-2.5 text-[11px]"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-hairline)',
           }}
         >
-          <div className="flex min-w-0 shrink-0 items-center gap-2 whitespace-nowrap font-mono tabular-nums">
+          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap font-mono tabular-nums">
             {expandRailBtn}
             <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
               {cleanSymbol(tr.symbol)}
@@ -2509,13 +2643,13 @@ export function ReviewWorkspace({
       const netR = activeTicket.outcome?.net_r;
       return (
         <div
-          className="kairos-no-scrollbar flex h-9 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b px-2.5 text-[11px]"
+          className="flex h-9 shrink-0 items-center justify-between gap-2 overflow-hidden border-b px-2.5 text-[11px]"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-hairline)',
           }}
         >
-          <div className="flex min-w-0 shrink-0 items-center gap-2 whitespace-nowrap font-mono tabular-nums">
+          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap font-mono tabular-nums">
             {expandRailBtn}
             <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
               {cleanSymbol(tk.symbol)}
@@ -2634,15 +2768,6 @@ export function ReviewWorkspace({
 
         {/* Single-line delivery / trade context strip */}
         {renderContextStrip()}
-
-        {/* 3-Act Storyboard Switcher (only for public trader deliveries) */}
-        {activeDelivery && subjectMatchesSymbol ? (
-          <StoryboardActBar
-            act={effectiveStoryboardAct}
-            onSelectAct={handleSelectStoryboardAct}
-            outcomeMasked={deliveryOutcomeMasked}
-          />
-        ) : null}
 
         {/* Optional expandable detail drawer for user live position / closed trade */}
         {detailExpanded && !isDeliverySubject && (activePosition || activeTrade) && subjectMatchesSymbol ? (
@@ -2788,266 +2913,344 @@ export function ReviewWorkspace({
           />
         </div>
 
-        {/* Slim Integrated Bottom Timeline Scrub Bar with Entry & Exit Pins */}
+        {/* Unified Bottom Playback Dock (Act pills + Scrub timeline + Step/Speed) */}
         <div
-          className="flex h-10 shrink-0 items-center gap-2 border-t px-2.5 text-[11px]"
+          className="flex h-11 shrink-0 items-center justify-between gap-2 border-t px-2 text-[11px]"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-hairline)',
           }}
         >
-          <button
-            type="button"
-            disabled={selectedBounds.entrySec <= 0 || fullBars.length === 0}
-            onClick={() => handleJumpToTs(selectedBounds.entrySec)}
-            title={t('review.scrub.entryPin')}
-            className="kairos-btn flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 py-0.5 font-medium disabled:opacity-40"
-            style={{
-              backgroundColor: 'var(--bg-canvas)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--accent-brand-text)',
-            }}
-          >
-            <ArrowLeft className="h-3 w-3" />
-            <span>{t('review.scrub.jumpEntry')}</span>
-          </button>
+          {/* Left cluster: 01/02/03 compact act pills + play position */}
+          <div className="flex shrink-0 items-center gap-1">
+            {activeDelivery && subjectMatchesSymbol ? (
+              <div
+                className="flex shrink-0 items-center rounded-[5px] border p-0.5"
+                style={{
+                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-hairline)',
+                }}
+              >
+                {(
+                  [
+                    {
+                      id: 'before' as const,
+                      step: '01',
+                      label: t('review.study.actBeforeShort'),
+                      title: `${t('review.study.actBefore')} (1) — ${t('review.study.actBeforeHint')}`,
+                    },
+                    {
+                      id: 'during' as const,
+                      step: '02',
+                      label: t('review.study.actDuringShort'),
+                      title: `${t('review.study.actDuring')} (2) — ${t('review.study.actDuringHint')}`,
+                    },
+                    {
+                      id: 'reveal' as const,
+                      step: '03',
+                      label: t('review.study.actRevealShort'),
+                      title: `${t('review.study.actReveal')} (3) — ${t('review.study.actRevealHint')}`,
+                    },
+                  ] as const
+                ).map((item) => {
+                  const active = effectiveStoryboardAct === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleSelectStoryboardAct(item.id)}
+                      aria-pressed={active}
+                      title={item.title}
+                      className="kairos-press flex items-center gap-0.5 rounded-[4px] px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap"
+                      style={{
+                        backgroundColor: active ? 'var(--accent-brand-soft)' : 'transparent',
+                        color: active ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      <span
+                        className="font-mono text-[9px] font-semibold tabular-nums"
+                        style={{ color: active ? 'var(--accent-brand-text)' : 'var(--text-muted)' }}
+                      >
+                        {item.step}
+                      </span>
+                      <span className="hidden xl:inline">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
 
-          <button
-            type="button"
-            disabled={
-              deliveryOutcomeMasked ||
-              tradeOutcomeMasked ||
-              selectedBounds.exitSec <= selectedBounds.entrySec ||
-              fullBars.length === 0
-            }
-            onClick={() => handleJumpToTs(selectedBounds.exitSec)}
-            title={
-              deliveryOutcomeMasked || tradeOutcomeMasked
-                ? t('review.study.maskedValue')
-                : t('review.scrub.exitPin')
-            }
-            className="kairos-btn flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 py-0.5 font-medium disabled:opacity-40"
-            style={{
-              backgroundColor: 'var(--bg-canvas)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--accent-info)',
-            }}
-          >
-            <span>{t('review.scrub.jumpExit')}</span>
-            <ArrowRight className="h-3 w-3" />
-          </button>
+            {canPlayLifecycle ? (
+              <button
+                type="button"
+                onClick={handleToggleLifecyclePlay}
+                title={t('review.scrub.playPositionTitle')}
+                aria-pressed={lifecycleActive && playing}
+                className="kairos-press flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 py-0.5 text-[10px] font-medium"
+                style={{
+                  backgroundColor: lifecycleActive
+                    ? 'var(--accent-brand-soft)'
+                    : 'var(--bg-canvas)',
+                  borderColor: lifecycleActive
+                    ? 'var(--accent-brand)'
+                    : 'var(--border-hairline)',
+                  color: 'var(--accent-brand-text)',
+                }}
+              >
+                {lifecycleActive && playing ? (
+                  <Pause className="h-3 w-3" />
+                ) : (
+                  <Play className="h-3 w-3" />
+                )}
+                <span>
+                  {lifecycleActive && playing
+                    ? t('review.scrub.pausePosition')
+                    : t('review.scrub.playPosition')}
+                </span>
+              </button>
+            ) : null}
+          </div>
 
-          {canPlayLifecycle ? (
+          {/* Center cluster: Jump Entry E · ‹ · ▷ · › · Scrub track · Jump Exit X */}
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
             <button
               type="button"
-              onClick={handleToggleLifecyclePlay}
-              title={t('review.scrub.playPositionTitle')}
-              aria-pressed={lifecycleActive && playing}
-              className="kairos-press flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 py-0.5 font-medium"
+              disabled={selectedBounds.entrySec <= 0 || fullBars.length === 0}
+              onClick={handleJumpEntry}
+              title={t('review.scrub.entryPin')}
+              className="kairos-btn flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-[5px] border px-1.5 py-0.5 text-[10px] font-medium disabled:opacity-40"
               style={{
-                backgroundColor: lifecycleActive
-                  ? 'var(--accent-brand-soft)'
-                  : 'var(--bg-canvas)',
-                borderColor: lifecycleActive
-                  ? 'var(--accent-brand)'
-                  : 'var(--border-hairline)',
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-hairline)',
                 color: 'var(--accent-brand-text)',
               }}
             >
-              {lifecycleActive && playing ? (
-                <Pause className="h-3 w-3" />
-              ) : (
-                <Play className="h-3 w-3" />
-              )}
-              <span>
-                {lifecycleActive && playing
-                  ? t('review.scrub.pausePosition')
-                  : t('review.scrub.playPosition')}
-              </span>
+              <ArrowLeft className="h-2.5 w-2.5" />
+              <span>{t('review.scrub.jumpEntry')}</span>
             </button>
-          ) : null}
 
-          <div
-            className="flex shrink-0 items-center gap-0.5 border-r pr-2"
-            style={{ borderColor: 'var(--border-hairline)' }}
-          >
-            <button
-              type="button"
-              disabled={fullBars.length === 0}
-              onClick={() => stepCursor(-1)}
-              title={t('review.scrub.prevBar')}
-              aria-label={t('review.scrub.prevBar')}
-              className="kairos-btn grid h-6 w-6 place-items-center rounded border border-transparent disabled:opacity-40"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
-              disabled={fullBars.length === 0}
-              onClick={() => {
-                if (!hideFuture) setHideFuture(true);
-                setPlaying((p) => !p);
-              }}
-              title={playing ? t('review.scrub.pause') : t('review.scrub.play')}
-              aria-label={playing ? t('review.scrub.pause') : t('review.scrub.play')}
-              className="kairos-btn grid h-6 w-6 place-items-center rounded border disabled:opacity-40"
-              style={{
-                backgroundColor: playing ? 'var(--accent-brand-soft)' : 'transparent',
-                borderColor: playing ? 'var(--accent-brand)' : 'transparent',
-                color: playing ? 'var(--accent-brand-text)' : 'var(--text-primary)',
-              }}
-            >
-              {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-            </button>
-            <button
-              type="button"
-              disabled={fullBars.length === 0}
-              onClick={() => stepCursor(1)}
-              title={t('review.scrub.nextBar')}
-              aria-label={t('review.scrub.nextBar')}
-              className="kairos-btn grid h-6 w-6 place-items-center rounded border border-transparent disabled:opacity-40"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              <ChevronRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          {/* Interactive timeline track with entry & exit pin markers */}
-          <div className="relative flex h-6 min-w-[120px] flex-1 items-center">
-            {entryPinPct != null ? (
+            <div className="flex shrink-0 items-center gap-0.5">
               <button
                 type="button"
-                aria-label={t('review.scrub.entryPin')}
-                title={`${t('review.scrub.entryPin')} · ${fmtDateTimeWithSec(selectedBounds.entrySec)}`}
-                onClick={() => handleJumpToTs(selectedBounds.entrySec)}
-                className="absolute top-0 bottom-0 z-10 flex -translate-x-1/2 flex-col items-center justify-center"
-                style={{ left: `${entryPinPct}%` }}
-              >
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{
-                    backgroundColor: 'var(--accent-brand)',
-                    boxShadow: '0 0 0 1.5px var(--bg-surface)',
-                  }}
-                />
-                <span
-                  className="mt-0.5 h-2.5 w-[1.5px]"
-                  style={{ backgroundColor: 'var(--accent-brand)' }}
-                />
-              </button>
-            ) : null}
-
-            {exitPinPct != null ? (
-              <button
-                type="button"
-                aria-label={t('review.scrub.exitPin')}
-                title={`${t('review.scrub.exitPin')} · ${fmtDateTimeWithSec(selectedBounds.exitSec)}`}
-                onClick={() => handleJumpToTs(selectedBounds.exitSec)}
-                className="absolute top-0 bottom-0 z-10 flex -translate-x-1/2 flex-col items-center justify-center"
-                style={{ left: `${exitPinPct}%` }}
-              >
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{
-                    backgroundColor: 'var(--accent-info)',
-                    boxShadow: '0 0 0 1.5px var(--bg-surface)',
-                  }}
-                />
-                <span
-                  className="mt-0.5 h-2.5 w-[1.5px]"
-                  style={{ backgroundColor: 'var(--accent-info)' }}
-                />
-              </button>
-            ) : null}
-
-            <input
-              type="range"
-              aria-label={t('review.replay.cursorAria')}
-              disabled={fullBars.length === 0}
-              min={minCursorTs}
-              max={Math.max(minCursorTs + 60, maxCursorTs)}
-              step={Math.min(60, tfStepSec)}
-              value={clampedCursor}
-              onChange={(e) => {
-                stopLifecyclePlayback();
-                setPlaying(false);
-                if (!hideFuture) setHideFuture(true);
-                setCursorTs(Number(e.target.value));
-              }}
-              className="kairos-range relative z-[5] h-4 w-full disabled:opacity-40"
-            />
-          </div>
-
-          <span
-            className="hidden shrink-0 whitespace-nowrap font-mono text-[10px] tabular-nums sm:inline"
-            style={{ color: hideFuture ? 'var(--accent-brand-text)' : 'var(--text-muted)' }}
-          >
-            {hideFuture
-              ? `${fmtDateTimeWithSec(cursorTs)}${futureCount ? ` · ${futureCount.shown}/${futureCount.total}` : ''}`
-              : t('review.scrub.replayHint')}
-          </span>
-
-          {symbolAnomalyTimes.length > 0 ? (
-            <div className="hidden shrink-0 items-center gap-0.5 md:flex">
-              <button
-                type="button"
-                title={t('review.replay.prevAnomaly')}
-                aria-label={t('review.replay.prevAnomaly')}
-                onClick={() => jumpAnomaly(-1)}
-                className="kairos-btn grid h-6 w-6 place-items-center rounded border border-transparent"
+                disabled={fullBars.length === 0}
+                onClick={() => stepCursor(-1)}
+                title={t('review.scrub.prevBar')}
+                aria-label={t('review.scrub.prevBar')}
+                className="kairos-btn grid h-6 w-5 place-items-center rounded border border-transparent disabled:opacity-40"
                 style={{ color: 'var(--text-secondary)' }}
               >
-                <SkipBack className="h-3 w-3" />
+                <ChevronLeft className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
-                title={t('review.replay.nextAnomaly')}
-                aria-label={t('review.replay.nextAnomaly')}
-                onClick={() => jumpAnomaly(1)}
-                className="kairos-btn grid h-6 w-6 place-items-center rounded border border-transparent"
+                disabled={fullBars.length === 0}
+                onClick={() => {
+                  if (!hideFuture) setHideFuture(true);
+                  setPlaying((p) => !p);
+                }}
+                title={playing ? t('review.scrub.pause') : t('review.scrub.play')}
+                aria-label={playing ? t('review.scrub.pause') : t('review.scrub.play')}
+                className="kairos-btn grid h-6 w-6 place-items-center rounded border disabled:opacity-40"
+                style={{
+                  backgroundColor: playing ? 'var(--accent-brand-soft)' : 'transparent',
+                  borderColor: playing ? 'var(--accent-brand)' : 'transparent',
+                  color: playing ? 'var(--accent-brand-text)' : 'var(--text-primary)',
+                }}
+              >
+                {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+              </button>
+              <button
+                type="button"
+                disabled={fullBars.length === 0}
+                onClick={() => stepCursor(1)}
+                title={t('review.scrub.nextBar')}
+                aria-label={t('review.scrub.nextBar')}
+                className="kairos-btn grid h-6 w-5 place-items-center rounded border border-transparent disabled:opacity-40"
                 style={{ color: 'var(--text-secondary)' }}
               >
-                <SkipForward className="h-3 w-3" />
+                <ChevronRight className="h-3.5 w-3.5" />
               </button>
             </div>
-          ) : null}
 
-          <select
-            aria-label={t('chart.stepSizeAria')}
-            value={stepBars}
-            onChange={(e) => handleChangeStepBars(Number(e.target.value))}
-            className="hidden rounded border px-1 py-0.5 font-mono text-[10px] tabular-nums outline-none lg:block"
-            style={{
-              backgroundColor: 'var(--bg-canvas)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-secondary)',
-            }}
-          >
-            {STEP_BAR_OPTIONS.map((n) => (
-              <option key={n} value={n}>
-                {t('chart.stepBarsOption', { count: n })}
-              </option>
-            ))}
-          </select>
+            {/* Interactive timeline track with entry & revealed-exit pin markers */}
+            <div className="relative flex h-6 min-w-[72px] flex-1 items-center">
+              {entryPinPct != null ? (
+                <button
+                  type="button"
+                  aria-label={t('review.scrub.entryPin')}
+                  title={`${t('review.scrub.entryPin')} · ${fmtDateTimeWithSec(selectedBounds.entrySec)}`}
+                  onClick={handleJumpEntry}
+                  className="absolute top-0 bottom-0 z-10 flex -translate-x-1/2 flex-col items-center justify-center"
+                  style={{ left: `${entryPinPct}%` }}
+                >
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{
+                      backgroundColor:
+                        activeDelivery?.side === 'short'
+                          ? 'var(--candle-bear)'
+                          : activeDelivery?.side === 'long'
+                            ? 'var(--candle-bull)'
+                            : 'var(--accent-brand)',
+                      boxShadow: '0 0 0 1.5px var(--bg-surface)',
+                    }}
+                  />
+                  <span
+                    className="mt-0.5 h-2.5 w-[1.5px]"
+                    style={{
+                      backgroundColor:
+                        activeDelivery?.side === 'short'
+                          ? 'var(--candle-bear)'
+                          : activeDelivery?.side === 'long'
+                            ? 'var(--candle-bull)'
+                            : 'var(--accent-brand)',
+                    }}
+                  />
+                </button>
+              ) : null}
 
-          <select
-            aria-label={t('chart.playSpeedAria')}
-            value={playSpeed}
-            onChange={(e) => setPlaySpeed(Number(e.target.value))}
-            className="hidden rounded border px-1 py-0.5 font-mono text-[10px] tabular-nums outline-none lg:block"
-            style={{
-              backgroundColor: 'var(--bg-canvas)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-secondary)',
-            }}
-          >
-            {REPLAY_SPEED_OPTIONS.map((s) => (
-              <option key={s} value={s}>
-                {s}x
-              </option>
-            ))}
-          </select>
+              {exitPinPct != null ? (
+                <button
+                  type="button"
+                  aria-label={t('review.scrub.exitPin')}
+                  title={`${t('review.scrub.exitPin')} · ${fmtDateTimeWithSec(selectedBounds.exitSec)}`}
+                  onClick={handleJumpExit}
+                  className="absolute top-0 bottom-0 z-10 flex -translate-x-1/2 flex-col items-center justify-center"
+                  style={{ left: `${exitPinPct}%` }}
+                >
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{
+                      backgroundColor:
+                        activeDelivery != null
+                          ? activeDelivery.realized_pnl >= 0
+                            ? 'var(--candle-bull)'
+                            : 'var(--candle-bear)'
+                          : 'var(--accent-info)',
+                      boxShadow: '0 0 0 1.5px var(--bg-surface)',
+                    }}
+                  />
+                  <span
+                    className="mt-0.5 h-2.5 w-[1.5px]"
+                    style={{
+                      backgroundColor:
+                        activeDelivery != null
+                          ? activeDelivery.realized_pnl >= 0
+                            ? 'var(--candle-bull)'
+                            : 'var(--candle-bear)'
+                          : 'var(--accent-info)',
+                    }}
+                  />
+                </button>
+              ) : null}
+
+              <input
+                type="range"
+                aria-label={t('review.replay.cursorAria')}
+                disabled={fullBars.length === 0}
+                min={minCursorTs}
+                max={Math.max(minCursorTs + 60, maxCursorTs)}
+                step={Math.min(60, tfStepSec)}
+                value={clampedCursor}
+                onChange={(e) => {
+                  stopLifecyclePlayback();
+                  setPlaying(false);
+                  if (!hideFuture) setHideFuture(true);
+                  setCursorTs(Number(e.target.value));
+                }}
+                className="kairos-range relative z-[5] h-4 w-full disabled:opacity-40"
+              />
+            </div>
+
+            <button
+              type="button"
+              disabled={
+                deliveryOutcomeMasked ||
+                tradeOutcomeMasked ||
+                selectedBounds.exitSec <= selectedBounds.entrySec ||
+                fullBars.length === 0
+              }
+              onClick={handleJumpExit}
+              title={
+                deliveryOutcomeMasked || tradeOutcomeMasked
+                  ? t('review.study.maskedValue')
+                  : t('review.scrub.exitPin')
+              }
+              className="kairos-btn flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-[5px] border px-1.5 py-0.5 text-[10px] font-medium disabled:opacity-40"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--accent-info)',
+              }}
+            >
+              <span>{t('review.scrub.jumpExit')}</span>
+              <ArrowRight className="h-2.5 w-2.5" />
+            </button>
+          </div>
+
+          {/* Right cluster: anomalies + step + speed */}
+          <div className="flex shrink-0 items-center gap-1">
+            {symbolAnomalyTimes.length > 0 ? (
+              <div className="hidden shrink-0 items-center gap-0.5 xl:flex">
+                <button
+                  type="button"
+                  title={t('review.replay.prevAnomaly')}
+                  aria-label={t('review.replay.prevAnomaly')}
+                  onClick={() => jumpAnomaly(-1)}
+                  className="kairos-btn grid h-6 w-5 place-items-center rounded border border-transparent"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  <SkipBack className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  title={t('review.replay.nextAnomaly')}
+                  aria-label={t('review.replay.nextAnomaly')}
+                  onClick={() => jumpAnomaly(1)}
+                  className="kairos-btn grid h-6 w-5 place-items-center rounded border border-transparent"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  <SkipForward className="h-3 w-3" />
+                </button>
+              </div>
+            ) : null}
+
+            <select
+              aria-label={t('chart.stepSizeAria')}
+              value={stepBars}
+              onChange={(e) => handleChangeStepBars(Number(e.target.value))}
+              className="rounded border px-1 py-0.5 font-mono text-[10px] tabular-nums outline-none"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              {STEP_BAR_OPTIONS.map((n) => (
+                <option key={n} value={n}>
+                  {t('review.scrub.stepPrefix')} {t('chart.stepBarsOption', { count: n })}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label={t('chart.playSpeedAria')}
+              value={playSpeed}
+              onChange={(e) => setPlaySpeed(Number(e.target.value))}
+              className="rounded border px-1 py-0.5 font-mono text-[10px] tabular-nums outline-none"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              {REPLAY_SPEED_OPTIONS.map((s) => (
+                <option key={s} value={s}>
+                  {t('review.scrub.speedPrefix')} {s}x
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
       </section>
 
@@ -3055,6 +3258,7 @@ export function ReviewWorkspace({
       {studyRailOpen && activeDelivery && subjectMatchesSymbol ? (
         <StudyNotebookRail
           delivery={activeDelivery}
+          bars={fullBars}
           outcomeMasked={deliveryOutcomeMasked}
           referenceCapital={referenceCapital}
           tfStepSec={tfStepSec}

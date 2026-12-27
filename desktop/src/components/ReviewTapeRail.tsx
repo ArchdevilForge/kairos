@@ -37,6 +37,8 @@ import {
 
 export type ReviewSourceMode = 'mine' | 'traders';
 export type ReviewSelectorTab = 'all' | 'positions' | 'closed' | 'tickets';
+type DeliverySortMode = 'time' | 'best' | 'worst';
+type DeliveryFilterMode = 'all' | 'win' | 'loss';
 
 export type ReviewTapeSubject =
   | { kind: 'ticket'; id: string; bundle: TicketBundle }
@@ -192,6 +194,8 @@ export function ReviewTapeRail({
   const { t } = useI18n();
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deliverySort, setDeliverySort] = useState<DeliverySortMode>('time');
+  const [deliveryFilter, setDeliveryFilter] = useState<DeliveryFilterMode>('all');
   const dropdownRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const activeRowRef = useRef<HTMLButtonElement | null>(null);
@@ -245,14 +249,32 @@ export function ReviewTapeRail({
     [t],
   );
 
+  const displayedDeliveries = useMemo(() => {
+    const filtered =
+      deliveryFilter === 'all'
+        ? deliveries
+        : deliveryFilter === 'win'
+          ? deliveries.filter((d) => d.realized_pnl >= 0)
+          : deliveries.filter((d) => d.realized_pnl < 0);
+    if (deliverySort === 'time') return filtered;
+    const copy = [...filtered];
+    if (deliverySort === 'best') {
+      copy.sort((a, b) => b.realized_pnl - a.realized_pnl);
+    } else {
+      copy.sort((a, b) => a.realized_pnl - b.realized_pnl);
+    }
+    return copy;
+  }, [deliveries, deliveryFilter, deliverySort]);
+
   const activeIndex = useMemo(() => {
     if (sourceMode === 'traders') {
-      return deliveries.findIndex((d) => `delivery:${d.id}` === selectedKey);
+      return displayedDeliveries.findIndex((d) => `delivery:${d.id}` === selectedKey);
     }
     return mySubjects.findIndex((s) => `${s.kind}:${s.id}` === selectedKey);
-  }, [sourceMode, deliveries, mySubjects, selectedKey]);
+  }, [sourceMode, displayedDeliveries, mySubjects, selectedKey]);
 
-  const totalCount = sourceMode === 'traders' ? deliveries.length : mySubjects.length;
+  const totalCount =
+    sourceMode === 'traders' ? displayedDeliveries.length : mySubjects.length;
 
   return (
     <aside
@@ -261,7 +283,7 @@ export function ReviewTapeRail({
       inert={!open ? true : undefined}
       className={`${
         open ? 'flex' : 'hidden'
-      } kairos-contain-panel h-full w-[276px] shrink-0 flex-col border-r`}
+      } kairos-contain-panel h-full w-[256px] shrink-0 flex-col border-r xl:w-[276px]`}
       style={{
         backgroundColor: 'var(--bg-canvas)',
         borderColor: 'var(--border-hairline)',
@@ -363,11 +385,14 @@ export function ReviewTapeRail({
                             {cleanSymbol(b.ticket.symbol)}
                           </span>
                           <span
-                            className="shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-medium tabular-nums"
+                            className="shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums"
                             style={{
                               backgroundColor: isShort
                                 ? 'var(--candle-bear-soft)'
                                 : 'var(--candle-bull-soft)',
+                              borderColor: isShort
+                                ? 'color-mix(in srgb, var(--candle-bear) 32%, transparent)'
+                                : 'color-mix(in srgb, var(--candle-bull) 32%, transparent)',
                               color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
                             }}
                           >
@@ -435,11 +460,14 @@ export function ReviewTapeRail({
                             {cleanSymbol(tr.symbol)}
                           </span>
                           <span
-                            className="shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-medium tabular-nums"
+                            className="shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums"
                             style={{
                               backgroundColor: isShort
                                 ? 'var(--candle-bear-soft)'
                                 : 'var(--candle-bull-soft)',
+                              borderColor: isShort
+                                ? 'color-mix(in srgb, var(--candle-bear) 32%, transparent)'
+                                : 'color-mix(in srgb, var(--candle-bull) 32%, transparent)',
                               color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
                             }}
                           >
@@ -498,11 +526,14 @@ export function ReviewTapeRail({
                           {cleanSymbol(pos.symbol)}
                         </span>
                         <span
-                          className="shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-medium tabular-nums"
+                          className="shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums"
                           style={{
                             backgroundColor: isShort
                               ? 'var(--candle-bear-soft)'
                               : 'var(--candle-bull-soft)',
+                            borderColor: isShort
+                              ? 'color-mix(in srgb, var(--candle-bear) 32%, transparent)'
+                              : 'color-mix(in srgb, var(--candle-bull) 32%, transparent)',
                             color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
                           }}
                         >
@@ -868,6 +899,88 @@ export function ReviewTapeRail({
                 </span>
               </div>
             ) : null}
+
+            {/* Client-side outcome sort & filter mini pills (zero extra API calls) */}
+            {deliveries.length > 0 ? (
+              <div className="flex items-center justify-between gap-1.5 text-[10px]">
+                <div
+                  className="flex items-center rounded-[5px] border p-0.5"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-hairline)',
+                  }}
+                >
+                  {(['time', 'best', 'worst'] as const).map((mode) => {
+                    const active = deliverySort === mode;
+                    const label =
+                      mode === 'time'
+                        ? t('review.tape.sortTime')
+                        : mode === 'best'
+                          ? t('review.tape.sortBest')
+                          : t('review.tape.sortWorst');
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setDeliverySort(mode)}
+                        className="rounded-[4px] px-1.5 py-0.5 font-medium whitespace-nowrap transition-colors"
+                        style={{
+                          backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
+                          color: active ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div
+                  className="flex items-center rounded-[5px] border p-0.5"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-hairline)',
+                  }}
+                >
+                  {(['all', 'win', 'loss'] as const).map((mode) => {
+                    const active = deliveryFilter === mode;
+                    const label =
+                      mode === 'all'
+                        ? t('review.tape.filterAll')
+                        : mode === 'win'
+                          ? t('review.tape.filterWin')
+                          : t('review.tape.filterLoss');
+                    const activeColor =
+                      mode === 'win'
+                        ? 'var(--pnl-pos)'
+                        : mode === 'loss'
+                          ? 'var(--pnl-neg)'
+                          : 'var(--text-primary)';
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setDeliveryFilter(mode)}
+                        className="rounded-[4px] px-1.5 py-0.5 font-semibold whitespace-nowrap transition-colors"
+                        style={{
+                          backgroundColor: active
+                            ? mode === 'win'
+                              ? 'var(--candle-bull-soft)'
+                              : mode === 'loss'
+                                ? 'var(--candle-bear-soft)'
+                                : 'var(--bg-elevated)'
+                            : 'transparent',
+                          color: active ? activeColor : 'var(--text-secondary)',
+                        }}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
           </div>
 
           {/* High-density deliveries tape */}
@@ -894,8 +1007,15 @@ export function ReviewTapeRail({
               >
                 {deliveriesError || tradersError || t('review.tape.deliveriesEmpty')}
               </div>
+            ) : displayedDeliveries.length === 0 ? (
+              <div
+                className="px-3 py-10 text-center text-[11px]"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                {t('review.tape.filterEmpty')}
+              </div>
             ) : (
-              deliveries.map((d) => {
+              displayedDeliveries.map((d) => {
                 const subjKey = `delivery:${d.id}`;
                 const active = selectedKey === subjKey;
                 const isShort = d.side === 'short';
@@ -949,11 +1069,14 @@ export function ReviewTapeRail({
                           {cleanSymbol(d.symbol)}
                         </span>
                         <span
-                          className="shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-medium tabular-nums"
+                          className="shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums"
                           style={{
                             backgroundColor: isShort
                               ? 'var(--candle-bear-soft)'
                               : 'var(--candle-bull-soft)',
+                            borderColor: isShort
+                              ? 'color-mix(in srgb, var(--candle-bear) 32%, transparent)'
+                              : 'color-mix(in srgb, var(--candle-bull) 32%, transparent)',
                             color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
                           }}
                         >

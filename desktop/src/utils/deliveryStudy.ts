@@ -1,4 +1,4 @@
-import type { TraderDelivery, TraderSource } from '../types/kairos';
+import type { Bar, TraderDelivery, TraderSource } from '../types/kairos';
 import { DEFAULT_LEVERAGE, calcTranchePlan } from './positionSizing';
 
 export type StoryboardAct = 'before' | 'during' | 'reveal';
@@ -178,6 +178,74 @@ export function computeDeliveryMetrics(
     equivPnl5x,
     equivRoe5xPct,
   };
+}
+
+export interface DeliveryExcursions {
+  /** Best favorable excursion in price % (>= 0). */
+  mfePct: number;
+  /** Worst adverse excursion in price % (<= 0). */
+  maePct: number;
+  /** Favorable-to-adverse ratio when adverse excursion is strictly negative. */
+  rewardRisk: number | null;
+  barCount: number;
+}
+
+/**
+ * Computes pure-data MAE / MFE strictly from candles inside [open_time, close_time].
+ * Returns null when delivery prices/timestamps are invalid or no bars fall inside the hold window.
+ */
+export function computeDeliveryExcursions(
+  bars: ReadonlyArray<Pick<Bar, 'time' | 'high' | 'low'>>,
+  delivery: Pick<TraderDelivery, 'side' | 'entry_price' | 'open_time' | 'close_time'>,
+): DeliveryExcursions | null {
+  const entry = delivery.entry_price;
+  if (!bars || bars.length === 0 || !Number.isFinite(entry) || entry <= 0) {
+    return null;
+  }
+  const openSec = toEpochSec(delivery.open_time);
+  const closeSec = toEpochSec(delivery.close_time);
+  if (openSec <= 0 || closeSec <= 0 || closeSec < openSec) {
+    return null;
+  }
+
+  let maxHigh = -Infinity;
+  let minLow = Infinity;
+  let barCount = 0;
+
+  for (let i = 0; i < bars.length; i += 1) {
+    const b = bars[i];
+    if (b.time < openSec || b.time > closeSec) continue;
+    if (
+      !Number.isFinite(b.high) ||
+      !Number.isFinite(b.low) ||
+      b.high <= 0 ||
+      b.low <= 0
+    ) {
+      continue;
+    }
+    if (b.high > maxHigh) maxHigh = b.high;
+    if (b.low < minLow) minLow = b.low;
+    barCount += 1;
+  }
+
+  if (barCount === 0 || !Number.isFinite(maxHigh) || !Number.isFinite(minLow)) {
+    return null;
+  }
+
+  const rawMfe =
+    delivery.side === 'short'
+      ? ((entry - minLow) / entry) * 100
+      : ((maxHigh - entry) / entry) * 100;
+  const rawMae =
+    delivery.side === 'short'
+      ? ((entry - maxHigh) / entry) * 100
+      : ((minLow - entry) / entry) * 100;
+
+  const mfePct = Math.max(0, rawMfe);
+  const maePct = Math.min(0, rawMae);
+  const rewardRisk = maePct < -1e-9 ? mfePct / Math.abs(maePct) : null;
+
+  return { mfePct, maePct, rewardRisk, barCount };
 }
 
 export function shortTraderSource(source: TraderSource): string {
