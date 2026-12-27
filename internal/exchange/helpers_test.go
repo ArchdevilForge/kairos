@@ -414,3 +414,76 @@ func TestFilterBybitTop100Universe(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBundledBitlanglangSnapshotIntegrity(t *testing.T) {
+	// Original 30 public bundled traders remain intact.
+	orig := BundledTraderList("all")
+	if len(orig.Traders) != 30 {
+		t.Fatalf("expected 30 original bundled traders, got %d", len(orig.Traders))
+	}
+
+	// Static snapshot appears for all/snapshot/okx, never for imported/binance.
+	for _, src := range []string{"all", "snapshot", "okx"} {
+		list := BundledStaticTraderProfiles(src)
+		if len(list) == 0 || list[0].ID != "snapshot:bitlanglang-okx" {
+			t.Fatalf("source=%q: expected Bitlanglang snapshot, got %+v", src, list)
+		}
+		if !list[0].Snapshot || !list[0].Pinned || list[0].Source != "snapshot" || list[0].Venue != "okx" {
+			t.Fatalf("source=%q: unexpected snapshot metadata: %+v", src, list[0])
+		}
+		if list[0].Disclaimer == "" || list[0].SourceURL == "" || list[0].DataAsOf != "2024-06-20" {
+			t.Fatalf("source=%q: missing provenance metadata: %+v", src, list[0])
+		}
+	}
+	if list := BundledStaticTraderProfiles("imported"); len(list) != 0 {
+		t.Fatalf("imported must not contain static snapshot, got %d", len(list))
+	}
+	if list := BundledStaticTraderProfiles("binance"); len(list) != 0 {
+		t.Fatalf("binance must not contain OKX static snapshot, got %d", len(list))
+	}
+
+	rec, ok := BundledStaticTraderRecords("snapshot:bitlanglang-okx")
+	if !ok {
+		t.Fatal("expected Bitlanglang snapshot records")
+	}
+	if len(rec.Deliveries) != 4807 {
+		t.Fatalf("expected 4807 deliveries, got %d", len(rec.Deliveries))
+	}
+	if !rec.Cached || rec.Stale {
+		t.Fatalf("expected static snapshot Cached=true Stale=false, got cached=%v stale=%v", rec.Cached, rec.Stale)
+	}
+
+	// Verify exact UTC+8 -> UTC conversion (zero 8-hour shift) on Seq #4807:
+	// CSV (UTC+8): 2024-06-20 08:42 -> 2024-06-20 19:33 == UTC 2024-06-20T00:42:00Z -> 2024-06-20T11:33:00Z
+	wantOpen := time.Date(2024, 6, 20, 0, 42, 0, 0, time.UTC).Unix()
+	wantClose := time.Date(2024, 6, 20, 11, 33, 0, 0, time.UTC).Unix()
+	var found4807 bool
+	syms := make(map[string]struct{}, 129)
+	totalPnL := 0.0
+	wins := 0
+	for _, d := range rec.Deliveries {
+		syms[d.Symbol] = struct{}{}
+		totalPnL += d.RealizedPnL
+		if d.RealizedPnL > 0 {
+			wins++
+		}
+		if d.ID == "bll-okx-4807" {
+			found4807 = true
+			if d.Symbol != "BTC/USDT:USDT" || d.Side != "long" || d.OpenTime != wantOpen || d.CloseTime != wantClose {
+				t.Fatalf("seq 4807 mismatch: %+v (want open=%d close=%d)", d, wantOpen, wantClose)
+			}
+		}
+	}
+	if !found4807 {
+		t.Fatal("missing delivery bll-okx-4807")
+	}
+	if len(syms) != 129 {
+		t.Fatalf("expected 129 unique symbols, got %d", len(syms))
+	}
+	if totalPnL < 5522190.0 || totalPnL > 5522191.0 {
+		t.Fatalf("unexpected total PnL: %.4f", totalPnL)
+	}
+	if wins != 1963 {
+		t.Fatalf("expected 1963 wins, got %d", wins)
+	}
+}

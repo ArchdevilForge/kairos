@@ -509,3 +509,101 @@ func TestHistoricalGapRefetchCooldown(t *testing.T) {
 		t.Fatalf("expected historical gap cooldown to block duplicate kline call, got %d calls", got)
 	}
 }
+
+func TestBitlanglangSnapshotAPI_DefaultFirstAndImmutable(t *testing.T) {
+	store, err := cache.Open(filepath.Join(t.TempDir(), "traders-snap.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	// Seed SQLite trader_list_cache with a fresh live leaderboard payload (simulating post-SWR cache).
+	liveList := exchange.TraderListResult{
+		Traders: []exchange.TraderProfile{
+			{
+				ID:         "okx:live-top-roi",
+				Source:     "okx",
+				ExternalID: "live-top-roi",
+				Nickname:   "LiveHighROI",
+				ROI30d:     9999.9,
+				PnL30d:     12000,
+				WinRate:    85,
+			},
+		},
+		Total:     1,
+		Source:    "all",
+		FetchedAt: time.Now().Unix(),
+	}
+	rawLive, _ := json.Marshal(liveList)
+	if err := store.UpsertTraderListCache(context.Background(), cache.TraderListCacheRow{
+		CacheKey:    "list:v1:all",
+		Source:      "all",
+		PayloadJSON: string(rawLive),
+		FetchedAt:   time.Now().Unix(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := deskapi.NewServer(nil, store, "tok")
+	defer srv.Close()
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	doReq := func(method, path string) (*http.Response, []byte) {
+		req, _ := http.NewRequest(method, ts.URL+path, nil)
+		req.Header.Set("Authorization", "Bearer tok")
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, path, err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		body, _ := io.ReadAll(resp.Body)
+		return resp, body
+	}
+
+	// 1. Default trader list keeps Bitlanglang pinned at index 0 even when live SWR cache exists.
+	resp, body := doReq(http.MethodGet, "/api/v1/traders?source=all&sort=roi&limit=60")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /api/v1/traders status=%d body=%s", resp.StatusCode, string(body))
+	}
+	var listRes exchange.TraderListResult
+	if err := json.Unmarshal(body, &listRes); err != nil {
+		t.Fatal(err)
+	}
+	if len(listRes.Traders) < 2 {
+		t.Fatalf("expected Bitlanglang + live cached trader, got %d", len(listRes.Traders))
+	}
+	if listRes.Traders[0].ID != "snapshot:bitlanglang-okx" || !listRes.Traders[0].Snapshot || !listRes.Traders[0].Pinned {
+		t.Fatalf("expected Bitlanglang pinned at index 0, got %+v", listRes.Traders[0])
+	}
+
+	// 2. Imported-only query never exposes static snapshot.
+	respImp, bodyImp := doReq(http.MethodGet, "/api/v1/traders?source=imported")
+	if respImp.StatusCode != http.StatusOK {
+		t.Fatalf("GET imported status=%d", respImp.StatusCode)
+	}
+	var impList exchange.TraderListResult
+	_ = json.Unmarshal(bodyImp, &impList)
+	if len(impList.Traders) != 0 {
+		t.Fatalf("expected 0 imported traders, got %+v", impList.Traders)
+	}
+
+	// 3. Records endpoint serves all 4,807 deliveries directly even with force=1 (no live OKX overwrite).
+	respRec, bodyRec := doReq(http.MethodGet, "/api/v1/traders/records?source=snapshot&id=bitlanglang-okx&force=1")
+	if respRec.StatusCode != http.StatusOK {
+		t.Fatalf("GET records status=%d body=%s", respRec.StatusCode, string(bodyRec))
+	}
+	var recRes exchange.TraderRecordsResult
+	if err := json.Unmarshal(bodyRec, &recRes); err != nil {
+		t.Fatal(err)
+	}
+	if len(recRes.Deliveries) != 4807 || !recRes.Cached || recRes.Stale {
+		t.Fatalf("expected 4807 cached non-stale deliveries, got len=%d cached=%v stale=%v", len(recRes.Deliveries), recRes.Cached, recRes.Stale)
+	}
+
+	// 4. Delete imported endpoint rejects static snapshot ID.
+	respDel, _ := doReq(http.MethodDelete, "/api/v1/traders/import/snapshot:bitlanglang-okx")
+	if respDel.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 when attempting to delete bundled snapshot, got %d", respDel.StatusCode)
+	}
+}

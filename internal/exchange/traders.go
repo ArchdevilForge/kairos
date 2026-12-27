@@ -34,20 +34,28 @@ const (
 	maxTraderHTTPBodyBytes = 8 * 1024 * 1024
 )
 
-// TraderProfile summarizes a public perpetual lead trader from Binance, OKX, or Hyperliquid.
+// TraderProfile summarizes a public perpetual lead trader from Binance, OKX, or Hyperliquid,
+// or an embedded historical snapshot.
 type TraderProfile struct {
-	ID           string  `json:"id"`
-	Source       string  `json:"source"`
-	ExternalID   string  `json:"external_id"`
-	Nickname     string  `json:"nickname"`
-	ROI30d       float64 `json:"roi_30d"`
-	PnL30d       float64 `json:"pnl_30d"`
-	WinRate      float64 `json:"win_rate"`
-	AUM          float64 `json:"aum"`
-	MDD          float64 `json:"mdd"`
-	AccountValue float64 `json:"account_value,omitempty"`
-	LeadDays     int     `json:"lead_days"`
-	Followers    int     `json:"followers"`
+	ID            string  `json:"id"`
+	Source        string  `json:"source"`
+	ExternalID    string  `json:"external_id"`
+	Nickname      string  `json:"nickname"`
+	ROI30d        float64 `json:"roi_30d"`
+	PnL30d        float64 `json:"pnl_30d"`
+	WinRate       float64 `json:"win_rate"`
+	AUM           float64 `json:"aum"`
+	MDD           float64 `json:"mdd"`
+	AccountValue  float64 `json:"account_value,omitempty"`
+	LeadDays      int     `json:"lead_days"`
+	Followers     int     `json:"followers"`
+	Snapshot      bool    `json:"snapshot,omitempty"`
+	Pinned        bool    `json:"pinned,omitempty"`
+	Venue         string  `json:"venue,omitempty"`
+	SourceURL     string  `json:"source_url,omitempty"`
+	DataAsOf      string  `json:"data_as_of,omitempty"`
+	DeliveryCount int     `json:"delivery_count,omitempty"`
+	Disclaimer    string  `json:"disclaimer,omitempty"`
 }
 
 // TraderDelivery represents a completed or partially closed perpetual delivery order.
@@ -373,6 +381,8 @@ func normalizeTraderSource(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "all":
 		return "all"
+	case "snapshot":
+		return "snapshot"
 	case "binance", "bn":
 		return "binance"
 	case "okx", "okex":

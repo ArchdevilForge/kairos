@@ -96,6 +96,49 @@ import {
 } from '../utils/replayPrefs';
 
 const REVIEW_TIMEFRAMES: readonly Timeframe[] = ['1m', '5m', '15m', '1h', '4h'];
+const REVIEW_SOURCE_MODE_KEY = 'kairos.review.sourceMode.v1';
+const REVIEW_ACTIVE_TRADER_KEY = 'kairos.review.activeTraderId.v1';
+
+function loadSavedReviewSourceMode(hasDrilldown: boolean): ReviewSourceMode {
+  if (hasDrilldown) return 'mine';
+  try {
+    const raw = window.localStorage.getItem(REVIEW_SOURCE_MODE_KEY);
+    if (raw === 'mine' || raw === 'traders') return raw;
+  } catch {
+    // Ignore storage read failure.
+  }
+  return 'traders';
+}
+
+function saveReviewSourceMode(mode: ReviewSourceMode): void {
+  try {
+    window.localStorage.setItem(REVIEW_SOURCE_MODE_KEY, mode);
+  } catch {
+    // Ignore storage write failure.
+  }
+}
+
+function loadSavedReviewTraderId(): string | null {
+  try {
+    const raw = window.localStorage.getItem(REVIEW_ACTIVE_TRADER_KEY);
+    const trimmed = raw?.trim() ?? '';
+    return trimmed.length > 0 ? trimmed : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveReviewTraderId(id: string | null): void {
+  try {
+    if (!id) {
+      window.localStorage.removeItem(REVIEW_ACTIVE_TRADER_KEY);
+    } else {
+      window.localStorage.setItem(REVIEW_ACTIVE_TRADER_KEY, id);
+    }
+  } catch {
+    // Ignore storage write failure.
+  }
+}
 
 interface LoadTimingBadge {
   key: string;
@@ -309,10 +352,11 @@ function resolveInitialReviewTarget(
   };
 }
 
-function sourceShort(src: TraderSource, importedLabel: string): string {
+function sourceShort(src: TraderSource, importedLabel: string, snapshotLabel: string): string {
   if (src === 'binance') return 'BN';
   if (src === 'okx') return 'OKX';
   if (src === 'imported') return importedLabel;
+  if (src === 'snapshot') return snapshotLabel;
   return 'HL';
 }
 
@@ -333,7 +377,11 @@ export function ReviewWorkspace({
   const traderOverlay = useTraderOverlay(client);
 
   const [railOpen, setRailOpen] = useState(true);
-  const [sourceMode, setSourceMode] = useState<ReviewSourceMode>('mine');
+  const [sourceMode, setSourceMode] = useState<ReviewSourceMode>(() =>
+    loadSavedReviewSourceMode(
+      Boolean(initialTicketId || (initialSubjectKind && initialSubjectId)),
+    ),
+  );
   const [selectorTab, setSelectorTab] = useState<ReviewSelectorTab>('all');
   const [detailExpanded, setDetailExpanded] = useState(false);
 
@@ -373,8 +421,6 @@ export function ReviewWorkspace({
 
   const selectedKeyRef = useRef<string>(initialResolved.selectedKey);
   selectedKeyRef.current = selectedKey;
-  const pinnedTradersRef = useRef(traderOverlay.selected);
-  pinnedTradersRef.current = traderOverlay.selected;
   const [barsSlice, setBarsSlice] = useState<{ key: string; bars: Bar[] }>({
     key: '',
     bars: [],
@@ -546,31 +592,25 @@ export function ReviewWorkspace({
           setTradersError(res.warnings[0]);
         }
         setActiveTrader((prev) => {
-          if (
-            prev &&
-            (traderSourceFilter === 'all' || prev.source === traderSourceFilter)
-          ) {
-            return prev;
+          const matchesFilter = (tr: TraderProfile) =>
+            traderSourceFilter === 'all' ||
+            tr.source === traderSourceFilter ||
+            (tr.snapshot && tr.venue === traderSourceFilter);
+          if (prev && matchesFilter(prev)) {
+            const refreshed = res.traders.find((tr) => tr.id === prev.id);
+            if (refreshed) return refreshed;
+            if (traderSearch.trim()) return prev;
           }
-          const pinnedMatch = pinnedTradersRef.current.find(
-            (s) => traderSourceFilter === 'all' || s.source === traderSourceFilter,
-          );
-          if (pinnedMatch) {
-            const fromBoard = res.traders.find((tr) => tr.id === pinnedMatch.id);
-            if (fromBoard) return fromBoard;
-            return {
-              id: pinnedMatch.id,
-              source: pinnedMatch.source,
-              external_id: pinnedMatch.externalId,
-              nickname: pinnedMatch.nickname,
-              roi_30d: 0,
-              pnl_30d: 0,
-              win_rate: 0,
-              aum: 0,
-              mdd: 0,
-              lead_days: 0,
-              followers: 0,
-            };
+          if (!traderSearch.trim()) {
+            const savedId = loadSavedReviewTraderId();
+            if (savedId) {
+              const savedMatch = res.traders.find((tr) => tr.id === savedId);
+              if (savedMatch) return savedMatch;
+              // Clear invalid/deleted trader IDs when viewing the full board so we cleanly fall back to default #1.
+              if (traderSourceFilter === 'all') {
+                saveReviewTraderId(null);
+              }
+            }
           }
           return res.traders[0] ?? null;
         });
@@ -601,11 +641,13 @@ export function ReviewWorkspace({
 
     (async () => {
       try {
+        const isFullPack =
+          activeTrader.source === 'snapshot' || activeTrader.source === 'imported';
         const res = await client.getPublicTraderRecords({
           source: activeTrader.source,
           id: activeTrader.external_id,
           name: activeTrader.nickname,
-          limit: 80,
+          limit: isFullPack ? 10000 : 80,
           force,
           signal: ac.signal,
         });
@@ -661,6 +703,7 @@ export function ReviewWorkspace({
     setPlaying(false);
     setDeliveriesRefreshNonce(0);
     setActiveTrader(trader);
+    saveReviewTraderId(trader.id);
     setSelectedKey('');
   }, [stopLifecyclePlayback]);
 
@@ -674,8 +717,10 @@ export function ReviewWorkspace({
       stopLifecyclePlayback();
       setPlaying(false);
       setSourceMode('traders');
+      saveReviewSourceMode('traders');
       setTraderSourceFilter((prev) => (prev === 'all' || prev === 'imported' ? prev : 'all'));
       setActiveTrader(res.trader);
+      saveReviewTraderId(res.trader.id);
       setSelectedKey('');
       setDeliveriesRefreshNonce((n) => n + 1);
       setTradersRefreshNonce((n) => n + 1);
@@ -704,6 +749,9 @@ export function ReviewWorkspace({
           setActiveTrader(null);
           setDeliveries([]);
           setSelectedKey('');
+        }
+        if (loadSavedReviewTraderId() === trader.id) {
+          saveReviewTraderId(null);
         }
         setTraders((prev) => prev.filter((item) => item.id !== trader.id));
         setTradersRefreshNonce((n) => n + 1);
@@ -887,6 +935,7 @@ export function ReviewWorkspace({
       stopLifecyclePlayback();
       setPlaying(false);
       setSourceMode(nextMode);
+      saveReviewSourceMode(nextMode);
       if (nextMode === 'mine' && allMySubjects.length > 0) {
         const currentMine = allMySubjects.find((s) => `${s.kind}:${s.id}` === selectedKey);
         const target = currentMine ?? allMySubjects[0];
@@ -2376,7 +2425,11 @@ export function ReviewWorkspace({
               className="shrink-0 rounded px-1 py-0.5 text-[9px] font-semibold"
               style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}
             >
-              {sourceShort(d.source, t('review.tape.sourceImported'))}
+              {sourceShort(
+                d.source,
+                t('review.tape.sourceImported'),
+                t('review.tape.sourceSnapshot'),
+              )}
             </span>
             <span
               className="min-w-0 max-w-[120px] truncate font-sans font-medium"

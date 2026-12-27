@@ -67,10 +67,11 @@ function stripQuote(sym: string): string {
   return sym.replace(/:USDT$/i, '');
 }
 
-function sourceLabel(src: TraderSource, importedLabel: string): string {
+function sourceLabel(src: TraderSource, importedLabel: string, snapshotLabel: string): string {
   if (src === 'binance') return 'BN';
   if (src === 'okx') return 'OKX';
   if (src === 'imported') return importedLabel;
+  if (src === 'snapshot') return snapshotLabel;
   return 'HL';
 }
 
@@ -533,7 +534,11 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                           color: 'var(--text-secondary)',
                         }}
                       >
-                        {sourceLabel(tr.source, t('traders.sourceImported'))}
+                        {sourceLabel(
+                          tr.source,
+                          t('traders.sourceImported'),
+                          t('traders.sourceSnapshot'),
+                        )}
                       </span>
                       <span className="truncate font-medium" style={{ color: 'var(--text-primary)' }}>
                         {tr.nickname}
@@ -543,10 +548,17 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                     <div className="flex shrink-0 items-center gap-3 font-mono tabular-nums">
                       <span
                         className="font-semibold"
-                        style={{ color: tr.roi_30d >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
+                        style={{
+                          color: tr.snapshot
+                            ? 'var(--text-muted)'
+                            : tr.roi_30d >= 0
+                              ? 'var(--pnl-pos)'
+                              : 'var(--pnl-neg)',
+                        }}
                       >
-                        {tr.roi_30d >= 0 ? '+' : ''}
-                        {tr.roi_30d.toFixed(1)}%
+                        {tr.snapshot
+                          ? t('traders.sourceSnapshot')
+                          : `${tr.roi_30d >= 0 ? '+' : ''}${tr.roi_30d.toFixed(1)}%`}
                       </span>
                       <span
                         className="w-[62px] text-right"

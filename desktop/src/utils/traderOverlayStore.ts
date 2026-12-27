@@ -48,7 +48,8 @@ function isTraderSource(raw: unknown): raw is TraderSource {
     raw === 'binance' ||
     raw === 'okx' ||
     raw === 'hyperliquid' ||
-    raw === 'imported'
+    raw === 'imported' ||
+    raw === 'snapshot'
   );
 }
 

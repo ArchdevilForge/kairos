@@ -1154,7 +1154,7 @@ export interface TrainBlockSummary {
   calibration_ece: number;
 }
 
-export type TraderSource = 'binance' | 'okx' | 'hyperliquid' | 'imported';
+export type TraderSource = 'binance' | 'okx' | 'hyperliquid' | 'imported' | 'snapshot';
 
 export interface ImportedDeliveryInput {
   symbol: string;
@@ -1196,6 +1196,13 @@ export interface TraderProfile {
   account_value?: number;
   lead_days: number;
   followers: number;
+  snapshot?: boolean;
+  pinned?: boolean;
+  venue?: string;
+  source_url?: string;
+  data_as_of?: string;
+  delivery_count?: number;
+  disclaimer?: string;
 }
 
 export interface TraderDelivery {

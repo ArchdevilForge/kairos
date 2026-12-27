@@ -252,5 +252,6 @@ export function shortTraderSource(source: TraderSource): string {
   if (source === 'binance') return 'BN';
   if (source === 'okx') return 'OKX';
   if (source === 'imported') return 'LOCAL';
+  if (source === 'snapshot') return 'OKX·SNAP';
   return 'HL';
 }

@@ -42,6 +42,8 @@ func normalizeTraderListSource(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "all":
 		return "all"
+	case "snapshot":
+		return "snapshot"
 	case "imported":
 		return "imported"
 	case "binance", "bn":
@@ -307,12 +309,21 @@ func (s *Server) handleListTraders(w http.ResponseWriter, r *http.Request) {
 	usedCache := false
 	isStale := false
 
+	// Always include immutable bundled historical snapshots first (never overwritten by SWR).
+	if staticProfiles := exchange.BundledStaticTraderProfiles(normSrc); len(staticProfiles) > 0 {
+		merged = append(merged, staticProfiles...)
+		usedCache = true
+		if fetchedAt == 0 {
+			fetchedAt = time.Now().Unix()
+		}
+	}
+
 	if normSrc == "all" || normSrc == "imported" {
 		merged = append(merged, s.loadImportedProfiles(ctx)...)
 		fetchedAt = time.Now().Unix()
 	}
 
-	if normSrc != "imported" {
+	if normSrc != "imported" && normSrc != "snapshot" {
 		cacheKey := traderListCacheKey(normSrc)
 		if force {
 			fetchCtx, cancel := context.WithTimeout(ctx, traderRefreshTimeout)
@@ -397,6 +408,21 @@ func (s *Server) handleListTraders(w http.ResponseWriter, r *http.Request) {
 	}
 
 	exchange.SortTraderProfiles(deduped, sortBy)
+	if sortBy == "roi" {
+		// Keep default pinned historical snapshots first in default leaderboard order.
+		pinned := make([]exchange.TraderProfile, 0, 2)
+		rest := make([]exchange.TraderProfile, 0, len(deduped))
+		for _, t := range deduped {
+			if t.Pinned {
+				pinned = append(pinned, t)
+			} else {
+				rest = append(rest, t)
+			}
+		}
+		if len(pinned) > 0 {
+			deduped = append(pinned, rest...)
+		}
+	}
 	total := len(deduped)
 	if len(deduped) > limit {
 		deduped = deduped[:limit]
@@ -478,6 +504,20 @@ func (s *Server) handleTraderRecords(w http.ResponseWriter, r *http.Request) {
 
 	if rawID == "" {
 		writeError(w, http.StatusBadRequest, "id is required", "INVALID_PARAMS")
+		return
+	}
+
+	// Immutable embedded historical snapshots are always served directly and never refreshed by live SWR.
+	if strings.EqualFold(rawSource, "snapshot") || exchange.IsBundledStaticTrader(rawID) {
+		base, ok := exchange.BundledStaticTraderRecords(rawID)
+		if !ok {
+			writeError(w, http.StatusNotFound, "snapshot trader not found", "NOT_FOUND")
+			return
+		}
+		if limit <= 0 || limit > maxImportedDeliveries {
+			limit = len(base.Deliveries)
+		}
+		writeJSON(w, http.StatusOK, filterTraderRecords(base, symbol, limit))
 		return
 	}
 

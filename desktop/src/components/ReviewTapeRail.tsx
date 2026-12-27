@@ -115,10 +115,23 @@ function fmtShortStamp(epochSec: number): string {
   return full.length >= 16 ? full.slice(5) : full;
 }
 
-function sourceTag(src: TraderSource, importedLabel: string): string {
+const DELIVERY_ROW_HEIGHT = 54;
+const DELIVERY_OVERSCAN = 10;
+
+function fmtCompactUsd(v: number, signed = false): string {
+  if (!Number.isFinite(v)) return '—';
+  const sign = signed ? (v > 0 ? '+' : v < 0 ? '-' : '') : v < 0 ? '-' : '';
+  const abs = Math.abs(v);
+  if (abs >= 1_000_000) return `${sign}$${(abs / 1_000_000).toFixed(2)}M`;
+  if (abs >= 1_000) return `${sign}$${(abs / 1_000).toFixed(1)}K`;
+  return `${sign}$${abs.toFixed(0)}`;
+}
+
+function sourceTag(src: TraderSource, importedLabel: string, snapshotLabel: string): string {
   if (src === 'binance') return 'BN';
   if (src === 'okx') return 'OKX';
   if (src === 'imported') return importedLabel;
+  if (src === 'snapshot') return snapshotLabel;
   return 'HL';
 }
 
@@ -196,9 +209,13 @@ export function ReviewTapeRail({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deliverySort, setDeliverySort] = useState<DeliverySortMode>('time');
   const [deliveryFilter, setDeliveryFilter] = useState<DeliveryFilterMode>('all');
+  const [deliveryQuery, setDeliveryQuery] = useState('');
+  const [listScrollTop, setListScrollTop] = useState(0);
+  const [listViewportHeight, setListViewportHeight] = useState(480);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const activeRowRef = useRef<HTMLButtonElement | null>(null);
+  const deliveriesScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (!dropdownOpen) {
@@ -226,9 +243,34 @@ export function ReviewTapeRail({
     };
   }, [dropdownOpen]);
 
-  // Keep active row scrolled into view when cycling with J/K or Up/Down.
+  // Reset per-trader search and scroll when switching traders
   useEffect(() => {
-    activeRowRef.current?.scrollIntoView({ block: 'nearest' });
+    setDeliveryQuery('');
+    if (deliveriesScrollRef.current) {
+      deliveriesScrollRef.current.scrollTop = 0;
+    }
+    setListScrollTop(0);
+  }, [activeTrader?.id]);
+
+  // Measure deliveries scroll viewport for virtualized rendering
+  useEffect(() => {
+    const el = deliveriesScrollRef.current;
+    if (!el || sourceMode !== 'traders' || !open) return;
+    const syncHeight = () => {
+      if (el.clientHeight > 0) setListViewportHeight(el.clientHeight);
+    };
+    syncHeight();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(syncHeight);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [sourceMode, open]);
+
+  // Keep active row scrolled into view for "mine" list
+  useEffect(() => {
+    if (sourceMode === 'mine') {
+      activeRowRef.current?.scrollIntoView({ block: 'nearest' });
+    }
   }, [selectedKey, sourceMode]);
 
   const sourceOptions = useMemo<ReadonlyArray<SegmentedOption<ReviewSourceMode>>>(
@@ -250,12 +292,16 @@ export function ReviewTapeRail({
   );
 
   const displayedDeliveries = useMemo(() => {
-    const filtered =
-      deliveryFilter === 'all'
-        ? deliveries
-        : deliveryFilter === 'win'
-          ? deliveries.filter((d) => d.realized_pnl >= 0)
-          : deliveries.filter((d) => d.realized_pnl < 0);
+    const q = deliveryQuery.trim().toUpperCase();
+    const filtered = deliveries.filter((d) => {
+      if (deliveryFilter === 'win' && d.realized_pnl < 0) return false;
+      if (deliveryFilter === 'loss' && d.realized_pnl >= 0) return false;
+      if (q) {
+        const symUpper = d.symbol.toUpperCase();
+        if (!symUpper.includes(q)) return false;
+      }
+      return true;
+    });
     if (deliverySort === 'time') return filtered;
     const copy = [...filtered];
     if (deliverySort === 'best') {
@@ -264,7 +310,15 @@ export function ReviewTapeRail({
       copy.sort((a, b) => a.realized_pnl - b.realized_pnl);
     }
     return copy;
-  }, [deliveries, deliveryFilter, deliverySort]);
+  }, [deliveries, deliveryFilter, deliveryQuery, deliverySort]);
+
+  // Reset scroll to top when sort/filter/search changes
+  useEffect(() => {
+    if (deliveriesScrollRef.current) {
+      deliveriesScrollRef.current.scrollTop = 0;
+    }
+    setListScrollTop(0);
+  }, [deliverySort, deliveryFilter, deliveryQuery]);
 
   const activeIndex = useMemo(() => {
     if (sourceMode === 'traders') {
@@ -272,6 +326,38 @@ export function ReviewTapeRail({
     }
     return mySubjects.findIndex((s) => `${s.kind}:${s.id}` === selectedKey);
   }, [sourceMode, displayedDeliveries, mySubjects, selectedKey]);
+
+  // Scroll active virtualized delivery row into view only when the selected delivery changes (e.g. J/K),
+  // never overriding scroll-to-top after changing sort, filter, or search query.
+  const prevScrolledKeyRef = useRef<string>('');
+  useEffect(() => {
+    if (sourceMode !== 'traders') return;
+    if (prevScrolledKeyRef.current === selectedKey) return;
+    prevScrolledKeyRef.current = selectedKey;
+    if (activeIndex < 0) return;
+    const el = deliveriesScrollRef.current;
+    if (!el) return;
+    const rowTop = activeIndex * DELIVERY_ROW_HEIGHT;
+    const rowBottom = rowTop + DELIVERY_ROW_HEIGHT;
+    if (rowTop < el.scrollTop) {
+      el.scrollTop = rowTop;
+      setListScrollTop(rowTop);
+    } else if (rowBottom > el.scrollTop + el.clientHeight) {
+      const nextTop = Math.max(0, rowBottom - el.clientHeight);
+      el.scrollTop = nextTop;
+      setListScrollTop(nextTop);
+    }
+  }, [sourceMode, selectedKey, activeIndex]);
+
+  const virtualStart = Math.max(
+    0,
+    Math.floor(listScrollTop / DELIVERY_ROW_HEIGHT) - DELIVERY_OVERSCAN,
+  );
+  const virtualEnd = Math.min(
+    displayedDeliveries.length,
+    Math.ceil((listScrollTop + listViewportHeight) / DELIVERY_ROW_HEIGHT) + DELIVERY_OVERSCAN,
+  );
+  const visibleDeliveries = displayedDeliveries.slice(virtualStart, virtualEnd);
 
   const totalCount =
     sourceMode === 'traders' ? displayedDeliveries.length : mySubjects.length;
@@ -654,11 +740,19 @@ export function ReviewTapeRail({
                       <span
                         className="shrink-0 rounded px-1 py-0.5 font-mono text-[9px] font-semibold"
                         style={{
-                          backgroundColor: 'var(--bg-elevated)',
-                          color: 'var(--text-secondary)',
+                          backgroundColor: activeTrader.snapshot
+                            ? 'var(--accent-brand-soft)'
+                            : 'var(--bg-elevated)',
+                          color: activeTrader.snapshot
+                            ? 'var(--accent-brand-text)'
+                            : 'var(--text-secondary)',
                         }}
                       >
-                        {sourceTag(activeTrader.source, t('review.tape.sourceImported'))}
+                        {sourceTag(
+                          activeTrader.source,
+                          t('review.tape.sourceImported'),
+                          t('review.tape.sourceSnapshot'),
+                        )}
                       </span>
                       <span className="truncate font-medium">{activeTrader.nickname}</span>
                     </span>
@@ -758,7 +852,8 @@ export function ReviewTapeRail({
                     ) : (
                       traders.map((tr) => {
                         const isCur = activeTrader?.id === tr.id;
-                        const isImported = tr.source === 'imported';
+                        const isImported = tr.source === 'imported' && !tr.snapshot;
+                        const isSnapshot = Boolean(tr.snapshot || tr.source === 'snapshot');
                         const isConfirmingDelete = confirmDeleteId === tr.id;
                         return (
                           <div
@@ -783,15 +878,21 @@ export function ReviewTapeRail({
                                 <span
                                   className="shrink-0 rounded px-1 py-0.5 font-mono text-[9px] font-semibold"
                                   style={{
-                                    backgroundColor: isImported
-                                      ? 'var(--accent-brand-soft)'
-                                      : 'var(--bg-canvas)',
-                                    color: isImported
-                                      ? 'var(--accent-brand-text)'
-                                      : 'var(--text-secondary)',
+                                    backgroundColor:
+                                      isImported || isSnapshot
+                                        ? 'var(--accent-brand-soft)'
+                                        : 'var(--bg-canvas)',
+                                    color:
+                                      isImported || isSnapshot
+                                        ? 'var(--accent-brand-text)'
+                                        : 'var(--text-secondary)',
                                   }}
                                 >
-                                  {sourceTag(tr.source, t('review.tape.sourceImported'))}
+                                  {sourceTag(
+                                    tr.source,
+                                    t('review.tape.sourceImported'),
+                                    t('review.tape.sourceSnapshot'),
+                                  )}
                                 </span>
                                 <span
                                   className="truncate font-medium"
@@ -809,10 +910,18 @@ export function ReviewTapeRail({
                               <div className="flex shrink-0 items-center gap-2 font-mono text-[10px] tabular-nums">
                                 <span
                                   style={{
-                                    color: tr.roi_30d >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                                    color: isSnapshot
+                                      ? tr.pnl_30d >= 0
+                                        ? 'var(--pnl-pos)'
+                                        : 'var(--pnl-neg)'
+                                      : tr.roi_30d >= 0
+                                        ? 'var(--pnl-pos)'
+                                        : 'var(--pnl-neg)',
                                   }}
                                 >
-                                  {fmtPctPoints(tr.roi_30d, 0)}
+                                  {isSnapshot
+                                    ? fmtCompactUsd(tr.pnl_30d, true)
+                                    : fmtPctPoints(tr.roi_30d, 0)}
                                 </span>
                                 <span style={{ color: 'var(--text-muted)' }}>
                                   {tr.win_rate > 0 ? `${tr.win_rate.toFixed(0)}%` : '—'}
@@ -872,119 +981,174 @@ export function ReviewTapeRail({
 
             {/* Tiny trader summary line */}
             {activeTrader ? (
-              <div
-                className="flex items-center justify-between font-mono text-[10px] tabular-nums"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                <span>
-                  {t('review.tape.summaryRoi')}{' '}
-                  <span
-                    className="font-semibold"
+              <div className="space-y-1">
+                <div
+                  className="flex items-center justify-between font-mono text-[10px] tabular-nums"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <span>
+                    {activeTrader.snapshot
+                      ? t('review.tape.summaryPnl')
+                      : t('review.tape.summaryRoi')}{' '}
+                    <span
+                      className="font-semibold"
+                      style={{
+                        color: activeTrader.snapshot
+                          ? activeTrader.pnl_30d >= 0
+                            ? 'var(--pnl-pos)'
+                            : 'var(--pnl-neg)'
+                          : activeTrader.roi_30d >= 0
+                            ? 'var(--pnl-pos)'
+                            : 'var(--pnl-neg)',
+                      }}
+                    >
+                      {activeTrader.snapshot
+                        ? fmtCompactUsd(activeTrader.pnl_30d, true)
+                        : fmtPctPoints(activeTrader.roi_30d, 1)}
+                    </span>
+                  </span>
+                  <span>
+                    {t('review.tape.summaryWin')}{' '}
+                    <span style={{ color: 'var(--text-secondary)' }}>
+                      {activeTrader.win_rate > 0
+                        ? `${activeTrader.win_rate.toFixed(activeTrader.snapshot ? 2 : 0)}%`
+                        : '—'}
+                    </span>
+                  </span>
+                  <span>
+                    {t('review.tape.summaryCount')}{' '}
+                    <span style={{ color: 'var(--text-secondary)' }}>
+                      {deliveries.length || activeTrader.delivery_count || 0}
+                    </span>
+                  </span>
+                </div>
+                {activeTrader.snapshot ? (
+                  <div
+                    className="rounded-[5px] border px-1.5 py-1 text-[9.5px] leading-snug"
                     style={{
-                      color: activeTrader.roi_30d >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-muted)',
                     }}
                   >
-                    {fmtPctPoints(activeTrader.roi_30d, 1)}
-                  </span>
-                </span>
-                <span>
-                  {t('review.tape.summaryWin')}{' '}
-                  <span style={{ color: 'var(--text-secondary)' }}>
-                    {activeTrader.win_rate > 0 ? `${activeTrader.win_rate.toFixed(0)}%` : '—'}
-                  </span>
-                </span>
-                <span>
-                  {t('review.tape.summaryCount')}{' '}
-                  <span style={{ color: 'var(--text-secondary)' }}>{deliveries.length}</span>
-                </span>
+                    {t('review.tape.snapshotDisclaimer', {
+                      asOf: activeTrader.data_as_of || '2024-06-20',
+                    })}
+                  </div>
+                ) : null}
               </div>
             ) : null}
 
-            {/* Client-side outcome sort & filter mini pills (zero extra API calls) */}
+            {/* Delivery symbol search + outcome sort & filter mini pills (covers full dataset, zero extra API calls) */}
             {deliveries.length > 0 ? (
-              <div className="flex items-center justify-between gap-1.5 text-[10px]">
-                <div
-                  className="flex items-center rounded-[5px] border p-0.5"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-hairline)',
-                  }}
-                >
-                  {(['time', 'best', 'worst'] as const).map((mode) => {
-                    const active = deliverySort === mode;
-                    const label =
-                      mode === 'time'
-                        ? t('review.tape.sortTime')
-                        : mode === 'best'
-                          ? t('review.tape.sortBest')
-                          : t('review.tape.sortWorst');
-                    return (
-                      <button
-                        key={mode}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => setDeliverySort(mode)}
-                        className="rounded-[4px] px-1.5 py-0.5 font-medium whitespace-nowrap transition-colors"
-                        style={{
-                          backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
-                          color: active ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
-                        }}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
+              <div className="space-y-1.5">
+                <div className="relative">
+                  <Search
+                    className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2"
+                    style={{ color: 'var(--text-muted)' }}
+                  />
+                  <input
+                    type="text"
+                    value={deliveryQuery}
+                    onChange={(e) => setDeliveryQuery(e.target.value)}
+                    placeholder={t('review.tape.deliverySearchPlaceholder')}
+                    aria-label={t('review.tape.deliverySearchPlaceholder')}
+                    className="w-full rounded-[5px] border py-1 pr-2 pl-6 font-mono text-[10px] outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
                 </div>
-                <div
-                  className="flex items-center rounded-[5px] border p-0.5"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-hairline)',
-                  }}
-                >
-                  {(['all', 'win', 'loss'] as const).map((mode) => {
-                    const active = deliveryFilter === mode;
-                    const label =
-                      mode === 'all'
-                        ? t('review.tape.filterAll')
-                        : mode === 'win'
-                          ? t('review.tape.filterWin')
-                          : t('review.tape.filterLoss');
-                    const activeColor =
-                      mode === 'win'
-                        ? 'var(--pnl-pos)'
-                        : mode === 'loss'
-                          ? 'var(--pnl-neg)'
-                          : 'var(--text-primary)';
-                    return (
-                      <button
-                        key={mode}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => setDeliveryFilter(mode)}
-                        className="rounded-[4px] px-1.5 py-0.5 font-semibold whitespace-nowrap transition-colors"
-                        style={{
-                          backgroundColor: active
-                            ? mode === 'win'
-                              ? 'var(--candle-bull-soft)'
-                              : mode === 'loss'
-                                ? 'var(--candle-bear-soft)'
-                                : 'var(--bg-elevated)'
-                            : 'transparent',
-                          color: active ? activeColor : 'var(--text-secondary)',
-                        }}
-                      >
-                        {label}
-                      </button>
-                    );
-                  })}
+                <div className="flex items-center justify-between gap-1.5 text-[10px]">
+                  <div
+                    className="flex items-center rounded-[5px] border p-0.5"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-hairline)',
+                    }}
+                  >
+                    {(['time', 'best', 'worst'] as const).map((mode) => {
+                      const active = deliverySort === mode;
+                      const label =
+                        mode === 'time'
+                          ? t('review.tape.sortTime')
+                          : mode === 'best'
+                            ? t('review.tape.sortBest')
+                            : t('review.tape.sortWorst');
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setDeliverySort(mode)}
+                          className="rounded-[4px] px-1.5 py-0.5 font-medium whitespace-nowrap transition-colors"
+                          style={{
+                            backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
+                            color: active ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
+                          }}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div
+                    className="flex items-center rounded-[5px] border p-0.5"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-hairline)',
+                    }}
+                  >
+                    {(['all', 'win', 'loss'] as const).map((mode) => {
+                      const active = deliveryFilter === mode;
+                      const label =
+                        mode === 'all'
+                          ? t('review.tape.filterAll')
+                          : mode === 'win'
+                            ? t('review.tape.filterWin')
+                            : t('review.tape.filterLoss');
+                      const activeColor =
+                        mode === 'win'
+                          ? 'var(--pnl-pos)'
+                          : mode === 'loss'
+                            ? 'var(--pnl-neg)'
+                            : 'var(--text-primary)';
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => setDeliveryFilter(mode)}
+                          className="rounded-[4px] px-1.5 py-0.5 font-semibold whitespace-nowrap transition-colors"
+                          style={{
+                            backgroundColor: active
+                              ? mode === 'win'
+                                ? 'var(--candle-bull-soft)'
+                                : mode === 'loss'
+                                  ? 'var(--candle-bear-soft)'
+                                  : 'var(--bg-elevated)'
+                              : 'transparent',
+                            color: active ? activeColor : 'var(--text-secondary)',
+                          }}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             ) : null}
           </div>
 
-          {/* High-density deliveries tape */}
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          {/* High-density virtualized deliveries tape */}
+          <div
+            ref={deliveriesScrollRef}
+            onScroll={(e) => setListScrollTop(e.currentTarget.scrollTop)}
+            className="min-h-0 flex-1 overflow-y-auto"
+          >
             {deliveriesLoading && deliveries.length === 0 ? (
               <div
                 className="flex items-center justify-center gap-2 py-10 text-[11px]"
@@ -1015,132 +1179,148 @@ export function ReviewTapeRail({
                 {t('review.tape.filterEmpty')}
               </div>
             ) : (
-              displayedDeliveries.map((d) => {
-                const subjKey = `delivery:${d.id}`;
-                const active = selectedKey === subjKey;
-                const isShort = d.side === 'short';
-                const dir = isShort ? t('review.dir.short') : t('review.dir.long');
-                const win = d.realized_pnl >= 0;
-                const openSec = toEpochSec(d.open_time);
-                const closeSec = toEpochSec(d.close_time);
-                const durSec = closeSec > openSec ? closeSec - openSec : 0;
-                const warm = isDeliveryCached(d);
-                const outcomeMasked = active && maskActiveOutcome;
-                const noted = hasStudyNoteContent(studyNotes?.[d.id]);
+              <div
+                style={{
+                  height: `${displayedDeliveries.length * DELIVERY_ROW_HEIGHT}px`,
+                  position: 'relative',
+                }}
+              >
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    transform: `translateY(${virtualStart * DELIVERY_ROW_HEIGHT}px)`,
+                  }}
+                >
+                  {visibleDeliveries.map((d) => {
+                    const subjKey = `delivery:${d.id}`;
+                    const active = selectedKey === subjKey;
+                    const isShort = d.side === 'short';
+                    const dir = isShort ? t('review.dir.short') : t('review.dir.long');
+                    const win = d.realized_pnl >= 0;
+                    const openSec = toEpochSec(d.open_time);
+                    const closeSec = toEpochSec(d.close_time);
+                    const durSec = closeSec > openSec ? closeSec - openSec : 0;
+                    const warm = isDeliveryCached(d);
+                    const outcomeMasked = active && maskActiveOutcome;
+                    const noted = hasStudyNoteContent(studyNotes?.[d.id]);
 
-                return (
-                  <button
-                    key={d.id}
-                    ref={active ? activeRowRef : null}
-                    type="button"
-                    onClick={() => onSelectSubject({ kind: 'delivery', id: d.id, delivery: d })}
-                    className="kairos-list-item kairos-row relative flex w-full flex-col gap-0.5 border-b px-2.5 py-2 text-left"
-                    style={{
-                      backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
-                      borderColor: 'var(--border-hairline)',
-                    }}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-r-full"
-                      style={{
-                        backgroundColor: active
-                          ? 'var(--accent-brand)'
-                          : win
-                            ? 'var(--candle-bull)'
-                            : 'var(--candle-bear)',
-                      }}
-                    />
-
-                    <div className="flex w-full items-center justify-between gap-1.5 pl-1">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        {noted ? (
-                          <span
-                            title={t('review.study.hasNote')}
-                            aria-label={t('review.study.hasNote')}
-                            className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
-                            style={{ backgroundColor: 'var(--accent-brand)' }}
-                          />
-                        ) : null}
-                        <span
-                          className="truncate font-mono text-[11px] font-semibold tabular-nums"
-                          style={{ color: 'var(--text-primary)' }}
-                        >
-                          {cleanSymbol(d.symbol)}
-                        </span>
-                        <span
-                          className="shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums"
-                          style={{
-                            backgroundColor: isShort
-                              ? 'var(--candle-bear-soft)'
-                              : 'var(--candle-bull-soft)',
-                            borderColor: isShort
-                              ? 'color-mix(in srgb, var(--candle-bear) 32%, transparent)'
-                              : 'color-mix(in srgb, var(--candle-bull) 32%, transparent)',
-                            color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
-                          }}
-                        >
-                          {dir} {fmtLev(d.leverage)}
-                        </span>
-                      </div>
-
-                      <span
-                        title={outcomeMasked ? t('review.study.maskedValue') : undefined}
-                        aria-label={outcomeMasked ? t('review.study.maskedValue') : undefined}
-                        className="shrink-0 font-mono text-[11px] font-semibold tabular-nums"
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => onSelectSubject({ kind: 'delivery', id: d.id, delivery: d })}
+                        className="kairos-list-item kairos-row relative box-border flex h-[54px] w-full flex-col justify-center gap-0.5 border-b px-2.5 text-left"
                         style={{
-                          color: outcomeMasked
-                            ? 'var(--text-muted)'
-                            : win
-                              ? 'var(--pnl-pos)'
-                              : 'var(--pnl-neg)',
+                          backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
+                          borderColor: 'var(--border-hairline)',
                         }}
                       >
-                        {outcomeMasked ? '···' : fmtUsd(d.realized_pnl, true)}
-                      </span>
-                    </div>
-
-                    <div
-                      className="flex w-full items-center justify-between gap-1 pl-1 font-mono text-[10px] tabular-nums"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      <span className="truncate">
-                        {fmtShortStamp(openSec)}
-                        {!outcomeMasked && durSec > 0 ? ` · ${fmtDurationSec(durSec)}` : ''}
-                      </span>
-
-                      <span className="flex shrink-0 items-center gap-1.5">
                         <span
-                          title={outcomeMasked ? t('review.study.maskedValue') : undefined}
+                          aria-hidden="true"
+                          className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-r-full"
                           style={{
-                            color: outcomeMasked
-                              ? 'var(--text-muted)'
-                              : d.roi_pct >= 0
-                                ? 'var(--pnl-pos)'
-                                : 'var(--pnl-neg)',
+                            backgroundColor: active
+                              ? 'var(--accent-brand)'
+                              : win
+                                ? 'var(--candle-bull)'
+                                : 'var(--candle-bear)',
                           }}
-                        >
-                          {outcomeMasked ? '···' : fmtPctPoints(d.roi_pct, 1)}
-                        </span>
-                        {warm ? (
-                          <span
-                            title={t('review.tape.cachedTitle')}
-                            aria-label={t('review.tape.cached')}
-                            className="inline-flex items-center gap-0.5 text-[9px]"
-                            style={{ color: 'var(--text-muted)' }}
-                          >
+                        />
+
+                        <div className="flex w-full items-center justify-between gap-1.5 pl-1">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            {noted ? (
+                              <span
+                                title={t('review.study.hasNote')}
+                                aria-label={t('review.study.hasNote')}
+                                className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: 'var(--accent-brand)' }}
+                              />
+                            ) : null}
                             <span
-                              className="inline-block h-1.5 w-1.5 rounded-full"
-                              style={{ backgroundColor: 'var(--accent-info)' }}
-                            />
-                            <span>{t('review.tape.cached')}</span>
+                              className="truncate font-mono text-[11px] font-semibold tabular-nums"
+                              style={{ color: 'var(--text-primary)' }}
+                            >
+                              {cleanSymbol(d.symbol)}
+                            </span>
+                            <span
+                              className="shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums"
+                              style={{
+                                backgroundColor: isShort
+                                  ? 'var(--candle-bear-soft)'
+                                  : 'var(--candle-bull-soft)',
+                                borderColor: isShort
+                                  ? 'color-mix(in srgb, var(--candle-bear) 32%, transparent)'
+                                  : 'color-mix(in srgb, var(--candle-bull) 32%, transparent)',
+                                color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
+                              }}
+                            >
+                              {dir} {fmtLev(d.leverage)}
+                            </span>
+                          </div>
+
+                          <span
+                            title={outcomeMasked ? t('review.study.maskedValue') : undefined}
+                            aria-label={outcomeMasked ? t('review.study.maskedValue') : undefined}
+                            className="shrink-0 font-mono text-[11px] font-semibold tabular-nums"
+                            style={{
+                              color: outcomeMasked
+                                ? 'var(--text-muted)'
+                                : win
+                                  ? 'var(--pnl-pos)'
+                                  : 'var(--pnl-neg)',
+                            }}
+                          >
+                            {outcomeMasked ? '···' : fmtUsd(d.realized_pnl, true)}
                           </span>
-                        ) : null}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })
+                        </div>
+
+                        <div
+                          className="flex w-full items-center justify-between gap-1 pl-1 font-mono text-[10px] tabular-nums"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          <span className="truncate">
+                            {fmtShortStamp(openSec)}
+                            {!outcomeMasked && durSec > 0 ? ` · ${fmtDurationSec(durSec)}` : ''}
+                          </span>
+
+                          <span className="flex shrink-0 items-center gap-1.5">
+                            <span
+                              title={outcomeMasked ? t('review.study.maskedValue') : undefined}
+                              style={{
+                                color: outcomeMasked
+                                  ? 'var(--text-muted)'
+                                  : d.roi_pct >= 0
+                                    ? 'var(--pnl-pos)'
+                                    : 'var(--pnl-neg)',
+                              }}
+                            >
+                              {outcomeMasked ? '···' : fmtPctPoints(d.roi_pct, 1)}
+                            </span>
+                            {warm ? (
+                              <span
+                                title={t('review.tape.cachedTitle')}
+                                aria-label={t('review.tape.cached')}
+                                className="inline-flex items-center gap-0.5 text-[9px]"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                <span
+                                  className="inline-block h-1.5 w-1.5 rounded-full"
+                                  style={{ backgroundColor: 'var(--accent-info)' }}
+                                />
+                                <span>{t('review.tape.cached')}</span>
+                              </span>
+                            ) : null}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             )}
           </div>
         </>
