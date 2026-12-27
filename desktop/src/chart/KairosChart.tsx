@@ -455,6 +455,7 @@ function toChartOptions(
   theme: ChartTheme,
   locale: Locale,
   overrides?: ChartFormatOverrides,
+  includeInitialViewport = true,
 ) {
   return {
     layout: {
@@ -491,8 +492,7 @@ function toChartOptions(
       borderColor: theme.borderHairline,
       timeVisible: true,
       secondsVisible: false,
-      rightOffset: 6,
-      barSpacing: 8,
+      ...(includeInitialViewport ? { rightOffset: 6, barSpacing: 8 } : {}),
       minBarSpacing: 0.5,
       shiftVisibleRangeOnNewBar: !overrides?.disableAutoShiftRight,
       tickMarkFormatter: (time: Time, tickMarkType: TickMarkType) =>
@@ -1307,26 +1307,66 @@ const KairosChart = memo(function KairosChart({
   }, [chartId, followLatest, schedulePaintOverlay]);
 
   // Apply theme, locale & blind formatter updates live without recreating chart
+  // or resetting the user's current visible viewport (time/logical range & zoom).
   useEffect(() => {
     const bundle = bundleRef.current;
     if (!bundle) return;
-    bundle.chart.applyOptions(
-      toChartOptions(theme, locale, {
-        tickFormatter: tickFormatterOverride,
-        timeFormatter: timeFormatterOverride,
-        priceFormatter: priceFormatterOverride,
-        disableAutoShiftRight,
-      }),
-    );
-    bundle.candleSeries.applyOptions({
-      upColor: theme.candleBull,
-      downColor: theme.candleBear,
-      wickUpColor: theme.candleBullWick,
-      wickDownColor: theme.candleBearWick,
-      borderUpColor: theme.candleBull,
-      borderDownColor: theme.candleBear,
-    });
-    bundle.primitive.refreshTheme(theme);
+    let savedLogical: { from: number; to: number } | null = null;
+    try {
+      const lr = bundle.chart.timeScale().getVisibleLogicalRange();
+      if (lr && Number.isFinite(lr.from) && Number.isFinite(lr.to)) {
+        savedLogical = { from: lr.from, to: lr.to };
+      }
+    } catch {
+      savedLogical = null;
+    }
+
+    isRestoringPrependRef.current = true;
+    try {
+      bundle.chart.applyOptions(
+        toChartOptions(
+          theme,
+          locale,
+          {
+            tickFormatter: tickFormatterOverride,
+            timeFormatter: timeFormatterOverride,
+            priceFormatter: priceFormatterOverride,
+            disableAutoShiftRight,
+          },
+          false,
+        ),
+      );
+      bundle.candleSeries.applyOptions({
+        upColor: theme.candleBull,
+        downColor: theme.candleBear,
+        wickUpColor: theme.candleBullWick,
+        wickDownColor: theme.candleBearWick,
+        borderUpColor: theme.candleBull,
+        borderDownColor: theme.candleBear,
+      });
+      const currentBars = barsRef.current;
+      if (currentBars.length > 0 && didInitViewRef.current) {
+        const bullVolColor = withAlpha(theme.candleBull, 0.22);
+        const bearVolColor = withAlpha(theme.candleBear, 0.22);
+        bundle.volumeSeries.setData(
+          currentBars.map((b) => ({
+            time: b.time as Time,
+            value: b.volume,
+            color: b.close >= b.open ? bullVolColor : bearVolColor,
+          })),
+        );
+      }
+      bundle.primitive.refreshTheme(theme);
+      if (savedLogical) {
+        try {
+          bundle.chart.timeScale().setVisibleLogicalRange(savedLogical);
+        } catch {
+          // Ignore restore error if range became invalid.
+        }
+      }
+    } finally {
+      isRestoringPrependRef.current = false;
+    }
     paintOverlayRef.current();
   }, [
     theme,
@@ -1358,8 +1398,9 @@ const KairosChart = memo(function KairosChart({
     const firstOpen = bars[0]?.open ?? null;
     const checkIdx = prevLenRef.current >= 2 ? prevLenRef.current - 2 : 0;
     const checkClose = bars[checkIdx]?.close ?? null;
-    const bullVolColor = withAlpha(theme.candleBull, 0.22);
-    const bearVolColor = withAlpha(theme.candleBear, 0.22);
+    const currentTheme = themeRef.current;
+    const bullVolColor = withAlpha(currentTheme.candleBull, 0.22);
+    const bearVolColor = withAlpha(currentTheme.candleBear, 0.22);
     const canIncrementalUpdate =
       prevSeriesKeyRef.current === seriesKey &&
       prevFirstTimeRef.current === firstTime &&
@@ -1505,7 +1546,7 @@ const KairosChart = memo(function KairosChart({
       renderLegendRef.current(bars[bars.length - 1]);
     }
     paintOverlayRef.current();
-  }, [bars, symbol, timeframe, sessionKey, theme, visibleRange, followLatest, chartEpoch]);
+  }, [bars, symbol, timeframe, sessionKey, visibleRange, followLatest, chartEpoch]);
 
   // Apply explicit visibleRange updates when requested by parent (e.g. jump to ticket anchor)
   useEffect(() => {
