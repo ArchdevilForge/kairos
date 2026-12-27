@@ -25,7 +25,6 @@ import {
   TIMEFRAME_SECONDS,
   fmtCompactUsd,
   fmtDateTimeSec,
-  fmtDurationSec,
   fmtPctPoints,
   fmtPrice,
   fmtR,
@@ -145,6 +144,19 @@ function fmtLev(lev: number | null | undefined): string {
 function fmtShortStamp(epochSec: number): string {
   const full = fmtDateTimeSec(epochSec);
   return full.length >= 16 ? full.slice(5) : full;
+}
+
+function fmtCompactDurationSec(sec: number | null | undefined): string {
+  if (sec == null || !Number.isFinite(sec) || sec <= 0) return '';
+  if (sec < 60) return '<1m';
+  const totalMin = Math.round(sec / 60);
+  if (totalMin < 60) return `${totalMin}m`;
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  if (h < 24) return m > 0 ? `${h}h${m}m` : `${h}h`;
+  const d = Math.floor(h / 24);
+  const rh = h % 24;
+  return rh > 0 ? `${d}d${rh}h` : `${d}d`;
 }
 
 const DELIVERY_ROW_HEIGHT = 54;
@@ -589,7 +601,7 @@ export function ReviewTapeRail({
                         >
                           <span>
                             {fmtShortStamp(Math.floor((tr.entry_time_ms || tr.exit_time_ms) / 1000))}
-                            {durSec > 0 ? ` · ${fmtDurationSec(durSec)}` : ''}
+                            {durSec > 0 ? ` · ${fmtCompactDurationSec(durSec)}` : ''}
                           </span>
                           <span
                             className="font-medium"
@@ -1309,7 +1321,7 @@ export function ReviewTapeRail({
                           <div className="flex min-w-0 items-center gap-1 overflow-hidden">
                             <span className="truncate">
                               {fmtShortStamp(openSec)}
-                              {!outcomeMasked && durSec > 0 ? ` · ${fmtDurationSec(durSec)}` : ''}
+                              {!outcomeMasked && durSec > 0 ? ` · ${fmtCompactDurationSec(durSec)}` : ''}
                             </span>
                             {posSize.notionalUsd != null ? (
                               <span
