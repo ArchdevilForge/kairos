@@ -61,6 +61,18 @@ function fmtLev(lev: number | null | undefined): string {
   return `${Number(lev.toFixed(1))}x`;
 }
 
+function calcLiqBufferPct(pos: PositionSnapshot): number | null {
+  if (!Number.isFinite(pos.liq_price) || pos.liq_price <= 0) return null;
+  if (!Number.isFinite(pos.mark_price) || pos.mark_price <= 0) return null;
+  const sideUpper = pos.position_side.trim().toUpperCase();
+  const isShort = sideUpper === 'SHORT' ? true : sideUpper === 'LONG' ? false : pos.qty < 0;
+  const dist = isShort
+    ? (pos.liq_price - pos.mark_price) / pos.mark_price
+    : (pos.mark_price - pos.liq_price) / pos.mark_price;
+  if (!Number.isFinite(dist)) return null;
+  return Math.max(0, dist * 100);
+}
+
 export function StatsWorkspace({
   client,
   bootstrap,
@@ -359,7 +371,7 @@ export function StatsWorkspace({
       className="h-full w-full overflow-y-auto"
       style={{ backgroundColor: 'var(--bg-canvas)' }}
     >
-      <div className="mx-auto max-w-[1120px] space-y-8 px-4 py-6 sm:space-y-10 sm:px-8 sm:py-9">
+      <div className="mx-auto max-w-[1120px] space-y-6 px-4 py-5 sm:px-8 sm:py-6">
         {/* Header */}
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
@@ -466,6 +478,55 @@ export function StatsWorkspace({
                   : 'neg'
                 : undefined
             }
+            capacityMeter={
+              <div
+                className="mt-2 flex items-center gap-2"
+                aria-label={t('stats.positions.trancheTag', {
+                  used: formatTrancheCount(statsTrancheUsage.usedTranches),
+                })}
+              >
+                <div className="grid flex-1 grid-cols-3 gap-1.5" aria-hidden="true">
+                  {[0, 1, 2].map((idx) => {
+                    const fill = Math.max(
+                      0,
+                      Math.min(1, statsTrancheUsage.usedTranches - idx),
+                    );
+                    return (
+                      <div
+                        key={idx}
+                        className="h-1.5 overflow-hidden rounded-full border"
+                        style={{
+                          backgroundColor: 'var(--bg-elevated)',
+                          borderColor:
+                            fill > 0 ? 'var(--accent-brand)' : 'var(--border-hairline)',
+                        }}
+                      >
+                        {fill > 0 ? (
+                          <div
+                            className="h-full rounded-full transition-[width] duration-300"
+                            style={{
+                              width: `${Math.round(fill * 100)}%`,
+                              backgroundColor: 'var(--accent-brand)',
+                            }}
+                          />
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+                <span
+                  className="shrink-0 whitespace-nowrap font-mono text-[10.5px] font-medium tabular-nums"
+                  style={{
+                    color:
+                      statsTrancheUsage.usedTranches > 0
+                        ? 'var(--accent-brand-text)'
+                        : 'var(--text-muted)',
+                  }}
+                >
+                  {formatTrancheCount(statsTrancheUsage.usedTranches)}/3
+                </span>
+              </div>
+            }
             sub={
               trancheSummaryText ||
               t('stats.metric.openRiskSub', {
@@ -488,7 +549,7 @@ export function StatsWorkspace({
         {/* Equity Curve */}
         <EquityCurve
           points={stats.equity_curve ?? []}
-          height={252}
+          height={224}
           walletSummary={t('stats.walletSummary', {
             exchange: exchangeLabel,
             balance: fmtUsd(recon.wallet_balance_usd),
@@ -501,15 +562,15 @@ export function StatsWorkspace({
         {openPositions.length > 0 ? (
           <section className="kairos-contain-panel">
             <h2
-              className="mb-3 border-b pb-2.5 font-editorial text-[19px] font-medium tracking-[-0.015em]"
+              className="mb-2.5 border-b pb-2 font-editorial text-[19px] font-medium tracking-[-0.015em]"
               style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
             >
               {t('stats.positions.title')}
             </h2>
             <div className="overflow-x-auto">
-              <div className="min-w-[600px]">
+              <div className="min-w-[640px]">
                 <div
-                  className="grid grid-cols-[1.15fr_1fr_1.1fr_1.2fr_1.1fr_0.9fr_1.2fr] gap-3 border-b px-2.5 pb-2.5 text-[10.5px] font-medium tracking-[0.02em]"
+                  className="grid grid-cols-[1.15fr_1fr_1.1fr_1.15fr_1.05fr_1fr_1.25fr] gap-3 border-b px-2.5 pb-2 text-[10.5px] font-medium tracking-[0.02em]"
                   style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }}
                 >
                   <span>{t('stats.positions.colSymbol')}</span>
@@ -538,12 +599,35 @@ export function StatsWorkspace({
                       : posVal / Math.max(1, pos.leverage);
                   const posTranches = calcEquivalentTranches(trancheRefCapital, margin);
                   const roe = margin > 0 ? (pos.unrealized_pnl / margin) * 100 : null;
+                  const liqBufferPct = calcLiqBufferPct(pos);
+                  const liqBarWidth =
+                    liqBufferPct != null
+                      ? Math.max(6, Math.min(100, (liqBufferPct / 25) * 100))
+                      : 0;
+                  const liqTextColor =
+                    liqBufferPct == null
+                      ? 'var(--state-warn)'
+                      : liqBufferPct < 5
+                        ? 'var(--pnl-neg)'
+                        : liqBufferPct < 12
+                          ? 'var(--state-warn)'
+                          : 'var(--pnl-pos)';
+                  const liqBarColor =
+                    liqBufferPct == null
+                      ? 'var(--state-warn)'
+                      : liqBufferPct < 5
+                        ? 'var(--candle-bear)'
+                        : liqBufferPct < 12
+                          ? 'var(--state-warn)'
+                          : 'var(--candle-bull)';
+                  const roeBarWidth =
+                    roe != null ? Math.max(6, Math.min(100, (Math.abs(roe) / 50) * 100)) : 0;
                   return (
                     <button
                       key={`${pos.symbol}:${pos.position_side}`}
                       type="button"
                       onClick={() => handleDrillPosition(pos)}
-                      className="group grid w-full grid-cols-[1.15fr_1fr_1.1fr_1.2fr_1.1fr_0.9fr_1.2fr] items-center gap-3 px-2.5 py-3.5 text-left font-mono text-[11.5px] tabular-nums transition-colors duration-150 hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
+                      className="group grid w-full grid-cols-[1.15fr_1fr_1.1fr_1.15fr_1.05fr_1fr_1.25fr] items-center gap-3 px-2.5 py-3 text-left font-mono text-[11.5px] tabular-nums transition-colors duration-150 hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
                       title={t('stats.recent.openReview')}
                     >
                       <span
@@ -576,10 +660,16 @@ export function StatsWorkspace({
                         <span className="block whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>
                           {fmtCompactQty(pos.qty)} {baseCoin(pos.symbol)}
                         </span>
-                        <span className="inline-flex flex-wrap items-center justify-end gap-x-1.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                        <span className="mt-0.5 inline-flex flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>
                           <span className="whitespace-nowrap">{fmtUsd(posVal)}</span>
                           {posTranches != null ? (
-                            <span className="whitespace-nowrap">
+                            <span
+                              className="whitespace-nowrap rounded-full border px-1.5 py-0 text-[9.5px] leading-[15px]"
+                              style={{
+                                borderColor: 'var(--border-hairline)',
+                                color: 'var(--accent-brand-text)',
+                              }}
+                            >
                               {t('stats.positions.trancheTag', { used: formatTrancheCount(posTranches) })}
                             </span>
                           ) : null}
@@ -601,11 +691,36 @@ export function StatsWorkspace({
                           {pos.stop_loss && pos.stop_loss > 0 ? fmtPrice(pos.stop_loss) : '—'}
                         </span>
                       </span>
-                      <span
-                        className="whitespace-nowrap text-right"
-                        style={{ color: pos.liq_price > 0 ? 'var(--state-warn)' : 'var(--text-muted)' }}
-                      >
-                        {pos.liq_price > 0 ? fmtPrice(pos.liq_price) : '—'}
+                      <span className="text-right">
+                        <span
+                          className="block whitespace-nowrap"
+                          style={{ color: pos.liq_price > 0 ? liqTextColor : 'var(--text-muted)' }}
+                        >
+                          {pos.liq_price > 0 ? fmtPrice(pos.liq_price) : '—'}
+                        </span>
+                        {liqBufferPct != null ? (
+                          <span className="mt-1 flex items-center justify-end gap-1.5">
+                            <span
+                              className="block h-1 w-10 overflow-hidden rounded-full"
+                              style={{ backgroundColor: 'var(--bg-elevated)' }}
+                              aria-hidden="true"
+                            >
+                              <span
+                                className="block h-full rounded-full transition-[width] duration-300"
+                                style={{
+                                  width: `${Math.round(liqBarWidth)}%`,
+                                  backgroundColor: liqBarColor,
+                                }}
+                              />
+                            </span>
+                            <span
+                              className="whitespace-nowrap text-[9.5px] tabular-nums"
+                              style={{ color: 'var(--text-secondary)' }}
+                            >
+                              {liqBufferPct.toFixed(1)}%
+                            </span>
+                          </span>
+                        ) : null}
                       </span>
                       <span className="text-right">
                         <span
@@ -617,13 +732,29 @@ export function StatsWorkspace({
                           {fmtUsd(pos.unrealized_pnl, true)}
                         </span>
                         {roe != null ? (
-                          <span
-                            className="block whitespace-nowrap text-[10px]"
-                            style={{
-                              color: roe >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
-                            }}
-                          >
-                            {fmtPctPoints(roe, 1)}
+                          <span className="mt-1 flex items-center justify-end gap-1.5">
+                            <span
+                              className="block h-1 w-10 overflow-hidden rounded-full"
+                              style={{ backgroundColor: 'var(--bg-elevated)' }}
+                              aria-hidden="true"
+                            >
+                              <span
+                                className="block h-full rounded-full transition-[width] duration-300"
+                                style={{
+                                  width: `${Math.round(roeBarWidth)}%`,
+                                  backgroundColor:
+                                    roe >= 0 ? 'var(--candle-bull)' : 'var(--candle-bear)',
+                                }}
+                              />
+                            </span>
+                            <span
+                              className="whitespace-nowrap text-[10px] tabular-nums"
+                              style={{
+                                color: roe >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                              }}
+                            >
+                              {fmtPctPoints(roe, 1)}
+                            </span>
                           </span>
                         ) : null}
                       </span>
@@ -992,6 +1123,7 @@ function MetricCard({
   secondaryTone = 'muted',
   sub,
   subItems,
+  capacityMeter,
   tone,
 }: {
   label: string;
@@ -1000,6 +1132,7 @@ function MetricCard({
   secondaryTone?: 'pos' | 'neg' | 'warn' | 'muted' | 'neutral';
   sub: string;
   subItems?: string[];
+  capacityMeter?: React.ReactNode;
   tone: 'pos' | 'neg' | 'warn' | 'neutral';
 }) {
   const valueColor =
@@ -1025,7 +1158,7 @@ function MetricCard({
   const resolvedSubItems = (subItems ?? sub.split(' · ')).filter(Boolean);
 
   return (
-    <div className="flex flex-col justify-between px-0 py-5 sm:px-5 lg:py-6 lg:first:pl-0 lg:last:pr-0">
+    <div className="flex flex-col justify-between px-0 py-4 sm:px-5 lg:py-4 lg:first:pl-0 lg:last:pr-0">
       <div>
         <div
           className="text-[11px] font-medium tracking-[0.02em]"
@@ -1033,7 +1166,7 @@ function MetricCard({
         >
           {label}
         </div>
-        <div className="mt-2 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+        <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
           <span
             className="editorial-figure text-[28px] leading-[1.12] font-normal whitespace-nowrap"
             style={{ color: valueColor }}
@@ -1049,9 +1182,10 @@ function MetricCard({
             </span>
           ) : null}
         </div>
+        {capacityMeter ?? null}
       </div>
       <div
-        className="mt-3 flex flex-col gap-0.5 font-mono text-[10.5px] leading-[1.45] tabular-nums"
+        className="mt-2.5 flex flex-col gap-0.5 font-mono text-[10.5px] leading-[1.45] tabular-nums"
         style={{ color: 'var(--text-muted)' }}
       >
         {resolvedSubItems.map((part, idx) => (

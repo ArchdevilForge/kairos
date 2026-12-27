@@ -2354,31 +2354,47 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                 </span>
               </div>
 
-              {/* 3-Slot Visual Tranche Bar */}
+              {/* 3-Slot Editorial Capsule Meter */}
               <div className="grid grid-cols-3 gap-1.5" aria-hidden="true">
                 {Array.from({ length: DEFAULT_TOTAL_TRANCHES }, (_, idx) => {
                   const slot = idx + 1;
                   const usedFill = Math.max(0, Math.min(1, trancheUsage.usedTranches - idx));
+                  const isFullSlot = usedFill >= 0.99;
+                  const isPartialSlot = usedFill > 0 && !isFullSlot;
                   const pendingSelected = !position && plannedTranches >= slot - 0.03;
                   return (
                     <div
                       key={slot}
-                      className="h-1 overflow-hidden rounded-full transition-[background-color,border-color] duration-150"
+                      className="relative flex h-5 items-center justify-center overflow-hidden rounded-full border font-mono text-[9.5px] font-medium whitespace-nowrap tabular-nums transition-[background-color,border-color,color] duration-150"
                       style={{
-                        backgroundColor: pendingSelected
-                          ? 'var(--accent-brand-soft)'
-                          : 'var(--bg-hover)',
+                        backgroundColor: isFullSlot
+                          ? 'var(--accent-brand)'
+                          : pendingSelected
+                            ? 'var(--accent-brand-soft)'
+                            : isPartialSlot
+                              ? 'transparent'
+                              : 'var(--bg-elevated)',
+                        borderColor:
+                          isFullSlot || isPartialSlot || pendingSelected
+                            ? 'var(--accent-brand)'
+                            : 'var(--border-hairline)',
+                        color: isFullSlot
+                          ? 'var(--bg-canvas)'
+                          : isPartialSlot || pendingSelected
+                            ? 'var(--accent-brand-text)'
+                            : 'var(--text-muted)',
                       }}
                     >
-                      {usedFill > 0 ? (
+                      {isPartialSlot ? (
                         <div
-                          className="h-full rounded-full transition-[width,background-color] duration-150"
+                          className="absolute bottom-0 left-0 h-[3px] rounded-full transition-[width] duration-200"
                           style={{
                             width: `${Math.round(usedFill * 100)}%`,
                             backgroundColor: 'var(--accent-brand)',
                           }}
                         />
                       ) : null}
+                      <span className="relative z-[1] whitespace-nowrap">{slot}/3</span>
                     </div>
                   );
                 })}
