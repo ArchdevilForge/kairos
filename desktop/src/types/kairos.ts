@@ -1153,7 +1153,34 @@ export interface TrainBlockSummary {
   calibration_ece: number;
 }
 
-export type TraderSource = 'binance' | 'okx' | 'hyperliquid';
+export type TraderSource = 'binance' | 'okx' | 'hyperliquid' | 'imported';
+
+export interface ImportedDeliveryInput {
+  symbol: string;
+  side: 'long' | 'short';
+  open_time: number;
+  close_time: number;
+  entry_price: number;
+  exit_price: number;
+  leverage: number;
+  size?: number;
+  margin?: number;
+  realized_pnl?: number;
+  roi_pct?: number;
+}
+
+export interface ImportTraderRequest {
+  nickname: string;
+  external_id?: string;
+  deliveries: ImportedDeliveryInput[];
+}
+
+export interface ImportTraderResponse {
+  trader: TraderProfile;
+  count: number;
+  skipped: number;
+  warnings: string[];
+}
 
 export interface TraderProfile {
   id: string;
@@ -1210,6 +1237,8 @@ export interface TraderListResponse {
   source: string;
   warnings?: string[];
   fetched_at: number;
+  cached?: boolean;
+  stale?: boolean;
 }
 
 export interface TraderRecordsResponse {

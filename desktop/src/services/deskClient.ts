@@ -6,6 +6,8 @@ import type {
   ChartDrawingItem,
   CreateDrawingRequest,
   CycleMap,
+  ImportTraderRequest,
+  ImportTraderResponse,
   MarketBarsResponse,
   ReplayStateResponse,
   StatsPayload,
@@ -525,6 +527,26 @@ export class DeskClient {
       deliveries: res.deliveries ?? [],
       positions: res.positions ?? [],
     };
+  }
+
+  async importTraderDeliveries(
+    payload: ImportTraderRequest,
+  ): Promise<ImportTraderResponse> {
+    const res = await this.request<ImportTraderResponse>('/api/v1/traders/import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return {
+      ...res,
+      warnings: res.warnings ?? [],
+    };
+  }
+
+  async deleteImportedTrader(id: string): Promise<{ ok: boolean; id: string }> {
+    return this.request<{ ok: boolean; id: string }>(
+      `/api/v1/traders/import/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    );
   }
 
   async getReplayState(params: {

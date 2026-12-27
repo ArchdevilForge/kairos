@@ -39,6 +39,8 @@ import {
   StoryboardActBar,
   StudyNotebookRail,
 } from '../components/StoryboardStudyDeck';
+import { TraderImportModal } from '../components/TraderImportModal';
+import { useToast } from '../components/ToastViewport';
 import {
   computeDeliveryMetrics,
   emptyStudyNote,
@@ -64,6 +66,7 @@ import {
   type ChartDrawingItem,
   type ChartDrawingPoint,
   type DrawingKind,
+  type ImportTraderResponse,
   type MetricsPoint,
   type PositionSnapshot,
   type ReviewWorkspaceProps,
@@ -309,9 +312,10 @@ function resolveInitialReviewTarget(
   };
 }
 
-function sourceShort(src: TraderSource): string {
+function sourceShort(src: TraderSource, importedLabel: string): string {
   if (src === 'binance') return 'BN';
   if (src === 'okx') return 'OKX';
+  if (src === 'imported') return importedLabel;
   return 'HL';
 }
 
@@ -327,6 +331,7 @@ export function ReviewWorkspace({
   syncingAccount = false,
 }: ReviewWorkspaceProps) {
   const { t } = useI18n();
+  const { pushToast } = useToast();
   const traderOverlay = useTraderOverlay(client);
 
   const [railOpen, setRailOpen] = useState(true);
@@ -346,6 +351,8 @@ export function ReviewWorkspace({
   const [deliveriesError, setDeliveriesError] = useState<string | null>(null);
   const [deliveriesHidden, setDeliveriesHidden] = useState(false);
   const [deliveriesRefreshNonce, setDeliveriesRefreshNonce] = useState(0);
+  const [tradersRefreshNonce, setTradersRefreshNonce] = useState(0);
+  const [importModalOpen, setImportModalOpen] = useState(false);
   const [cacheRev, setCacheRev] = useState(0);
   const [loadTiming, setLoadTiming] = useState<LoadTimingBadge | null>(null);
 
@@ -564,7 +571,7 @@ export function ReviewWorkspace({
       window.clearTimeout(timer);
       ac.abort();
     };
-  }, [client, sourceMode, traderSourceFilter, traderSearch]);
+  }, [client, sourceMode, traderSourceFilter, traderSearch, tradersRefreshNonce]);
 
   // Fetch completed deliveries for active trader
   useEffect(() => {
@@ -641,6 +648,62 @@ export function ReviewWorkspace({
   const handleRefreshDeliveries = useCallback(() => {
     setDeliveriesRefreshNonce((n) => n + 1);
   }, []);
+
+  const handleTraderImported = useCallback(
+    (res: ImportTraderResponse) => {
+      setImportModalOpen(false);
+      stopLifecyclePlayback();
+      setPlaying(false);
+      setSourceMode('traders');
+      setTraderSourceFilter((prev) => (prev === 'all' || prev === 'imported' ? prev : 'all'));
+      setActiveTrader(res.trader);
+      setSelectedKey('');
+      setDeliveriesRefreshNonce((n) => n + 1);
+      setTradersRefreshNonce((n) => n + 1);
+      pushToast({
+        tone: 'success',
+        title: t('review.import.toastSuccess', {
+          name: res.trader.nickname,
+          count: res.count,
+        }),
+        durationMs: 3200,
+      });
+    },
+    [pushToast, stopLifecyclePlayback, t],
+  );
+
+  const handleDeleteImportedTrader = useCallback(
+    async (trader: TraderProfile) => {
+      try {
+        await client.deleteImportedTrader(trader.id);
+        if (traderOverlay.selected.some((s) => s.id === trader.id)) {
+          traderOverlay.toggleTrader(trader);
+        }
+        if (activeTrader?.id === trader.id) {
+          stopLifecyclePlayback();
+          setPlaying(false);
+          setActiveTrader(null);
+          setDeliveries([]);
+          setSelectedKey('');
+        }
+        setTraders((prev) => prev.filter((item) => item.id !== trader.id));
+        setTradersRefreshNonce((n) => n + 1);
+        pushToast({
+          tone: 'info',
+          title: t('review.import.toastDeleted', { name: trader.nickname }),
+          durationMs: 2600,
+        });
+      } catch (err) {
+        pushToast({
+          tone: 'error',
+          title: t('review.import.toastDeleteFailed'),
+          description: err instanceof Error ? err.message : String(err),
+          durationMs: 3600,
+        });
+      }
+    },
+    [activeTrader, client, pushToast, stopLifecyclePlayback, t, traderOverlay],
+  );
 
   // Resolve current SelectedSubject
   const selectedSubject = useMemo<ReviewTapeSubject | null>(() => {
@@ -2173,7 +2236,7 @@ export function ReviewWorkspace({
               className="rounded px-1 py-0.5 text-[9px] font-semibold"
               style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}
             >
-              {sourceShort(d.source)}
+              {sourceShort(d.source, t('review.tape.sourceImported'))}
             </span>
             <span className="max-w-[120px] truncate font-sans font-medium" style={{ color: 'var(--text-primary)' }}>
               {d.trader_name}
@@ -2540,9 +2603,18 @@ export function ReviewWorkspace({
         deliveriesError={deliveriesError}
         deliveriesHidden={deliveriesHidden}
         onRefreshDeliveries={handleRefreshDeliveries}
+        onOpenImport={() => setImportModalOpen(true)}
+        onDeleteImportedTrader={handleDeleteImportedTrader}
         isDeliveryCached={isDeliveryCached}
         maskActiveOutcome={deliveryOutcomeMasked}
         studyNotes={studyNotes}
+      />
+
+      <TraderImportModal
+        open={importModalOpen}
+        onClose={() => setImportModalOpen(false)}
+        client={client}
+        onImported={handleTraderImported}
       />
 
       {/* Right Main Full-Width Replay Stage */}

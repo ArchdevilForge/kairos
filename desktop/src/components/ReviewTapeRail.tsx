@@ -7,6 +7,8 @@ import {
   Pin,
   RefreshCw,
   Search,
+  Trash2,
+  Upload,
 } from 'lucide-react';
 import { SegmentedControl, type SegmentedOption } from './SegmentedControl';
 import { useI18n } from '../i18n';
@@ -111,9 +113,10 @@ function fmtShortStamp(epochSec: number): string {
   return full.length >= 16 ? full.slice(5) : full;
 }
 
-function sourceTag(src: TraderSource): string {
+function sourceTag(src: TraderSource, importedLabel: string): string {
   if (src === 'binance') return 'BN';
   if (src === 'okx') return 'OKX';
+  if (src === 'imported') return importedLabel;
   return 'HL';
 }
 
@@ -147,6 +150,8 @@ export interface ReviewTapeRailProps {
   deliveriesError: string | null;
   deliveriesHidden: boolean;
   onRefreshDeliveries: () => void;
+  onOpenImport?: () => void;
+  onDeleteImportedTrader?: (trader: TraderProfile) => void;
   isDeliveryCached: (delivery: TraderDelivery) => boolean;
   maskActiveOutcome?: boolean;
   studyNotes?: Record<string, DeliveryStudyNote>;
@@ -178,18 +183,24 @@ export function ReviewTapeRail({
   deliveriesError,
   deliveriesHidden,
   onRefreshDeliveries,
+  onOpenImport,
+  onDeleteImportedTrader,
   isDeliveryCached,
   maskActiveOutcome = false,
   studyNotes,
 }: ReviewTapeRailProps) {
   const { t } = useI18n();
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const activeRowRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
-    if (!dropdownOpen) return;
+    if (!dropdownOpen) {
+      setConfirmDeleteId(null);
+      return;
+    }
     const timer = window.setTimeout(() => searchInputRef.current?.focus(), 10);
     const onOutside = (e: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
@@ -534,16 +545,18 @@ export function ReviewTapeRail({
                   borderColor: 'var(--border-hairline)',
                 }}
               >
-                {(['all', 'binance', 'okx', 'hyperliquid'] as const).map((src) => {
+                {(['all', 'imported', 'binance', 'okx', 'hyperliquid'] as const).map((src) => {
                   const active = traderSourceFilter === src;
                   const label =
                     src === 'all'
                       ? t('review.tape.sourceAll')
-                      : src === 'binance'
-                        ? 'BN'
-                        : src === 'okx'
-                          ? 'OKX'
-                          : 'HL';
+                      : src === 'imported'
+                        ? t('review.tape.sourceImported')
+                        : src === 'binance'
+                          ? 'BN'
+                          : src === 'okx'
+                            ? 'OKX'
+                            : 'HL';
                   return (
                     <button
                       key={src}
@@ -560,6 +573,23 @@ export function ReviewTapeRail({
                   );
                 })}
               </div>
+              {onOpenImport ? (
+                <button
+                  type="button"
+                  onClick={onOpenImport}
+                  title={t('review.tape.importTitle')}
+                  aria-label={t('review.tape.importTitle')}
+                  className="kairos-btn flex h-6 shrink-0 items-center gap-1 rounded-[5px] border px-1.5 text-[10px] font-medium"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <Upload className="h-3 w-3" />
+                  <span>{t('review.tape.importBtn')}</span>
+                </button>
+              ) : null}
               <button
                 type="button"
                 onClick={onRefreshDeliveries}
@@ -597,7 +627,7 @@ export function ReviewTapeRail({
                           color: 'var(--text-secondary)',
                         }}
                       >
-                        {sourceTag(activeTrader.source)}
+                        {sourceTag(activeTrader.source, t('review.tape.sourceImported'))}
                       </span>
                       <span className="truncate font-medium">{activeTrader.nickname}</span>
                     </span>
@@ -689,63 +719,118 @@ export function ReviewTapeRail({
                         className="px-3 py-6 text-center text-[11px]"
                         style={{ color: 'var(--text-muted)' }}
                       >
-                        {tradersError || t('review.tape.traderEmpty')}
+                        {tradersError ||
+                          (traderSourceFilter === 'imported'
+                            ? t('review.tape.importedEmptyHint')
+                            : t('review.tape.traderEmpty'))}
                       </div>
                     ) : (
                       traders.map((tr) => {
                         const isCur = activeTrader?.id === tr.id;
+                        const isImported = tr.source === 'imported';
+                        const isConfirmingDelete = confirmDeleteId === tr.id;
                         return (
-                          <button
+                          <div
                             key={tr.id}
-                            type="button"
-                            role="option"
-                            aria-selected={isCur}
-                            onClick={() => {
-                              onSelectTrader(tr);
-                              setDropdownOpen(false);
-                            }}
-                            className="kairos-list-item kairos-row flex w-full items-center justify-between gap-2 border-b px-2.5 py-1.5 text-left text-[11px]"
+                            className="kairos-list-item kairos-row flex w-full items-center gap-1 border-b px-1.5 py-0.5"
                             style={{
                               backgroundColor: isCur ? 'var(--bg-elevated)' : 'transparent',
                               borderColor: 'var(--border-hairline)',
                             }}
                           >
-                            <div className="flex min-w-0 items-center gap-1.5">
-                              <span
-                                className="shrink-0 rounded px-1 py-0.5 font-mono text-[9px] font-semibold"
+                            <button
+                              type="button"
+                              role="option"
+                              aria-selected={isCur}
+                              onClick={() => {
+                                onSelectTrader(tr);
+                                setDropdownOpen(false);
+                              }}
+                              className="flex min-w-0 flex-1 items-center justify-between gap-2 px-1 py-1 text-left text-[11px]"
+                            >
+                              <div className="flex min-w-0 items-center gap-1.5">
+                                <span
+                                  className="shrink-0 rounded px-1 py-0.5 font-mono text-[9px] font-semibold"
+                                  style={{
+                                    backgroundColor: isImported
+                                      ? 'var(--accent-brand-soft)'
+                                      : 'var(--bg-canvas)',
+                                    color: isImported
+                                      ? 'var(--accent-brand-text)'
+                                      : 'var(--text-secondary)',
+                                  }}
+                                >
+                                  {sourceTag(tr.source, t('review.tape.sourceImported'))}
+                                </span>
+                                <span
+                                  className="truncate font-medium"
+                                  style={{ color: 'var(--text-primary)' }}
+                                >
+                                  {tr.nickname}
+                                </span>
+                                {isCur ? (
+                                  <Check
+                                    className="h-3 w-3 shrink-0"
+                                    style={{ color: 'var(--accent-brand-text)' }}
+                                  />
+                                ) : null}
+                              </div>
+                              <div className="flex shrink-0 items-center gap-2 font-mono text-[10px] tabular-nums">
+                                <span
+                                  style={{
+                                    color: tr.roi_30d >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                                  }}
+                                >
+                                  {fmtPctPoints(tr.roi_30d, 0)}
+                                </span>
+                                <span style={{ color: 'var(--text-muted)' }}>
+                                  {tr.win_rate > 0 ? `${tr.win_rate.toFixed(0)}%` : '—'}
+                                </span>
+                              </div>
+                            </button>
+                            {isImported && onDeleteImportedTrader ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (isConfirmingDelete) {
+                                    setConfirmDeleteId(null);
+                                    onDeleteImportedTrader(tr);
+                                  } else {
+                                    setConfirmDeleteId(tr.id);
+                                  }
+                                }}
+                                title={
+                                  isConfirmingDelete
+                                    ? t('review.tape.deleteConfirm')
+                                    : t('review.tape.deleteImported')
+                                }
+                                aria-label={
+                                  isConfirmingDelete
+                                    ? t('review.tape.deleteConfirm')
+                                    : t('review.tape.deleteImported')
+                                }
+                                className="kairos-btn shrink-0 rounded-[4px] border px-1 py-0.5 text-[9px] font-medium"
                                 style={{
-                                  backgroundColor: 'var(--bg-canvas)',
-                                  color: 'var(--text-secondary)',
+                                  backgroundColor: isConfirmingDelete
+                                    ? 'var(--candle-bear-soft)'
+                                    : 'transparent',
+                                  borderColor: isConfirmingDelete
+                                    ? 'var(--border-hairline)'
+                                    : 'transparent',
+                                  color: isConfirmingDelete
+                                    ? 'var(--pnl-neg)'
+                                    : 'var(--text-muted)',
                                 }}
                               >
-                                {sourceTag(tr.source)}
-                              </span>
-                              <span
-                                className="truncate font-medium"
-                                style={{ color: 'var(--text-primary)' }}
-                              >
-                                {tr.nickname}
-                              </span>
-                              {isCur ? (
-                                <Check
-                                  className="h-3 w-3 shrink-0"
-                                  style={{ color: 'var(--accent-brand-text)' }}
-                                />
-                              ) : null}
-                            </div>
-                            <div className="flex shrink-0 items-center gap-2 font-mono text-[10px] tabular-nums">
-                              <span
-                                style={{
-                                  color: tr.roi_30d >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
-                                }}
-                              >
-                                {fmtPctPoints(tr.roi_30d, 0)}
-                              </span>
-                              <span style={{ color: 'var(--text-muted)' }}>
-                                {tr.win_rate > 0 ? `${tr.win_rate.toFixed(0)}%` : '—'}
-                              </span>
-                            </div>
-                          </button>
+                                {isConfirmingDelete ? (
+                                  t('review.tape.deleteConfirm')
+                                ) : (
+                                  <Trash2 className="h-3 w-3" />
+                                )}
+                              </button>
+                            ) : null}
+                          </div>
                         );
                       })
                     )}

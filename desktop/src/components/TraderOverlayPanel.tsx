@@ -67,9 +67,10 @@ function stripQuote(sym: string): string {
   return sym.replace(/:USDT$/i, '');
 }
 
-function sourceLabel(src: TraderSource): string {
+function sourceLabel(src: TraderSource, importedLabel: string): string {
   if (src === 'binance') return 'BN';
   if (src === 'okx') return 'OKX';
+  if (src === 'imported') return importedLabel;
   return 'HL';
 }
 
@@ -336,7 +337,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
               className="inline-flex items-center rounded-[5px] border p-0.5"
               style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
             >
-              {(['all', 'binance', 'okx', 'hyperliquid'] as const).map((src) => {
+              {(['all', 'imported', 'binance', 'okx', 'hyperliquid'] as const).map((src) => {
                 const active = sourceFilter === src;
                 return (
                   <button
@@ -351,11 +352,13 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                   >
                     {src === 'all'
                       ? t('traders.sourceAll')
-                      : src === 'binance'
-                        ? 'Binance'
-                        : src === 'okx'
-                          ? 'OKX'
-                          : 'Hyperliquid'}
+                      : src === 'imported'
+                        ? t('traders.sourceImported')
+                        : src === 'binance'
+                          ? 'Binance'
+                          : src === 'okx'
+                            ? 'OKX'
+                            : 'Hyperliquid'}
                   </button>
                 );
               })}
@@ -530,7 +533,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                           color: 'var(--text-secondary)',
                         }}
                       >
-                        {sourceLabel(tr.source)}
+                        {sourceLabel(tr.source, t('traders.sourceImported'))}
                       </span>
                       <span className="truncate font-medium" style={{ color: 'var(--text-primary)' }}>
                         {tr.nickname}

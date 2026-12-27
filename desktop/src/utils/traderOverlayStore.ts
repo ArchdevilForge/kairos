@@ -44,7 +44,12 @@ const TRADER_COLOR_PALETTE: readonly string[] = [
 ];
 
 function isTraderSource(raw: unknown): raw is TraderSource {
-  return raw === 'binance' || raw === 'okx' || raw === 'hyperliquid';
+  return (
+    raw === 'binance' ||
+    raw === 'okx' ||
+    raw === 'hyperliquid' ||
+    raw === 'imported'
+  );
 }
 
 function parseSelectedTraderList(rawSelected: unknown): SelectedTraderEntry[] {
