@@ -51,6 +51,12 @@ import {
   type TranchePreset,
 } from '../utils/positionSizing';
 import { useTraderOverlay } from '../utils/traderOverlayStore';
+import {
+  STEP_BAR_OPTIONS,
+  loadReplayStepBars,
+  saveReplayStepBars,
+  type StepBarOption,
+} from '../utils/replayPrefs';
 
 type ReplayTf = '1h' | '15m' | '5m';
 type TrainLoadMode = 'boot' | 'random' | 'jump' | 'symbol';
@@ -494,6 +500,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [playing, setPlaying] = useState<boolean>(false);
   const [playSpeed, setPlaySpeed] = useState<1 | 2 | 5>(1);
+  const [stepBars, setStepBars] = useState<StepBarOption>(() => loadReplayStepBars());
+  const handleChangeStepBars = useCallback((raw: number) => {
+    const saved = saveReplayStepBars(raw);
+    setStepBars(saved);
+  }, []);
   const [loadingMoreByTf, setLoadingMoreByTf] = useState<Record<ReplayTf, boolean>>({
     '1h': false,
     '15m': false,
@@ -885,8 +896,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
 
       const nowSec = Math.floor(Date.now() / 1000);
       const targetTs = Math.min(nowSec - 300, Math.max(1546300800, Math.floor(rawTargetTs / 300) * 300));
-      const fetchBefore5m = Math.min(nowSec, targetTs + 400 * 300);
+      const fetchBefore5m = Math.min(nowSec, targetTs + 150 * 300);
       const speculativeHigher = Boolean(opts?.exact || targetTs >= nowSec - 180 * 86400);
+      const isHistorical5m = fetchBefore5m < nowSec - 600;
+      const before15mSpec = targetTs - 900 + 1;
+      const before1hSpec = targetTs - 3600 + 1;
 
       try {
         let hitListingFallback = false;
@@ -899,18 +913,20 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
             client.getMarketBars({
               symbol,
               tf: '5m',
-              limit: 1000,
+              limit: 300,
               beforeTs: fetchBefore5m,
               includeCycle: false,
+              useWindowCache: isHistorical5m,
               signal,
             }),
             client
               .getMarketBars({
                 symbol,
                 tf: '15m',
-                limit: 1000,
-                beforeTs: targetTs - 900 + 1,
+                limit: 300,
+                beforeTs: before15mSpec,
                 includeCycle: false,
+                useWindowCache: before15mSpec < nowSec - 1800,
                 signal,
               })
               .catch(() => null),
@@ -918,9 +934,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
               .getMarketBars({
                 symbol,
                 tf: '1h',
-                limit: 1000,
-                beforeTs: targetTs - 3600 + 1,
+                limit: 300,
+                beforeTs: before1hSpec,
                 includeCycle: false,
+                useWindowCache: before1hSpec < nowSec - 7200,
                 signal,
               })
               .catch(() => null),
@@ -932,9 +949,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
           res5m = await client.getMarketBars({
             symbol,
             tf: '5m',
-            limit: 1000,
+            limit: 300,
             beforeTs: fetchBefore5m,
             includeCycle: false,
+            useWindowCache: isHistorical5m,
             signal,
           });
         }
@@ -945,13 +963,14 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
           // Progressively fall back (730d -> 365d -> 180d -> 90d -> now) when date precedes listing.
           for (const fallbackDays of [730, 365, 180, 90]) {
             if (targetTs < nowSec - (fallbackDays + 5) * 86400) {
-              const fallbackBefore = Math.min(nowSec, nowSec - fallbackDays * 86400 + 400 * 300);
+              const fallbackBefore = Math.min(nowSec, nowSec - fallbackDays * 86400 + 150 * 300);
               res5m = await client.getMarketBars({
                 symbol,
                 tf: '5m',
-                limit: 1000,
+                limit: 300,
                 beforeTs: fallbackBefore,
                 includeCycle: false,
+                useWindowCache: fallbackBefore < nowSec - 600,
                 signal,
               });
               if (loadReqIdRef.current !== reqId) return;
@@ -962,7 +981,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
             res5m = await client.getMarketBars({
               symbol,
               tf: '5m',
-              limit: 1000,
+              limit: 300,
               beforeTs: nowSec,
               includeCycle: false,
               signal,
@@ -1014,21 +1033,25 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
           res15m = specRes15m;
           res1h = specRes1h;
         } else {
+          const before15m = effectiveCursorTs - 900 + 1;
+          const before1h = effectiveCursorTs - 3600 + 1;
           [res15m, res1h] = await Promise.all([
             client.getMarketBars({
               symbol,
               tf: '15m',
-              limit: 1000,
-              beforeTs: effectiveCursorTs - 900 + 1,
+              limit: 300,
+              beforeTs: before15m,
               includeCycle: false,
+              useWindowCache: before15m < nowSec - 1800,
               signal,
             }),
             client.getMarketBars({
               symbol,
               tf: '1h',
-              limit: 1000,
-              beforeTs: effectiveCursorTs - 3600 + 1,
+              limit: 300,
+              beforeTs: before1h,
               includeCycle: false,
+              useWindowCache: before1h < nowSec - 7200,
               signal,
             }),
           ]);
@@ -1069,26 +1092,44 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
         // Immediately warm the forward buffer for every TF so playback never starts at the edge.
         prefetchForwardBars(nextDataset, effectiveCursorTs);
 
-        // Silently warm an extra page of 5m history behind cursor so users can zoom out smoothly.
-        if (bars5m.length >= 200 && bars5m[0].time > 0) {
-          const oldest5m = bars5m[0].time;
-          const warmKey = `${nextKey}|5m`;
+        // Quietly backfill older history behind cursor for all 3 TFs after first paint (abort-safe).
+        const backfillTargets: ReadonlyArray<{ tf: ReplayTf; oldest: number }> = [
+          { tf: '5m', oldest: bars5m.length >= 100 ? bars5m[0].time : 0 },
+          { tf: '15m', oldest: bars15m.length >= 100 ? bars15m[0].time : 0 },
+          { tf: '1h', oldest: bars1h.length >= 100 ? bars1h[0].time : 0 },
+        ];
+        for (const target of backfillTargets) {
+          if (target.oldest <= 0) continue;
+          const warmKey = `${nextKey}|${target.tf}`;
           historyFetchRef.current.set(warmKey, { inFlight: true, exhausted: false });
           void client
-            .getMarketBars({ symbol, tf: '5m', limit: 800, beforeTs: oldest5m, signal })
+            .getMarketBars({
+              symbol,
+              tf: target.tf,
+              limit: 700,
+              beforeTs: target.oldest,
+              includeCycle: false,
+              useWindowCache: true,
+              signal,
+            })
             .then((extra) => {
               if (sessionKeyRef.current !== nextKey) return;
-              const older = extra.bars.filter((b) => b.time < oldest5m);
+              const older = extra.bars.filter((b) => b.time < target.oldest);
               historyFetchRef.current.set(warmKey, {
                 inFlight: false,
                 exhausted: older.length === 0,
               });
               if (older.length > 0) {
-                setDataset((prev) =>
-                  prev && prev.sessionKey === nextKey
-                    ? { ...prev, bars5m: mergeBarsSorted(older, prev.bars5m) }
-                    : prev,
-                );
+                setDataset((prev) => {
+                  if (!prev || prev.sessionKey !== nextKey) return prev;
+                  if (target.tf === '5m') {
+                    return { ...prev, bars5m: mergeBarsSorted(older, prev.bars5m) };
+                  }
+                  if (target.tf === '15m') {
+                    return { ...prev, bars15m: mergeBarsSorted(older, prev.bars15m) };
+                  }
+                  return { ...prev, bars1h: mergeBarsSorted(older, prev.bars1h) };
+                });
               }
             })
             .catch(() => {
@@ -1552,9 +1593,12 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       }
       if (e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(e.target)) return;
       const key = e.key.toLowerCase();
-      if (key === ' ' || key === 'arrowright') {
+      if (key === ' ') {
         e.preventDefault();
         void stepForward(1);
+      } else if (key === 'arrowright') {
+        e.preventDefault();
+        void stepForward(stepBars);
       } else if (key === 'l' && !position) {
         e.preventDefault();
         openPaperPosition('long');
@@ -1579,6 +1623,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     openPaperPosition,
     position,
     settleActivePosition,
+    stepBars,
     stepForward,
     traderPanelOpen,
     visible5mBars,
@@ -2160,6 +2205,24 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
             {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
             <span>{playing ? t('train.pause') : t('train.play')}</span>
           </button>
+
+          <select
+            aria-label={t('chart.stepSizeAria')}
+            value={stepBars}
+            onChange={(e) => handleChangeStepBars(Number(e.target.value))}
+            className="rounded border px-1.5 py-0.5 font-mono text-[10px] tabular-nums outline-none"
+            style={{
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            {STEP_BAR_OPTIONS.map((n) => (
+              <option key={n} value={n}>
+                {t('chart.stepBarsOption', { count: n })}
+              </option>
+            ))}
+          </select>
 
           <select
             aria-label="Speed"

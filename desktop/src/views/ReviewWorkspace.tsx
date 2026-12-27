@@ -66,7 +66,6 @@ import {
   type DrawingKind,
   type MetricsPoint,
   type PositionSnapshot,
-  type ReplayStateResponse,
   type ReviewWorkspaceProps,
   type SyncedTrade,
   type Timeframe,
@@ -87,6 +86,14 @@ import {
   fmtUsd,
 } from '../utils/format';
 import { calcEquivalentTranches, formatTrancheCount } from '../utils/positionSizing';
+import {
+  REPLAY_SPEED_OPTIONS,
+  STEP_BAR_OPTIONS,
+  computeFloatingPnl,
+  loadReplayStepBars,
+  saveReplayStepBars,
+  type StepBarOption,
+} from '../utils/replayPrefs';
 
 const REVIEW_TIMEFRAMES: readonly Timeframe[] = ['1m', '5m', '15m', '1h', '4h'];
 
@@ -387,10 +394,9 @@ export function ReviewWorkspace({
       : (initialResolved.anchorSec ?? Math.floor(Date.now() / 1000)),
   );
   const [playing, setPlaying] = useState(false);
-  const [playSpeed, setPlaySpeed] = useState(5);
-  const [stepBars, setStepBars] = useState(1);
-  const [replayState, setReplayState] = useState<ReplayStateResponse | null>(null);
-  const [replayErrorState, setReplayErrorState] = useState<{ raw: string | null } | null>(null);
+  const [playSpeed, setPlaySpeed] = useState<number>(5);
+  const [stepBars, setStepBars] = useState<StepBarOption>(() => loadReplayStepBars());
+  const [lifecycleActive, setLifecycleActive] = useState(false);
   const [storyboardAct, setStoryboardAct] = useState<StoryboardAct>('before');
   const [studyRailOpen, setStudyRailOpen] = useState<boolean>(true);
   const [studyNotes, setStudyNotes] = useState<Record<string, DeliveryStudyNote>>(() =>
@@ -398,6 +404,47 @@ export function ReviewWorkspace({
   );
   const hideFutureRef = useRef<boolean>(false);
   hideFutureRef.current = hideFuture;
+  const cursorTsRef = useRef<number>(cursorTs);
+  cursorTsRef.current = cursorTs;
+  const lifecycleRef = useRef<{
+    active: boolean;
+    entrySec: number;
+    exitSec: number;
+    endTs: number;
+    pausedEntry: boolean;
+    pausedExit: boolean;
+  }>({
+    active: false,
+    entrySec: 0,
+    exitSec: 0,
+    endTs: 0,
+    pausedEntry: false,
+    pausedExit: false,
+  });
+  const lifecyclePauseTimerRef = useRef<number | null>(null);
+
+  const stopLifecyclePlayback = useCallback(() => {
+    if (lifecyclePauseTimerRef.current != null) {
+      window.clearTimeout(lifecyclePauseTimerRef.current);
+      lifecyclePauseTimerRef.current = null;
+    }
+    lifecycleRef.current.active = false;
+    setLifecycleActive(false);
+  }, []);
+
+  const handleChangeStepBars = useCallback((raw: number) => {
+    const saved = saveReplayStepBars(raw);
+    setStepBars(saved);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (lifecyclePauseTimerRef.current != null) {
+        window.clearTimeout(lifecyclePauseTimerRef.current);
+        lifecyclePauseTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Historical key-event nodes
   const [eventsPanelOpen, setEventsPanelOpen] = useState(false);
@@ -432,11 +479,6 @@ export function ReviewWorkspace({
     ? barsErrorState.raw !== null
       ? barsErrorState.raw
       : t('review.loadBarsFailed')
-    : null;
-  const replayError = replayErrorState
-    ? replayErrorState.raw !== null
-      ? replayErrorState.raw
-      : t('review.replayLoadFailed')
     : null;
 
   // Build unified list of user reviewable subjects sorted by time descending
@@ -589,11 +631,12 @@ export function ReviewWorkspace({
   }, [activeTrader, traderOverlay]);
 
   const handleSelectTrader = useCallback((trader: TraderProfile) => {
+    stopLifecyclePlayback();
     setPlaying(false);
     setDeliveriesRefreshNonce(0);
     setActiveTrader(trader);
     setSelectedKey('');
-  }, []);
+  }, [stopLifecyclePlayback]);
 
   const handleRefreshDeliveries = useCallback(() => {
     setDeliveriesRefreshNonce((n) => n + 1);
@@ -738,6 +781,7 @@ export function ReviewWorkspace({
 
   const handleSelectSubject = useCallback(
     (subj: ReviewTapeSubject) => {
+      stopLifecyclePlayback();
       setPlaying(false);
       const nextSym = subjectSymbol(subj);
       setSelectedKey(`${subj.kind}:${subj.id}`);
@@ -750,11 +794,12 @@ export function ReviewWorkspace({
       }
       setCursorTs(anchorTimestampFor(subj));
     },
-    [anchorTimestampFor, onSelectSymbol],
+    [anchorTimestampFor, onSelectSymbol, stopLifecyclePlayback],
   );
 
   const handleSourceModeChange = useCallback(
     (nextMode: ReviewSourceMode) => {
+      stopLifecyclePlayback();
       setPlaying(false);
       setSourceMode(nextMode);
       if (nextMode === 'mine' && allMySubjects.length > 0) {
@@ -772,7 +817,7 @@ export function ReviewWorkspace({
         setCursorTs(toEpochSec(target.open_time) || Math.floor(Date.now() / 1000));
       }
     },
-    [allMySubjects, deliveries, selectedKey, anchorTimestampFor],
+    [allMySubjects, deliveries, selectedKey, anchorTimestampFor, stopLifecyclePlayback],
   );
 
   // Unified cycle list based on active source mode
@@ -1135,51 +1180,116 @@ export function ReviewWorkspace({
     [client, hideFuture, symbol, activeTf, sliceKey],
   );
 
-  // Fetch zero-lookahead replay state for user subjects (deliveries slice locally at 0ms)
-  useEffect(() => {
-    if (!hideFuture || cursorTs <= 0 || isDeliverySubject) return;
-    let cancelled = false;
-    setReplayErrorState(null);
-    client
-      .getReplayState({
-        symbol,
-        cursorTs,
-        tfs: [activeTf],
-        limit: 300,
-      })
-      .then((res) => {
-        if (cancelled) return;
-        setReplayState(res);
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setReplayErrorState({ raw: err instanceof Error ? err.message : null });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [client, hideFuture, symbol, activeTf, cursorTs, isDeliverySubject]);
-
+  // Replay uses 0ms local slicing from fullBars/fullDrawings/subject fills — no per-tick getReplayState calls.
   const minCursorTs = fullBars[0]?.time ?? Math.max(0, cursorTs - 86400);
   const maxCursorTs =
     fullBars[fullBars.length - 1]?.time ?? Math.floor(Date.now() / 1000);
 
+  const canPlayLifecycle =
+    subjectMatchesSymbol &&
+    fullBars.length > 0 &&
+    selectedBounds.entrySec > 0 &&
+    selectedBounds.exitSec > selectedBounds.entrySec;
+
+  const handleToggleLifecyclePlay = useCallback(() => {
+    if (!canPlayLifecycle) return;
+    if (lifecycleActive) {
+      if (playing) {
+        setPlaying(false);
+        return;
+      }
+      if (cursorTsRef.current < lifecycleRef.current.endTs) {
+        setHideFuture(true);
+        setPlaying(true);
+        return;
+      }
+    }
+    if (lifecyclePauseTimerRef.current != null) {
+      window.clearTimeout(lifecyclePauseTimerRef.current);
+      lifecyclePauseTimerRef.current = null;
+    }
+    const startTs = Math.max(minCursorTs, selectedBounds.entrySec - 12 * tfStepSec);
+    const endTs = Math.min(maxCursorTs, selectedBounds.exitSec + 12 * tfStepSec);
+    lifecycleRef.current = {
+      active: true,
+      entrySec: selectedBounds.entrySec,
+      exitSec: selectedBounds.exitSec,
+      endTs,
+      pausedEntry: false,
+      pausedExit: false,
+    };
+    setLifecycleActive(true);
+    setHideFuture(true);
+    setStoryboardAct('before');
+    setCursorTs(startTs);
+    setPlaying(true);
+  }, [
+    canPlayLifecycle,
+    lifecycleActive,
+    playing,
+    minCursorTs,
+    maxCursorTs,
+    selectedBounds.entrySec,
+    selectedBounds.exitSec,
+    tfStepSec,
+  ]);
+
   const stepCursor = useCallback(
     (delta: 1 | -1) => {
+      stopLifecyclePlayback();
       if (!hideFuture) setHideFuture(true);
       setCursorTs((prev) => {
         const next = prev + delta * stepBars * tfStepSec;
         return Math.max(minCursorTs, Math.min(maxCursorTs, next));
       });
     },
-    [hideFuture, stepBars, tfStepSec, minCursorTs, maxCursorTs],
+    [hideFuture, stepBars, tfStepSec, minCursorTs, maxCursorTs, stopLifecyclePlayback],
   );
 
-  // Playback timer
+  // Playback timer (supports smooth 0.5-10x speed and guided lifecycle micro-pauses)
   useEffect(() => {
-    if (!playing) return;
-    const intervalMs = Math.max(50, Math.round(1000 / Math.max(1, playSpeed)));
+    if (!playing) {
+      if (lifecyclePauseTimerRef.current != null) {
+        window.clearTimeout(lifecyclePauseTimerRef.current);
+        lifecyclePauseTimerRef.current = null;
+      }
+      return;
+    }
+    const intervalMs = Math.max(50, Math.round(800 / Math.max(0.5, playSpeed)));
     const id = window.setInterval(() => {
+      if (lifecyclePauseTimerRef.current != null) return;
+      const lc = lifecycleRef.current;
+      if (lc.active) {
+        const prev = cursorTsRef.current;
+        const next = prev + tfStepSec;
+        if (!lc.pausedEntry && lc.entrySec > 0 && prev < lc.entrySec && next >= lc.entrySec) {
+          lc.pausedEntry = true;
+          setCursorTs(lc.entrySec);
+          lifecyclePauseTimerRef.current = window.setTimeout(() => {
+            lifecyclePauseTimerRef.current = null;
+          }, 400);
+          return;
+        }
+        if (!lc.pausedExit && lc.exitSec > lc.entrySec && prev < lc.exitSec && next >= lc.exitSec) {
+          lc.pausedExit = true;
+          setCursorTs(lc.exitSec);
+          lifecyclePauseTimerRef.current = window.setTimeout(() => {
+            lifecyclePauseTimerRef.current = null;
+          }, 400);
+          return;
+        }
+        if (next >= lc.endTs) {
+          setCursorTs(lc.endTs);
+          lc.active = false;
+          setLifecycleActive(false);
+          setPlaying(false);
+          setStoryboardAct('reveal');
+          setHideFuture(false);
+          return;
+        }
+        setCursorTs(next);
+        return;
+      }
       setCursorTs((prev) => {
         const next = prev + stepBars * tfStepSec;
         if (next >= maxCursorTs) {
@@ -1225,6 +1335,7 @@ export function ReviewWorkspace({
   );
 
   const handleToggleHideFuture = useCallback(() => {
+    stopLifecyclePlayback();
     setPlaying(false);
     setHideFuture((prev) => {
       const next = !prev;
@@ -1246,11 +1357,12 @@ export function ReviewWorkspace({
       }
       return next;
     });
-  }, [fullBars, cursorTs, tfStepSec, selectedBounds.entrySec]);
+  }, [fullBars, cursorTs, tfStepSec, selectedBounds.entrySec, stopLifecyclePlayback]);
 
   const handleSelectStoryboardAct = useCallback(
     (nextAct: StoryboardAct) => {
       if (!activeDelivery) return;
+      stopLifecyclePlayback();
       setPlaying(false);
       setStoryboardAct(nextAct);
       const openSec = toEpochSec(activeDelivery.open_time);
@@ -1269,7 +1381,7 @@ export function ReviewWorkspace({
       setHideFuture(false);
       setCursorTs(closeSec > 0 ? closeSec : openSec);
     },
-    [activeDelivery, tfStepSec],
+    [activeDelivery, tfStepSec, stopLifecyclePlayback],
   );
 
   const handleToggleStudyCheck = useCallback(
@@ -1318,12 +1430,13 @@ export function ReviewWorkspace({
   const handleJumpToTs = useCallback(
     (targetSec: number) => {
       if (targetSec <= 0) return;
+      stopLifecyclePlayback();
       setPlaying(false);
       setHideFuture(true);
       const clamped = Math.max(minCursorTs, Math.min(maxCursorTs, targetSec));
       setCursorTs(clamped);
     },
-    [minCursorTs, maxCursorTs],
+    [minCursorTs, maxCursorTs, stopLifecyclePlayback],
   );
 
   // Hotkeys: J/K/Up/Down cycle, [ collapse rail, 1/2/3 storyboard act, Space play/pause, Left/Right step, a/n anomaly
@@ -1429,39 +1542,35 @@ export function ReviewWorkspace({
     };
   }, []);
 
-  // Zero-lookahead visible data passed to KairosChart
+  // Zero-lookahead visible data passed to KairosChart (0ms local slicing for all subjects)
   const chartBars = useMemo<Bar[]>(() => {
     if (!hideFuture) return fullBars;
-    if (isDeliverySubject) {
-      return fullBars.filter((b) => b.time <= cursorTs);
-    }
-    return replayState?.bars_by_tf?.[activeTf] ?? [];
-  }, [hideFuture, isDeliverySubject, fullBars, cursorTs, replayState, activeTf]);
+    return fullBars.filter((b) => b.time <= cursorTs);
+  }, [hideFuture, fullBars, cursorTs]);
 
   const chartDrawings = useMemo<ChartDrawingItem[]>(() => {
     if (!hideFuture) return fullDrawings;
-    if (isDeliverySubject) {
-      return fullDrawings.filter((d) => !d.created_at || d.created_at <= cursorTs);
-    }
-    return replayState?.drawings ?? [];
-  }, [hideFuture, isDeliverySubject, fullDrawings, cursorTs, replayState]);
+    return fullDrawings.filter((d) => !d.created_at || d.created_at <= cursorTs);
+  }, [hideFuture, fullDrawings, cursorTs]);
 
   const activeFills = useMemo<TradeFillItem[]>(() => {
     if (!subjectMatchesSymbol || chartBars.length === 0 || isDeliverySubject) return [];
-    if (hideFuture) return replayState?.fills ?? [];
+    let baseFills: TradeFillItem[] = [];
     if (selectedSubject?.kind === 'ticket') {
-      return selectedSubject.bundle.fills ?? selectedSubject.bundle.linked_trade?.fills ?? [];
+      baseFills =
+        selectedSubject.bundle.fills ?? selectedSubject.bundle.linked_trade?.fills ?? [];
+    } else if (selectedSubject?.kind === 'trade') {
+      baseFills = selectedSubject.trade.fills ?? [];
+    } else if (selectedSubject?.kind === 'position') {
+      baseFills = findMatchingOpenTrade(bootstrap, selectedSubject.position)?.fills ?? [];
     }
-    if (selectedSubject?.kind === 'trade') {
-      return selectedSubject.trade.fills ?? [];
+    if (hideFuture) {
+      return baseFills.filter((f) => Math.floor(f.time_ms / 1000) <= cursorTs);
     }
-    if (selectedSubject?.kind === 'position') {
-      return findMatchingOpenTrade(bootstrap, selectedSubject.position)?.fills ?? [];
-    }
-    return [];
+    return baseFills;
   }, [
     hideFuture,
-    replayState,
+    cursorTs,
     selectedSubject,
     subjectMatchesSymbol,
     chartBars.length,
@@ -1477,17 +1586,63 @@ export function ReviewWorkspace({
   const deliveryOutcomeMasked =
     activeDelivery != null && isDeliveryOutcomeMasked(activeDelivery, hideFuture, cursorTs);
 
+  const tradeOutcomeMasked =
+    selectedSubject?.kind === 'trade' &&
+    hideFuture &&
+    selectedBounds.exitSec > selectedBounds.entrySec &&
+    cursorTs < selectedBounds.exitSec;
+
+  const subjectPreEntryMasked =
+    hideFuture && selectedBounds.entrySec > 0 && cursorTs < selectedBounds.entrySec;
+
   const effectiveStoryboardAct: StoryboardAct = activeDelivery
     ? resolveEffectiveStoryboardAct(activeDelivery, hideFuture, cursorTs, storyboardAct)
     : 'reveal';
+
+  const liveFloatingPnl = useMemo(() => {
+    if (!hideFuture || !subjectMatchesSymbol || chartBars.length === 0) return null;
+    const lastBar = chartBars[chartBars.length - 1];
+    if (!lastBar || lastBar.close <= 0) return null;
+    if (activeDelivery) {
+      const openSec = toEpochSec(activeDelivery.open_time);
+      const closeSec = toEpochSec(activeDelivery.close_time);
+      if (openSec <= 0 || cursorTs < openSec) return null;
+      if (closeSec > openSec && cursorTs >= closeSec) return null;
+      return computeFloatingPnl({
+        side: activeDelivery.side,
+        entryPrice: activeDelivery.entry_price,
+        markClose: lastBar.close,
+        leverage: activeDelivery.leverage,
+      });
+    }
+    if (selectedSubject?.kind === 'trade' && selectedSubject.trade.status !== 'open') {
+      const tr = selectedSubject.trade;
+      const entrySec = Math.floor(tr.entry_time_ms / 1000);
+      const exitSec = Math.floor(tr.exit_time_ms / 1000);
+      if (entrySec <= 0 || cursorTs < entrySec) return null;
+      if (exitSec > entrySec && cursorTs >= exitSec) return null;
+      const notional = Math.abs(tr.entry_price * tr.qty);
+      const margin = tr.margin > 0 ? tr.margin : notional / Math.max(1, tr.leverage);
+      return computeFloatingPnl({
+        side: tr.direction === 'short' || tr.direction === 'down' ? 'short' : 'long',
+        entryPrice: tr.entry_price,
+        markClose: lastBar.close,
+        leverage: tr.leverage,
+        marginUsd: margin,
+        qty: tr.qty,
+      });
+    }
+    return null;
+  }, [hideFuture, subjectMatchesSymbol, chartBars, activeDelivery, selectedSubject, cursorTs]);
 
   const reviewPriceLines = useMemo<ChartPriceLineSpec[]>(() => {
     if (!selectedSubject || !subjectMatchesSymbol || chartBars.length === 0) return [];
     const lines: ChartPriceLineSpec[] = [];
     if (selectedSubject.kind === 'delivery') {
       const d = selectedSubject.delivery;
+      const openSec = toEpochSec(d.open_time);
       const closeSec = toEpochSec(d.close_time);
-      if (d.entry_price > 0) {
+      if (d.entry_price > 0 && (!hideFuture || openSec <= cursorTs)) {
         lines.push({
           id: 'entry',
           price: d.entry_price,
@@ -1505,6 +1660,7 @@ export function ReviewWorkspace({
         });
       }
     } else if (selectedSubject.kind === 'ticket') {
+      if (hideFuture && selectedBounds.entrySec > cursorTs) return lines;
       const ticket = selectedSubject.bundle.ticket;
       const entry =
         selectedSubject.bundle.decision?.planned_entry ?? ticket.risk_plan.entry_price;
@@ -1531,7 +1687,7 @@ export function ReviewWorkspace({
       }
     } else if (selectedSubject.kind === 'trade') {
       const tr = selectedSubject.trade;
-      if (tr.entry_price > 0) {
+      if (tr.entry_price > 0 && (!hideFuture || selectedBounds.entrySec <= cursorTs)) {
         lines.push({
           id: 'entry',
           price: tr.entry_price,
@@ -1548,7 +1704,11 @@ export function ReviewWorkspace({
           dashed: true,
         });
       }
-      if (tr.status === 'open' && tr.liq_price > 0) {
+      if (
+        tr.status === 'open' &&
+        tr.liq_price > 0 &&
+        (!hideFuture || selectedBounds.entrySec <= cursorTs)
+      ) {
         lines.push({
           id: 'liq',
           price: tr.liq_price,
@@ -1558,6 +1718,7 @@ export function ReviewWorkspace({
         });
       }
     } else if (selectedSubject.kind === 'position') {
+      if (hideFuture && selectedBounds.entrySec > cursorTs) return lines;
       const pos = selectedSubject.position;
       if (pos.entry_price > 0) {
         lines.push({
@@ -1600,6 +1761,7 @@ export function ReviewWorkspace({
     selectedSubject,
     subjectMatchesSymbol,
     chartBars.length,
+    selectedBounds.entrySec,
     hideFuture,
     cursorTs,
     deliveryOutcomeMasked,
@@ -1608,6 +1770,7 @@ export function ReviewWorkspace({
 
   const reviewTradeSegment = useMemo<ChartTradeSegmentInput | null>(() => {
     if (!selectedSubject || !subjectMatchesSymbol || chartBars.length === 0) return null;
+    if (hideFuture && selectedBounds.entrySec > cursorTs) return null;
     if (selectedSubject.kind === 'delivery') {
       const d = selectedSubject.delivery;
       if (d.entry_price <= 0 || selectedBounds.entrySec <= 0) return null;
@@ -1635,7 +1798,7 @@ export function ReviewWorkspace({
         entryPrice: tr.entry_price,
         exitTime: showExit ? selectedBounds.exitSec : null,
         exitPrice: showExit ? tr.exit_price : null,
-        profitable: tr.net_pnl >= 0,
+        profitable: showExit ? tr.net_pnl >= 0 : undefined,
       };
     }
     return null;
@@ -1692,6 +1855,7 @@ export function ReviewWorkspace({
     if (!showEventContext) return [];
     return allKeyEvents
       .filter((ev) => !ev.symbol || sameSymbol(ev.symbol, symbol))
+      .filter((ev) => !hideFuture || ev.time <= cursorTs)
       .map((ev) => ({
         id: ev.id,
         time: ev.time,
@@ -1699,7 +1863,7 @@ export function ReviewWorkspace({
         note: ev.note,
         tone: ev.tone,
       }));
-  }, [allKeyEvents, showEventContext, symbol]);
+  }, [allKeyEvents, showEventContext, symbol, hideFuture, cursorTs]);
 
   const handleAddEvent = useCallback((ev: TrainKeyEvent) => {
     setCustomEvents((prev) => {
@@ -1719,6 +1883,7 @@ export function ReviewWorkspace({
 
   const handleJumpEvent = useCallback(
     (ev: TrainKeyEvent) => {
+      stopLifecyclePlayback();
       setEventsPanelOpen(false);
       setPlaying(false);
       setHideFuture(true);
@@ -1730,7 +1895,7 @@ export function ReviewWorkspace({
           : Math.max(ev.time, firstTs) + tfStepSec;
       setCursorTs(clamped);
     },
-    [fullBars, tfStepSec],
+    [fullBars, tfStepSec, stopLifecyclePlayback],
   );
 
   const firstFullBarTime = fullBars[0]?.time ?? 0;
@@ -1785,36 +1950,21 @@ export function ReviewWorkspace({
         updated_at: nowSec,
       };
       setFullDrawings((prev) => [...prev, optimistic]);
-      if (hideFuture) {
-        setReplayState((prev) =>
-          prev ? { ...prev, drawings: [...prev.drawings, optimistic] } : prev,
-        );
-      }
       try {
         const created = await client.createDrawing({ symbol, kind, points });
         const replaceTemp = (list: ChartDrawingItem[]) =>
           list.map((d) => (d.id === tempId ? { ...created, points: d.points } : d));
         setFullDrawings(replaceTemp);
-        if (hideFuture) {
-          setReplayState((prev) =>
-            prev ? { ...prev, drawings: replaceTemp(prev.drawings) } : prev,
-          );
-        }
       } catch {
         // Ignore transient failure.
       }
     },
-    [client, symbol, hideFuture],
+    [client, symbol],
   );
 
   const handleDeleteDrawing = useCallback(
     async (id: number) => {
       setFullDrawings((prev) => prev.filter((d) => d.id !== id));
-      setReplayState((prev) =>
-        prev
-          ? { ...prev, drawings: prev.drawings.filter((d) => d.id !== id) }
-          : prev,
-      );
       if (id <= 0) return;
       try {
         await client.deleteDrawing(id);
@@ -1830,14 +1980,12 @@ export function ReviewWorkspace({
       const patch = (list: ChartDrawingItem[]) =>
         list.map((d) => (d.id === id ? { ...d, points } : d));
       setFullDrawings(patch);
-      setReplayState((prev) => (prev ? { ...prev, drawings: patch(prev.drawings) } : prev));
       if (id <= 0) return;
       try {
         const updated = await client.updateDrawing(id, { points });
         const apply = (list: ChartDrawingItem[]) =>
           list.map((d) => (d.id === id ? updated : d));
         setFullDrawings(apply);
-        setReplayState((prev) => (prev ? { ...prev, drawings: apply(prev.drawings) } : prev));
       } catch {
         // Ignore transient failure.
       }
@@ -1847,7 +1995,6 @@ export function ReviewWorkspace({
 
   const handleEraseDrawings = useCallback(async () => {
     setFullDrawings([]);
-    setReplayState((prev) => (prev ? { ...prev, drawings: [] } : prev));
     try {
       await client.deleteDrawingsForSymbol(symbol);
     } catch {
@@ -1884,6 +2031,7 @@ export function ReviewWorkspace({
       : null;
   const exitPinPct =
     !deliveryOutcomeMasked &&
+    !tradeOutcomeMasked &&
     selectedBounds.exitSec > selectedBounds.entrySec &&
     fullBars.length > 0
       ? Math.max(0, Math.min(100, ((selectedBounds.exitSec - minCursorTs) / scrubSpan) * 100))
@@ -2044,30 +2192,44 @@ export function ReviewWorkspace({
               {dirLabel} {fmtLev(d.leverage)}
             </span>
             <span style={{ color: 'var(--text-secondary)' }}>
-              {fmtPrice(d.entry_price)}
-              {deliveryOutcomeMasked
-                ? ` → ${t('review.study.maskedValue')}`
-                : d.exit_price > 0
-                  ? ` → ${fmtPrice(d.exit_price)}`
-                  : ''}
+              {subjectPreEntryMasked
+                ? '···'
+                : `${fmtPrice(d.entry_price)}${
+                    deliveryOutcomeMasked
+                      ? ` → ${t('review.study.maskedValue')}`
+                      : d.exit_price > 0
+                        ? ` → ${fmtPrice(d.exit_price)}`
+                        : ''
+                  }`}
             </span>
             {!deliveryOutcomeMasked && holdSec != null ? (
               <span style={{ color: 'var(--text-muted)' }}>· {fmtDurationSec(holdSec)}</span>
             ) : null}
-            <span
-              className="font-semibold"
-              style={{
-                color: deliveryOutcomeMasked
-                  ? 'var(--text-muted)'
-                  : win
-                    ? 'var(--pnl-pos)'
-                    : 'var(--pnl-neg)',
-              }}
-            >
-              {deliveryOutcomeMasked
-                ? '···'
-                : `${fmtUsd(d.realized_pnl, true)} (${fmtPctPoints(d.roi_pct, 1)})`}
-            </span>
+            {liveFloatingPnl ? (
+              <span
+                className="font-semibold"
+                style={{
+                  color: liveFloatingPnl.roePct >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                }}
+              >
+                {t('review.scrub.floatingPnl')} {fmtPctPoints(liveFloatingPnl.roePct, 1)}
+              </span>
+            ) : (
+              <span
+                className="font-semibold"
+                style={{
+                  color: deliveryOutcomeMasked
+                    ? 'var(--text-muted)'
+                    : win
+                      ? 'var(--pnl-pos)'
+                      : 'var(--pnl-neg)',
+                }}
+              >
+                {deliveryOutcomeMasked
+                  ? '···'
+                  : `${fmtUsd(d.realized_pnl, true)} (${fmtPctPoints(d.roi_pct, 1)})`}
+              </span>
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
@@ -2209,31 +2371,53 @@ export function ReviewWorkspace({
               {dirLabel} {fmtLev(tr.leverage)}
             </span>
             <span style={{ color: 'var(--text-secondary)' }}>
-              {fmtPrice(tr.entry_price)}
-              {tr.exit_price > 0 ? ` → ${fmtPrice(tr.exit_price)}` : ''}
+              {subjectPreEntryMasked
+                ? '···'
+                : `${fmtPrice(tr.entry_price)}${
+                    tradeOutcomeMasked
+                      ? ` → ${t('review.study.maskedValue')}`
+                      : tr.exit_price > 0
+                        ? ` → ${fmtPrice(tr.exit_price)}`
+                        : ''
+                  }`}
             </span>
             {trancheEq != null ? (
               <span style={{ color: 'var(--accent-brand-text)' }}>
                 {t('review.detail.trancheValue', { used: formatTrancheCount(trancheEq) })}
               </span>
             ) : null}
-            {holdSec != null ? (
+            {!tradeOutcomeMasked && holdSec != null ? (
               <span style={{ color: 'var(--text-muted)' }}>· {fmtDurationSec(holdSec)}</span>
             ) : null}
-            <span
-              className="font-semibold"
-              style={{
-                color:
-                  tr.net_pnl > 0
-                    ? 'var(--pnl-pos)'
-                    : tr.net_pnl < 0
-                      ? 'var(--pnl-neg)'
-                      : 'var(--text-primary)',
-              }}
-            >
-              {fmtUsd(tr.net_pnl, true)}
-              {roe != null ? ` (${fmtPctPoints(roe, 1)})` : ''}
-            </span>
+            {liveFloatingPnl ? (
+              <span
+                className="font-semibold"
+                style={{
+                  color: liveFloatingPnl.roePct >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                }}
+              >
+                {t('review.scrub.floatingPnl')}{' '}
+                {liveFloatingPnl.pnlUsd != null ? `${fmtUsd(liveFloatingPnl.pnlUsd, true)} ` : ''}
+                ({fmtPctPoints(liveFloatingPnl.roePct, 1)})
+              </span>
+            ) : (
+              <span
+                className="font-semibold"
+                style={{
+                  color: tradeOutcomeMasked
+                    ? 'var(--text-muted)'
+                    : tr.net_pnl > 0
+                      ? 'var(--pnl-pos)'
+                      : tr.net_pnl < 0
+                        ? 'var(--pnl-neg)'
+                        : 'var(--text-primary)',
+                }}
+              >
+                {tradeOutcomeMasked
+                  ? '···'
+                  : `${fmtUsd(tr.net_pnl, true)}${roe != null ? ` (${fmtPctPoints(roe, 1)})` : ''}`}
+              </span>
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
@@ -2504,16 +2688,21 @@ export function ReviewWorkspace({
             tradeSegment={reviewTradeSegment}
             visibleRange={reviewVisibleRange}
             fills={activeFills}
-            ticketSignalAt={activeTicket?.ticket.signal_at ?? null}
+            ticketSignalAt={
+              activeTicket && (!hideFuture || activeTicket.ticket.signal_at <= cursorTs)
+                ? activeTicket.ticket.signal_at
+                : null
+            }
             drawings={chartDrawings}
             timeAnnotations={reviewTimeAnnotations}
             traderDeliveries={reviewTraderDeliveries}
             loading={barsLoading}
             loadingMore={loadingMoreBars}
-            error={replayError ?? barsError}
+            error={barsError}
             onLoadMoreHistory={hideFuture ? undefined : handleLoadMoreHistory}
             cursorTs={hideFuture ? cursorTs : null}
             onCursorDrag={(ts) => {
+              stopLifecyclePlayback();
               setPlaying(false);
               setCursorTs(ts);
             }}
@@ -2555,11 +2744,16 @@ export function ReviewWorkspace({
             type="button"
             disabled={
               deliveryOutcomeMasked ||
+              tradeOutcomeMasked ||
               selectedBounds.exitSec <= selectedBounds.entrySec ||
               fullBars.length === 0
             }
             onClick={() => handleJumpToTs(selectedBounds.exitSec)}
-            title={deliveryOutcomeMasked ? t('review.study.maskedValue') : t('review.scrub.exitPin')}
+            title={
+              deliveryOutcomeMasked || tradeOutcomeMasked
+                ? t('review.study.maskedValue')
+                : t('review.scrub.exitPin')
+            }
             className="kairos-btn flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 py-0.5 font-medium disabled:opacity-40"
             style={{
               backgroundColor: 'var(--bg-canvas)',
@@ -2570,6 +2764,36 @@ export function ReviewWorkspace({
             <span>{t('review.scrub.jumpExit')}</span>
             <ArrowRight className="h-3 w-3" />
           </button>
+
+          {canPlayLifecycle ? (
+            <button
+              type="button"
+              onClick={handleToggleLifecyclePlay}
+              title={t('review.scrub.playPositionTitle')}
+              aria-pressed={lifecycleActive && playing}
+              className="kairos-press flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 py-0.5 font-medium"
+              style={{
+                backgroundColor: lifecycleActive
+                  ? 'var(--accent-brand-soft)'
+                  : 'var(--bg-canvas)',
+                borderColor: lifecycleActive
+                  ? 'var(--accent-brand)'
+                  : 'var(--border-hairline)',
+                color: 'var(--accent-brand-text)',
+              }}
+            >
+              {lifecycleActive && playing ? (
+                <Pause className="h-3 w-3" />
+              ) : (
+                <Play className="h-3 w-3" />
+              )}
+              <span>
+                {lifecycleActive && playing
+                  ? t('review.scrub.pausePosition')
+                  : t('review.scrub.playPosition')}
+              </span>
+            </button>
+          ) : null}
 
           <div
             className="flex shrink-0 items-center gap-0.5 border-r pr-2"
@@ -2674,6 +2898,7 @@ export function ReviewWorkspace({
               step={Math.min(60, tfStepSec)}
               value={clampedCursor}
               onChange={(e) => {
+                stopLifecyclePlayback();
                 setPlaying(false);
                 if (!hideFuture) setHideFuture(true);
                 setCursorTs(Number(e.target.value));
@@ -2719,7 +2944,7 @@ export function ReviewWorkspace({
           <select
             aria-label={t('chart.stepSizeAria')}
             value={stepBars}
-            onChange={(e) => setStepBars(Number(e.target.value))}
+            onChange={(e) => handleChangeStepBars(Number(e.target.value))}
             className="hidden rounded border px-1 py-0.5 font-mono text-[10px] tabular-nums outline-none lg:block"
             style={{
               backgroundColor: 'var(--bg-canvas)',
@@ -2727,7 +2952,7 @@ export function ReviewWorkspace({
               color: 'var(--text-secondary)',
             }}
           >
-            {[1, 5, 15, 60].map((n) => (
+            {STEP_BAR_OPTIONS.map((n) => (
               <option key={n} value={n}>
                 {t('chart.stepBarsOption', { count: n })}
               </option>
@@ -2745,7 +2970,7 @@ export function ReviewWorkspace({
               color: 'var(--text-secondary)',
             }}
           >
-            {[1, 2, 5, 10, 20].map((s) => (
+            {REPLAY_SPEED_OPTIONS.map((s) => (
               <option key={s} value={s}>
                 {s}x
               </option>

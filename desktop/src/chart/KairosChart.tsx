@@ -1357,7 +1357,7 @@ const KairosChart = memo(function KairosChart({
       prevFirstOpenRef.current === firstOpen &&
       prevLenRef.current > 0 &&
       bars.length >= prevLenRef.current &&
-      bars.length <= prevLenRef.current + 2 &&
+      bars.length <= prevLenRef.current + 20 &&
       (prevLenRef.current < 2 || prevCheckCloseRef.current === checkClose);
 
     const isPrepend =
