@@ -1,0 +1,927 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Check,
+  ChevronDown,
+  Loader2,
+  PanelLeftClose,
+  Pin,
+  RefreshCw,
+  Search,
+} from 'lucide-react';
+import { SegmentedControl, type SegmentedOption } from './SegmentedControl';
+import { useI18n } from '../i18n';
+import type {
+  PositionSnapshot,
+  SyncedTrade,
+  TicketBundle,
+  Timeframe,
+  TraderDelivery,
+  TraderProfile,
+  TraderSource,
+} from '../types/kairos';
+import {
+  TIMEFRAME_SECONDS,
+  fmtDateTimeSec,
+  fmtDurationSec,
+  fmtPctPoints,
+  fmtPrice,
+  fmtR,
+  fmtUsd,
+} from '../utils/format';
+
+export type ReviewSourceMode = 'mine' | 'traders';
+export type ReviewSelectorTab = 'all' | 'positions' | 'closed' | 'tickets';
+
+export type ReviewTapeSubject =
+  | { kind: 'ticket'; id: string; bundle: TicketBundle }
+  | { kind: 'trade'; id: string; trade: SyncedTrade }
+  | { kind: 'position'; id: string; position: PositionSnapshot }
+  | { kind: 'delivery'; id: string; delivery: TraderDelivery };
+
+export interface DeliveryWindowParams {
+  symbol: string;
+  tf: Timeframe;
+  limit: number;
+  beforeTs?: number;
+  includeCycle: boolean;
+}
+
+export function toEpochSec(ts: number | null | undefined): number {
+  if (ts == null || !Number.isFinite(ts) || ts <= 0) return 0;
+  return ts > 1e12 ? Math.floor(ts / 1000) : Math.floor(ts);
+}
+
+export function pickDeliveryTimeframe(delivery: TraderDelivery): Timeframe {
+  const openSec = toEpochSec(delivery.open_time);
+  const closeSec = toEpochSec(delivery.close_time);
+  const durSec = closeSec > openSec ? closeSec - openSec : 0;
+  if (durSec > 0 && durSec <= 45 * 60) return '1m';
+  if (durSec <= 6 * 3600) return '5m';
+  if (durSec <= 24 * 3600) return '15m';
+  if (durSec <= 4 * 86400) return '1h';
+  return '4h';
+}
+
+export function buildDeliveryWindowParams(
+  delivery: TraderDelivery,
+  tf: Timeframe,
+): DeliveryWindowParams {
+  const entrySec = toEpochSec(delivery.open_time);
+  const exitSec =
+    delivery.close_time > 0 ? Math.max(entrySec, toEpochSec(delivery.close_time)) : entrySec;
+  const tfSec = TIMEFRAME_SECONDS[tf] ?? 900;
+  const spanSec = Math.max(exitSec - entrySec, 20 * tfSec);
+  const padAfter = Math.min(240 * tfSec, Math.max(120 * tfSec, Math.round(spanSec * 1.1)));
+  return {
+    symbol: delivery.symbol,
+    tf,
+    limit: 600,
+    beforeTs: delivery.status === 'open' || exitSec <= 0 ? undefined : exitSec + padAfter,
+    includeCycle: false,
+  };
+}
+
+function cleanSymbol(sym: string): string {
+  return sym.replace(/:USDT$/i, '');
+}
+
+function baseCoin(sym: string): string {
+  return sym.replace(/\/USDT(:USDT)?$/i, '').replace(/USDT$/i, '');
+}
+
+function fmtCompactQty(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return '—';
+  const abs = Math.abs(v);
+  if (abs === 0) return '0';
+  const decimals = abs >= 1000 ? 1 : abs >= 10 ? 2 : abs >= 1 ? 3 : 4;
+  return Number(abs.toFixed(decimals)).toString();
+}
+
+function fmtLev(lev: number | null | undefined): string {
+  if (lev == null || !Number.isFinite(lev) || lev <= 0) return '1x';
+  return `${Number(lev.toFixed(1))}x`;
+}
+
+function fmtShortStamp(epochSec: number): string {
+  const full = fmtDateTimeSec(epochSec);
+  return full.length >= 16 ? full.slice(5) : full;
+}
+
+function sourceTag(src: TraderSource): string {
+  if (src === 'binance') return 'BN';
+  if (src === 'okx') return 'OKX';
+  return 'HL';
+}
+
+export interface ReviewTapeRailProps {
+  open: boolean;
+  onCollapse: () => void;
+  sourceMode: ReviewSourceMode;
+  onSourceModeChange: (mode: ReviewSourceMode) => void;
+
+  // My trades tape
+  selectorTab: ReviewSelectorTab;
+  onSelectorTabChange: (tab: ReviewSelectorTab) => void;
+  mySubjects: readonly ReviewTapeSubject[];
+  selectedKey: string;
+  onSelectSubject: (subj: ReviewTapeSubject) => void;
+
+  // Public trader deliveries tape
+  traderSourceFilter: TraderSource | 'all';
+  onTraderSourceFilterChange: (src: TraderSource | 'all') => void;
+  traders: readonly TraderProfile[];
+  tradersLoading: boolean;
+  tradersError: string | null;
+  traderSearch: string;
+  onTraderSearchChange: (q: string) => void;
+  activeTrader: TraderProfile | null;
+  onSelectTrader: (trader: TraderProfile) => void;
+  isTraderPinned: boolean;
+  onTogglePinTrader: () => void;
+  deliveries: readonly TraderDelivery[];
+  deliveriesLoading: boolean;
+  deliveriesError: string | null;
+  deliveriesHidden: boolean;
+  onRefreshDeliveries: () => void;
+  isDeliveryCached: (delivery: TraderDelivery) => boolean;
+}
+
+export function ReviewTapeRail({
+  open,
+  onCollapse,
+  sourceMode,
+  onSourceModeChange,
+  selectorTab,
+  onSelectorTabChange,
+  mySubjects,
+  selectedKey,
+  onSelectSubject,
+  traderSourceFilter,
+  onTraderSourceFilterChange,
+  traders,
+  tradersLoading,
+  tradersError,
+  traderSearch,
+  onTraderSearchChange,
+  activeTrader,
+  onSelectTrader,
+  isTraderPinned,
+  onTogglePinTrader,
+  deliveries,
+  deliveriesLoading,
+  deliveriesError,
+  deliveriesHidden,
+  onRefreshDeliveries,
+  isDeliveryCached,
+}: ReviewTapeRailProps) {
+  const { t } = useI18n();
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const activeRowRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (!dropdownOpen) return;
+    const timer = window.setTimeout(() => searchInputRef.current?.focus(), 10);
+    const onOutside = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setDropdownOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('keydown', onEsc, true);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('keydown', onEsc, true);
+    };
+  }, [dropdownOpen]);
+
+  // Keep active row scrolled into view when cycling with J/K or Up/Down.
+  useEffect(() => {
+    activeRowRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [selectedKey, sourceMode]);
+
+  const sourceOptions = useMemo<ReadonlyArray<SegmentedOption<ReviewSourceMode>>>(
+    () => [
+      { value: 'mine', label: t('review.tape.mine'), activeColor: 'var(--accent-brand)' },
+      { value: 'traders', label: t('review.tape.traders'), activeColor: 'var(--accent-brand)' },
+    ],
+    [t],
+  );
+
+  const myTabOptions = useMemo<ReadonlyArray<SegmentedOption<ReviewSelectorTab>>>(
+    () => [
+      { value: 'all', label: t('review.selector.tabAll'), activeColor: 'var(--accent-brand)' },
+      { value: 'positions', label: t('review.selector.tabPositions'), activeColor: 'var(--accent-info)' },
+      { value: 'closed', label: t('review.selector.tabClosed'), activeColor: 'var(--accent-brand)' },
+      { value: 'tickets', label: t('review.selector.tabTickets'), activeColor: 'var(--accent-brand)' },
+    ],
+    [t],
+  );
+
+  const activeIndex = useMemo(() => {
+    if (sourceMode === 'traders') {
+      return deliveries.findIndex((d) => `delivery:${d.id}` === selectedKey);
+    }
+    return mySubjects.findIndex((s) => `${s.kind}:${s.id}` === selectedKey);
+  }, [sourceMode, deliveries, mySubjects, selectedKey]);
+
+  const totalCount = sourceMode === 'traders' ? deliveries.length : mySubjects.length;
+
+  return (
+    <aside
+      data-open={open}
+      aria-hidden={!open}
+      inert={!open ? true : undefined}
+      className={`${
+        open ? 'flex' : 'hidden'
+      } kairos-contain-panel h-full w-[276px] shrink-0 flex-col border-r`}
+      style={{
+        backgroundColor: 'var(--bg-canvas)',
+        borderColor: 'var(--border-hairline)',
+      }}
+    >
+      {/* Top source switch + collapse */}
+      <div
+        className="flex shrink-0 items-center gap-1.5 border-b px-2.5 py-2"
+        style={{ borderColor: 'var(--border-hairline)' }}
+      >
+        <div className="min-w-0 flex-1">
+          <SegmentedControl<ReviewSourceMode>
+            options={sourceOptions}
+            value={sourceMode}
+            onChange={(next) => {
+              setDropdownOpen(false);
+              onSourceModeChange(next);
+            }}
+            size="xs"
+            fullWidth
+          />
+        </div>
+        <button
+          type="button"
+          onClick={onCollapse}
+          title={t('review.tape.collapse')}
+          aria-label={t('review.tape.collapse')}
+          className="kairos-btn grid h-6 w-6 shrink-0 place-items-center rounded-[5px] border border-transparent"
+          style={{ color: 'var(--text-muted)' }}
+        >
+          <PanelLeftClose className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      {sourceMode === 'mine' ? (
+        <>
+          <div
+            className="shrink-0 border-b px-2.5 py-2"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <SegmentedControl<ReviewSelectorTab>
+              options={myTabOptions}
+              value={selectorTab}
+              onChange={onSelectorTabChange}
+              size="xs"
+              fullWidth
+            />
+          </div>
+
+          <div className="min-h-0 flex-1 divide-y overflow-y-auto" style={{ borderColor: 'var(--border-hairline)' }}>
+            {mySubjects.length === 0 ? (
+              <div
+                className="px-3 py-10 text-center text-[11px]"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                {t('review.selector.emptyFiltered')}
+              </div>
+            ) : (
+              mySubjects.map((subj) => {
+                if (subj.kind === 'delivery') return null;
+                const subjKey = `${subj.kind}:${subj.id}`;
+                const active = selectedKey === subjKey;
+                if (subj.kind === 'ticket') {
+                  const b = subj.bundle;
+                  const isShort = b.ticket.direction === 'down';
+                  const dir = isShort ? t('review.dir.short') : t('review.dir.long');
+                  const win = (b.outcome?.net_r ?? 0) >= 0;
+                  return (
+                    <button
+                      key={subjKey}
+                      ref={active ? activeRowRef : null}
+                      type="button"
+                      onClick={() => onSelectSubject(subj)}
+                      className="kairos-list-item kairos-row relative flex w-full items-center gap-2 border-b px-2.5 py-2 text-left"
+                      style={{
+                        backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
+                        borderColor: 'var(--border-hairline)',
+                      }}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-r-full"
+                        style={{
+                          backgroundColor: active
+                            ? 'var(--accent-brand)'
+                            : b.outcome
+                              ? win
+                                ? 'var(--candle-bull)'
+                                : 'var(--candle-bear)'
+                              : 'var(--border-strong)',
+                        }}
+                      />
+                      <div className="min-w-0 flex-1 pl-1">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span
+                            className="truncate font-mono text-[11px] font-semibold tabular-nums"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            {cleanSymbol(b.ticket.symbol)}
+                          </span>
+                          <span
+                            className="shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-medium tabular-nums"
+                            style={{
+                              backgroundColor: isShort
+                                ? 'var(--candle-bear-soft)'
+                                : 'var(--candle-bull-soft)',
+                              color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
+                            }}
+                          >
+                            {dir} {b.ticket.grade}
+                          </span>
+                        </div>
+                        <div
+                          className="mt-1 flex items-center justify-between font-mono text-[10px] tabular-nums"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          <span>{fmtShortStamp(b.ticket.signal_at || b.ticket.created_at)}</span>
+                          {b.outcome ? (
+                            <span
+                              style={{
+                                color: win ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                              }}
+                            >
+                              {fmtR(b.outcome.net_r)}
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                }
+
+                if (subj.kind === 'trade') {
+                  const tr = subj.trade;
+                  const isShort = tr.direction === 'short' || tr.direction === 'down';
+                  const dir = isShort ? t('review.dir.short') : t('review.dir.long');
+                  const win = tr.net_pnl >= 0;
+                  const durSec =
+                    tr.exit_time_ms > tr.entry_time_ms && tr.entry_time_ms > 0
+                      ? Math.floor((tr.exit_time_ms - tr.entry_time_ms) / 1000)
+                      : 0;
+                  return (
+                    <button
+                      key={subjKey}
+                      ref={active ? activeRowRef : null}
+                      type="button"
+                      onClick={() => onSelectSubject(subj)}
+                      className="kairos-list-item kairos-row relative flex w-full items-center gap-2 border-b px-2.5 py-2 text-left"
+                      style={{
+                        backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
+                        borderColor: 'var(--border-hairline)',
+                      }}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-r-full"
+                        style={{
+                          backgroundColor: active
+                            ? 'var(--accent-brand)'
+                            : win
+                              ? 'var(--candle-bull)'
+                              : 'var(--candle-bear)',
+                        }}
+                      />
+                      <div className="min-w-0 flex-1 pl-1">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <span
+                            className="truncate font-mono text-[11px] font-semibold tabular-nums"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            {cleanSymbol(tr.symbol)}
+                          </span>
+                          <span
+                            className="shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-medium tabular-nums"
+                            style={{
+                              backgroundColor: isShort
+                                ? 'var(--candle-bear-soft)'
+                                : 'var(--candle-bull-soft)',
+                              color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
+                            }}
+                          >
+                            {dir} {fmtLev(tr.leverage)}
+                          </span>
+                        </div>
+                        <div
+                          className="mt-1 flex items-center justify-between font-mono text-[10px] tabular-nums"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          <span>
+                            {fmtShortStamp(Math.floor((tr.entry_time_ms || tr.exit_time_ms) / 1000))}
+                            {durSec > 0 ? ` · ${fmtDurationSec(durSec)}` : ''}
+                          </span>
+                          <span
+                            className="font-medium"
+                            style={{ color: win ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
+                          >
+                            {fmtUsd(tr.net_pnl, true)}
+                          </span>
+                        </div>
+                      </div>
+                    </button>
+                  );
+                }
+
+                const pos = subj.position;
+                const isShort = pos.qty < 0;
+                const dir = isShort ? t('review.dir.short') : t('review.dir.long');
+                const win = pos.unrealized_pnl >= 0;
+                return (
+                  <button
+                    key={subjKey}
+                    ref={active ? activeRowRef : null}
+                    type="button"
+                    onClick={() => onSelectSubject(subj)}
+                    className="kairos-list-item kairos-row relative flex w-full items-center gap-2 border-b px-2.5 py-2 text-left"
+                    style={{
+                      backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
+                      borderColor: 'var(--border-hairline)',
+                    }}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-r-full"
+                      style={{
+                        backgroundColor: active ? 'var(--accent-info)' : win ? 'var(--candle-bull)' : 'var(--candle-bear)',
+                      }}
+                    />
+                    <div className="min-w-0 flex-1 pl-1">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span
+                          className="truncate font-mono text-[11px] font-semibold tabular-nums"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          {cleanSymbol(pos.symbol)}
+                        </span>
+                        <span
+                          className="shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-medium tabular-nums"
+                          style={{
+                            backgroundColor: isShort
+                              ? 'var(--candle-bear-soft)'
+                              : 'var(--candle-bull-soft)',
+                            color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
+                          }}
+                        >
+                          {dir} {fmtLev(pos.leverage)}
+                        </span>
+                      </div>
+                      <div
+                        className="mt-1 flex items-center justify-between font-mono text-[10px] tabular-nums"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        <span>
+                          {fmtCompactQty(pos.qty)} {baseCoin(pos.symbol)} · {fmtPrice(pos.entry_price)}
+                        </span>
+                        <span
+                          className="font-medium"
+                          style={{ color: win ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
+                        >
+                          {fmtUsd(pos.unrealized_pnl, true)}
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </>
+      ) : (
+        <>
+          {/* Source filter pills + Trader selector + summary line */}
+          <div
+            className="shrink-0 space-y-2 border-b px-2.5 py-2"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <div className="flex items-center justify-between gap-1">
+              <div
+                className="flex flex-1 items-center rounded-[5px] border p-0.5 text-[10px]"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-hairline)',
+                }}
+              >
+                {(['all', 'binance', 'okx', 'hyperliquid'] as const).map((src) => {
+                  const active = traderSourceFilter === src;
+                  const label =
+                    src === 'all'
+                      ? t('review.tape.sourceAll')
+                      : src === 'binance'
+                        ? 'BN'
+                        : src === 'okx'
+                          ? 'OKX'
+                          : 'HL';
+                  return (
+                    <button
+                      key={src}
+                      type="button"
+                      onClick={() => onTraderSourceFilterChange(src)}
+                      className="flex-1 rounded-[4px] px-1 py-0.5 font-medium transition-colors"
+                      style={{
+                        backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
+                        color: active ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                onClick={onRefreshDeliveries}
+                disabled={deliveriesLoading || !activeTrader}
+                title={t('review.tape.refresh')}
+                aria-label={t('review.tape.refresh')}
+                className="kairos-btn grid h-6 w-6 shrink-0 place-items-center rounded-[5px] border border-transparent disabled:opacity-40"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <RefreshCw className={`h-3 w-3 ${deliveriesLoading ? 'animate-spin' : ''}`} />
+              </button>
+            </div>
+
+            {/* Searchable trader selector dropdown */}
+            <div ref={dropdownRef} className="relative">
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  aria-expanded={dropdownOpen}
+                  aria-haspopup="listbox"
+                  onClick={() => setDropdownOpen((v) => !v)}
+                  className="kairos-btn flex min-w-0 flex-1 items-center justify-between gap-1.5 rounded-[6px] border px-2 py-1.5 text-left text-[11px]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: dropdownOpen ? 'var(--accent-brand)' : 'var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  {activeTrader ? (
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span
+                        className="shrink-0 rounded px-1 py-0.5 font-mono text-[9px] font-semibold"
+                        style={{
+                          backgroundColor: 'var(--bg-elevated)',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        {sourceTag(activeTrader.source)}
+                      </span>
+                      <span className="truncate font-medium">{activeTrader.nickname}</span>
+                    </span>
+                  ) : (
+                    <span className="truncate" style={{ color: 'var(--text-muted)' }}>
+                      {tradersLoading
+                        ? t('review.tape.traderLoading')
+                        : t('review.tape.traderSelect')}
+                    </span>
+                  )}
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 shrink-0 transition-transform ${
+                      dropdownOpen ? 'rotate-180' : ''
+                    }`}
+                    style={{ color: 'var(--text-muted)' }}
+                  />
+                </button>
+                {activeTrader ? (
+                  <button
+                    type="button"
+                    aria-pressed={isTraderPinned}
+                    title={
+                      isTraderPinned
+                        ? t('review.tape.overlayPinned')
+                        : t('review.tape.overlayPin')
+                    }
+                    aria-label={
+                      isTraderPinned
+                        ? t('review.tape.overlayPinned')
+                        : t('review.tape.overlayPin')
+                    }
+                    onClick={onTogglePinTrader}
+                    className="kairos-btn grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[6px] border"
+                    style={{
+                      backgroundColor: isTraderPinned
+                        ? 'var(--accent-brand-soft)'
+                        : 'var(--bg-surface)',
+                      borderColor: isTraderPinned
+                        ? 'var(--accent-brand)'
+                        : 'var(--border-hairline)',
+                      color: isTraderPinned ? 'var(--accent-brand-text)' : 'var(--text-muted)',
+                    }}
+                  >
+                    <Pin className="h-3 w-3" />
+                  </button>
+                ) : null}
+              </div>
+
+              {dropdownOpen ? (
+                <div
+                  className="kairos-floating kairos-animate-popover absolute top-[calc(100%+4px)] right-0 left-0 z-40 flex max-h-[300px] flex-col overflow-hidden rounded-[8px]"
+                  role="listbox"
+                  aria-label={t('review.tape.traderSelect')}
+                >
+                  <div
+                    className="relative border-b p-1.5"
+                    style={{ borderColor: 'var(--border-hairline)' }}
+                  >
+                    <Search
+                      className="pointer-events-none absolute top-1/2 left-3.5 h-3 w-3 -translate-y-1/2"
+                      style={{ color: 'var(--text-muted)' }}
+                    />
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      value={traderSearch}
+                      onChange={(e) => onTraderSearchChange(e.target.value)}
+                      placeholder={t('review.tape.traderSearch')}
+                      className="w-full rounded-[5px] border py-1 pr-2 pl-7 text-[11px] outline-none"
+                      style={{
+                        backgroundColor: 'var(--bg-canvas)',
+                        borderColor: 'var(--border-hairline)',
+                        color: 'var(--text-primary)',
+                      }}
+                    />
+                  </div>
+
+                  <div className="min-h-0 flex-1 divide-y overflow-y-auto" style={{ borderColor: 'var(--border-hairline)' }}>
+                    {tradersLoading && traders.length === 0 ? (
+                      <div
+                        className="flex items-center justify-center gap-1.5 py-6 text-[11px]"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        <Loader2 className="h-3 w-3 animate-spin" style={{ color: 'var(--accent-brand)' }} />
+                        <span>{t('review.tape.traderLoading')}</span>
+                      </div>
+                    ) : traders.length === 0 ? (
+                      <div
+                        className="px-3 py-6 text-center text-[11px]"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        {tradersError || t('review.tape.traderEmpty')}
+                      </div>
+                    ) : (
+                      traders.map((tr) => {
+                        const isCur = activeTrader?.id === tr.id;
+                        return (
+                          <button
+                            key={tr.id}
+                            type="button"
+                            role="option"
+                            aria-selected={isCur}
+                            onClick={() => {
+                              onSelectTrader(tr);
+                              setDropdownOpen(false);
+                            }}
+                            className="kairos-list-item kairos-row flex w-full items-center justify-between gap-2 border-b px-2.5 py-1.5 text-left text-[11px]"
+                            style={{
+                              backgroundColor: isCur ? 'var(--bg-elevated)' : 'transparent',
+                              borderColor: 'var(--border-hairline)',
+                            }}
+                          >
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span
+                                className="shrink-0 rounded px-1 py-0.5 font-mono text-[9px] font-semibold"
+                                style={{
+                                  backgroundColor: 'var(--bg-canvas)',
+                                  color: 'var(--text-secondary)',
+                                }}
+                              >
+                                {sourceTag(tr.source)}
+                              </span>
+                              <span
+                                className="truncate font-medium"
+                                style={{ color: 'var(--text-primary)' }}
+                              >
+                                {tr.nickname}
+                              </span>
+                              {isCur ? (
+                                <Check
+                                  className="h-3 w-3 shrink-0"
+                                  style={{ color: 'var(--accent-brand-text)' }}
+                                />
+                              ) : null}
+                            </div>
+                            <div className="flex shrink-0 items-center gap-2 font-mono text-[10px] tabular-nums">
+                              <span
+                                style={{
+                                  color: tr.roi_30d >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                                }}
+                              >
+                                {fmtPctPoints(tr.roi_30d, 0)}
+                              </span>
+                              <span style={{ color: 'var(--text-muted)' }}>
+                                {tr.win_rate > 0 ? `${tr.win_rate.toFixed(0)}%` : '—'}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+
+            {/* Tiny trader summary line */}
+            {activeTrader ? (
+              <div
+                className="flex items-center justify-between font-mono text-[10px] tabular-nums"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <span>
+                  {t('review.tape.summaryRoi')}{' '}
+                  <span
+                    className="font-semibold"
+                    style={{
+                      color: activeTrader.roi_30d >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                    }}
+                  >
+                    {fmtPctPoints(activeTrader.roi_30d, 1)}
+                  </span>
+                </span>
+                <span>
+                  {t('review.tape.summaryWin')}{' '}
+                  <span style={{ color: 'var(--text-secondary)' }}>
+                    {activeTrader.win_rate > 0 ? `${activeTrader.win_rate.toFixed(0)}%` : '—'}
+                  </span>
+                </span>
+                <span>
+                  {t('review.tape.summaryCount')}{' '}
+                  <span style={{ color: 'var(--text-secondary)' }}>{deliveries.length}</span>
+                </span>
+              </div>
+            ) : null}
+          </div>
+
+          {/* High-density deliveries tape */}
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {deliveriesLoading && deliveries.length === 0 ? (
+              <div
+                className="flex items-center justify-center gap-2 py-10 text-[11px]"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <Loader2 className="h-3.5 w-3.5 animate-spin" style={{ color: 'var(--accent-brand)' }} />
+                <span>{t('review.tape.deliveriesLoading')}</span>
+              </div>
+            ) : deliveriesHidden ? (
+              <div
+                className="px-3 py-10 text-center text-[11px]"
+                style={{ color: 'var(--state-warn)' }}
+              >
+                {t('review.tape.traderHidden')}
+              </div>
+            ) : deliveries.length === 0 ? (
+              <div
+                className="px-3 py-10 text-center text-[11px]"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                {deliveriesError || tradersError || t('review.tape.deliveriesEmpty')}
+              </div>
+            ) : (
+              deliveries.map((d) => {
+                const subjKey = `delivery:${d.id}`;
+                const active = selectedKey === subjKey;
+                const isShort = d.side === 'short';
+                const dir = isShort ? t('review.dir.short') : t('review.dir.long');
+                const win = d.realized_pnl >= 0;
+                const openSec = toEpochSec(d.open_time);
+                const closeSec = toEpochSec(d.close_time);
+                const durSec = closeSec > openSec ? closeSec - openSec : 0;
+                const warm = isDeliveryCached(d);
+
+                return (
+                  <button
+                    key={d.id}
+                    ref={active ? activeRowRef : null}
+                    type="button"
+                    onClick={() => onSelectSubject({ kind: 'delivery', id: d.id, delivery: d })}
+                    className="kairos-list-item kairos-row relative flex w-full flex-col gap-0.5 border-b px-2.5 py-2 text-left"
+                    style={{
+                      backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
+                      borderColor: 'var(--border-hairline)',
+                    }}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-r-full"
+                      style={{
+                        backgroundColor: active
+                          ? 'var(--accent-brand)'
+                          : win
+                            ? 'var(--candle-bull)'
+                            : 'var(--candle-bear)',
+                      }}
+                    />
+
+                    <div className="flex w-full items-center justify-between gap-1.5 pl-1">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span
+                          className="truncate font-mono text-[11px] font-semibold tabular-nums"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          {cleanSymbol(d.symbol)}
+                        </span>
+                        <span
+                          className="shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-medium tabular-nums"
+                          style={{
+                            backgroundColor: isShort
+                              ? 'var(--candle-bear-soft)'
+                              : 'var(--candle-bull-soft)',
+                            color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
+                          }}
+                        >
+                          {dir} {fmtLev(d.leverage)}
+                        </span>
+                      </div>
+
+                      <span
+                        className="shrink-0 font-mono text-[11px] font-semibold tabular-nums"
+                        style={{ color: win ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
+                      >
+                        {fmtUsd(d.realized_pnl, true)}
+                      </span>
+                    </div>
+
+                    <div
+                      className="flex w-full items-center justify-between gap-1 pl-1 font-mono text-[10px] tabular-nums"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      <span className="truncate">
+                        {fmtShortStamp(openSec)}
+                        {durSec > 0 ? ` · ${fmtDurationSec(durSec)}` : ''}
+                      </span>
+
+                      <span className="flex shrink-0 items-center gap-1.5">
+                        <span
+                          style={{
+                            color: d.roi_pct >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                          }}
+                        >
+                          {fmtPctPoints(d.roi_pct, 1)}
+                        </span>
+                        {warm ? (
+                          <span
+                            title={t('review.tape.cachedTitle')}
+                            aria-label={t('review.tape.cached')}
+                            className="inline-flex items-center gap-0.5 text-[9px]"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            <span
+                              className="inline-block h-1.5 w-1.5 rounded-full"
+                              style={{ backgroundColor: 'var(--accent-info)' }}
+                            />
+                            <span>{t('review.tape.cached')}</span>
+                          </span>
+                        ) : null}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </>
+      )}
+
+      {/* Subtle footer shortcut strip */}
+      <div
+        className="flex shrink-0 items-center justify-between border-t px-2.5 py-1.5 font-mono text-[10px] tabular-nums"
+        style={{
+          borderColor: 'var(--border-hairline)',
+          color: 'var(--text-muted)',
+        }}
+      >
+        <span>{t('review.tape.cycleHint')}</span>
+        <span>
+          {totalCount > 0 && activeIndex >= 0
+            ? t('review.tape.positionCount', { index: activeIndex + 1, total: totalCount })
+            : `0/${totalCount}`}
+        </span>
+      </div>
+    </aside>
+  );
+}

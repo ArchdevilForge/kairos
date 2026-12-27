@@ -1,25 +1,39 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Time } from 'lightweight-charts';
 import {
-  Anchor,
+  ArrowLeft,
+  ArrowRight,
   Bookmark,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  List,
+  Eye,
+  EyeOff,
+  PanelLeftOpen,
+  Pause,
+  Play,
   RefreshCw,
   SkipBack,
   SkipForward,
-  X,
+  Zap,
 } from 'lucide-react';
 import KairosChart, {
   type ChartPriceLineSpec,
   type ChartTimeAnnotation,
   type ChartTradeSegmentInput,
+  type ChartTraderDelivery,
 } from '../chart/KairosChart';
 import { KeyEventsPopover } from '../components/KeyEventsPopover';
-import { SegmentedControl, type SegmentedOption } from '../components/SegmentedControl';
+import {
+  ReviewTapeRail,
+  buildDeliveryWindowParams,
+  pickDeliveryTimeframe,
+  toEpochSec,
+  type ReviewSelectorTab,
+  type ReviewSourceMode,
+  type ReviewTapeSubject,
+} from '../components/ReviewTapeRail';
 import {
   BUILTIN_TRAIN_EVENTS,
   KEY_EVENTS_CHANGED_EVENT,
@@ -27,6 +41,7 @@ import {
   saveCustomTrainEvents,
   type TrainKeyEvent,
 } from '../utils/trainEvents';
+import { useTraderOverlay } from '../utils/traderOverlayStore';
 import {
   type Bar,
   type BootstrapPayload,
@@ -38,15 +53,16 @@ import {
   type ReplayStateResponse,
   type ReviewWorkspaceProps,
   type SyncedTrade,
-  type TicketBundle,
   type Timeframe,
   type TradeFillItem,
+  type TraderDelivery,
+  type TraderProfile,
+  type TraderSource,
 } from '../types/kairos';
 import { useI18n } from '../i18n';
 import { sameSymbol } from '../utils/doctrine';
 import {
   TIMEFRAME_SECONDS,
-  fmtDateTimeSec,
   fmtDateTimeWithSec,
   fmtDurationSec,
   fmtPctPoints,
@@ -56,14 +72,13 @@ import {
 } from '../utils/format';
 import { calcEquivalentTranches, formatTrancheCount } from '../utils/positionSizing';
 
-type SelectorTab = 'all' | 'positions' | 'closed' | 'tickets';
-
 const REVIEW_TIMEFRAMES: readonly Timeframe[] = ['1m', '5m', '15m', '1h', '4h'];
 
-type SelectedSubject =
-  | { kind: 'ticket'; id: string; bundle: TicketBundle }
-  | { kind: 'trade'; id: string; trade: SyncedTrade }
-  | { kind: 'position'; id: string; position: PositionSnapshot };
+interface LoadTimingBadge {
+  key: string;
+  ms: number;
+  fromCache: boolean;
+}
 
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -73,7 +88,7 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 function cleanSymbol(sym: string): string {
-  return sym.replace(/:USDT$/, '');
+  return sym.replace(/:USDT$/i, '');
 }
 
 function baseCoin(sym: string): string {
@@ -109,8 +124,8 @@ function findMatchingOpenTrade(
   );
 }
 
-function buildReviewSubjects(bootstrap: BootstrapPayload): SelectedSubject[] {
-  const items: Array<{ ts: number; priority: number; subj: SelectedSubject }> = [];
+function buildReviewSubjects(bootstrap: BootstrapPayload): ReviewTapeSubject[] {
+  const items: Array<{ ts: number; priority: number; subj: ReviewTapeSubject }> = [];
   const openPosKeys = new Set<string>();
   for (const pos of bootstrap.open_positions ?? []) {
     openPosKeys.add(`${pos.symbol}|${pos.position_side}`);
@@ -155,16 +170,22 @@ function buildReviewSubjects(bootstrap: BootstrapPayload): SelectedSubject[] {
   return items.map((x) => x.subj);
 }
 
-function subjectSymbol(subj: SelectedSubject): string {
+function subjectSymbol(subj: ReviewTapeSubject): string {
   if (subj.kind === 'ticket') return subj.bundle.ticket.symbol;
   if (subj.kind === 'trade') return subj.trade.symbol;
+  if (subj.kind === 'delivery') return subj.delivery.symbol;
   return subj.position.symbol;
 }
 
 function subjectTimeBounds(
-  subj: SelectedSubject,
+  subj: ReviewTapeSubject,
   bootstrap?: BootstrapPayload,
 ): { entrySec: number; exitSec: number } {
+  if (subj.kind === 'delivery') {
+    const entrySec = toEpochSec(subj.delivery.open_time);
+    const closeSec = toEpochSec(subj.delivery.close_time);
+    return { entrySec, exitSec: closeSec > entrySec ? closeSec : entrySec };
+  }
   if (subj.kind === 'ticket') {
     const entrySec =
       subj.bundle.ticket.entry_triggered_at ||
@@ -265,6 +286,12 @@ function resolveInitialReviewTarget(
   };
 }
 
+function sourceShort(src: TraderSource): string {
+  if (src === 'binance') return 'BN';
+  if (src === 'okx') return 'OKX';
+  return 'HL';
+}
+
 export function ReviewWorkspace({
   client,
   bootstrap,
@@ -277,27 +304,27 @@ export function ReviewWorkspace({
   syncingAccount = false,
 }: ReviewWorkspaceProps) {
   const { t } = useI18n();
-  const [selectorOpen, setSelectorOpen] = useState(false);
-  const [selectorTab, setSelectorTab] = useState<SelectorTab>('all');
-  const [detailExpanded, setDetailExpanded] = useState(false);
-  const selectorToggleBtnRef = useRef<HTMLButtonElement | null>(null);
-  const selectorCloseBtnRef = useRef<HTMLButtonElement | null>(null);
-  const selectorDrawerRef = useRef<HTMLElement | null>(null);
+  const traderOverlay = useTraderOverlay(client);
 
-  useEffect(() => {
-    if (selectorOpen) {
-      const timer = window.setTimeout(() => selectorCloseBtnRef.current?.focus(), 10);
-      return () => window.clearTimeout(timer);
-    }
-    if (
-      selectorDrawerRef.current &&
-      document.activeElement &&
-      selectorDrawerRef.current.contains(document.activeElement)
-    ) {
-      selectorToggleBtnRef.current?.focus();
-    }
-    return undefined;
-  }, [selectorOpen]);
+  const [railOpen, setRailOpen] = useState(true);
+  const [sourceMode, setSourceMode] = useState<ReviewSourceMode>('mine');
+  const [selectorTab, setSelectorTab] = useState<ReviewSelectorTab>('all');
+  const [detailExpanded, setDetailExpanded] = useState(false);
+
+  // Public trader board & delivery records state (real backend endpoints only)
+  const [traderSourceFilter, setTraderSourceFilter] = useState<TraderSource | 'all'>('all');
+  const [traderSearch, setTraderSearch] = useState('');
+  const [traders, setTraders] = useState<TraderProfile[]>([]);
+  const [tradersLoading, setTradersLoading] = useState(false);
+  const [tradersError, setTradersError] = useState<string | null>(null);
+  const [activeTrader, setActiveTrader] = useState<TraderProfile | null>(null);
+  const [deliveries, setDeliveries] = useState<TraderDelivery[]>([]);
+  const [deliveriesLoading, setDeliveriesLoading] = useState(false);
+  const [deliveriesError, setDeliveriesError] = useState<string | null>(null);
+  const [deliveriesHidden, setDeliveriesHidden] = useState(false);
+  const [deliveriesRefreshNonce, setDeliveriesRefreshNonce] = useState(0);
+  const [cacheRev, setCacheRev] = useState(0);
+  const [loadTiming, setLoadTiming] = useState<LoadTimingBadge | null>(null);
 
   const initialResolved = useMemo(
     () =>
@@ -316,7 +343,10 @@ export function ReviewWorkspace({
   const [activeTf, setActiveTf] = useState<Timeframe>('15m');
   const [selectedKey, setSelectedKey] = useState<string>(initialResolved.selectedKey);
 
-  // Full bars & drawings (keyed by sliceKey to eliminate cross-symbol stale bar races)
+  const selectedKeyRef = useRef<string>(initialResolved.selectedKey);
+  selectedKeyRef.current = selectedKey;
+  const pinnedTradersRef = useRef(traderOverlay.selected);
+  pinnedTradersRef.current = traderOverlay.selected;
   const [barsSlice, setBarsSlice] = useState<{ key: string; bars: Bar[] }>({
     key: '',
     bars: [],
@@ -333,7 +363,7 @@ export function ReviewWorkspace({
   });
   const reviewBarCacheRef = useRef<Map<string, Bar[]>>(new Map());
 
-  // Zero-lookahead Bar-Replay state (Hide Future off until enabled or replaying)
+  // Zero-lookahead Bar-Replay state
   const [hideFuture, setHideFuture] = useState<boolean>(false);
   const [cursorTs, setCursorTs] = useState<number>(() =>
     initialCursorTs && initialCursorTs > 0
@@ -346,7 +376,7 @@ export function ReviewWorkspace({
   const [replayState, setReplayState] = useState<ReplayStateResponse | null>(null);
   const [replayErrorState, setReplayErrorState] = useState<{ raw: string | null } | null>(null);
 
-  // Historical key-event nodes: available in 复盘 and 看盘 only (not in 训练).
+  // Historical key-event nodes
   const [eventsPanelOpen, setEventsPanelOpen] = useState(false);
   const [customEvents, setCustomEvents] = useState<TrainKeyEvent[]>(() => loadCustomTrainEvents());
   const [showEventContext, setShowEventContext] = useState<boolean>(() => {
@@ -386,37 +416,180 @@ export function ReviewWorkspace({
       : t('review.replayLoadFailed')
     : null;
 
-  // Build unified list of reviewable subjects sorted by time descending
-  const allSubjects = useMemo<SelectedSubject[]>(
+  // Build unified list of user reviewable subjects sorted by time descending
+  const allMySubjects = useMemo<ReviewTapeSubject[]>(
     () => buildReviewSubjects(bootstrap),
     [bootstrap],
   );
 
-  const filteredSubjects = useMemo(() => {
-    if (selectorTab === 'all') return allSubjects;
+  const filteredMySubjects = useMemo(() => {
+    if (selectorTab === 'all') return allMySubjects;
     if (selectorTab === 'positions') {
-      return allSubjects.filter(
+      return allMySubjects.filter(
         (s) => s.kind === 'position' || (s.kind === 'trade' && s.trade.status === 'open'),
       );
     }
     if (selectorTab === 'closed') {
-      return allSubjects.filter(
+      return allMySubjects.filter(
         (s) => s.kind === 'trade' && s.trade.status !== 'open',
       );
     }
-    return allSubjects.filter((s) => s.kind === 'ticket');
-  }, [allSubjects, selectorTab]);
+    return allMySubjects.filter((s) => s.kind === 'ticket');
+  }, [allMySubjects, selectorTab]);
+
+  // Fetch public trader leaderboard when in traders mode
+  useEffect(() => {
+    if (sourceMode !== 'traders') return;
+    const ac = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setTradersLoading(true);
+      setTradersError(null);
+      try {
+        const res = await client.getPublicTraders({
+          source: traderSourceFilter,
+          sort: 'roi',
+          q: traderSearch,
+          limit: 60,
+          signal: ac.signal,
+        });
+        if (ac.signal.aborted) return;
+        setTraders(res.traders);
+        if (res.traders.length === 0 && res.warnings && res.warnings.length > 0) {
+          setTradersError(res.warnings[0]);
+        }
+        setActiveTrader((prev) => {
+          if (
+            prev &&
+            (traderSourceFilter === 'all' || prev.source === traderSourceFilter)
+          ) {
+            return prev;
+          }
+          const pinnedMatch = pinnedTradersRef.current.find(
+            (s) => traderSourceFilter === 'all' || s.source === traderSourceFilter,
+          );
+          if (pinnedMatch) {
+            const fromBoard = res.traders.find((tr) => tr.id === pinnedMatch.id);
+            if (fromBoard) return fromBoard;
+            return {
+              id: pinnedMatch.id,
+              source: pinnedMatch.source,
+              external_id: pinnedMatch.externalId,
+              nickname: pinnedMatch.nickname,
+              roi_30d: 0,
+              pnl_30d: 0,
+              win_rate: 0,
+              aum: 0,
+              mdd: 0,
+              lead_days: 0,
+              followers: 0,
+            };
+          }
+          return res.traders[0] ?? null;
+        });
+      } catch (err) {
+        if (!ac.signal.aborted) {
+          setTradersError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (!ac.signal.aborted) setTradersLoading(false);
+      }
+    }, traderSearch.trim() ? 240 : 0);
+
+    return () => {
+      window.clearTimeout(timer);
+      ac.abort();
+    };
+  }, [client, sourceMode, traderSourceFilter, traderSearch]);
+
+  // Fetch completed deliveries for active trader
+  useEffect(() => {
+    if (sourceMode !== 'traders' || !activeTrader) return;
+    const ac = new AbortController();
+    const force = deliveriesRefreshNonce > 0;
+    setDeliveriesLoading(true);
+    setDeliveriesError(null);
+    setDeliveriesHidden(false);
+    setDeliveries([]);
+
+    (async () => {
+      try {
+        const res = await client.getPublicTraderRecords({
+          source: activeTrader.source,
+          id: activeTrader.external_id,
+          name: activeTrader.nickname,
+          limit: 80,
+          force,
+          signal: ac.signal,
+        });
+        if (ac.signal.aborted) return;
+        const sorted = [...(res.deliveries ?? [])].sort(
+          (a, b) => toEpochSec(b.open_time) - toEpochSec(a.open_time),
+        );
+        setDeliveries(sorted);
+        setDeliveriesHidden(Boolean(res.hidden));
+        if (sorted.length > 0) {
+          const prevKey = selectedKeyRef.current;
+          const stillExists =
+            prevKey.startsWith('delivery:') &&
+            sorted.some((d) => `delivery:${d.id}` === prevKey);
+          if (!stillExists) {
+            const first = sorted[0];
+            setSelectedKey(`delivery:${first.id}`);
+            setSymbol(first.symbol);
+            setActiveTf(pickDeliveryTimeframe(first));
+            setCursorTs(toEpochSec(first.open_time) || Math.floor(Date.now() / 1000));
+          }
+        }
+      } catch (err) {
+        if (!ac.signal.aborted) {
+          setDeliveries([]);
+          setDeliveriesError(err instanceof Error ? err.message : String(err));
+        }
+      } finally {
+        if (!ac.signal.aborted) setDeliveriesLoading(false);
+      }
+    })();
+
+    return () => {
+      ac.abort();
+    };
+  }, [client, sourceMode, activeTrader, deliveriesRefreshNonce]);
+
+  const isTraderPinned = useMemo(
+    () => Boolean(activeTrader && traderOverlay.selected.some((s) => s.id === activeTrader.id)),
+    [activeTrader, traderOverlay.selected],
+  );
+
+  const handleTogglePinTrader = useCallback(() => {
+    if (!activeTrader) return;
+    traderOverlay.toggleTrader(activeTrader);
+  }, [activeTrader, traderOverlay]);
+
+  const handleSelectTrader = useCallback((trader: TraderProfile) => {
+    setPlaying(false);
+    setDeliveriesRefreshNonce(0);
+    setActiveTrader(trader);
+    setSelectedKey('');
+  }, []);
+
+  const handleRefreshDeliveries = useCallback(() => {
+    setDeliveriesRefreshNonce((n) => n + 1);
+  }, []);
 
   // Resolve current SelectedSubject
-  const selectedSubject = useMemo<SelectedSubject | null>(() => {
-    if (selectedKey.startsWith('ticket:')) {
+  const selectedSubject = useMemo<ReviewTapeSubject | null>(() => {
+    if (selectedKey.startsWith('delivery:')) {
+      const id = selectedKey.slice('delivery:'.length);
+      const d = deliveries.find((x) => x.id === id);
+      if (d) return { kind: 'delivery', id, delivery: d };
+    } else if (selectedKey.startsWith('ticket:')) {
       const id = selectedKey.slice('ticket:'.length);
       const b = bootstrap.tickets.find((x) => x.ticket.id === id);
       if (b) return { kind: 'ticket', id, bundle: b };
     } else if (selectedKey.startsWith('trade:')) {
       const id = selectedKey.slice('trade:'.length);
-      const t = bootstrap.unplanned_trades.find((x) => x.id === id);
-      if (t) return { kind: 'trade', id, trade: t };
+      const tr = bootstrap.unplanned_trades.find((x) => x.id === id);
+      if (tr) return { kind: 'trade', id, trade: tr };
     } else if (selectedKey.startsWith('position:')) {
       const id = selectedKey.slice('position:'.length);
       const p = bootstrap.open_positions.find(
@@ -425,20 +598,32 @@ export function ReviewWorkspace({
       if (p) return { kind: 'position', id, position: p };
     }
 
+    if (sourceMode === 'traders') {
+      return deliveries[0]
+        ? { kind: 'delivery', id: deliveries[0].id, delivery: deliveries[0] }
+        : null;
+    }
+
     if (initialTicketId) {
       const b = bootstrap.tickets.find((x) => x.ticket.id === initialTicketId);
       if (b) return { kind: 'ticket', id: b.ticket.id, bundle: b };
     }
-    return allSubjects[0] ?? null;
+    return allMySubjects[0] ?? null;
   }, [
     selectedKey,
+    sourceMode,
+    deliveries,
     bootstrap.tickets,
     bootstrap.unplanned_trades,
     bootstrap.open_positions,
     initialTicketId,
-    allSubjects,
+    allMySubjects,
   ]);
 
+  const isDeliverySubject = selectedSubject?.kind === 'delivery';
+  const activeDelivery = selectedSubject?.kind === 'delivery' ? selectedSubject.delivery : null;
+
+  // Handle drilldown from StatsWorkspace
   const prevDrilldownRef = useRef<string>('');
   useEffect(() => {
     const sig = `${initialSubjectKind ?? ''}|${initialSubjectId ?? ''}|${initialTicketId ?? ''}|${initialCursorTs ?? ''}|${initialSymbol ?? ''}`;
@@ -446,7 +631,8 @@ export function ReviewWorkspace({
     prevDrilldownRef.current = sig;
 
     if (initialSubjectKind && initialSubjectId) {
-      const exact = allSubjects.find(
+      setSourceMode('mine');
+      const exact = allMySubjects.find(
         (s) => s.kind === initialSubjectKind && s.id === initialSubjectId,
       );
       setSelectedKey(`${initialSubjectKind}:${initialSubjectId}`);
@@ -477,6 +663,7 @@ export function ReviewWorkspace({
     }
 
     if (initialTicketId) {
+      setSourceMode('mine');
       setSelectedKey(`ticket:${initialTicketId}`);
       const match = bootstrap.tickets.find((b) => b.ticket.id === initialTicketId);
       if (match) {
@@ -502,15 +689,14 @@ export function ReviewWorkspace({
     initialTicketId,
     initialSubjectKind,
     initialSubjectId,
-    bootstrap.tickets,
-    allSubjects,
+    bootstrap,
+    allMySubjects,
   ]);
 
-  // If Review opened before the first auto-sync finished (empty selectedKey),
-  // automatically bind to the first synced record as soon as records arrive.
+  // Auto-bind to first synced record if Review opened before auto-sync finished
   useEffect(() => {
-    if (selectedKey !== '' || allSubjects.length === 0) return;
-    const first = allSubjects[0];
+    if (sourceMode !== 'mine' || selectedKey !== '' || allMySubjects.length === 0) return;
+    const first = allMySubjects[0];
     const nextSym = subjectSymbol(first);
     const bounds = subjectTimeBounds(first, bootstrap);
     setSelectedKey(`${first.kind}:${first.id}`);
@@ -518,42 +704,77 @@ export function ReviewWorkspace({
     if (bounds.entrySec > 0) {
       setCursorTs(bounds.entrySec);
     }
-  }, [selectedKey, allSubjects, bootstrap]);
+  }, [sourceMode, selectedKey, allMySubjects, bootstrap]);
 
   const anchorTimestampFor = useCallback(
-    (subj: SelectedSubject): number => {
+    (subj: ReviewTapeSubject): number => {
       return subjectTimeBounds(subj, bootstrap).entrySec || Math.floor(Date.now() / 1000);
     },
     [bootstrap],
   );
 
   const handleSelectSubject = useCallback(
-    (subj: SelectedSubject) => {
+    (subj: ReviewTapeSubject) => {
       setPlaying(false);
       const nextSym = subjectSymbol(subj);
       setSelectedKey(`${subj.kind}:${subj.id}`);
       setSymbol(nextSym);
-      onSelectSymbol(nextSym);
+      if (subj.kind === 'delivery') {
+        setActiveTf(pickDeliveryTimeframe(subj.delivery));
+      } else {
+        onSelectSymbol(nextSym);
+      }
       setCursorTs(anchorTimestampFor(subj));
     },
     [anchorTimestampFor, onSelectSymbol],
   );
 
+  const handleSourceModeChange = useCallback(
+    (nextMode: ReviewSourceMode) => {
+      setPlaying(false);
+      setSourceMode(nextMode);
+      if (nextMode === 'mine' && allMySubjects.length > 0) {
+        const currentMine = allMySubjects.find((s) => `${s.kind}:${s.id}` === selectedKey);
+        const target = currentMine ?? allMySubjects[0];
+        setSelectedKey(`${target.kind}:${target.id}`);
+        setSymbol(subjectSymbol(target));
+        setCursorTs(anchorTimestampFor(target));
+      } else if (nextMode === 'traders' && deliveries.length > 0) {
+        const currentDel = deliveries.find((d) => `delivery:${d.id}` === selectedKey);
+        const target = currentDel ?? deliveries[0];
+        setSelectedKey(`delivery:${target.id}`);
+        setSymbol(target.symbol);
+        setActiveTf(pickDeliveryTimeframe(target));
+        setCursorTs(toEpochSec(target.open_time) || Math.floor(Date.now() / 1000));
+      }
+    },
+    [allMySubjects, deliveries, selectedKey, anchorTimestampFor],
+  );
+
+  // Unified cycle list based on active source mode
+  const activeCycleList = useMemo<ReviewTapeSubject[]>(() => {
+    if (sourceMode === 'traders') {
+      return deliveries.map((d) => ({ kind: 'delivery', id: d.id, delivery: d }));
+    }
+    return filteredMySubjects;
+  }, [sourceMode, deliveries, filteredMySubjects]);
+
   const stepSubject = useCallback(
     (delta: -1 | 1) => {
-      if (filteredSubjects.length === 0) return;
+      if (activeCycleList.length === 0) return;
       const idx = selectedSubject
-        ? filteredSubjects.findIndex(
+        ? activeCycleList.findIndex(
             (s) => s.kind === selectedSubject.kind && s.id === selectedSubject.id,
           )
         : -1;
       const nextIdx =
         idx < 0
           ? 0
-          : Math.max(0, Math.min(filteredSubjects.length - 1, idx + delta));
-      handleSelectSubject(filteredSubjects[nextIdx]);
+          : Math.max(0, Math.min(activeCycleList.length - 1, idx + delta));
+      if (nextIdx === idx && idx >= 0) return;
+      handleSelectSubject(activeCycleList[nextIdx]);
     },
-    [filteredSubjects, selectedSubject, handleSelectSubject],
+    [activeCycleList, selectedSubject, handleSelectSubject],
   );
 
   const tfStepSec = TIMEFRAME_SECONDS[activeTf] ?? 900;
@@ -576,7 +797,17 @@ export function ReviewWorkspace({
     return reviewBarCacheRef.current.get(sliceKey) ?? [];
   }, [barsSlice, sliceKey]);
 
-  // Load market bars (keyed by sliceKey + historical trade window backfill)
+  const isDeliveryCached = useCallback(
+    (d: TraderDelivery): boolean => {
+      // Touch cacheRev so dots react immediately after fetch/prefetch completes.
+      void cacheRev;
+      const params = buildDeliveryWindowParams(d, pickDeliveryTimeframe(d));
+      return client.hasFreshBarWindow(params);
+    },
+    [client, cacheRev],
+  );
+
+  // Load market bars (LRU barWindowCache enabled for instant 0ms Review switching)
   useEffect(() => {
     let cancelled = false;
     const ac = new AbortController();
@@ -584,6 +815,60 @@ export function ReviewWorkspace({
     setLoadingMoreBars(false);
     setBarsErrorState(null);
 
+    const t0 = performance.now();
+
+    if (activeDelivery && sameSymbol(activeDelivery.symbol, symbol)) {
+      const winParams = buildDeliveryWindowParams(activeDelivery, activeTf);
+      const isWarm = client.hasFreshBarWindow(winParams);
+      if (!isWarm) {
+        const cachedSlice = reviewBarCacheRef.current.get(sliceKey);
+        if (cachedSlice && cachedSlice.length > 0) {
+          setBarsSlice({ key: sliceKey, bars: cachedSlice });
+          setBarsLoading(false);
+        } else {
+          setBarsLoading(true);
+        }
+      }
+
+      client
+        .getMarketBars({ ...winParams, useWindowCache: true, signal: ac.signal })
+        .then((res) => {
+          if (cancelled) return;
+          const elapsed = Math.max(0, Math.round(performance.now() - t0));
+          const bars = res.bars ?? [];
+          if (bars.length < 2) reviewHistoryRef.current.exhausted = true;
+          reviewBarCacheRef.current.set(sliceKey, bars);
+          setBarsSlice({ key: sliceKey, bars });
+          setFullMetrics(res.metrics ?? []);
+          setBarsLoading(false);
+          setLoadTiming({ key: sliceKey, ms: isWarm ? 0 : elapsed, fromCache: isWarm });
+          setCacheRev((v) => v + 1);
+
+          if (bars.length > 0) {
+            const minT = bars[0].time;
+            const maxT = bars[bars.length - 1].time;
+            const entrySec = toEpochSec(activeDelivery.open_time);
+            setCursorTs((prev) => {
+              if (prev <= 0 || prev < minT || prev > maxT) {
+                return entrySec >= minT && entrySec <= maxT ? entrySec : maxT;
+              }
+              return prev;
+            });
+          }
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setBarsLoading(false);
+          setBarsErrorState({ raw: err instanceof Error ? err.message : null });
+        });
+
+      return () => {
+        cancelled = true;
+        ac.abort();
+      };
+    }
+
+    // Standard user trade/position/ticket path (with window cache on historical backfill)
     const cachedSlice = reviewBarCacheRef.current.get(sliceKey);
     if (cachedSlice && cachedSlice.length > 0) {
       setBarsSlice({ key: sliceKey, bars: cachedSlice });
@@ -594,6 +879,7 @@ export function ReviewWorkspace({
 
     (async () => {
       try {
+        let fromCache = false;
         const baseKey = `${symbol}|${activeTf}|latest`;
         let baseBars = reviewBarCacheRef.current.get(baseKey);
         if (!baseBars || baseBars.length === 0) {
@@ -605,11 +891,20 @@ export function ReviewWorkspace({
           ) {
             baseBars = sharedCached.bars;
             reviewBarCacheRef.current.set(baseKey, baseBars);
+            fromCache = true;
           }
+        } else {
+          fromCache = true;
         }
         let latestMetrics: MetricsPoint[] = [];
         if (!baseBars || baseBars.length === 0) {
-          const barsRes = await client.getMarketBars({ symbol, tf: activeTf, limit: 800, signal: ac.signal });
+          const barsRes = await client.getMarketBars({
+            symbol,
+            tf: activeTf,
+            limit: 800,
+            useWindowCache: true,
+            signal: ac.signal,
+          });
           if (cancelled) return;
           baseBars = barsRes.bars ?? [];
           latestMetrics = barsRes.metrics ?? [];
@@ -631,18 +926,25 @@ export function ReviewWorkspace({
           selectedBounds.entrySec < finalBars[0].time + 10 * tfStepSec
         ) {
           const targetEnd = Math.max(selectedBounds.exitSec, selectedBounds.entrySec);
-          const histRes = await client.getMarketBars({
+          const histParams = {
             symbol,
             tf: activeTf,
             limit: 800,
             beforeTs: targetEnd + 200 * tfStepSec,
             includeCycle: false,
+          };
+          const histWarm = client.hasFreshBarWindow(histParams);
+          const histRes = await client.getMarketBars({
+            ...histParams,
+            useWindowCache: true,
             signal: ac.signal,
           });
           if (cancelled) return;
           if ((histRes.bars?.length ?? 0) > 0) {
             finalBars = histRes.bars;
           }
+          fromCache = histWarm;
+          setCacheRev((v) => v + 1);
         }
 
         if (finalBars.length < 2) {
@@ -652,6 +954,8 @@ export function ReviewWorkspace({
         setBarsSlice({ key: sliceKey, bars: finalBars });
         setFullMetrics(latestMetrics);
         setBarsLoading(false);
+        const elapsed = Math.max(0, Math.round(performance.now() - t0));
+        setLoadTiming({ key: sliceKey, ms: fromCache ? 0 : elapsed, fromCache });
 
         if (finalBars.length > 0) {
           const minT = finalBars[0].time;
@@ -681,10 +985,60 @@ export function ReviewWorkspace({
     symbol,
     activeTf,
     sliceKey,
+    activeDelivery,
     selectedBounds.entrySec,
     selectedBounds.exitSec,
     tfStepSec,
   ]);
+
+  // Non-blocking idle adjacent-delivery prefetch for instant J/K cycling
+  useEffect(() => {
+    if (sourceMode !== 'traders' || deliveries.length < 2) return;
+    const activeIdx = activeDelivery
+      ? deliveries.findIndex((d) => d.id === activeDelivery.id)
+      : 0;
+    const neighborOffsets = [1, -1, 2];
+    const queue = neighborOffsets
+      .map((off) => deliveries[activeIdx + off])
+      .filter((d): d is TraderDelivery => Boolean(d))
+      .map((d) => buildDeliveryWindowParams(d, pickDeliveryTimeframe(d)))
+      .filter((p) => !client.hasFreshBarWindow(p));
+    if (queue.length === 0) return;
+
+    const ac = new AbortController();
+    let cancelled = false;
+    const runPrefetch = async () => {
+      for (const params of queue) {
+        if (cancelled || ac.signal.aborted) break;
+        if (client.hasFreshBarWindow(params)) continue;
+        try {
+          await client.getMarketBars({ ...params, useWindowCache: true, signal: ac.signal });
+          if (!cancelled) setCacheRev((v) => v + 1);
+        } catch {
+          // Ignore prefetch failure silently.
+        }
+      }
+    };
+
+    const w = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout?: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof w.requestIdleCallback === 'function') {
+      const id = w.requestIdleCallback(() => void runPrefetch(), { timeout: 600 });
+      return () => {
+        cancelled = true;
+        ac.abort();
+        w.cancelIdleCallback?.(id);
+      };
+    }
+    const timer = window.setTimeout(() => void runPrefetch(), 180);
+    return () => {
+      cancelled = true;
+      ac.abort();
+      window.clearTimeout(timer);
+    };
+  }, [client, sourceMode, deliveries, activeDelivery]);
 
   // Load drawings only when symbol changes (never on timeframe switch)
   useEffect(() => {
@@ -716,7 +1070,14 @@ export function ReviewWorkspace({
       reviewHistoryRef.current.inFlight = true;
       setLoadingMoreBars(true);
       client
-        .getMarketBars({ symbol, tf: activeTf, limit: 800, beforeTs: oldestTimeSec, includeCycle: false })
+        .getMarketBars({
+          symbol,
+          tf: activeTf,
+          limit: 800,
+          beforeTs: oldestTimeSec,
+          includeCycle: false,
+          useWindowCache: true,
+        })
         .then((res) => {
           if (reviewHistoryRef.current.key !== sliceKey) return;
           const older = (res.bars ?? []).filter((b) => b.time < oldestTimeSec);
@@ -749,9 +1110,9 @@ export function ReviewWorkspace({
     [client, hideFuture, symbol, activeTf, sliceKey],
   );
 
-  // Fetch zero-lookahead replay state whenever Hide Future is ON
+  // Fetch zero-lookahead replay state for user subjects (deliveries slice locally at 0ms)
   useEffect(() => {
-    if (!hideFuture || cursorTs <= 0) return;
+    if (!hideFuture || cursorTs <= 0 || isDeliverySubject) return;
     let cancelled = false;
     setReplayErrorState(null);
     client
@@ -772,7 +1133,7 @@ export function ReviewWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [client, hideFuture, symbol, activeTf, cursorTs]);
+  }, [client, hideFuture, symbol, activeTf, cursorTs, isDeliverySubject]);
 
   const minCursorTs = fullBars[0]?.time ?? Math.max(0, cursorTs - 86400);
   const maxCursorTs =
@@ -780,12 +1141,13 @@ export function ReviewWorkspace({
 
   const stepCursor = useCallback(
     (delta: 1 | -1) => {
+      if (!hideFuture) setHideFuture(true);
       setCursorTs((prev) => {
         const next = prev + delta * stepBars * tfStepSec;
         return Math.max(minCursorTs, Math.min(maxCursorTs, next));
       });
     },
-    [stepBars, tfStepSec, minCursorTs, maxCursorTs],
+    [hideFuture, stepBars, tfStepSec, minCursorTs, maxCursorTs],
   );
 
   // Playback timer
@@ -807,6 +1169,7 @@ export function ReviewWorkspace({
 
   // Anomaly jump timestamps (`a` prev / `n` next)
   const symbolAnomalyTimes = useMemo(() => {
+    if (isDeliverySubject) return [];
     const times = new Set<number>();
     for (const a of bootstrap.anomalies) {
       if (sameSymbol(a.symbol, symbol)) times.add(a.timestamp);
@@ -817,64 +1180,107 @@ export function ReviewWorkspace({
       }
     }
     return [...times].sort((a, b) => a - b);
-  }, [bootstrap.anomalies, bootstrap.tickets, symbol]);
+  }, [bootstrap.anomalies, bootstrap.tickets, symbol, isDeliverySubject]);
 
   const jumpAnomaly = useCallback(
     (dir: -1 | 1) => {
       if (symbolAnomalyTimes.length === 0) return;
+      if (!hideFuture) setHideFuture(true);
       if (dir === -1) {
         const prev = [...symbolAnomalyTimes]
           .reverse()
-          .find((t) => t < cursorTs - 1);
+          .find((ts) => ts < cursorTs - 1);
         if (prev != null) setCursorTs(prev);
       } else {
-        const next = symbolAnomalyTimes.find((t) => t > cursorTs + 1);
+        const next = symbolAnomalyTimes.find((ts) => ts > cursorTs + 1);
         if (next != null) setCursorTs(next);
       }
     },
-    [symbolAnomalyTimes, cursorTs],
+    [symbolAnomalyTimes, cursorTs, hideFuture],
   );
 
   const handleToggleHideFuture = useCallback(() => {
     setPlaying(false);
     setHideFuture((prev) => {
       const next = !prev;
-      if (next && fullBars.length > 60) {
-        const latestBar = fullBars[fullBars.length - 1].time;
-        if (cursorTs >= latestBar - tfStepSec) {
-          const anchor = fullBars[Math.max(0, fullBars.length - 60)].time;
-          setCursorTs(anchor);
+      if (next && fullBars.length > 0) {
+        const minT = fullBars[0].time;
+        const maxT = fullBars[fullBars.length - 1].time;
+        if (selectedBounds.entrySec >= minT && selectedBounds.entrySec <= maxT) {
+          if (cursorTs >= maxT - tfStepSec || cursorTs < minT) {
+            setCursorTs(selectedBounds.entrySec);
+          }
+        } else if (fullBars.length > 60 && cursorTs >= maxT - tfStepSec) {
+          setCursorTs(fullBars[Math.max(0, fullBars.length - 60)].time);
         }
       }
       return next;
     });
-  }, [fullBars, cursorTs, tfStepSec]);
+  }, [fullBars, cursorTs, tfStepSec, selectedBounds.entrySec]);
 
-  // Hotkeys: Space play/pause, Left/Right step, a/n anomaly jump, Esc close selector
+  const handleJumpToTs = useCallback(
+    (targetSec: number) => {
+      if (targetSec <= 0) return;
+      setPlaying(false);
+      setHideFuture(true);
+      const clamped = Math.max(minCursorTs, Math.min(maxCursorTs, targetSec));
+      setCursorTs(clamped);
+    },
+    [minCursorTs, maxCursorTs],
+  );
+
+  // Hotkeys: J/K/Up/Down cycle, [ collapse rail, Space play/pause, Left/Right step, a/n anomaly
   const replayKeyRef = useRef({
     playing,
+    hideFuture,
     stepCursor,
     jumpAnomaly,
-    selectorOpen,
+    stepSubject,
+    eventsPanelOpen,
   });
-  replayKeyRef.current = { playing, stepCursor, jumpAnomaly, selectorOpen };
+  replayKeyRef.current = {
+    playing,
+    hideFuture,
+    stepCursor,
+    jumpAnomaly,
+    stepSubject,
+    eventsPanelOpen,
+  };
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 'Escape') {
-        if (replayKeyRef.current.selectorOpen) {
+        if (replayKeyRef.current.eventsPanelOpen) {
           e.preventDefault();
           e.stopImmediatePropagation();
-          setSelectorOpen(false);
-          return;
+          setEventsPanelOpen(false);
         }
+        return;
       }
       if (isEditableTarget(e.target)) return;
 
       const lower = e.key.toLowerCase();
+      if (e.key === '[') {
+        e.preventDefault();
+        setRailOpen((v) => !v);
+        return;
+      }
+      if (lower === 'j' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        replayKeyRef.current.stepSubject(1);
+        return;
+      }
+      if (lower === 'k' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        replayKeyRef.current.stepSubject(-1);
+        return;
+      }
       if (e.code === 'Space') {
         e.preventDefault();
+        if (!replayKeyRef.current.hideFuture) {
+          setHideFuture(true);
+        }
         setPlaying((p) => !p);
         return;
       }
@@ -906,17 +1312,23 @@ export function ReviewWorkspace({
 
   // Zero-lookahead visible data passed to KairosChart
   const chartBars = useMemo<Bar[]>(() => {
-    if (hideFuture) return replayState?.bars_by_tf?.[activeTf] ?? [];
-    return fullBars;
-  }, [hideFuture, replayState, activeTf, fullBars]);
+    if (!hideFuture) return fullBars;
+    if (isDeliverySubject) {
+      return fullBars.filter((b) => b.time <= cursorTs);
+    }
+    return replayState?.bars_by_tf?.[activeTf] ?? [];
+  }, [hideFuture, isDeliverySubject, fullBars, cursorTs, replayState, activeTf]);
 
   const chartDrawings = useMemo<ChartDrawingItem[]>(() => {
-    if (hideFuture) return replayState?.drawings ?? [];
-    return fullDrawings;
-  }, [hideFuture, replayState, fullDrawings]);
+    if (!hideFuture) return fullDrawings;
+    if (isDeliverySubject) {
+      return fullDrawings.filter((d) => !d.created_at || d.created_at <= cursorTs);
+    }
+    return replayState?.drawings ?? [];
+  }, [hideFuture, isDeliverySubject, fullDrawings, cursorTs, replayState]);
 
   const activeFills = useMemo<TradeFillItem[]>(() => {
-    if (!subjectMatchesSymbol || chartBars.length === 0) return [];
+    if (!subjectMatchesSymbol || chartBars.length === 0 || isDeliverySubject) return [];
     if (hideFuture) return replayState?.fills ?? [];
     if (selectedSubject?.kind === 'ticket') {
       return selectedSubject.bundle.fills ?? selectedSubject.bundle.linked_trade?.fills ?? [];
@@ -928,7 +1340,15 @@ export function ReviewWorkspace({
       return findMatchingOpenTrade(bootstrap, selectedSubject.position)?.fills ?? [];
     }
     return [];
-  }, [hideFuture, replayState, selectedSubject, subjectMatchesSymbol, chartBars.length, bootstrap]);
+  }, [
+    hideFuture,
+    replayState,
+    selectedSubject,
+    subjectMatchesSymbol,
+    chartBars.length,
+    bootstrap,
+    isDeliverySubject,
+  ]);
 
   const futureCount = useMemo(() => {
     if (!hideFuture || fullBars.length === 0) return null;
@@ -938,7 +1358,27 @@ export function ReviewWorkspace({
   const reviewPriceLines = useMemo<ChartPriceLineSpec[]>(() => {
     if (!selectedSubject || !subjectMatchesSymbol || chartBars.length === 0) return [];
     const lines: ChartPriceLineSpec[] = [];
-    if (selectedSubject.kind === 'ticket') {
+    if (selectedSubject.kind === 'delivery') {
+      const d = selectedSubject.delivery;
+      const closeSec = toEpochSec(d.close_time);
+      if (d.entry_price > 0) {
+        lines.push({
+          id: 'entry',
+          price: d.entry_price,
+          title: t('review.priceLine.entry'),
+          color: '#D97757',
+        });
+      }
+      if (d.exit_price > 0 && closeSec > 0 && (!hideFuture || closeSec <= cursorTs)) {
+        lines.push({
+          id: 'exit',
+          price: d.exit_price,
+          title: t('review.priceLine.exit'),
+          color: '#6A9BCC',
+          dashed: true,
+        });
+      }
+    } else if (selectedSubject.kind === 'ticket') {
       const ticket = selectedSubject.bundle.ticket;
       const entry =
         selectedSubject.bundle.decision?.planned_entry ?? ticket.risk_plan.entry_price;
@@ -1034,6 +1474,21 @@ export function ReviewWorkspace({
 
   const reviewTradeSegment = useMemo<ChartTradeSegmentInput | null>(() => {
     if (!selectedSubject || !subjectMatchesSymbol || chartBars.length === 0) return null;
+    if (selectedSubject.kind === 'delivery') {
+      const d = selectedSubject.delivery;
+      if (d.entry_price <= 0 || selectedBounds.entrySec <= 0) return null;
+      const showExit =
+        d.exit_price > 0 &&
+        selectedBounds.exitSec > selectedBounds.entrySec &&
+        (!hideFuture || selectedBounds.exitSec <= cursorTs);
+      return {
+        entryTime: selectedBounds.entrySec,
+        entryPrice: d.entry_price,
+        exitTime: showExit ? selectedBounds.exitSec : null,
+        exitPrice: showExit ? d.exit_price : null,
+        profitable: d.realized_pnl >= 0,
+      };
+    }
     if (selectedSubject.kind === 'trade') {
       const tr = selectedSubject.trade;
       if (tr.entry_price <= 0 || selectedBounds.entrySec <= 0) return null;
@@ -1059,6 +1514,32 @@ export function ReviewWorkspace({
     hideFuture,
     cursorTs,
   ]);
+
+  const reviewTraderDeliveries = useMemo<ChartTraderDelivery[]>(() => {
+    if (!activeDelivery || !subjectMatchesSymbol || chartBars.length === 0) return [];
+    const openSec = toEpochSec(activeDelivery.open_time);
+    const closeSec = toEpochSec(activeDelivery.close_time);
+    if (hideFuture && openSec > cursorTs) return [];
+    const revealClose = closeSec > 0 && (!hideFuture || closeSec <= cursorTs);
+    return [
+      {
+        id: activeDelivery.id,
+        traderId: activeDelivery.trader_id,
+        traderName: activeDelivery.trader_name,
+        source: activeDelivery.source,
+        color: 'var(--accent-brand)',
+        side: activeDelivery.side,
+        openTime: openSec,
+        closeTime: revealClose ? closeSec : 0,
+        entryPrice: activeDelivery.entry_price,
+        exitPrice: revealClose ? activeDelivery.exit_price : 0,
+        leverage: activeDelivery.leverage,
+        realizedPnl: activeDelivery.realized_pnl,
+        roiPct: activeDelivery.roi_pct,
+        status: activeDelivery.status,
+      },
+    ];
+  }, [activeDelivery, subjectMatchesSymbol, chartBars.length, hideFuture, cursorTs]);
 
   const allKeyEvents = useMemo<TrainKeyEvent[]>(
     () => [...customEvents, ...BUILTIN_TRAIN_EVENTS].sort((a, b) => b.time - a.time),
@@ -1251,71 +1732,23 @@ export function ReviewWorkspace({
     return bootstrap.status.risk_config?.trading_bankroll_usd ?? 0;
   }, [bootstrap.status.account, bootstrap.status.risk_config]);
 
-  // Compact active subject summary badge
-  const summaryBadge = useMemo(() => {
-    if (!selectedSubject) return null;
-    if (activeTrade) {
-      const dir =
-        activeTrade.direction === 'short' || activeTrade.direction === 'down'
-          ? t('review.dir.short')
-          : t('review.dir.long');
-      return {
-        text: `${dir} ${fmtLev(activeTrade.leverage)} ${fmtUsd(activeTrade.net_pnl, true)}`,
-        positive: activeTrade.net_pnl >= 0,
-      };
-    }
-    if (activeTicket) {
-      const dir =
-        activeTicket.ticket.direction === 'down'
-          ? t('review.dir.short')
-          : t('review.dir.long');
-      const r = activeTicket.outcome ? ` ${fmtR(activeTicket.outcome.net_r)}` : '';
-      return {
-        text: `${dir}${r}`,
-        positive: (activeTicket.outcome?.net_r ?? 0) >= 0,
-      };
-    }
-    if (activePosition) {
-      const dir =
-        activePosition.qty < 0 ? t('review.dir.short') : t('review.dir.long');
-      return {
-        text: `${dir} ${fmtLev(activePosition.leverage)} ${fmtUsd(activePosition.unrealized_pnl, true)}`,
-        positive: activePosition.unrealized_pnl >= 0,
-      };
-    }
-    return null;
-  }, [selectedSubject, activeTrade, activeTicket, activePosition, t]);
+  const activeLoadBadge = loadTiming && loadTiming.key === sliceKey ? loadTiming : null;
 
-  const selectorTabOptions = useMemo<ReadonlyArray<SegmentedOption<SelectorTab>>>(
-    () => [
-      { value: 'all', label: t('review.selector.tabAll'), activeColor: 'var(--accent-brand)' },
-      { value: 'positions', label: t('review.selector.tabPositions'), activeColor: 'var(--accent-info)' },
-      { value: 'closed', label: t('review.selector.tabClosed'), activeColor: 'var(--accent-brand)' },
-      { value: 'tickets', label: t('review.selector.tabTickets'), activeColor: 'var(--accent-brand)' },
-    ],
-    [t],
-  );
+  // Scrub track pin percentages for entry & exit
+  const scrubSpan = Math.max(tfStepSec, maxCursorTs - minCursorTs);
+  const entryPinPct =
+    selectedBounds.entrySec > 0 && fullBars.length > 0
+      ? Math.max(0, Math.min(100, ((selectedBounds.entrySec - minCursorTs) / scrubSpan) * 100))
+      : null;
+  const exitPinPct =
+    selectedBounds.exitSec > selectedBounds.entrySec && fullBars.length > 0
+      ? Math.max(0, Math.min(100, ((selectedBounds.exitSec - minCursorTs) / scrubSpan) * 100))
+      : null;
+  const clampedCursor = Math.min(Math.max(cursorTs, minCursorTs), Math.max(minCursorTs + 60, maxCursorTs));
 
-  // Inline KISS controls inside KairosChart toolbar
+  // Minimal toolbar controls inside KairosChart
   const reviewToolbarSlot = (
     <div className="flex shrink-0 items-center gap-1.5">
-      <button
-        ref={selectorToggleBtnRef}
-        type="button"
-        onClick={() => setSelectorOpen((v) => !v)}
-        className="kairos-btn flex items-center gap-1 rounded-[5px] border px-2 py-0.5 text-[11px] font-medium"
-        style={{
-          backgroundColor: selectorOpen ? 'var(--accent-brand-soft)' : 'transparent',
-          borderColor: selectorOpen ? 'var(--accent-brand)' : 'var(--border-hairline)',
-          color: selectorOpen ? 'var(--accent-brand-text)' : 'var(--text-primary)',
-        }}
-      >
-        <List className="h-3 w-3" />
-        <span className="tabular-nums">
-          {t('review.toolbar.recordList', { count: allSubjects.length })}
-        </span>
-      </button>
-
       <button
         type="button"
         onClick={() => setEventsPanelOpen((v) => !v)}
@@ -1332,29 +1765,6 @@ export function ReviewWorkspace({
         <span>{t('review.eventsBtn')}</span>
       </button>
 
-      {filteredSubjects.length > 0 ? (
-        <div className="flex items-center gap-0.5">
-          <button
-            type="button"
-            title={t('review.toolbar.prevRecord')}
-            onClick={() => stepSubject(-1)}
-            className="kairos-btn rounded border border-transparent p-0.5"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <ChevronLeft className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            title={t('review.toolbar.nextRecord')}
-            onClick={() => stepSubject(1)}
-            className="kairos-btn rounded border border-transparent p-0.5"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <ChevronRight className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      ) : null}
-
       {syncingAccount ? (
         <span
           className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px]"
@@ -1364,315 +1774,422 @@ export function ReviewWorkspace({
           <span>{t('review.toolbar.syncing')}</span>
         </span>
       ) : null}
-
-      {summaryBadge ? (
-        <span
-          className="rounded px-1.5 py-0.5 font-mono text-[11px] font-medium tabular-nums"
-          style={{
-            backgroundColor: summaryBadge.positive
-              ? 'var(--candle-bull-soft)'
-              : 'var(--candle-bear-soft)',
-            color: summaryBadge.positive ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
-          }}
-        >
-          {summaryBadge.text}
-        </span>
-      ) : allSubjects.length === 0 ? (
-        <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-          {t('review.toolbar.empty')}
-        </span>
-      ) : null}
     </div>
   );
+
+  // Single-line context strip rendering
+  const renderContextStrip = () => {
+    const cacheBadge = activeLoadBadge ? (
+      <span
+        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
+        style={{
+          backgroundColor: activeLoadBadge.fromCache
+            ? 'var(--accent-info-soft)'
+            : 'var(--bg-elevated)',
+          color: activeLoadBadge.fromCache ? 'var(--accent-info)' : 'var(--text-muted)',
+        }}
+      >
+        {activeLoadBadge.fromCache ? <Zap className="h-2.5 w-2.5" /> : null}
+        <span>
+          {activeLoadBadge.fromCache
+            ? t('review.tape.cacheBadgeHit', { ms: activeLoadBadge.ms })
+            : t('review.tape.cacheBadgeNet', { ms: activeLoadBadge.ms })}
+        </span>
+      </span>
+    ) : null;
+
+    const hideFutureBtn = (
+      <button
+        type="button"
+        onClick={handleToggleHideFuture}
+        aria-pressed={hideFuture}
+        className="kairos-btn flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 py-0.5 text-[11px] font-medium"
+        style={{
+          backgroundColor: hideFuture ? 'var(--accent-brand-soft)' : 'var(--bg-canvas)',
+          borderColor: hideFuture ? 'var(--accent-brand)' : 'var(--border-hairline)',
+          color: hideFuture ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
+        }}
+      >
+        {hideFuture ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+        <span>{hideFuture ? t('review.tape.hideFutureOn') : t('review.tape.hideFuture')}</span>
+      </button>
+    );
+
+    const expandRailBtn = !railOpen ? (
+      <button
+        type="button"
+        onClick={() => setRailOpen(true)}
+        title={t('review.tape.expand')}
+        aria-label={t('review.tape.expand')}
+        className="kairos-btn grid h-6 w-6 shrink-0 place-items-center rounded-[5px] border"
+        style={{
+          backgroundColor: 'var(--bg-canvas)',
+          borderColor: 'var(--border-hairline)',
+          color: 'var(--text-primary)',
+        }}
+      >
+        <PanelLeftOpen className="h-3.5 w-3.5" />
+      </button>
+    ) : null;
+
+    const cycleButtons =
+      activeCycleList.length > 0 ? (
+        <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            title={t('review.toolbar.prevRecord')}
+            aria-label={t('review.toolbar.prevRecord')}
+            onClick={() => stepSubject(-1)}
+            className="kairos-btn grid h-6 w-6 place-items-center rounded border border-transparent"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            title={t('review.toolbar.nextRecord')}
+            aria-label={t('review.toolbar.nextRecord')}
+            onClick={() => stepSubject(1)}
+            className="kairos-btn grid h-6 w-6 place-items-center rounded border border-transparent"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ) : null;
+
+    if (activeDelivery && subjectMatchesSymbol) {
+      const d = activeDelivery;
+      const isShort = d.side === 'short';
+      const dirLabel = isShort ? t('review.dir.short') : t('review.dir.long');
+      const openSec = toEpochSec(d.open_time);
+      const closeSec = toEpochSec(d.close_time);
+      const holdSec = closeSec > openSec ? closeSec - openSec : null;
+      const win = d.realized_pnl >= 0;
+
+      return (
+        <div
+          className="kairos-no-scrollbar flex h-9 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b px-2.5 text-[11px]"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--border-hairline)',
+          }}
+        >
+          <div className="flex min-w-0 shrink-0 items-center gap-2 whitespace-nowrap font-mono tabular-nums">
+            {expandRailBtn}
+            <span
+              className="rounded px-1 py-0.5 text-[9px] font-semibold"
+              style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}
+            >
+              {sourceShort(d.source)}
+            </span>
+            <span className="max-w-[120px] truncate font-sans font-medium" style={{ color: 'var(--text-primary)' }}>
+              {d.trader_name}
+            </span>
+            <span style={{ color: 'var(--text-muted)' }}>·</span>
+            <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+              {cleanSymbol(d.symbol)}
+            </span>
+            <span
+              className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+              style={{
+                backgroundColor: isShort ? 'var(--candle-bear-soft)' : 'var(--candle-bull-soft)',
+                color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
+              }}
+            >
+              {dirLabel} {fmtLev(d.leverage)}
+            </span>
+            <span style={{ color: 'var(--text-secondary)' }}>
+              {fmtPrice(d.entry_price)}
+              {d.exit_price > 0 ? ` → ${fmtPrice(d.exit_price)}` : ''}
+            </span>
+            {holdSec != null ? (
+              <span style={{ color: 'var(--text-muted)' }}>· {fmtDurationSec(holdSec)}</span>
+            ) : null}
+            <span
+              className="font-semibold"
+              style={{ color: win ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
+            >
+              {fmtUsd(d.realized_pnl, true)} ({fmtPctPoints(d.roi_pct, 1)})
+            </span>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {cacheBadge}
+            {cycleButtons}
+            {hideFutureBtn}
+          </div>
+        </div>
+      );
+    }
+
+    if (activePosition && subjectMatchesSymbol) {
+      const pos = activePosition;
+      const isShort = pos.qty < 0;
+      const dirLabel = isShort ? t('review.dir.short') : t('review.dir.long');
+      const notional =
+        pos.position_value && pos.position_value > 0
+          ? pos.position_value
+          : Math.abs(pos.qty * pos.entry_price);
+      const margin =
+        pos.isolated_wallet > 0 ? pos.isolated_wallet : notional / Math.max(1, pos.leverage);
+      const trancheEq = calcEquivalentTranches(referenceCapital, margin);
+      const roe = margin > 0 ? (pos.unrealized_pnl / margin) * 100 : null;
+      const entrySec = activePositionOpenTrade?.entry_time_ms
+        ? Math.floor(activePositionOpenTrade.entry_time_ms / 1000)
+        : 0;
+      const holdSec = entrySec > 0 ? Math.max(0, Math.floor(Date.now() / 1000) - entrySec) : null;
+
+      return (
+        <div
+          className="kairos-no-scrollbar flex h-9 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b px-2.5 text-[11px]"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--border-hairline)',
+          }}
+        >
+          <div className="flex min-w-0 shrink-0 items-center gap-2 whitespace-nowrap font-mono tabular-nums">
+            {expandRailBtn}
+            <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+              {cleanSymbol(pos.symbol)}
+            </span>
+            <span
+              className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+              style={{
+                backgroundColor: isShort ? 'var(--candle-bear-soft)' : 'var(--candle-bull-soft)',
+                color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
+              }}
+            >
+              {dirLabel} {fmtLev(pos.leverage)}
+            </span>
+            <span style={{ color: 'var(--accent-info)' }}>{t('review.detail.openPosition')}</span>
+            <span style={{ color: 'var(--text-secondary)' }}>
+              {fmtPrice(pos.entry_price)}
+              {pos.mark_price > 0 ? ` → ${fmtPrice(pos.mark_price)}` : ''}
+            </span>
+            {trancheEq != null ? (
+              <span style={{ color: 'var(--accent-brand-text)' }}>
+                {t('review.detail.trancheValue', { used: formatTrancheCount(trancheEq) })}
+              </span>
+            ) : null}
+            {holdSec != null ? (
+              <span style={{ color: 'var(--text-muted)' }}>· {fmtDurationSec(holdSec)}</span>
+            ) : null}
+            <span
+              className="font-semibold"
+              style={{ color: pos.unrealized_pnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
+            >
+              {fmtUsd(pos.unrealized_pnl, true)}
+              {roe != null ? ` (${fmtPctPoints(roe, 1)})` : ''}
+            </span>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {cacheBadge}
+            {cycleButtons}
+            {hideFutureBtn}
+            <button
+              type="button"
+              onClick={() => setDetailExpanded((v) => !v)}
+              title={detailExpanded ? t('review.detail.toggleHide') : t('review.detail.toggleShow')}
+              aria-label={detailExpanded ? t('review.detail.toggleHide') : t('review.detail.toggleShow')}
+              className="kairos-btn rounded p-0.5"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              {detailExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    if (activeTrade && subjectMatchesSymbol) {
+      const tr = activeTrade;
+      const isShort = tr.direction === 'short' || tr.direction === 'down';
+      const dirLabel = isShort ? t('review.dir.short') : t('review.dir.long');
+      const notional = Math.abs(tr.entry_price * tr.qty);
+      const margin = tr.margin > 0 ? tr.margin : notional / Math.max(1, tr.leverage);
+      const trancheEq = calcEquivalentTranches(referenceCapital, margin);
+      const roe = margin > 0 ? (tr.net_pnl / margin) * 100 : null;
+      const holdSec =
+        tr.exit_time_ms > tr.entry_time_ms && tr.entry_time_ms > 0
+          ? Math.floor((tr.exit_time_ms - tr.entry_time_ms) / 1000)
+          : null;
+
+      return (
+        <div
+          className="kairos-no-scrollbar flex h-9 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b px-2.5 text-[11px]"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--border-hairline)',
+          }}
+        >
+          <div className="flex min-w-0 shrink-0 items-center gap-2 whitespace-nowrap font-mono tabular-nums">
+            {expandRailBtn}
+            <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+              {cleanSymbol(tr.symbol)}
+            </span>
+            <span
+              className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+              style={{
+                backgroundColor: isShort ? 'var(--candle-bear-soft)' : 'var(--candle-bull-soft)',
+                color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
+              }}
+            >
+              {dirLabel} {fmtLev(tr.leverage)}
+            </span>
+            <span style={{ color: 'var(--text-secondary)' }}>
+              {fmtPrice(tr.entry_price)}
+              {tr.exit_price > 0 ? ` → ${fmtPrice(tr.exit_price)}` : ''}
+            </span>
+            {trancheEq != null ? (
+              <span style={{ color: 'var(--accent-brand-text)' }}>
+                {t('review.detail.trancheValue', { used: formatTrancheCount(trancheEq) })}
+              </span>
+            ) : null}
+            {holdSec != null ? (
+              <span style={{ color: 'var(--text-muted)' }}>· {fmtDurationSec(holdSec)}</span>
+            ) : null}
+            <span
+              className="font-semibold"
+              style={{
+                color:
+                  tr.net_pnl > 0
+                    ? 'var(--pnl-pos)'
+                    : tr.net_pnl < 0
+                      ? 'var(--pnl-neg)'
+                      : 'var(--text-primary)',
+              }}
+            >
+              {fmtUsd(tr.net_pnl, true)}
+              {roe != null ? ` (${fmtPctPoints(roe, 1)})` : ''}
+            </span>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {cacheBadge}
+            {cycleButtons}
+            {hideFutureBtn}
+            <button
+              type="button"
+              onClick={() => setDetailExpanded((v) => !v)}
+              title={detailExpanded ? t('review.detail.toggleHide') : t('review.detail.toggleShow')}
+              aria-label={detailExpanded ? t('review.detail.toggleHide') : t('review.detail.toggleShow')}
+              className="kairos-btn rounded p-0.5"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              {detailExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    if (activeTicket && subjectMatchesSymbol) {
+      const tk = activeTicket.ticket;
+      const isShort = tk.direction === 'down';
+      const dirLabel = isShort ? t('review.dir.short') : t('review.dir.long');
+      const netR = activeTicket.outcome?.net_r;
+      return (
+        <div
+          className="kairos-no-scrollbar flex h-9 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b px-2.5 text-[11px]"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--border-hairline)',
+          }}
+        >
+          <div className="flex min-w-0 shrink-0 items-center gap-2 whitespace-nowrap font-mono tabular-nums">
+            {expandRailBtn}
+            <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+              {cleanSymbol(tk.symbol)}
+            </span>
+            <span
+              className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+              style={{
+                backgroundColor: isShort ? 'var(--candle-bear-soft)' : 'var(--candle-bull-soft)',
+                color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
+              }}
+            >
+              {dirLabel} {tk.grade}
+            </span>
+            {netR != null ? (
+              <span
+                className="font-semibold"
+                style={{ color: netR >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
+              >
+                {fmtR(netR)}
+              </span>
+            ) : null}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {cacheBadge}
+            {cycleButtons}
+            {hideFutureBtn}
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-2.5 text-[11px]"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: 'var(--border-hairline)',
+        }}
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          {expandRailBtn}
+          <span className="font-mono font-semibold" style={{ color: 'var(--text-primary)' }}>
+            {cleanSymbol(symbol)}
+          </span>
+          <span style={{ color: 'var(--text-muted)' }}>{t('review.toolbar.empty')}</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {cacheBadge}
+          {hideFutureBtn}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div
       className="relative flex h-full min-h-0 w-full overflow-hidden"
       style={{ backgroundColor: 'var(--bg-canvas)' }}
     >
-      {/* Left Slide-Over Record Selector (GPU slide transition) */}
-      <div
-        data-open={selectorOpen}
-        className="kairos-drawer-scrim kairos-glass-backdrop absolute inset-0 z-10 sm:hidden"
-        onClick={() => setSelectorOpen(false)}
-        aria-hidden="true"
+      {/* Persistent Left Split Tape Rail (`[` to collapse) */}
+      <ReviewTapeRail
+        open={railOpen}
+        onCollapse={() => setRailOpen(false)}
+        sourceMode={sourceMode}
+        onSourceModeChange={handleSourceModeChange}
+        selectorTab={selectorTab}
+        onSelectorTabChange={setSelectorTab}
+        mySubjects={filteredMySubjects}
+        selectedKey={selectedKey}
+        onSelectSubject={handleSelectSubject}
+        traderSourceFilter={traderSourceFilter}
+        onTraderSourceFilterChange={setTraderSourceFilter}
+        traders={traders}
+        tradersLoading={tradersLoading}
+        tradersError={tradersError}
+        traderSearch={traderSearch}
+        onTraderSearchChange={setTraderSearch}
+        activeTrader={activeTrader}
+        onSelectTrader={handleSelectTrader}
+        isTraderPinned={isTraderPinned}
+        onTogglePinTrader={handleTogglePinTrader}
+        deliveries={deliveries}
+        deliveriesLoading={deliveriesLoading}
+        deliveriesError={deliveriesError}
+        deliveriesHidden={deliveriesHidden}
+        onRefreshDeliveries={handleRefreshDeliveries}
+        isDeliveryCached={isDeliveryCached}
       />
-      <aside
-        ref={selectorDrawerRef}
-        data-open={selectorOpen}
-        aria-hidden={!selectorOpen}
-        inert={!selectorOpen ? true : undefined}
-        className="kairos-drawer-left kairos-contain-panel absolute top-0 bottom-0 left-0 z-20 flex w-[min(86vw,288px)] flex-col border-r sm:w-[276px]"
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: 'var(--border-strong)',
-          boxShadow: selectorOpen ? 'var(--shadow-floating)' : 'none',
-        }}
-      >
-        <div
-          className="flex items-center justify-between border-b px-3 py-2"
-          style={{ borderColor: 'var(--border-hairline)' }}
-        >
-          <span className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
-            {t('review.selector.title')}
-          </span>
-          <button
-            ref={selectorCloseBtnRef}
-            type="button"
-            onClick={() => setSelectorOpen(false)}
-            className="kairos-btn rounded-[5px] border border-transparent p-1"
-            style={{ color: 'var(--text-muted)' }}
-            aria-label={t('review.selector.close')}
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
 
-        <div
-          className="border-b p-2"
-          style={{ borderColor: 'var(--border-hairline)' }}
-        >
-          <SegmentedControl<SelectorTab>
-            options={selectorTabOptions}
-            value={selectorTab}
-            onChange={setSelectorTab}
-            size="xs"
-            fullWidth
-          />
-        </div>
-
-        <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2">
-          {!selectorOpen ? null : filteredSubjects.length === 0 ? (
-            <div
-              className="px-3 py-10 text-center text-xs"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              {t('review.selector.emptyFiltered')}
-            </div>
-          ) : (
-            filteredSubjects.map((subj) => {
-              const active =
-                selectedSubject?.kind === subj.kind && selectedSubject?.id === subj.id;
-              const subjKey = `${subj.kind}:${subj.id}`;
-              if (subj.kind === 'ticket') {
-                const b = subj.bundle;
-                const dir =
-                  b.ticket.direction === 'down'
-                    ? t('review.dir.short')
-                    : t('review.dir.long');
-                return (
-                  <button
-                    key={subjKey}
-                    type="button"
-                    tabIndex={selectorOpen ? 0 : -1}
-                    onClick={() => handleSelectSubject(subj)}
-                    className="kairos-list-item kairos-row w-full rounded-[6px] border px-2.5 py-2 text-left"
-                    style={{
-                      backgroundColor: active
-                        ? 'var(--bg-elevated)'
-                        : 'var(--bg-canvas)',
-                      borderColor: active
-                        ? 'var(--accent-brand)'
-                        : 'var(--border-hairline)',
-                    }}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span
-                        className="font-mono text-xs font-semibold tabular-nums"
-                        style={{ color: 'var(--text-primary)' }}
-                      >
-                        {cleanSymbol(b.ticket.symbol)}
-                      </span>
-                      <span
-                        className="rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
-                        style={{
-                          backgroundColor:
-                            b.ticket.direction === 'up'
-                              ? 'var(--candle-bull-soft)'
-                              : 'var(--candle-bear-soft)',
-                          color:
-                            b.ticket.direction === 'up'
-                              ? 'var(--pnl-pos)'
-                              : 'var(--pnl-neg)',
-                        }}
-                      >
-                        {dir} {b.ticket.grade}
-                      </span>
-                    </div>
-                    <div
-                      className="mt-1 flex items-center justify-between font-mono text-[10px] tabular-nums"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      <span>{fmtDateTimeSec(b.ticket.signal_at || b.ticket.created_at)}</span>
-                      {b.outcome ? (
-                        <span
-                          style={{
-                            color:
-                              b.outcome.net_r >= 0
-                                ? 'var(--pnl-pos)'
-                                : 'var(--pnl-neg)',
-                          }}
-                        >
-                          {fmtR(b.outcome.net_r)}
-                        </span>
-                      ) : null}
-                    </div>
-                  </button>
-                );
-              }
-              if (subj.kind === 'trade') {
-                const tr = subj.trade;
-                const isShort = tr.direction === 'short' || tr.direction === 'down';
-                const dir = isShort ? t('review.dir.short') : t('review.dir.long');
-                const marginUsd =
-                  tr.margin > 0
-                    ? tr.margin
-                    : tr.entry_price > 0 && tr.qty > 0
-                      ? (tr.entry_price * tr.qty) / Math.max(1, tr.leverage)
-                      : 0;
-                const roePct = marginUsd > 0 ? (tr.net_pnl / marginUsd) * 100 : null;
-                return (
-                  <button
-                    key={subjKey}
-                    type="button"
-                    tabIndex={selectorOpen ? 0 : -1}
-                    onClick={() => handleSelectSubject(subj)}
-                    className="kairos-list-item kairos-row w-full rounded-[6px] border px-2.5 py-2 text-left"
-                    style={{
-                      backgroundColor: active
-                        ? 'var(--bg-elevated)'
-                        : 'var(--bg-canvas)',
-                      borderColor: active
-                        ? 'var(--accent-brand)'
-                        : 'var(--border-hairline)',
-                    }}
-                  >
-                    <div className="flex items-center justify-between gap-1">
-                      <span
-                        className="font-mono text-xs font-semibold tabular-nums"
-                        style={{ color: 'var(--text-primary)' }}
-                      >
-                        {cleanSymbol(tr.symbol)}
-                      </span>
-                      <span
-                        className="rounded px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums"
-                        style={{
-                          backgroundColor: isShort
-                            ? 'var(--candle-bear-soft)'
-                            : 'var(--candle-bull-soft)',
-                          color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
-                        }}
-                      >
-                        {dir} {fmtLev(tr.leverage)}
-                      </span>
-                    </div>
-                    <div
-                      className="mt-1 flex items-center justify-between font-mono text-[10px] tabular-nums"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
-                      <span>
-                        {fmtCompactQty(tr.qty)} {baseCoin(tr.symbol)}
-                      </span>
-                      <span style={{ color: tr.net_pnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}>
-                        {fmtUsd(tr.net_pnl, true)}
-                        {roePct != null ? ` (${fmtPctPoints(roePct, 1)})` : ''}
-                      </span>
-                    </div>
-                    <div
-                      className="mt-0.5 flex items-center justify-between font-mono text-[10px] tabular-nums"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      <span>{fmtDateTimeSec(Math.floor((tr.exit_time_ms || tr.entry_time_ms) / 1000))}</span>
-                      <span>
-                        {tr.status === 'open' ? t('review.card.open') : t('review.card.closed')}
-                      </span>
-                    </div>
-                  </button>
-                );
-              }
-              const pos = subj.position;
-              const isShort = pos.qty < 0;
-              const dir = isShort ? t('review.dir.short') : t('review.dir.long');
-              const posVal =
-                pos.position_value && pos.position_value > 0
-                  ? pos.position_value
-                  : Math.abs(pos.qty * pos.entry_price);
-              const posMargin =
-                pos.isolated_wallet > 0
-                  ? pos.isolated_wallet
-                  : posVal / Math.max(1, pos.leverage);
-              const posRoe = posMargin > 0 ? (pos.unrealized_pnl / posMargin) * 100 : null;
-              return (
-                <button
-                  key={subjKey}
-                  type="button"
-                  tabIndex={selectorOpen ? 0 : -1}
-                  onClick={() => handleSelectSubject(subj)}
-                  className="kairos-list-item kairos-row w-full rounded-[6px] border px-2.5 py-2 text-left"
-                  style={{
-                    backgroundColor: active
-                      ? 'var(--bg-elevated)'
-                      : 'var(--bg-canvas)',
-                    borderColor: active
-                      ? 'var(--accent-info)'
-                      : 'var(--border-hairline)',
-                  }}
-                >
-                  <div className="flex items-center justify-between gap-1">
-                    <span
-                      className="font-mono text-xs font-semibold tabular-nums"
-                      style={{ color: 'var(--text-primary)' }}
-                    >
-                      {cleanSymbol(pos.symbol)}
-                    </span>
-                    <span
-                      className="rounded px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums"
-                      style={{
-                        backgroundColor: isShort
-                          ? 'var(--candle-bear-soft)'
-                          : 'var(--candle-bull-soft)',
-                        color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
-                      }}
-                    >
-                      {dir} {fmtLev(pos.leverage)}
-                    </span>
-                  </div>
-                  <div
-                    className="mt-1 flex items-center justify-between font-mono text-[10px] tabular-nums"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
-                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
-                      <span>
-                        {fmtCompactQty(pos.qty)} {baseCoin(pos.symbol)}
-                      </span>
-                      <span style={{ color: 'var(--text-muted)' }}>{fmtUsd(posVal)}</span>
-                    </span>
-                    <span
-                      style={{
-                        color: pos.unrealized_pnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
-                      }}
-                    >
-                      {fmtUsd(pos.unrealized_pnl, true)}
-                      {posRoe != null ? ` (${fmtPctPoints(posRoe, 1)})` : ''}
-                    </span>
-                  </div>
-                  <div
-                    className="mt-0.5 flex items-center justify-between font-mono text-[10px] tabular-nums"
-                    style={{ color: 'var(--text-muted)' }}
-                  >
-                    <span>{t('review.card.avgEntry', { price: fmtPrice(pos.entry_price) })}</span>
-                    <span style={{ color: 'var(--accent-info)' }}>
-                      {t('review.detail.openPosition')}
-                    </span>
-                  </div>
-                </button>
-              );
-            })
-          )}
-        </div>
-      </aside>
-
-      {/* Main Full-Bleed Replay Chart */}
+      {/* Right Main Full-Width Replay Stage */}
       <section className="relative flex min-w-0 flex-1 flex-col">
         <KeyEventsPopover
           open={eventsPanelOpen}
@@ -1686,20 +2203,22 @@ export function ReviewWorkspace({
           onJumpEvent={handleJumpEvent}
           align="right"
         />
-        {/* Bybit Trade / Live Position Detail Bar */}
-        {(activePosition || activeTrade) && subjectMatchesSymbol ? (
+
+        {/* Single-line delivery / trade context strip */}
+        {renderContextStrip()}
+
+        {/* Optional expandable detail drawer for user live position / closed trade */}
+        {detailExpanded && !isDeliverySubject && (activePosition || activeTrade) && subjectMatchesSymbol ? (
           <div
-            className="shrink-0 border-b px-3 py-1.5 text-[11px]"
+            className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b px-3 py-1.5 font-mono text-[11px] tabular-nums"
             style={{
-              backgroundColor: 'var(--bg-surface)',
+              backgroundColor: 'var(--bg-canvas)',
               borderColor: 'var(--border-hairline)',
             }}
           >
             {activePosition ? (
               (() => {
                 const pos = activePosition;
-                const isShort = pos.qty < 0;
-                const dirLabel = isShort ? t('review.dir.short') : t('review.dir.long');
                 const notional =
                   pos.position_value && pos.position_value > 0
                     ? pos.position_value
@@ -1708,479 +2227,348 @@ export function ReviewWorkspace({
                   pos.isolated_wallet > 0
                     ? pos.isolated_wallet
                     : notional / Math.max(1, pos.leverage);
-                const trancheEq = calcEquivalentTranches(referenceCapital, margin);
-                const roe = margin > 0 ? (pos.unrealized_pnl / margin) * 100 : null;
                 const mmLabel =
                   pos.margin_mode === 'isolated'
                     ? t('review.detail.marginIsolated')
                     : t('review.detail.marginCross');
-                const entrySec = activePositionOpenTrade?.entry_time_ms
-                  ? Math.floor(activePositionOpenTrade.entry_time_ms / 1000)
-                  : 0;
-                const holdSec =
-                  entrySec > 0 ? Math.max(0, Math.floor(Date.now() / 1000) - entrySec) : null;
                 return (
-                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <span
-                        className="whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums"
-                        style={{
-                          backgroundColor: isShort
-                            ? 'var(--candle-bear-soft)'
-                            : 'var(--candle-bull-soft)',
-                          color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
-                        }}
-                      >
-                        {dirLabel} {fmtLev(pos.leverage)}
-                      </span>
-                      <span
-                        className="whitespace-nowrap text-[10px]"
-                        style={{ color: 'var(--text-secondary)' }}
-                      >
-                        {mmLabel}
-                      </span>
-                      <span
-                        className="whitespace-nowrap text-[10px] font-medium"
-                        style={{ color: 'var(--accent-info)' }}
-                      >
-                        {t('review.detail.openPosition')}
-                      </span>
-                      {detailExpanded ? (
-                        <div className="ml-1 flex flex-wrap items-center gap-x-3.5 gap-y-1 font-mono tabular-nums">
-                          <DetailDatum
-                            label={t('review.detail.qty')}
-                            value={`${fmtCompactQty(pos.qty)} ${baseCoin(pos.symbol)}`}
-                          />
-                          <DetailDatum
-                            label={t('review.detail.notional')}
-                            value={fmtUsd(notional)}
-                          />
-                          <DetailDatum
-                            label={t('review.detail.margin')}
-                            value={fmtUsd(margin)}
-                          />
-                          {trancheEq != null ? (
-                            <DetailDatum
-                              label={t('review.detail.tranches')}
-                              value={t('review.detail.trancheValue', {
-                                used: formatTrancheCount(trancheEq),
-                              })}
-                              color="var(--accent-brand-text)"
-                            />
-                          ) : null}
-                          <DetailDatum
-                            label={t('review.detail.entry')}
-                            value={fmtPrice(pos.entry_price)}
-                          />
-                          {pos.mark_price > 0 ? (
-                            <DetailDatum
-                              label={t('review.detail.mark')}
-                              value={fmtPrice(pos.mark_price)}
-                            />
-                          ) : null}
-                          {pos.take_profit != null && pos.take_profit > 0 ? (
-                            <DetailDatum
-                              label={t('review.detail.tp')}
-                              value={fmtPrice(pos.take_profit)}
-                              color="var(--pnl-pos)"
-                            />
-                          ) : null}
-                          {pos.stop_loss != null && pos.stop_loss > 0 ? (
-                            <DetailDatum
-                              label={t('review.detail.sl')}
-                              value={fmtPrice(pos.stop_loss)}
-                              color="var(--pnl-neg)"
-                            />
-                          ) : null}
-                          {pos.liq_price > 0 ? (
-                            <DetailDatum
-                              label={t('review.detail.liq')}
-                              value={fmtPrice(pos.liq_price)}
-                              color="var(--state-warn)"
-                            />
-                          ) : null}
-                          {pos.break_even_price != null && pos.break_even_price > 0 ? (
-                            <DetailDatum
-                              label={t('review.detail.breakEven')}
-                              value={fmtPrice(pos.break_even_price)}
-                            />
-                          ) : null}
-                          <DetailDatum
-                            label={t('review.detail.unrealizedPnl')}
-                            value={`${fmtUsd(pos.unrealized_pnl, true)}${roe != null ? ` (${fmtPctPoints(roe, 1)})` : ''}`}
-                            color={pos.unrealized_pnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)'}
-                            bold
-                          />
-                          {holdSec != null ? (
-                            <DetailDatum
-                              label={t('review.detail.holdTime')}
-                              value={fmtDurationSec(holdSec)}
-                            />
-                          ) : null}
-                        </div>
-                      ) : (
-                        <div className="ml-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] tabular-nums">
-                          <span
-                            className="whitespace-nowrap font-semibold"
-                            style={{
-                              color: pos.unrealized_pnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
-                            }}
-                          >
-                            {fmtUsd(pos.unrealized_pnl, true)}
-                            {roe != null ? ` (${fmtPctPoints(roe, 1)})` : ''}
-                          </span>
-                          <span className="whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
-                            {fmtPrice(pos.entry_price)}
-                            {pos.mark_price > 0 ? ` → ${fmtPrice(pos.mark_price)}` : ''}
-                          </span>
-                          {trancheEq != null ? (
-                            <span
-                              className="whitespace-nowrap"
-                              style={{ color: 'var(--accent-brand-text)' }}
-                            >
-                              {t('review.detail.trancheValue', {
-                                used: formatTrancheCount(trancheEq),
-                              })}
-                            </span>
-                          ) : null}
-                          {holdSec != null ? (
-                            <span className="whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>
-                              {fmtDurationSec(holdSec)}
-                            </span>
-                          ) : null}
-                        </div>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setDetailExpanded((v) => !v)}
-                      title={detailExpanded ? t('review.detail.toggleHide') : t('review.detail.toggleShow')}
-                      aria-label={detailExpanded ? t('review.detail.toggleHide') : t('review.detail.toggleShow')}
-                      className="kairos-btn rounded p-0.5"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      {detailExpanded ? (
-                        <ChevronUp className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-                  </div>
+                  <>
+                    <DetailDatum label={mmLabel} value={`${fmtCompactQty(pos.qty)} ${baseCoin(pos.symbol)}`} />
+                    <DetailDatum label={t('review.detail.notional')} value={fmtUsd(notional)} />
+                    <DetailDatum label={t('review.detail.margin')} value={fmtUsd(margin)} />
+                    {pos.take_profit != null && pos.take_profit > 0 ? (
+                      <DetailDatum label={t('review.detail.tp')} value={fmtPrice(pos.take_profit)} color="var(--pnl-pos)" />
+                    ) : null}
+                    {pos.stop_loss != null && pos.stop_loss > 0 ? (
+                      <DetailDatum label={t('review.detail.sl')} value={fmtPrice(pos.stop_loss)} color="var(--pnl-neg)" />
+                    ) : null}
+                    {pos.liq_price > 0 ? (
+                      <DetailDatum label={t('review.detail.liq')} value={fmtPrice(pos.liq_price)} color="var(--state-warn)" />
+                    ) : null}
+                    {pos.break_even_price != null && pos.break_even_price > 0 ? (
+                      <DetailDatum label={t('review.detail.breakEven')} value={fmtPrice(pos.break_even_price)} />
+                    ) : null}
+                  </>
                 );
               })()
             ) : activeTrade ? (
               (() => {
                 const tr = activeTrade;
-                const isShort = tr.direction === 'short' || tr.direction === 'down';
-                const dirLabel = isShort ? t('review.dir.short') : t('review.dir.long');
                 const notional = Math.abs(tr.entry_price * tr.qty);
-                const margin =
-                  tr.margin > 0 ? tr.margin : notional / Math.max(1, tr.leverage);
-                const trancheEq = calcEquivalentTranches(referenceCapital, margin);
-                const roe = margin > 0 ? (tr.net_pnl / margin) * 100 : null;
+                const margin = tr.margin > 0 ? tr.margin : notional / Math.max(1, tr.leverage);
+                const fillCount = tr.fills?.length ?? 0;
                 const mmLabel =
                   tr.margin_mode === 'isolated'
                     ? t('review.detail.marginIsolated')
                     : t('review.detail.marginCross');
-                const holdSec =
-                  tr.exit_time_ms > tr.entry_time_ms && tr.entry_time_ms > 0
-                    ? Math.floor((tr.exit_time_ms - tr.entry_time_ms) / 1000)
-                    : null;
-                const fillCount = tr.fills?.length ?? 0;
                 return (
-                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <span
-                        className="whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums"
-                        style={{
-                          backgroundColor: isShort
-                            ? 'var(--candle-bear-soft)'
-                            : 'var(--candle-bull-soft)',
-                          color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
-                        }}
-                      >
-                        {dirLabel} {fmtLev(tr.leverage)}
-                      </span>
-                      <span
-                        className="whitespace-nowrap text-[10px]"
-                        style={{ color: 'var(--text-secondary)' }}
-                      >
-                        {mmLabel}
-                      </span>
-                      <span
-                        className="whitespace-nowrap text-[10px]"
-                        style={{ color: 'var(--text-muted)' }}
-                      >
-                        {tr.status === 'open'
-                          ? t('review.detail.openTrade')
-                          : t('review.detail.closedTrade')}
-                      </span>
-                      {detailExpanded ? (
-                        <div className="ml-1 flex flex-wrap items-center gap-x-3.5 gap-y-1 font-mono tabular-nums">
-                          <DetailDatum
-                            label={t('review.detail.qty')}
-                            value={`${fmtCompactQty(tr.qty)} ${baseCoin(tr.symbol)}`}
-                          />
-                          <DetailDatum
-                            label={t('review.detail.notional')}
-                            value={fmtUsd(notional)}
-                          />
-                          <DetailDatum
-                            label={t('review.detail.margin')}
-                            value={fmtUsd(margin)}
-                          />
-                          {trancheEq != null ? (
-                            <DetailDatum
-                              label={t('review.detail.tranches')}
-                              value={t('review.detail.trancheValue', {
-                                used: formatTrancheCount(trancheEq),
-                              })}
-                              color="var(--accent-brand-text)"
-                            />
-                          ) : null}
-                          <DetailDatum
-                            label={t('review.detail.entry')}
-                            value={fmtPrice(tr.entry_price)}
-                          />
-                          {tr.exit_price > 0 ? (
-                            <DetailDatum
-                              label={t('review.detail.exit')}
-                              value={fmtPrice(tr.exit_price)}
-                            />
-                          ) : null}
-                          <DetailDatum
-                            label={t('review.detail.grossPnl')}
-                            value={fmtUsd(tr.realized_pnl, true)}
-                            color={
-                              tr.realized_pnl > 0
-                                ? 'var(--pnl-pos)'
-                                : tr.realized_pnl < 0
-                                  ? 'var(--pnl-neg)'
-                                  : undefined
-                            }
-                          />
-                          <DetailDatum
-                            label={t('review.detail.fee')}
-                            value={fmtUsd(tr.fee_usd === 0 ? 0 : -tr.fee_usd, true)}
-                          />
-                          {Math.abs(tr.funding_usd) > 1e-6 ? (
-                            <DetailDatum
-                              label={t('review.detail.funding')}
-                              value={fmtUsd(tr.funding_usd, true)}
-                              color={tr.funding_usd >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)'}
-                            />
-                          ) : null}
-                          <DetailDatum
-                            label={t('review.detail.netPnl')}
-                            value={`${fmtUsd(tr.net_pnl, true)}${roe != null ? ` (${fmtPctPoints(roe, 1)})` : ''}`}
-                            color={tr.net_pnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)'}
-                            bold
-                          />
-                          {holdSec != null ? (
-                            <DetailDatum
-                              label={t('review.detail.holdTime')}
-                              value={fmtDurationSec(holdSec)}
-                            />
-                          ) : null}
-                          {fillCount > 0 ? (
-                            <DetailDatum
-                              label={t('review.detail.fills')}
-                              value={t('review.detail.fillsCount', { count: fillCount })}
-                            />
-                          ) : null}
-                        </div>
-                      ) : (
-                        <div className="ml-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 font-mono text-[11px] tabular-nums">
-                          <span
-                            className="whitespace-nowrap font-semibold"
-                            style={{
-                              color:
-                                tr.net_pnl > 0
-                                  ? 'var(--pnl-pos)'
-                                  : tr.net_pnl < 0
-                                    ? 'var(--pnl-neg)'
-                                    : 'var(--text-primary)',
-                            }}
-                          >
-                            {fmtUsd(tr.net_pnl, true)}
-                            {roe != null ? ` (${fmtPctPoints(roe, 1)})` : ''}
-                          </span>
-                          <span className="whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
-                            {fmtPrice(tr.entry_price)}
-                            {tr.exit_price > 0 ? ` → ${fmtPrice(tr.exit_price)}` : ''}
-                          </span>
-                          {trancheEq != null ? (
-                            <span
-                              className="whitespace-nowrap"
-                              style={{ color: 'var(--accent-brand-text)' }}
-                            >
-                              {t('review.detail.trancheValue', {
-                                used: formatTrancheCount(trancheEq),
-                              })}
-                            </span>
-                          ) : null}
-                          {holdSec != null ? (
-                            <span className="whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>
-                              {fmtDurationSec(holdSec)}
-                            </span>
-                          ) : null}
-                        </div>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setDetailExpanded((v) => !v)}
-                      title={detailExpanded ? t('review.detail.toggleHide') : t('review.detail.toggleShow')}
-                      aria-label={detailExpanded ? t('review.detail.toggleHide') : t('review.detail.toggleShow')}
-                      className="kairos-btn rounded p-0.5"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      {detailExpanded ? (
-                        <ChevronUp className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-                  </div>
+                  <>
+                    <DetailDatum label={mmLabel} value={`${fmtCompactQty(tr.qty)} ${baseCoin(tr.symbol)}`} />
+                    <DetailDatum label={t('review.detail.notional')} value={fmtUsd(notional)} />
+                    <DetailDatum label={t('review.detail.margin')} value={fmtUsd(margin)} />
+                    <DetailDatum
+                      label={t('review.detail.grossPnl')}
+                      value={fmtUsd(tr.realized_pnl, true)}
+                      color={tr.realized_pnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)'}
+                    />
+                    <DetailDatum label={t('review.detail.fee')} value={fmtUsd(tr.fee_usd === 0 ? 0 : -tr.fee_usd, true)} />
+                    {Math.abs(tr.funding_usd) > 1e-6 ? (
+                      <DetailDatum
+                        label={t('review.detail.funding')}
+                        value={fmtUsd(tr.funding_usd, true)}
+                        color={tr.funding_usd >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)'}
+                      />
+                    ) : null}
+                    {fillCount > 0 ? (
+                      <DetailDatum
+                        label={t('review.detail.fills')}
+                        value={t('review.detail.fillsCount', { count: fillCount })}
+                      />
+                    ) : null}
+                  </>
                 );
               })()
             ) : null}
           </div>
         ) : null}
 
-        {hideFuture ? (
-          <div
-            className="kairos-animate-view flex shrink-0 flex-wrap items-center gap-2.5 border-b px-3 py-1.5 text-[11px]"
+        <div className="min-h-0 flex-1">
+          <KairosChart
+            chartId="review-replay"
+            symbol={symbol}
+            timeframe={activeTf}
+            availableTimeframes={REVIEW_TIMEFRAMES}
+            onTimeframeChange={setActiveTf}
+            statusSlot={reviewToolbarSlot}
+            bars={chartBars}
+            metrics={hideFuture ? [] : fullMetrics}
+            direction={
+              activeDelivery
+                ? activeDelivery.side === 'short'
+                  ? 'down'
+                  : 'up'
+                : activeTicket
+                  ? activeTicket.ticket.direction
+                  : activeTrade
+                    ? activeTrade.direction === 'short' || activeTrade.direction === 'down'
+                      ? 'down'
+                      : 'up'
+                    : activePosition
+                      ? activePosition.qty < 0
+                        ? 'down'
+                        : 'up'
+                      : undefined
+            }
+            priceLines={reviewPriceLines}
+            tradeSegment={reviewTradeSegment}
+            visibleRange={reviewVisibleRange}
+            fills={activeFills}
+            ticketSignalAt={activeTicket?.ticket.signal_at ?? null}
+            drawings={chartDrawings}
+            timeAnnotations={reviewTimeAnnotations}
+            traderDeliveries={reviewTraderDeliveries}
+            loading={barsLoading}
+            loadingMore={loadingMoreBars}
+            error={replayError ?? barsError}
+            onLoadMoreHistory={hideFuture ? undefined : handleLoadMoreHistory}
+            cursorTs={hideFuture ? cursorTs : null}
+            onCursorDrag={(ts) => {
+              setPlaying(false);
+              setCursorTs(ts);
+            }}
+            hideFuture={hideFuture}
+            futureCount={futureCount}
+            followLatest={playing}
+            onUserDrawing={handleUserDrawing}
+            onUpdateDrawing={handleUpdateDrawing}
+            onDeleteDrawing={handleDeleteDrawing}
+            onEraseDrawings={handleEraseDrawings}
+          />
+        </div>
+
+        {/* Slim Integrated Bottom Timeline Scrub Bar with Entry & Exit Pins */}
+        <div
+          className="flex h-10 shrink-0 items-center gap-2 border-t px-2.5 text-[11px]"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--border-hairline)',
+          }}
+        >
+          <button
+            type="button"
+            disabled={selectedBounds.entrySec <= 0 || fullBars.length === 0}
+            onClick={() => handleJumpToTs(selectedBounds.entrySec)}
+            title={t('review.scrub.entryPin')}
+            className="kairos-btn flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 py-0.5 font-medium disabled:opacity-40"
             style={{
-              backgroundColor: 'var(--bg-surface)',
+              backgroundColor: 'var(--bg-canvas)',
               borderColor: 'var(--border-hairline)',
+              color: 'var(--accent-brand-text)',
             }}
           >
-            <span
-              className="flex items-center gap-1.5 whitespace-nowrap font-mono tabular-nums"
-              style={{ color: 'var(--accent-brand-text)' }}
+            <ArrowLeft className="h-3 w-3" />
+            <span>{t('review.scrub.jumpEntry')}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={
+              selectedBounds.exitSec <= selectedBounds.entrySec || fullBars.length === 0
+            }
+            onClick={() => handleJumpToTs(selectedBounds.exitSec)}
+            title={t('review.scrub.exitPin')}
+            className="kairos-btn flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 py-0.5 font-medium disabled:opacity-40"
+            style={{
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--accent-info)',
+            }}
+          >
+            <span>{t('review.scrub.jumpExit')}</span>
+            <ArrowRight className="h-3 w-3" />
+          </button>
+
+          <div
+            className="flex shrink-0 items-center gap-0.5 border-r pr-2"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <button
+              type="button"
+              disabled={fullBars.length === 0}
+              onClick={() => stepCursor(-1)}
+              title={t('review.scrub.prevBar')}
+              aria-label={t('review.scrub.prevBar')}
+              className="kairos-btn grid h-6 w-6 place-items-center rounded border border-transparent disabled:opacity-40"
+              style={{ color: 'var(--text-secondary)' }}
             >
-              {playing ? (
-                <span className="relative flex h-2 w-2">
-                  <span
-                    className="kairos-pulse-ring absolute inline-flex h-full w-full rounded-full"
-                    style={{ backgroundColor: 'var(--accent-brand)' }}
-                  />
-                  <span
-                    className="relative inline-flex h-2 w-2 rounded-full"
-                    style={{ backgroundColor: 'var(--accent-brand)' }}
-                  />
-                </span>
-              ) : null}
-              {fmtDateTimeWithSec(cursorTs)}
-            </span>
+              <ChevronLeft className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={fullBars.length === 0}
+              onClick={() => {
+                if (!hideFuture) setHideFuture(true);
+                setPlaying((p) => !p);
+              }}
+              title={playing ? t('review.scrub.pause') : t('review.scrub.play')}
+              aria-label={playing ? t('review.scrub.pause') : t('review.scrub.play')}
+              className="kairos-btn grid h-6 w-6 place-items-center rounded border disabled:opacity-40"
+              style={{
+                backgroundColor: playing ? 'var(--accent-brand-soft)' : 'transparent',
+                borderColor: playing ? 'var(--accent-brand)' : 'transparent',
+                color: playing ? 'var(--accent-brand-text)' : 'var(--text-primary)',
+              }}
+            >
+              {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+            </button>
+            <button
+              type="button"
+              disabled={fullBars.length === 0}
+              onClick={() => stepCursor(1)}
+              title={t('review.scrub.nextBar')}
+              aria-label={t('review.scrub.nextBar')}
+              className="kairos-btn grid h-6 w-6 place-items-center rounded border border-transparent disabled:opacity-40"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {/* Interactive timeline track with entry & exit pin markers */}
+          <div className="relative flex h-6 min-w-[120px] flex-1 items-center">
+            {entryPinPct != null ? (
+              <button
+                type="button"
+                aria-label={t('review.scrub.entryPin')}
+                title={`${t('review.scrub.entryPin')} · ${fmtDateTimeWithSec(selectedBounds.entrySec)}`}
+                onClick={() => handleJumpToTs(selectedBounds.entrySec)}
+                className="absolute top-0 bottom-0 z-10 flex -translate-x-1/2 flex-col items-center justify-center"
+                style={{ left: `${entryPinPct}%` }}
+              >
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{
+                    backgroundColor: 'var(--accent-brand)',
+                    boxShadow: '0 0 0 1.5px var(--bg-surface)',
+                  }}
+                />
+                <span
+                  className="mt-0.5 h-2.5 w-[1.5px]"
+                  style={{ backgroundColor: 'var(--accent-brand)' }}
+                />
+              </button>
+            ) : null}
+
+            {exitPinPct != null ? (
+              <button
+                type="button"
+                aria-label={t('review.scrub.exitPin')}
+                title={`${t('review.scrub.exitPin')} · ${fmtDateTimeWithSec(selectedBounds.exitSec)}`}
+                onClick={() => handleJumpToTs(selectedBounds.exitSec)}
+                className="absolute top-0 bottom-0 z-10 flex -translate-x-1/2 flex-col items-center justify-center"
+                style={{ left: `${exitPinPct}%` }}
+              >
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{
+                    backgroundColor: 'var(--accent-info)',
+                    boxShadow: '0 0 0 1.5px var(--bg-surface)',
+                  }}
+                />
+                <span
+                  className="mt-0.5 h-2.5 w-[1.5px]"
+                  style={{ backgroundColor: 'var(--accent-info)' }}
+                />
+              </button>
+            ) : null}
+
             <input
               type="range"
               aria-label={t('review.replay.cursorAria')}
+              disabled={fullBars.length === 0}
               min={minCursorTs}
               max={Math.max(minCursorTs + 60, maxCursorTs)}
               step={Math.min(60, tfStepSec)}
-              value={Math.min(Math.max(cursorTs, minCursorTs), Math.max(minCursorTs + 60, maxCursorTs))}
+              value={clampedCursor}
               onChange={(e) => {
                 setPlaying(false);
+                if (!hideFuture) setHideFuture(true);
                 setCursorTs(Number(e.target.value));
               }}
-              className="kairos-range h-4 min-w-[120px] flex-1"
+              className="kairos-range relative z-[5] h-4 w-full disabled:opacity-40"
             />
-            <button
-              type="button"
-              title={t('review.replay.prevAnomaly')}
-              onClick={() => jumpAnomaly(-1)}
-              className="kairos-btn rounded border border-transparent p-1"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              <SkipBack className="h-3 w-3" />
-            </button>
-            <button
-              type="button"
-              title={t('review.replay.nextAnomaly')}
-              onClick={() => jumpAnomaly(1)}
-              className="kairos-btn rounded border border-transparent p-1"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              <SkipForward className="h-3 w-3" />
-            </button>
-            {selectedSubject ? (
+          </div>
+
+          <span
+            className="hidden shrink-0 whitespace-nowrap font-mono text-[10px] tabular-nums sm:inline"
+            style={{ color: hideFuture ? 'var(--accent-brand-text)' : 'var(--text-muted)' }}
+          >
+            {hideFuture
+              ? `${fmtDateTimeWithSec(cursorTs)}${futureCount ? ` · ${futureCount.shown}/${futureCount.total}` : ''}`
+              : t('review.scrub.replayHint')}
+          </span>
+
+          {symbolAnomalyTimes.length > 0 ? (
+            <div className="hidden shrink-0 items-center gap-0.5 md:flex">
               <button
                 type="button"
-                title={t('review.replay.jumpAnchorTitle')}
-                onClick={() => {
-                  setPlaying(false);
-                  setCursorTs(anchorTimestampFor(selectedSubject));
-                }}
-                className="kairos-btn flex items-center gap-1 rounded-[5px] border px-2 py-0.5 font-medium"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-secondary)',
-                }}
+                title={t('review.replay.prevAnomaly')}
+                aria-label={t('review.replay.prevAnomaly')}
+                onClick={() => jumpAnomaly(-1)}
+                className="kairos-btn grid h-6 w-6 place-items-center rounded border border-transparent"
+                style={{ color: 'var(--text-secondary)' }}
               >
-                <Anchor className="h-3 w-3" />
-                <span>{t('review.replay.jumpAnchor')}</span>
+                <SkipBack className="h-3 w-3" />
               </button>
-            ) : null}
-          </div>
-        ) : null}
+              <button
+                type="button"
+                title={t('review.replay.nextAnomaly')}
+                aria-label={t('review.replay.nextAnomaly')}
+                onClick={() => jumpAnomaly(1)}
+                className="kairos-btn grid h-6 w-6 place-items-center rounded border border-transparent"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <SkipForward className="h-3 w-3" />
+              </button>
+            </div>
+          ) : null}
 
-        <KairosChart
-          chartId="review-replay"
-          symbol={symbol}
-          timeframe={activeTf}
-          availableTimeframes={REVIEW_TIMEFRAMES}
-          onTimeframeChange={setActiveTf}
-          statusSlot={reviewToolbarSlot}
-          bars={chartBars}
-          metrics={hideFuture ? [] : fullMetrics}
-          direction={
-            activeTicket
-              ? activeTicket.ticket.direction
-              : activeTrade
-                ? activeTrade.direction === 'short' || activeTrade.direction === 'down'
-                  ? 'down'
-                  : 'up'
-                : activePosition
-                  ? activePosition.qty < 0
-                    ? 'down'
-                    : 'up'
-                  : undefined
-          }
-          priceLines={reviewPriceLines}
-          tradeSegment={reviewTradeSegment}
-          visibleRange={reviewVisibleRange}
-          fills={activeFills}
-          ticketSignalAt={activeTicket?.ticket.signal_at ?? null}
-          drawings={chartDrawings}
-          timeAnnotations={reviewTimeAnnotations}
-          loading={barsLoading}
-          loadingMore={loadingMoreBars}
-          error={replayError ?? barsError}
-          onLoadMoreHistory={hideFuture ? undefined : handleLoadMoreHistory}
-          cursorTs={hideFuture ? cursorTs : null}
-          onCursorDrag={(ts) => {
-            setPlaying(false);
-            setCursorTs(ts);
-          }}
-          onStepCursor={stepCursor}
-          playing={playing}
-          onTogglePlay={() => setPlaying((p) => !p)}
-          playSpeed={playSpeed}
-          onPlaySpeedChange={setPlaySpeed}
-          stepBars={stepBars}
-          onStepBarsChange={setStepBars}
-          hideFuture={hideFuture}
-          onToggleHideFuture={handleToggleHideFuture}
-          futureCount={futureCount}
-          followLatest={playing}
-          onUserDrawing={handleUserDrawing}
-          onUpdateDrawing={handleUpdateDrawing}
-          onDeleteDrawing={handleDeleteDrawing}
-          onEraseDrawings={handleEraseDrawings}
-        />
+          <select
+            aria-label={t('chart.stepSizeAria')}
+            value={stepBars}
+            onChange={(e) => setStepBars(Number(e.target.value))}
+            className="hidden rounded border px-1 py-0.5 font-mono text-[10px] tabular-nums outline-none lg:block"
+            style={{
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            {[1, 5, 15, 60].map((n) => (
+              <option key={n} value={n}>
+                {t('chart.stepBarsOption', { count: n })}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label={t('chart.playSpeedAria')}
+            value={playSpeed}
+            onChange={(e) => setPlaySpeed(Number(e.target.value))}
+            className="hidden rounded border px-1 py-0.5 font-mono text-[10px] tabular-nums outline-none lg:block"
+            style={{
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            {[1, 2, 5, 10, 20].map((s) => (
+              <option key={s} value={s}>
+                {s}x
+              </option>
+            ))}
+          </select>
+        </div>
       </section>
     </div>
   );

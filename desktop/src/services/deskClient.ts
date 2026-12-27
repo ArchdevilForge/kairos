@@ -55,6 +55,14 @@ export interface CachedBarsEntry {
   fullLoaded?: boolean;
 }
 
+interface BarWindowCacheEntry {
+  response: MarketBarsResponse;
+  cachedAt: number;
+}
+
+const BAR_WINDOW_CACHE_MAX = 64;
+const BAR_WINDOW_CACHE_TTL_MS = 5 * 60_000;
+
 function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
   if (signal.aborted) {
@@ -100,6 +108,7 @@ export class DeskClient {
   private wsConnected = false;
   private activeSubs: Array<{ symbol: string; tfs: Timeframe[] }> = [];
   private barCache = new Map<string, CachedBarsEntry>();
+  private barWindowCache = new Map<string, BarWindowCacheEntry>();
   private inFlightBars = new Map<string, Promise<MarketBarsResponse>>();
 
   constructor(opts: DeskClientOptions = {}) {
@@ -350,6 +359,64 @@ export class DeskClient {
 
   clearBarCache(): void {
     this.barCache.clear();
+    this.barWindowCache.clear();
+  }
+
+  private barWindowCacheKey(params: {
+    symbol: string;
+    tf: Timeframe;
+    limit?: number;
+    beforeTs?: number;
+    includeCycle?: boolean;
+  }): string {
+    const includeCycleFlag = params.includeCycle === false ? 0 : 1;
+    return `${this.barCacheKey(params.symbol, params.tf)}|${params.limit ?? ''}|${params.beforeTs ?? ''}|${includeCycleFlag}`;
+  }
+
+  private readBarWindowCache(key: string): MarketBarsResponse | undefined {
+    const entry = this.barWindowCache.get(key);
+    if (!entry) return undefined;
+    if (Date.now() - entry.cachedAt >= BAR_WINDOW_CACHE_TTL_MS) {
+      this.barWindowCache.delete(key);
+      return undefined;
+    }
+    this.barWindowCache.delete(key);
+    this.barWindowCache.set(key, entry);
+    return entry.response;
+  }
+
+  private writeBarWindowCache(key: string, response: MarketBarsResponse): void {
+    if (response.bars.length === 0) return;
+    if (this.barWindowCache.has(key)) {
+      this.barWindowCache.delete(key);
+    }
+    this.barWindowCache.set(key, { response, cachedAt: Date.now() });
+    while (this.barWindowCache.size > BAR_WINDOW_CACHE_MAX) {
+      const oldest = this.barWindowCache.keys().next().value;
+      if (oldest === undefined) break;
+      this.barWindowCache.delete(oldest);
+    }
+  }
+
+  hasFreshBarWindow(params: {
+    symbol: string;
+    tf: Timeframe;
+    limit?: number;
+    beforeTs?: number;
+    includeCycle?: boolean;
+  }): boolean {
+    const key = this.barWindowCacheKey(params);
+    const entry = this.barWindowCache.get(key);
+    if (!entry) return false;
+    if (Date.now() - entry.cachedAt >= BAR_WINDOW_CACHE_TTL_MS) {
+      this.barWindowCache.delete(key);
+      return false;
+    }
+    return true;
+  }
+
+  getBarWindowCacheSize(): number {
+    return this.barWindowCache.size;
   }
 
   async getMarketBars(params: {
@@ -358,6 +425,7 @@ export class DeskClient {
     limit?: number;
     beforeTs?: number;
     includeCycle?: boolean;
+    useWindowCache?: boolean;
     signal?: AbortSignal;
   }): Promise<MarketBarsResponse> {
     if (params.signal?.aborted) {
@@ -365,8 +433,11 @@ export class DeskClient {
         ? params.signal.reason
         : new DOMException('Aborted', 'AbortError');
     }
-    const includeCycleFlag = params.includeCycle === false ? 0 : 1;
-    const dedupKey = `${this.barCacheKey(params.symbol, params.tf)}|${params.limit ?? ''}|${params.beforeTs ?? ''}|${includeCycleFlag}`;
+    const dedupKey = this.barWindowCacheKey(params);
+    if (params.useWindowCache) {
+      const cached = this.readBarWindowCache(dedupKey);
+      if (cached) return cached;
+    }
     let shared = this.inFlightBars.get(dedupKey);
     if (!shared) {
       shared = this.request<MarketBarsResponse>('/api/v1/market/bars', {
@@ -378,17 +449,28 @@ export class DeskClient {
           include_cycle: params.includeCycle === false ? 0 : undefined,
         },
       })
-        .then((res) => ({
-          ...res,
-          bars: res.bars ?? [],
-          metrics: res.metrics ?? [],
-        }))
+        .then((res) => {
+          const normalized: MarketBarsResponse = {
+            ...res,
+            bars: res.bars ?? [],
+            metrics: res.metrics ?? [],
+          };
+          if (params.useWindowCache) {
+            this.writeBarWindowCache(dedupKey, normalized);
+          }
+          return normalized;
+        })
         .finally(() => {
           if (this.inFlightBars.get(dedupKey) === shared) {
             this.inFlightBars.delete(dedupKey);
           }
         });
       this.inFlightBars.set(dedupKey, shared);
+    } else if (params.useWindowCache) {
+      shared = shared.then((res) => {
+        this.writeBarWindowCache(dedupKey, res);
+        return res;
+      });
     }
     return raceWithAbort(shared, params.signal);
   }
