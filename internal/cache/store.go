@@ -251,6 +251,27 @@ func (s *Store) initSchema(ctx context.Context) error {
 			committed_at_ms INTEGER NOT NULL DEFAULT 0,
 			revealed_at_ms INTEGER NOT NULL DEFAULT 0
 		);`,
+		`CREATE TABLE IF NOT EXISTS trader_list_cache (
+			cache_key TEXT PRIMARY KEY,
+			source TEXT NOT NULL DEFAULT '',
+			payload_json TEXT NOT NULL,
+			fetched_at INTEGER NOT NULL
+		);`,
+		`CREATE TABLE IF NOT EXISTS trader_records_cache (
+			trader_id TEXT PRIMARY KEY,
+			source TEXT NOT NULL DEFAULT '',
+			external_id TEXT NOT NULL DEFAULT '',
+			payload_json TEXT NOT NULL,
+			fetched_at INTEGER NOT NULL
+		);`,
+		`CREATE TABLE IF NOT EXISTS imported_traders (
+			id TEXT PRIMARY KEY,
+			nickname TEXT NOT NULL,
+			profile_json TEXT NOT NULL,
+			deliveries_json TEXT NOT NULL,
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		);`,
 	}
 	for _, stmt := range createStmts {
 		if _, err := s.writeDB.ExecContext(ctx, stmt); err != nil {

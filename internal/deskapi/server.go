@@ -77,6 +77,12 @@ type Server struct {
 	barsWarming  map[string]bool
 	barsInFlight map[string]*barsFetchCall
 
+	tradersMu          sync.Mutex
+	traderListMem      map[string]traderListMemEntry
+	traderRecMem       map[string]traderRecMemEntry
+	traderListInFlight map[string]bool
+	traderRecInFlight  map[string]bool
+
 	trainer *trainer.Service
 }
 
@@ -445,6 +451,10 @@ func NewServer(pipeline *engine.Pipeline, cacheStore *cache.Store, token string)
 		barsFetchAt:          make(map[string]time.Time),
 		barsWarming:          make(map[string]bool),
 		barsInFlight:         make(map[string]*barsFetchCall),
+		traderListMem:        make(map[string]traderListMemEntry),
+		traderRecMem:         make(map[string]traderRecMemEntry),
+		traderListInFlight:   make(map[string]bool),
+		traderRecInFlight:    make(map[string]bool),
 		trainer:              trainer.NewService(trainer.NewPackStore(""), cacheStore),
 	}
 	s.wsHub = newWSHub(s)
@@ -724,6 +734,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/market/bars", s.handleMarketBars)
 	mux.HandleFunc("GET /api/v1/traders", s.handleListTraders)
 	mux.HandleFunc("GET /api/v1/traders/records", s.handleTraderRecords)
+	mux.HandleFunc("POST /api/v1/traders/import", s.handleImportTrader)
+	mux.HandleFunc("DELETE /api/v1/traders/import/{id}", s.handleDeleteImportedTrader)
 	mux.HandleFunc("GET /api/v1/replay/state", s.handleReplayState)
 	mux.HandleFunc("GET /api/v1/drawings", s.handleListDrawings)
 	mux.HandleFunc("POST /api/v1/drawings", s.handleCreateDrawing)

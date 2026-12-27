@@ -93,6 +93,8 @@ type TraderListResult struct {
 	Source    string          `json:"source"`
 	Warnings  []string        `json:"warnings,omitempty"`
 	FetchedAt int64           `json:"fetched_at"`
+	Cached    bool            `json:"cached,omitempty"`
+	Stale     bool            `json:"stale,omitempty"`
 }
 
 // TraderRecordsResult is returned by FetchPublicTraderRecords.
@@ -104,6 +106,8 @@ type TraderRecordsResult struct {
 	Positions  []TraderLivePosition `json:"positions"`
 	Hidden     bool                 `json:"hidden"`
 	FetchedAt  int64                `json:"fetched_at"`
+	Cached     bool                 `json:"cached,omitempty"`
+	Stale      bool                 `json:"stale,omitempty"`
 }
 
 var (
@@ -137,6 +141,30 @@ func FetchPublicTraders(
 	page int,
 	limit int,
 ) (TraderListResult, error) {
+	return fetchPublicTraders(ctx, source, sortBy, query, page, limit, false)
+}
+
+// FetchPublicTradersFresh bypasses the in-memory trader list cache and fetches live public data.
+func FetchPublicTradersFresh(
+	ctx context.Context,
+	source string,
+	sortBy string,
+	query string,
+	page int,
+	limit int,
+) (TraderListResult, error) {
+	return fetchPublicTraders(ctx, source, sortBy, query, page, limit, true)
+}
+
+func fetchPublicTraders(
+	ctx context.Context,
+	source string,
+	sortBy string,
+	query string,
+	page int,
+	limit int,
+	forceRefresh bool,
+) (TraderListResult, error) {
 	normSrc := normalizeTraderSource(source)
 	if normSrc == "" {
 		normSrc = "all"
@@ -154,13 +182,15 @@ func FetchPublicTraders(
 	}
 
 	cacheKey := fmt.Sprintf("%s|%s|%s|%d|%d", normSrc, normSort, strings.ToLower(cleanQuery), page, limit)
-	traderListCacheMu.Lock()
-	if ent, ok := traderListCache[cacheKey]; ok && time.Since(ent.fetchedAt) < traderListCacheTTL {
-		res := ent.res
+	if !forceRefresh {
+		traderListCacheMu.Lock()
+		if ent, ok := traderListCache[cacheKey]; ok && time.Since(ent.fetchedAt) < traderListCacheTTL {
+			res := ent.res
+			traderListCacheMu.Unlock()
+			return res, nil
+		}
 		traderListCacheMu.Unlock()
-		return res, nil
 	}
-	traderListCacheMu.Unlock()
 
 	var (
 		allTraders []TraderProfile
@@ -219,7 +249,7 @@ func FetchPublicTraders(
 		allTraders = filtered
 	}
 
-	sortTraderProfiles(allTraders, normSort)
+	SortTraderProfiles(allTraders, normSort)
 	total := len(allTraders)
 	if len(allTraders) > limit {
 		allTraders = allTraders[:limit]
@@ -311,7 +341,7 @@ func FetchPublicTraderRecords(
 	}
 
 	// Copy and apply optional symbol filter + limit
-	normSym := normalizeSwapSymbol(symbolFilter)
+	normSym := NormalizeSwapSymbol(symbolFilter)
 	out := TraderRecordsResult{
 		TraderID:   base.TraderID,
 		Source:     base.Source,
@@ -354,7 +384,8 @@ func normalizeTraderSource(raw string) string {
 	}
 }
 
-func sortTraderProfiles(list []TraderProfile, sortBy string) {
+// SortTraderProfiles sorts trader profiles in place by roi, pnl, winrate, or aum descending.
+func SortTraderProfiles(list []TraderProfile, sortBy string) {
 	sort.SliceStable(list, func(i, j int) bool {
 		a, b := list[i], list[j]
 		switch sortBy {
@@ -373,7 +404,8 @@ func sortTraderProfiles(list []TraderProfile, sortBy string) {
 	})
 }
 
-func normalizeSwapSymbol(raw string) string {
+// NormalizeSwapSymbol normalizes exchange perpetual symbol strings to BASE/USDT:USDT.
+func NormalizeSwapSymbol(raw string) string {
 	s := strings.ToUpper(strings.TrimSpace(raw))
 	if s == "" || s == "MARKET" {
 		return ""
@@ -675,7 +707,7 @@ func fetchBinanceTraderRecords(ctx context.Context, portfolioID, traderName stri
 		}
 		if json.Unmarshal(histRaw, &hist) == nil && hist.Code == "000000" {
 			for _, it := range hist.Data.List {
-				sym := normalizeSwapSymbol(it.Symbol)
+				sym := NormalizeSwapSymbol(it.Symbol)
 				if sym == "" || it.Opened <= 0 {
 					continue
 				}
@@ -742,7 +774,7 @@ func fetchBinanceTraderRecords(ctx context.Context, portfolioID, traderName stri
 				if amt == 0 || entry <= 0 {
 					continue
 				}
-				sym := normalizeSwapSymbol(p.Symbol)
+				sym := NormalizeSwapSymbol(p.Symbol)
 				if sym == "" {
 					continue
 				}
@@ -941,7 +973,7 @@ func fetchOKXTraderRecords(ctx context.Context, uniqueCode, traderName string) (
 		}
 		if json.Unmarshal(histRaw, &hist) == nil && hist.Code == "0" {
 			for _, it := range hist.Data {
-				sym := normalizeSwapSymbol(it.InstID)
+				sym := NormalizeSwapSymbol(it.InstID)
 				openMs := int64(parseFlexFloat(it.OpenTime))
 				if sym == "" || openMs <= 0 {
 					continue
@@ -995,7 +1027,7 @@ func fetchOKXTraderRecords(ctx context.Context, uniqueCode, traderName string) (
 		}
 		if json.Unmarshal(posRaw, &posResp) == nil && posResp.Code == "0" {
 			for _, p := range posResp.Data {
-				sym := normalizeSwapSymbol(p.InstID)
+				sym := NormalizeSwapSymbol(p.InstID)
 				entry := parseFlexFloat(p.OpenAvgPx)
 				if sym == "" || entry <= 0 {
 					continue
