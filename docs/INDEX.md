@@ -15,6 +15,7 @@
 | 模型 | `20-models/CYCLE_MODEL.md` | Interpret：Context/Setup/Trigger 三时间尺度 |
 | Playbook | `30-playbooks/LEADER_PULLBACK.md` | Decide：第一个 playbook |
 | 工程 | `90-engineering/adr/` | 架构决策记录 |
+| 桌面 UI | `90-engineering/DESK_UI_ARCHITECTURE.md` | TradingView 单行布局、浮窗、分页与核心 JSX 截图文档 |
 
 ## 六步主干（加任何东西先问：它属于哪一步？）
 

@@ -28,6 +28,7 @@
     &nbsp;&nbsp;·&nbsp;&nbsp;
     <a href="#preview">Preview</a> ·
     <a href="#highlights">Highlights</a> ·
+    <a href="docs/90-engineering/DESK_UI_ARCHITECTURE.md">UI & JSX</a> ·
     <a href="#download--install">Download</a> ·
     <a href="#quick-start">Quick Start</a>
   </p>
@@ -37,46 +38,43 @@
 
 ## Preview
 
-![Kairos Desk overview](docs/assets/kairos-desk-overview.gif)
-
 <table>
   <tr>
-    <th align="center">Train · 3-TF Replay, Trader Setup Jump & Paper Execution</th>
-    <th align="center">Multi-Exchange · Perpetual Feeds, Read-Only API & Theme</th>
+    <th align="center">Watch · TradingView Single-Row Toolbar & Symbol Tabs</th>
+    <th align="center">Screener · Tabbed & Paginated Radar / Watchlist / Options</th>
   </tr>
   <tr>
-    <td align="center"><img src="docs/assets/kairos-train-drill.gif" alt="Kairos 3-TF training and live trader setup jump" /></td>
-    <td align="center"><img src="docs/assets/kairos-settings-exchanges.gif" alt="Multi-exchange perpetuals and read-only API setup" /></td>
+    <td align="center"><img src="docs/assets/preview-watch-toolbar.png" alt="TradingView single-row Watch toolbar and tabs" /></td>
+    <td align="center"><img src="docs/assets/preview-watch-screener.png" alt="Tabbed paginated Screener modal" /></td>
+  </tr>
+  <tr>
+    <th align="center">Review · High-Contrast Markers, HUD & Bar Replay</th>
+    <th align="center">Stats · Single-Screen Tabbed Overview (No Scroll)</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/assets/preview-review-replay.png" alt="Review replay with high-contrast entry/exit markers" /></td>
+    <td align="center"><img src="docs/assets/preview-stats-tabs.png" alt="Single-screen tabbed Stats workspace" /></td>
+  </tr>
+  <tr>
+    <th align="center">Train · Default-Minimized Draggable Quick Order Dock</th>
+    <th align="center">Train · Wide 2-Column Paginated Blotter Modal</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/assets/preview-train-dock.png" alt="3-TF Train workspace with minimized quick order pill" /></td>
+    <td align="center"><img src="docs/assets/preview-train-blotter.png" alt="2-column paginated paper trading blotter" /></td>
   </tr>
 </table>
 
-<table>
-  <tr>
-    <th align="center">Live Trader Overlay · Binance / OKX / Hyperliquid</th>
-    <th align="center">Market Context · 24 Shared Historical Milestones</th>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/assets/preview-watch-traders.png" alt="Live trader deliveries and open positions overlay" /></td>
-    <td align="center"><img src="docs/assets/preview-watch-events.png" alt="24 shared historical market milestones popover" /></td>
-  </tr>
-  <tr>
-    <th align="center">Blind 3-TF Drill · Zero-Lookahead Markers & SL/TP</th>
-    <th align="center">Light Theme · Dual-Chart Synchronized Layout</th>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/assets/preview-train-traders.png" alt="3-TF blind drill with zero-lookahead trader overlay" /></td>
-    <td align="center"><img src="docs/assets/preview-light-theme.png" alt="Light theme dual perpetual chart workspace" /></td>
-  </tr>
-</table>
+See [docs/90-engineering/DESK_UI_ARCHITECTURE.md](docs/90-engineering/DESK_UI_ARCHITECTURE.md) for expanded dock screenshots, hotkey tables, and key JSX component patterns.
 
 ---
 
 ## Highlights
 
-- **Watch**: Real-time single, split, or 4-pane synchronized USDT perpetual charts with SMC structure overlays, persistent multi-timeframe drawings, and anomaly alerts.
-- **Live Trader Deliveries**: Toggle public copy-trade & on-chain perpetual deliveries (`Binance` / `OKX` / `Hyperliquid`, plus manual `0x` wallet or trader UID lookup) directly onto Watch and Train charts with 1-click setup jumps.
-- **Train & Shared Milestones**: `1h` / `15m` / `5m` naked-K replay with zero-lookahead trader overlays (`<= cursorTs`), 24 synchronized macro/crypto event nodes, click-to-set SL/TP, ruler measurement, and realistic taker-fee accounting.
-- **Review & Stats**: Causal cursor replay paired with executed fills, behavioral gate checks, and equity curves.
+- **Watch**: TradingView-style single-row toolbar (`1m..1d | Leader ☆ | Layout▾ | Layers▾ | Screener | Alerts•`), ergonomic symbol tabs (drag reorder, pin, right-click menu, `Alt+1..9` / `Alt+W` / `Ctrl+Shift+T`), multi-symbol grid, and paginated Screener/Options/Queue modals.
+- **Review**: High-contrast Canvas `▲`/`▼`/`◆` entry/exit markers, floating effective-leverage HUD, BTC daily cycle density buckets, and bottom Bar Replay dock.
+- **Train**: `1h` / `15m` / `5m` naked-K replay with default-minimized draggable quick-order dock (`TrainQuickOrderDock`), default chart click = Stop Loss with live distance `%`, hotkeys (`1/2/3`, `L/S`, `H/C`, `T/E`, `P/F`, `B/Shift+B`), and wide 2-column paginated blotter.
+- **Stats & Display**: Single-screen tabbed Stats workspace (`Equity / Symbols & Recent / R Distribution`) with zero page scroll, monochrome orbital loaders, and crisp Electron `setZoomFactor` scaling (`Ctrl + / - / 0`).
 - **Multi-Exchange Perpetuals (Read-Only)**: Independently switch USDT perpetual feeds and `GET`-only account reconciliation across Bybit, Binance, and OKX. Zero automatic order placement.
 
 ---

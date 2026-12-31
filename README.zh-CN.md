@@ -28,6 +28,7 @@
     &nbsp;&nbsp;·&nbsp;&nbsp;
     <a href="#界面预览">界面预览</a> ·
     <a href="#核心能力">核心能力</a> ·
+    <a href="docs/90-engineering/DESK_UI_ARCHITECTURE.md">UI 与 JSX</a> ·
     <a href="#下载安装">下载安装</a> ·
     <a href="#快速开始">快速开始</a>
   </p>
@@ -37,46 +38,43 @@
 
 ## 界面预览
 
-![Kairos Desk 界面概览](docs/assets/kairos-desk-overview.gif)
-
 <table>
   <tr>
-    <th align="center">训练 · 三周期裸 K、实盘开仓跳转与模拟推演</th>
-    <th align="center">多交易所 · 合约数据源、只读 API 与浅色主题切换</th>
+    <th align="center">看盘 · TradingView 单行工具栏与币种标签栏</th>
+    <th align="center">选币雷达 · 分页标签弹窗（零滚动条）</th>
   </tr>
   <tr>
-    <td align="center"><img src="docs/assets/kairos-train-drill.gif" alt="三周期裸K训练与实盘交割单推演" /></td>
-    <td align="center"><img src="docs/assets/kairos-settings-exchanges.gif" alt="三所永续数据源与只读API切换" /></td>
+    <td align="center"><img src="docs/assets/preview-watch-toolbar.png" alt="TradingView 单行无框看盘工具栏与币种标签栏" /></td>
+    <td align="center"><img src="docs/assets/preview-watch-screener.png" alt="三标签分页选币雷达弹窗" /></td>
+  </tr>
+  <tr>
+    <th align="center">复盘 · 高对比入出场标注、浮窗与底部回放栏</th>
+    <th align="center">统计 · 单屏三标签（无整页滚动条）</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/assets/preview-review-replay.png" alt="复盘高对比度入出场标注与底部 Bar Replay" /></td>
+    <td align="center"><img src="docs/assets/preview-stats-tabs.png" alt="单屏标签化统计工作区" /></td>
+  </tr>
+  <tr>
+    <th align="center">训练 · 默认最小化可拖拽快捷下单浮窗</th>
+    <th align="center">训练 · 双栏分页模拟交易账本（零滚动条）</th>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/assets/preview-train-dock.png" alt="三周期训练与默认最小化单行快捷下单浮窗" /></td>
+    <td align="center"><img src="docs/assets/preview-train-blotter.png" alt="双栏分页模拟交易面板" /></td>
   </tr>
 </table>
 
-<table>
-  <tr>
-    <th align="center">实盘交割单 · Binance / OKX / Hyperliquid 叠加</th>
-    <th align="center">市场环境 · 看盘与训练同步 24 个历史关键节点</th>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/assets/preview-watch-traders.png" alt="看盘实时叠加实盘交易员持仓与交割单" /></td>
-    <td align="center"><img src="docs/assets/preview-watch-events.png" alt="24个历史关键节点标注与一键跳转" /></td>
-  </tr>
-  <tr>
-    <th align="center">零前视训练 · 对照实盘交易员推演与点图设止损</th>
-    <th align="center">浅色主题 · 双图联动实时持仓线与结构对照</th>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/assets/preview-train-traders.png" alt="训练严格零前视实盘交割叠加与开仓演练" /></td>
-    <td align="center"><img src="docs/assets/preview-light-theme.png" alt="浅色主题双图联动与实盘持仓线" /></td>
-  </tr>
-</table>
+展开态浮窗截图、完整热键表与核心 JSX 写法见 [docs/90-engineering/DESK_UI_ARCHITECTURE.md](docs/90-engineering/DESK_UI_ARCHITECTURE.md)。
 
 ---
 
 ## 核心能力
 
-- **看盘**：实时单图、双图与四宫格多周期联动，内置 SMC 结构识别、跨周期持久化画线与盘面异动提醒。
-- **实盘交割参考**：自由开关并多选 `Binance`、`OKX` 与 `Hyperliquid` 公开带单及链上永续交易员（支持手输钱包地址或带单 UID），图表实时呈现开/平仓位、持仓线与一键跳转推演。
-- **训练与关键节点**：`1h / 15m / 5m` 三周期裸 K 盲测，看盘与训练双向同步 24 个 2020–2025 市场里程碑及自定义事件；训练严格遵守 `<= cursorTs` 零前视过滤，支持点图直设止损与吃单手续费模拟。
-- **复盘与统计**：严格按游标还原成交点位与持仓区间，联动行为风控门检查、实盘净值对账与归因统计。
+- **看盘**：TradingView 式单行无框工具栏（`1m..1d | 真龙头 ☆ | 单图▾ | 叠加▾ | 选币/自选 | 异动•`），支持可拖动/固定币种标签（`Alt+1..9` / `Alt+W` / `Ctrl+Shift+T`）、多币同屏与分页式选币雷达/期权/异动弹窗。
+- **复盘**：高对比度 Canvas `▲`/`▼`/`◆` 入出场节点、右上实际杠杆浮窗、BTC 日线情绪周期与密集时段统计，底部 Bar Replay 回放栏。
+- **训练**：`1h / 15m / 5m` 三周期裸 K 盲测，默认最小化可拖拽快捷下单条（`TrainQuickOrderDock`），默认点图直设止损并显示距市价 `%`，支持 `1/2/3`、`L/S`、`H/C`、`T/E`、`P/F`、`B/Shift+B` 热键及双栏分页账本。
+- **统计与显示**：单屏三标签统计页（`资金曲线 / 分品种与记录 / R 倍数分布`）无整页滚动条；统一单色轨道加载动画；支持 Electron 矢量缩放（`Ctrl + / - / 0`）与弹窗宽度档位。
 - **多所合约只读**：行情数据源与 `GET`-only 只读对账均可在 Bybit / Binance / OKX 间独立配置，仅接入 USDT 永续合约，绝不自动下单。
 
 ---
