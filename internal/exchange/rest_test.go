@@ -1641,3 +1641,135 @@ func TestBybitAccountClient_UTACrossMargin_And_OneWayFlip(t *testing.T) {
 		t.Fatalf("expected UTA REGULAR_MARGIN -> cross and GATE_CROSS_MARGIN, got %+v", closedLong)
 	}
 }
+
+func TestDeribitOptions_MockAndHelpers(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "get_volatility_index_data"):
+			nowMs := float64(time.Now().UnixMilli())
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"result": map[string]any{
+					"data": [][]float64{
+						{nowMs - 86400000*2, 50, 52, 49, 51},
+						{nowMs - 86400000, 51, 53, 50, 48},
+						{nowMs, 48, 49, 44, 45},
+					},
+				},
+			})
+		case strings.Contains(r.URL.Path, "get_book_summary_by_currency"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"result": []deribitBookRow{
+					{InstrumentName: "BTC-29JAN27-100000-C", OpenInterest: 1200, MarkIV: 52.5, UnderlyingPrice: 95000},
+					{InstrumentName: "BTC-29JAN27-90000-P", OpenInterest: 950, MarkIV: 54.0, UnderlyingPrice: 95000},
+					{InstrumentName: "BTC-29JAN27-95000-C", OpenInterest: 600, MarkIV: 51.0, UnderlyingPrice: 95000},
+					{InstrumentName: "INVALID", OpenInterest: 100, MarkIV: 50, UnderlyingPrice: 95000},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	origURL := deribitBaseURL
+	deribitBaseURL = srv.URL
+	deribitCacheMu.Lock()
+	deribitCache = make(map[string]deribitCacheEntry)
+	deribitCacheMu.Unlock()
+	t.Cleanup(func() {
+		deribitBaseURL = origURL
+		deribitCacheMu.Lock()
+		deribitCache = make(map[string]deribitCacheEntry)
+		deribitCacheMu.Unlock()
+	})
+
+	if _, err := FetchDeribitOptions(context.Background(), "DOGE"); err == nil {
+		t.Fatal("expected unsupported currency error")
+	}
+	pulse, err := FetchDeribitOptions(context.Background(), "BTC")
+	if err != nil {
+		t.Fatalf("FetchDeribitOptions BTC failed: %v", err)
+	}
+	if pulse.ContractsCount != 3 || pulse.CallWallStrike <= 0 || pulse.PutWallStrike <= 0 || pulse.MaxPainStrike <= 0 {
+		t.Fatalf("unexpected pulse: %+v", pulse)
+	}
+	all := FetchDeribitOptionsAll(context.Background())
+	if _, ok := all["BTC"]; !ok {
+		t.Fatalf("expected BTC in FetchDeribitOptionsAll: %+v", all)
+	}
+	cached, fresh := CachedDeribitOptionsAll()
+	if !fresh || len(cached) != 2 {
+		t.Fatalf("expected fresh cache for BTC+ETH: fresh=%v len=%d", fresh, len(cached))
+	}
+	if exp, _, strike, isCall, ok := parseDeribitOptionInstrument("ETH-29JAN27-4000-C"); !ok || exp != "29JAN27" || strike != 4000 || !isCall {
+		t.Fatalf("parse failed: %s %v %v %v", exp, strike, isCall, ok)
+	}
+	if mp := computeMaxPain([]parsedOptionContract{
+		{strike: 90000, isCall: false, oi: 100},
+		{strike: 95000, isCall: true, oi: 100},
+		{strike: 100000, isCall: true, oi: 200},
+	}); mp != 95000 && mp != 90000 && mp != 100000 {
+		t.Fatalf("unexpected max pain: %v", mp)
+	}
+}
+
+func TestOIHistory_MockAndSort(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "bybit"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"retCode": 0,
+				"result": map[string]any{
+					"list": []map[string]string{
+						{"openInterest": "200", "timestamp": "1750003600000"},
+						{"openInterest": "100", "timestamp": "1750000000000"},
+					},
+				},
+			})
+		case strings.Contains(r.URL.Path, "binance"):
+			_ = json.NewEncoder(w).Encode([]map[string]any{
+				{"sumOpenInterest": "150", "timestamp": int64(1750000000000)},
+				{"sumOpenInterest": "180", "timestamp": int64(1750003600000)},
+			})
+		case strings.Contains(r.URL.Path, "okx"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": "0",
+				"data": [][]string{
+					{"1750003600000", "1000", "220"},
+					{"1750000000000", "900", "200"},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	origBybit, origBinance, origOKX := bybitOIHistoryBaseURL, binanceOIHistoryBaseURL, okxOIHistoryBaseURL
+	bybitOIHistoryBaseURL = srv.URL + "/bybit"
+	binanceOIHistoryBaseURL = srv.URL + "/binance"
+	okxOIHistoryBaseURL = srv.URL + "/okx"
+	t.Cleanup(func() {
+		bybitOIHistoryBaseURL = origBybit
+		binanceOIHistoryBaseURL = origBinance
+		okxOIHistoryBaseURL = origOKX
+	})
+
+	if _, err := FetchOIHistory1h(context.Background(), "bybit", "", 10); err == nil {
+		t.Fatal("expected empty symbol error")
+	}
+	for _, ex := range []string{"bybit", "binance", "okx"} {
+		pts, err := FetchOIHistory1h(context.Background(), ex, "BTC/USDT:USDT", 10)
+		if err != nil || len(pts) != 2 || pts[0].TimestampSec >= pts[1].TimestampSec {
+			t.Fatalf("%s OI history failed: pts=%+v err=%v", ex, pts, err)
+		}
+	}
+	dedup := sortAndDedupOIPoints([]OIPoint{
+		{TimestampSec: 20, OI: 2},
+		{TimestampSec: 10, OI: 1},
+		{TimestampSec: 20, OI: 3},
+	})
+	if len(dedup) != 2 || dedup[1].OI != 3 {
+		t.Fatalf("unexpected dedup result: %+v", dedup)
+	}
+}
