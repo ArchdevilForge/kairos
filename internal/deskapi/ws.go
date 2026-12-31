@@ -205,7 +205,6 @@ func (h *wsHub) observer() engine.DesktopObserver {
 			if h.server.klineMem != nil {
 				h.server.klineMem.put(exName, sym, tf, candles)
 			}
-			h.server.markBarsCacheFetched(sym, tf)
 		},
 	}
 }
@@ -285,16 +284,24 @@ func (h *wsHub) broadcastBarsUpdated(sym, tf string, bars []Bar) {
 	h.mu.Unlock()
 }
 
-func (h *wsHub) onUpstreamKline(sym, tf string, candle types.Candle, closed bool) {
+func (h *wsHub) onUpstreamKline(subEx, sym, tf string, candle types.Candle, closed bool) {
 	if h.server != nil {
 		activeEx := h.server.activeExchange()
-		if h.server.klineMem != nil {
-			h.server.klineMem.upsertOne(activeEx, sym, tf, candle)
+		if subEx == "" {
+			subEx = activeEx
+		} else if !strings.EqualFold(subEx, activeEx) {
+			return
 		}
-		h.server.markBarsCacheFetched(sym, tf)
+		updated := false
+		if h.server.klineMem != nil {
+			updated = h.server.klineMem.upsertOne(subEx, sym, tf, candle)
+		}
+		if updated {
+			h.server.markBarsCacheFetched(subEx, sym, tf)
+		}
 		if closed && h.server.cache != nil {
 			select {
-			case h.closedKlineCh <- closedKlineWrite{source: activeEx, sym: sym, tf: tf, candle: candle}:
+			case h.closedKlineCh <- closedKlineWrite{source: subEx, sym: sym, tf: tf, candle: candle}:
 			default:
 			}
 		}
@@ -436,14 +443,18 @@ func (h *wsHub) spawnKlineSubLocked(key klineSubKey, refs int) {
 	if h.server != nil {
 		activeEx = h.server.activeExchange()
 	}
+	subEx := activeEx
 	h.wg.Add(1)
 	go func() {
 		defer h.wg.Done()
 		cb := func(candle types.Candle, closed bool) {
-			h.onUpstreamKline(sym, tf, candle, closed)
+			if subCtx.Err() != nil {
+				return
+			}
+			h.onUpstreamKline(subEx, sym, tf, candle, closed)
 		}
 		if h.server != nil && h.server.pipeline != nil &&
-			strings.EqualFold(h.server.pipeline.PrimaryExchange(), activeEx) {
+			strings.EqualFold(h.server.pipeline.PrimaryExchange(), subEx) {
 			if ex := h.server.pipeline.PrimaryExchangeClient(); ex != nil {
 				if ks, ok := ex.(exchange.KlineSubscriber); ok {
 					_ = ks.SubscribeKline(subCtx, sym, tf, cb)
@@ -451,7 +462,7 @@ func (h *wsHub) spawnKlineSubLocked(key klineSubKey, refs int) {
 				}
 			}
 		}
-		_ = exchange.SubscribeKlineForExchange(subCtx, activeEx, sym, tf, cb)
+		_ = exchange.SubscribeKlineForExchange(subCtx, subEx, sym, tf, cb)
 	}()
 }
 

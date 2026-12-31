@@ -223,20 +223,6 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
           className="hidden items-center gap-2 pr-1 min-[440px]:flex sm:pr-2"
           title={wsConnected ? t('top.wsConnectedTitle') : t('top.wsDisconnectedTitle')}
         >
-          <span className="relative flex h-1.5 w-1.5 shrink-0 items-center justify-center">
-            {!wsConnected ? (
-              <span
-                className="kairos-pulse-ring absolute inline-flex h-full w-full rounded-full"
-                style={{ backgroundColor: 'var(--state-warn)' }}
-              />
-            ) : null}
-            <span
-              className="relative inline-flex h-1.5 w-1.5 rounded-full transition-colors duration-150"
-              style={{
-                backgroundColor: wsConnected ? 'var(--pnl-pos)' : 'var(--state-warn)',
-              }}
-            />
-          </span>
           <span
             className="font-editorial text-[17px] font-medium tracking-[-0.02em]"
             style={{ color: 'var(--text-primary)' }}

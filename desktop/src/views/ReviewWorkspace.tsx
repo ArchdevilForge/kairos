@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Time } from 'lightweight-charts';
 import {
+  Activity,
   ArrowLeft,
   ArrowRight,
   Bookmark,
@@ -10,8 +11,8 @@ import {
   ChevronUp,
   Eye,
   EyeOff,
+  Layers,
   PanelLeftOpen,
-  PanelRightOpen,
   Pause,
   Play,
   RefreshCw,
@@ -38,20 +39,30 @@ import {
   type ReviewSourceMode,
   type ReviewTapeSubject,
 } from '../components/ReviewTapeRail';
-import { StudyNotebookRail } from '../components/StoryboardStudyDeck';
+import { ReviewCampaignModal } from '../components/ReviewCampaignModal';
+import { ReviewFloatingHud } from '../components/ReviewFloatingHud';
+import { ToolbarDropdown } from '../components/ToolbarDropdown';
 import { TraderImportModal } from '../components/TraderImportModal';
 import { useToast } from '../components/ToastViewport';
 import {
+  buildDensityBuckets,
+  buildReviewCampaigns,
+  classifyBtcMarketCycle,
+  computeDailyAnchor,
+  computeGrayZoneStats,
+  defaultStartCapital,
+  filterDeliveriesByPhase,
+  snapshotAccountAtCursor,
+  type ReviewCampaign,
+  type ReviewDensityBucket,
+  type ReviewPhaseFilter,
+} from '../utils/reviewCampaigns';
+import {
   computeDeliveryMetrics,
   computeDeliveryPositionSize,
-  emptyStudyNote,
   isDeliveryOutcomeMasked,
-  loadStudyNotes,
-  persistStudyNotes,
   resolveEffectiveStoryboardAct,
-  type DeliveryStudyNote,
   type StoryboardAct,
-  type StudyChecklistKey,
 } from '../utils/deliveryStudy';
 import {
   BUILTIN_TRAIN_EVENTS,
@@ -107,9 +118,59 @@ import {
 } from '../utils/replayPrefs';
 
 const REVIEW_TIMEFRAMES: readonly Timeframe[] = ['1m', '5m', '15m', '1h', '4h'];
+const MAX_REVIEW_BAR_CACHE = 24;
+const REVIEW_LATEST_TTL_MS = 60_000;
+const MAX_BTC_ANCHOR_CACHE = 64;
 const REVIEW_SOURCE_MODE_KEY = 'kairos.review.sourceMode.v1';
 const REVIEW_ACTIVE_TRADER_KEY = 'kairos.review.activeTraderId.v1';
 const REVIEW_PLOT_MODE_KEY = 'kairos.review.plotMode.v1';
+
+interface ReviewBarCacheEntry {
+  bars: Bar[];
+  updatedAt: number;
+  source?: string;
+  fallbackFrom?: string;
+}
+
+function getReviewCachedBars(
+  cache: Map<string, ReviewBarCacheEntry>,
+  key: string,
+  maxAgeMs?: number,
+): ReviewBarCacheEntry | undefined {
+  const hit = cache.get(key);
+  if (!hit) return undefined;
+  if (maxAgeMs !== undefined && Date.now() - hit.updatedAt >= maxAgeMs) {
+    cache.delete(key);
+    return undefined;
+  }
+  cache.delete(key);
+  cache.set(key, hit);
+  return hit;
+}
+
+function setReviewCachedBars(
+  cache: Map<string, ReviewBarCacheEntry>,
+  key: string,
+  bars: Bar[],
+  updatedAt = Date.now(),
+  source?: string,
+  fallbackFrom?: string,
+): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  }
+  cache.set(key, { bars, updatedAt, source, fallbackFrom });
+  while (cache.size > MAX_REVIEW_BAR_CACHE) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
+
+interface BtcAnchorData {
+  ret1hPct: number;
+  ret4hPct: number | null;
+}
 
 type ReviewPlotMode = 'single' | 'all';
 
@@ -404,11 +465,11 @@ export function ReviewWorkspace({
   onActiveSymbolChange,
   syncingAccount = false,
 }: ReviewWorkspaceProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const { pushToast } = useToast();
   const traderOverlay = useTraderOverlay(client);
 
-  const [railOpen, setRailOpen] = useState(true);
+  const [railOpen, setRailOpen] = useState(false);
   const [sourceMode, setSourceMode] = useState<ReviewSourceMode>(() =>
     loadSavedReviewSourceMode(
       Boolean(initialTicketId || (initialSubjectKind && initialSubjectId)),
@@ -425,6 +486,7 @@ export function ReviewWorkspace({
   const [tradersError, setTradersError] = useState<string | null>(null);
   const [activeTrader, setActiveTrader] = useState<TraderProfile | null>(null);
   const [deliveries, setDeliveries] = useState<TraderDelivery[]>([]);
+  const [filteredDeliveries, setFilteredDeliveries] = useState<TraderDelivery[]>([]);
   const [deliveriesLoading, setDeliveriesLoading] = useState(false);
   const [deliveriesError, setDeliveriesError] = useState<string | null>(null);
   const [deliveriesHidden, setDeliveriesHidden] = useState(false);
@@ -467,7 +529,18 @@ export function ReviewWorkspace({
     inFlight: false,
     exhausted: false,
   });
-  const reviewBarCacheRef = useRef<Map<string, Bar[]>>(new Map());
+  const reviewBarCacheRef = useRef<Map<string, ReviewBarCacheEntry>>(new Map());
+  const prevProxyUrlRef = useRef<string | undefined>(bootstrap.status.proxy_url);
+  const [barsSourceInfo, setBarsSourceInfo] = useState<{
+    key: string;
+    source?: string;
+    fallbackFrom?: string;
+  } | null>(null);
+  const btcAnchorCacheRef = useRef<Map<string, BtcAnchorData | null>>(new Map());
+  const [btcAnchorState, setBtcAnchorState] = useState<{
+    key: string;
+    data: BtcAnchorData;
+  } | null>(null);
 
   // Zero-lookahead Bar-Replay state
   const [hideFuture, setHideFuture] = useState<boolean>(false);
@@ -481,12 +554,23 @@ export function ReviewWorkspace({
   const [stepBars, setStepBars] = useState<StepBarOption>(() => loadReplayStepBars());
   const [lifecycleActive, setLifecycleActive] = useState(false);
   const [storyboardAct, setStoryboardAct] = useState<StoryboardAct>('before');
-  const [studyRailOpen, setStudyRailOpen] = useState<boolean>(true);
   const [plotMode, setPlotMode] = useState<ReviewPlotMode>(() => loadSavedReviewPlotMode());
   const [visibleBgTradeCount, setVisibleBgTradeCount] = useState<number>(0);
-  const [studyNotes, setStudyNotes] = useState<Record<string, DeliveryStudyNote>>(() =>
-    loadStudyNotes(),
-  );
+  const [hudOpen, setHudOpen] = useState<boolean>(true);
+  const [campaignModalOpen, setCampaignModalOpen] = useState<boolean>(false);
+  const [phaseFilter, setPhaseFilter] = useState<ReviewPhaseFilter>('all');
+  const [startCapitalOverride, setStartCapitalOverride] = useState<{
+    traderId: string;
+    amount: number;
+  } | null>(null);
+  const [dailyAnchorBarsState, setDailyAnchorBarsState] = useState<{
+    key: string;
+    bars: Bar[];
+  } | null>(null);
+  const [btcDailyState, setBtcDailyState] = useState<{
+    key: string;
+    bars: Bar[];
+  } | null>(null);
   const [frameAnchorTs, setFrameAnchorTs] = useState<number>(() =>
     initialCursorTs && initialCursorTs > 0
       ? initialCursorTs
@@ -671,15 +755,25 @@ export function ReviewWorkspace({
     };
   }, [client, sourceMode, traderSourceFilter, traderSearch, tradersRefreshNonce]);
 
-  // Fetch completed deliveries for active trader
+  // Fetch completed deliveries for active trader (clear stale rows when filter yields no trader)
   useEffect(() => {
-    if (sourceMode !== 'traders' || !activeTrader) return;
+    if (sourceMode !== 'traders') return;
+    if (!activeTrader) {
+      setDeliveries([]);
+      setFilteredDeliveries([]);
+      setDeliveriesHidden(false);
+      setDeliveriesError(null);
+      setDeliveriesLoading(false);
+      setSelectedKey('');
+      return;
+    }
     const ac = new AbortController();
     const force = deliveriesRefreshNonce > 0;
     setDeliveriesLoading(true);
     setDeliveriesError(null);
     setDeliveriesHidden(false);
     setDeliveries([]);
+    setFilteredDeliveries([]);
 
     (async () => {
       try {
@@ -698,6 +792,7 @@ export function ReviewWorkspace({
           (a, b) => toEpochSec(b.open_time) - toEpochSec(a.open_time),
         );
         setDeliveries(sorted);
+        setFilteredDeliveries(sorted);
         setDeliveriesHidden(Boolean(res.hidden));
         if (sorted.length > 0) {
           const prevKey = selectedKeyRef.current;
@@ -968,6 +1063,7 @@ export function ReviewWorkspace({
       setCursorTs(anchor);
       setFrameAnchorTs(anchor);
       setResetRangeNonce((n) => n + 1);
+      setRailOpen(false);
     },
     [anchorTimestampFor, onSelectSymbol, stopLifecyclePlayback],
   );
@@ -1002,13 +1098,13 @@ export function ReviewWorkspace({
     [allMySubjects, deliveries, selectedKey, anchorTimestampFor, stopLifecyclePlayback],
   );
 
-  // Unified cycle list based on active source mode
+  // Unified cycle list based on active source mode (always matches visible filtered/sorted rail!)
   const activeCycleList = useMemo<ReviewTapeSubject[]>(() => {
     if (sourceMode === 'traders') {
-      return deliveries.map((d) => ({ kind: 'delivery', id: d.id, delivery: d }));
+      return filteredDeliveries.map((d) => ({ kind: 'delivery', id: d.id, delivery: d }));
     }
     return filteredMySubjects;
-  }, [sourceMode, deliveries, filteredMySubjects]);
+  }, [sourceMode, filteredDeliveries, filteredMySubjects]);
 
   const stepSubject = useCallback(
     (delta: -1 | 1) => {
@@ -1052,7 +1148,7 @@ export function ReviewWorkspace({
   const sliceKey = `${activeDeliveryExchange ?? ''}|${symbol}|${activeTf}|${windowTag}`;
   const fullBars = useMemo<Bar[]>(() => {
     if (barsSlice.key === sliceKey) return barsSlice.bars;
-    return reviewBarCacheRef.current.get(sliceKey) ?? [];
+    return reviewBarCacheRef.current.get(sliceKey)?.bars ?? [];
   }, [barsSlice, sliceKey]);
 
   const isDeliveryCached = useCallback(
@@ -1070,6 +1166,11 @@ export function ReviewWorkspace({
   useEffect(() => {
     let cancelled = false;
     const ac = new AbortController();
+    if (prevProxyUrlRef.current !== bootstrap.status.proxy_url) {
+      prevProxyUrlRef.current = bootstrap.status.proxy_url;
+      reviewBarCacheRef.current.clear();
+      btcAnchorCacheRef.current.clear();
+    }
     reviewHistoryRef.current = { key: sliceKey, inFlight: false, exhausted: false };
     setLoadingMoreBars(false);
     setBarsErrorState(null);
@@ -1083,7 +1184,8 @@ export function ReviewWorkspace({
         activeDeliveryExchange,
       );
       const isWarm = client.hasFreshBarWindow(winParams);
-      const cachedSlice = reviewBarCacheRef.current.get(sliceKey);
+      const cachedEntry = getReviewCachedBars(reviewBarCacheRef.current, sliceKey);
+      const cachedSlice = cachedEntry?.bars;
       const entrySec = toEpochSec(activeDelivery.open_time);
       const exitSec =
         activeDelivery.close_time > 0
@@ -1095,8 +1197,13 @@ export function ReviewWorkspace({
         cachedSlice[0].time <= entrySec + tfStepSec &&
         cachedSlice[cachedSlice.length - 1].time >= exitSec - tfStepSec;
 
-      if (sliceCoversTrade) {
+      if (sliceCoversTrade && cachedSlice) {
         setBarsSlice({ key: sliceKey, bars: cachedSlice });
+        setBarsSourceInfo({
+          key: sliceKey,
+          source: cachedEntry?.source,
+          fallbackFrom: cachedEntry?.fallbackFrom,
+        });
         setBarsLoading(false);
         if (isWarm) {
           setLoadTiming({ key: sliceKey, ms: 0, fromCache: true });
@@ -1116,8 +1223,20 @@ export function ReviewWorkspace({
           const elapsed = Math.max(0, Math.round(performance.now() - t0));
           const bars = res.bars ?? [];
           if (bars.length < 2) reviewHistoryRef.current.exhausted = true;
-          reviewBarCacheRef.current.set(sliceKey, bars);
+          setReviewCachedBars(
+            reviewBarCacheRef.current,
+            sliceKey,
+            bars,
+            Date.now(),
+            res.source,
+            res.fallback_from,
+          );
           setBarsSlice({ key: sliceKey, bars });
+          setBarsSourceInfo({
+            key: sliceKey,
+            source: res.source,
+            fallbackFrom: res.fallback_from,
+          });
           setFullMetrics(res.metrics ?? []);
           setBarsLoading(false);
           setLoadTiming({ key: sliceKey, ms: isWarm ? 0 : elapsed, fromCache: isWarm });
@@ -1147,10 +1266,20 @@ export function ReviewWorkspace({
       };
     }
 
-    // Standard user trade/position/ticket path (with window cache on historical backfill)
-    const cachedSlice = reviewBarCacheRef.current.get(sliceKey);
+    // Standard user trade/position/ticket path (with TTL on |latest entries & window cache on backfill)
+    const cachedEntry = getReviewCachedBars(
+      reviewBarCacheRef.current,
+      sliceKey,
+      sliceKey.endsWith('|latest') ? REVIEW_LATEST_TTL_MS : undefined,
+    );
+    const cachedSlice = cachedEntry?.bars;
     if (cachedSlice && cachedSlice.length > 0) {
       setBarsSlice({ key: sliceKey, bars: cachedSlice });
+      setBarsSourceInfo({
+        key: sliceKey,
+        source: cachedEntry?.source,
+        fallbackFrom: cachedEntry?.fallbackFrom,
+      });
       setBarsLoading(false);
     } else {
       setBarsLoading(true);
@@ -1159,20 +1288,16 @@ export function ReviewWorkspace({
     (async () => {
       try {
         let fromCache = false;
-        const baseKey = `${symbol}|${activeTf}|latest`;
-        let baseBars = reviewBarCacheRef.current.get(baseKey);
-        if (!baseBars || baseBars.length === 0) {
-          const sharedCached = client.getCachedBars(symbol, activeTf);
-          if (
-            sharedCached &&
-            sharedCached.bars.length > 0 &&
-            Date.now() - sharedCached.updatedAt < 60_000
-          ) {
-            baseBars = sharedCached.bars;
-            reviewBarCacheRef.current.set(baseKey, baseBars);
-            fromCache = true;
-          }
-        } else {
+        let baseBars: Bar[] | undefined;
+        let resolvedSource: string | undefined;
+        let resolvedFallbackFrom: string | undefined;
+        const sharedCached = client.getCachedBars(symbol, activeTf);
+        if (
+          sharedCached &&
+          sharedCached.bars.length > 0 &&
+          Date.now() - sharedCached.updatedAt < REVIEW_LATEST_TTL_MS
+        ) {
+          baseBars = sharedCached.bars;
           fromCache = true;
         }
         let latestMetrics: MetricsPoint[] = [];
@@ -1187,8 +1312,9 @@ export function ReviewWorkspace({
           if (cancelled) return;
           baseBars = barsRes.bars ?? [];
           latestMetrics = barsRes.metrics ?? [];
+          resolvedSource = barsRes.source;
+          resolvedFallbackFrom = barsRes.fallback_from;
           if (baseBars.length > 0) {
-            reviewBarCacheRef.current.set(baseKey, baseBars);
             client.setCachedBars(symbol, activeTf, {
               bars: baseBars,
               marketCycle: barsRes.market_cycle ?? null,
@@ -1221,6 +1347,8 @@ export function ReviewWorkspace({
           if (cancelled) return;
           if ((histRes.bars?.length ?? 0) > 0) {
             finalBars = histRes.bars;
+            resolvedSource = histRes.source;
+            resolvedFallbackFrom = histRes.fallback_from;
           }
           fromCache = histWarm;
           setCacheRev((v) => v + 1);
@@ -1229,8 +1357,20 @@ export function ReviewWorkspace({
         if (finalBars.length < 2) {
           reviewHistoryRef.current.exhausted = true;
         }
-        reviewBarCacheRef.current.set(sliceKey, finalBars);
+        setReviewCachedBars(
+          reviewBarCacheRef.current,
+          sliceKey,
+          finalBars,
+          Date.now(),
+          resolvedSource,
+          resolvedFallbackFrom,
+        );
         setBarsSlice({ key: sliceKey, bars: finalBars });
+        setBarsSourceInfo({
+          key: sliceKey,
+          source: resolvedSource,
+          fallbackFrom: resolvedFallbackFrom,
+        });
         setFullMetrics(latestMetrics);
         setBarsLoading(false);
         const elapsed = Math.max(0, Math.round(performance.now() - t0));
@@ -1261,6 +1401,7 @@ export function ReviewWorkspace({
     };
   }, [
     client,
+    bootstrap.status.proxy_url,
     symbol,
     activeTf,
     sliceKey,
@@ -1271,15 +1412,84 @@ export function ReviewWorkspace({
     tfStepSec,
   ]);
 
-  // Non-blocking idle adjacent-delivery prefetch for instant J/K cycling
+  // Non-blocking entry-time BTC 1h/4h anchor (strictly closed bars before open_time, zero lookahead)
+  const btcAnchorKey = useMemo(() => {
+    if (!activeDelivery || !subjectMatchesSymbol) return '';
+    if (baseCoin(activeDelivery.symbol).toUpperCase() === 'BTC') return '';
+    const openSec = toEpochSec(activeDelivery.open_time);
+    if (openSec <= 0) return '';
+    const hourBucket = Math.floor(openSec / 3600) * 3600;
+    return `${activeDeliveryExchange ?? ''}|${hourBucket}`;
+  }, [activeDelivery, subjectMatchesSymbol, activeDeliveryExchange]);
+
   useEffect(() => {
-    if (sourceMode !== 'traders' || deliveries.length < 2) return;
+    if (!btcAnchorKey) return;
+    const hit = btcAnchorCacheRef.current.get(btcAnchorKey);
+    if (hit !== undefined) {
+      if (hit) {
+        setBtcAnchorState({ key: btcAnchorKey, data: hit });
+      }
+      return;
+    }
+    const sep = btcAnchorKey.indexOf('|');
+    const ex = sep > 0 ? btcAnchorKey.slice(0, sep) : undefined;
+    const hourBucket = Number(btcAnchorKey.slice(sep + 1));
+    if (!Number.isFinite(hourBucket) || hourBucket <= 0) return;
+
+    const ac = new AbortController();
+    let cancelled = false;
+    client
+      .getMarketBars({
+        symbol: 'BTC/USDT:USDT',
+        tf: '1h',
+        limit: 8,
+        beforeTs: hourBucket + 3600,
+        includeCycle: false,
+        exchange: ex || undefined,
+        useWindowCache: true,
+        signal: ac.signal,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        const closed = (res.bars ?? []).filter((b) => b.time + 3600 <= hourBucket);
+        const last = closed[closed.length - 1];
+        if (!last || last.open <= 0) {
+          btcAnchorCacheRef.current.set(btcAnchorKey, null);
+          return;
+        }
+        const ret1hPct = ((last.close - last.open) / last.open) * 100;
+        const ref4h = closed.length >= 4 ? closed[closed.length - 4] : null;
+        const ret4hPct =
+          ref4h && ref4h.open > 0 ? ((last.close - ref4h.open) / ref4h.open) * 100 : null;
+        const data: BtcAnchorData = { ret1hPct, ret4hPct };
+        btcAnchorCacheRef.current.set(btcAnchorKey, data);
+        while (btcAnchorCacheRef.current.size > MAX_BTC_ANCHOR_CACHE) {
+          const oldest = btcAnchorCacheRef.current.keys().next().value;
+          if (oldest === undefined) break;
+          btcAnchorCacheRef.current.delete(oldest);
+        }
+        setBtcAnchorState({ key: btcAnchorKey, data });
+      })
+      .catch(() => {
+        // Non-blocking context strip: ignore anchor fetch failures silently.
+      });
+
+    return () => {
+      cancelled = true;
+      ac.abort();
+    };
+  }, [client, btcAnchorKey]);
+
+  // Non-blocking idle adjacent-delivery prefetch (follows active filtered/sorted queue!)
+  useEffect(() => {
+    const queueList = filteredDeliveries.length > 0 ? filteredDeliveries : deliveries;
+    if (sourceMode !== 'traders' || queueList.length < 2) return;
     const activeIdx = activeDelivery
-      ? deliveries.findIndex((d) => d.id === activeDelivery.id)
+      ? queueList.findIndex((d) => d.id === activeDelivery.id)
       : 0;
     const neighborOffsets = [1, -1, 2];
     const queue = neighborOffsets
-      .map((off) => deliveries[activeIdx + off])
+      .map((off) => queueList[activeIdx + off])
       .filter((d): d is TraderDelivery => Boolean(d))
       .map((d) =>
         buildDeliveryWindowParams(
@@ -1324,7 +1534,7 @@ export function ReviewWorkspace({
       ac.abort();
       window.clearTimeout(timer);
     };
-  }, [client, sourceMode, deliveries, activeDelivery, activeTrader]);
+  }, [client, sourceMode, filteredDeliveries, deliveries, activeDelivery, activeTrader]);
 
   // Load drawings only when symbol changes (never on timeframe switch)
   useEffect(() => {
@@ -1373,13 +1583,21 @@ export function ReviewWorkspace({
           }
           if (older.length > 0) {
             setBarsSlice((prev) => {
+              const existingEntry = reviewBarCacheRef.current.get(sliceKey);
               const curBars =
-                prev.key === sliceKey ? prev.bars : (reviewBarCacheRef.current.get(sliceKey) ?? []);
+                prev.key === sliceKey ? prev.bars : (existingEntry?.bars ?? []);
               const byTime = new Map<number, Bar>();
               for (const b of older) byTime.set(b.time, b);
               for (const b of curBars) byTime.set(b.time, b);
               const nextBars = Array.from(byTime.values()).sort((a, b) => a.time - b.time);
-              reviewBarCacheRef.current.set(sliceKey, nextBars);
+              setReviewCachedBars(
+                reviewBarCacheRef.current,
+                sliceKey,
+                nextBars,
+                existingEntry?.updatedAt,
+                existingEntry?.source,
+                existingEntry?.fallbackFrom,
+              );
               return { key: sliceKey, bars: nextBars };
             });
           }
@@ -1402,11 +1620,19 @@ export function ReviewWorkspace({
   const maxCursorTs =
     fullBars[fullBars.length - 1]?.time ?? Math.floor(Date.now() / 1000);
 
+  const hasClosedExit =
+    activeDelivery != null
+      ? toEpochSec(activeDelivery.close_time) > 0
+      : selectedSubject?.kind === 'trade'
+        ? selectedSubject.trade.exit_time_ms > 0
+        : selectedBounds.exitSec > selectedBounds.entrySec;
+
   const canPlayLifecycle =
     subjectMatchesSymbol &&
     fullBars.length > 0 &&
     selectedBounds.entrySec > 0 &&
-    selectedBounds.exitSec > selectedBounds.entrySec;
+    hasClosedExit &&
+    selectedBounds.exitSec >= selectedBounds.entrySec;
 
   const handleToggleLifecyclePlay = useCallback(() => {
     if (!canPlayLifecycle) return;
@@ -1426,11 +1652,12 @@ export function ReviewWorkspace({
       lifecyclePauseTimerRef.current = null;
     }
     const startTs = Math.max(minCursorTs, selectedBounds.entrySec - 12 * tfStepSec);
-    const endTs = Math.min(maxCursorTs, selectedBounds.exitSec + 12 * tfStepSec);
+    const effectiveExitTs = Math.max(selectedBounds.exitSec, selectedBounds.entrySec + tfStepSec);
+    const endTs = Math.min(maxCursorTs, effectiveExitTs + 12 * tfStepSec);
     lifecycleRef.current = {
       active: true,
       entrySec: selectedBounds.entrySec,
-      exitSec: selectedBounds.exitSec,
+      exitSec: effectiveExitTs,
       endTs,
       pausedEntry: false,
       pausedExit: false,
@@ -1619,49 +1846,6 @@ export function ReviewWorkspace({
     [activeDelivery, tfStepSec, stopLifecyclePlayback],
   );
 
-  const handleToggleStudyCheck = useCallback(
-    (key: StudyChecklistKey) => {
-      if (!activeDelivery) return;
-      setStudyNotes((prev) => {
-        const current = prev[activeDelivery.id] ?? emptyStudyNote();
-        const next: Record<string, DeliveryStudyNote> = {
-          ...prev,
-          [activeDelivery.id]: {
-            ...current,
-            checklist: {
-              ...current.checklist,
-              [key]: !current.checklist[key],
-            },
-            updatedAt: Date.now(),
-          },
-        };
-        persistStudyNotes(next);
-        return next;
-      });
-    },
-    [activeDelivery],
-  );
-
-  const handleChangeStudyTakeaway = useCallback(
-    (text: string) => {
-      if (!activeDelivery) return;
-      setStudyNotes((prev) => {
-        const current = prev[activeDelivery.id] ?? emptyStudyNote();
-        const next: Record<string, DeliveryStudyNote> = {
-          ...prev,
-          [activeDelivery.id]: {
-            ...current,
-            takeaway: text,
-            updatedAt: Date.now(),
-          },
-        };
-        persistStudyNotes(next);
-        return next;
-      });
-    },
-    [activeDelivery],
-  );
-
   const handleJumpToTs = useCallback(
     (targetSec: number) => {
       if (targetSec <= 0) return;
@@ -1683,7 +1867,7 @@ export function ReviewWorkspace({
 
   const handleJumpExit = useCallback(() => {
     if (fullBars.length === 0) return;
-    if (selectedBounds.exitSec <= selectedBounds.entrySec) return;
+    if (selectedBounds.exitSec < selectedBounds.entrySec || !hasClosedExit) return;
     const isMaskedNow =
       (activeDelivery != null &&
         isDeliveryOutcomeMasked(activeDelivery, hideFutureRef.current, cursorTsRef.current)) ||
@@ -1702,6 +1886,7 @@ export function ReviewWorkspace({
     fullBars.length,
     selectedBounds.entrySec,
     selectedBounds.exitSec,
+    hasClosedExit,
     activeDelivery,
     selectedSubject,
     stopLifecyclePlayback,
@@ -1722,6 +1907,8 @@ export function ReviewWorkspace({
     jumpAnomaly,
     stepSubject,
     eventsPanelOpen,
+    railOpen,
+    campaignModalOpen,
     isDeliverySubject,
     selectAct: handleSelectStoryboardAct,
     jumpEntry: handleJumpEntry,
@@ -1735,6 +1922,8 @@ export function ReviewWorkspace({
     jumpAnomaly,
     stepSubject,
     eventsPanelOpen,
+    railOpen,
+    campaignModalOpen,
     isDeliverySubject,
     selectAct: handleSelectStoryboardAct,
     jumpEntry: handleJumpEntry,
@@ -1750,6 +1939,14 @@ export function ReviewWorkspace({
           e.preventDefault();
           e.stopImmediatePropagation();
           setEventsPanelOpen(false);
+        } else if (replayKeyRef.current.campaignModalOpen) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setCampaignModalOpen(false);
+        } else if (replayKeyRef.current.railOpen) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setRailOpen(false);
         }
         return;
       }
@@ -1838,11 +2035,11 @@ export function ReviewWorkspace({
     };
   }, []);
 
-  // Zero-lookahead visible data passed to KairosChart (0ms local slicing for all subjects)
+  // Zero-lookahead visible data passed to KairosChart (strictly closed bars: b.time + tfStepSec <= cursorTs)
   const chartBars = useMemo<Bar[]>(() => {
     if (!hideFuture) return fullBars;
-    return fullBars.filter((b) => b.time <= cursorTs);
-  }, [hideFuture, fullBars, cursorTs]);
+    return fullBars.filter((b) => b.time + tfStepSec <= cursorTs);
+  }, [hideFuture, fullBars, cursorTs, tfStepSec]);
 
   const chartDrawings = useMemo<ChartDrawingItem[]>(() => {
     if (!hideFuture) return fullDrawings;
@@ -1904,6 +2101,7 @@ export function ReviewWorkspace({
       const closeSec = toEpochSec(activeDelivery.close_time);
       if (openSec <= 0 || cursorTs < openSec) return null;
       if (closeSec > openSec && cursorTs >= closeSec) return null;
+      if (closeSec > 0 && closeSec <= openSec && cursorTs >= openSec + 60) return null;
       return computeFloatingPnl({
         side: activeDelivery.side,
         entryPrice: activeDelivery.entry_price,
@@ -1975,10 +2173,14 @@ export function ReviewWorkspace({
       const stopVal =
         selectedSubject.bundle.decision?.planned_stop ?? ticket.risk_plan.stop_price;
       if (stopVal != null && stopVal > 0) {
+        const stopPct = entry > 0 ? ((stopVal - entry) / entry) * 100 : null;
         lines.push({
           id: 'stop',
           price: stopVal,
-          title: t('review.priceLine.stop'),
+          title:
+            stopPct != null
+              ? `${t('review.priceLine.stop')} ${fmtPctPoints(stopPct)}`
+              : t('review.priceLine.stop'),
           color: '#B85450',
           dashed: true,
           draggable: false,
@@ -2031,28 +2233,40 @@ export function ReviewWorkspace({
         });
       }
       if (pos.stop_loss != null && pos.stop_loss > 0) {
+        const slPct = pos.entry_price > 0 ? ((pos.stop_loss - pos.entry_price) / pos.entry_price) * 100 : null;
         lines.push({
           id: 'stop',
           price: pos.stop_loss,
-          title: t('review.priceLine.stop'),
+          title:
+            slPct != null
+              ? `${t('review.priceLine.stop')} ${fmtPctPoints(slPct)}`
+              : t('review.priceLine.stop'),
           color: '#B85450',
           dashed: true,
         });
       }
       if (pos.take_profit != null && pos.take_profit > 0) {
+        const tpPct = pos.entry_price > 0 ? ((pos.take_profit - pos.entry_price) / pos.entry_price) * 100 : null;
         lines.push({
           id: 'tp',
           price: pos.take_profit,
-          title: t('review.priceLine.takeProfit'),
+          title:
+            tpPct != null
+              ? `${t('review.priceLine.takeProfit')} ${fmtPctPoints(tpPct)}`
+              : t('review.priceLine.takeProfit'),
           color: '#5D9670',
           dashed: true,
         });
       }
       if (pos.liq_price > 0) {
+        const liqPct = pos.entry_price > 0 ? ((pos.liq_price - pos.entry_price) / pos.entry_price) * 100 : null;
         lines.push({
           id: 'liq',
           price: pos.liq_price,
-          title: t('review.priceLine.liq'),
+          title:
+            liqPct != null
+              ? `${t('review.priceLine.liq')} ${fmtPctPoints(liqPct)}`
+              : t('review.priceLine.liq'),
           color: '#D49B4B',
           dashed: true,
         });
@@ -2079,11 +2293,14 @@ export function ReviewWorkspace({
       const isShort = d.side === 'short';
       const showExit =
         d.exit_price > 0 &&
-        selectedBounds.exitSec > selectedBounds.entrySec &&
+        toEpochSec(d.close_time) > 0 &&
+        selectedBounds.exitSec >= selectedBounds.entrySec &&
         !deliveryOutcomeMasked;
-      const dirBadgeText = isShort
-        ? `↓ ${t('review.dir.short')}`
-        : `↑ ${t('review.dir.long')}`;
+      const openTag = isShort ? t('review.study.openShort') : t('review.study.openLong');
+      const levTag = d.leverage > 0 ? ` ${Math.round(d.leverage)}x` : '';
+      const dirSym = isShort ? '▼' : '▲';
+      const exitTag = d.realized_pnl >= 0 ? t('review.study.closeWin') : t('review.study.closeLoss');
+      const trimPrice = (p: number) => fmtPrice(p).replace(/\.00$/, '');
       return {
         entryTime: selectedBounds.entrySec,
         entryPrice: d.entry_price,
@@ -2092,9 +2309,9 @@ export function ReviewWorkspace({
         profitable: showExit ? d.realized_pnl >= 0 : undefined,
         side: d.side,
         roiPct: showExit ? d.roi_pct : null,
-        entryLabel: t('review.study.entryBadge', { dir: dirBadgeText }),
+        entryLabel: `${dirSym} ${openTag}${levTag} · ${trimPrice(d.entry_price)}`,
         exitLabel: showExit
-          ? t('review.study.exitBadge', { pct: fmtPctPoints(d.roi_pct, 1) })
+          ? `${exitTag} ${fmtPctPoints(d.roi_pct, 1)} · ${trimPrice(d.exit_price)}`
           : undefined,
       };
     }
@@ -2110,9 +2327,11 @@ export function ReviewWorkspace({
       const notional = Math.abs(tr.entry_price * tr.qty);
       const margin = tr.margin > 0 ? tr.margin : notional / Math.max(1, tr.leverage);
       const roiPct = showExit && margin > 0 ? (tr.net_pnl / margin) * 100 : null;
-      const dirBadgeText = isShort
-        ? `↓ ${t('review.dir.short')}`
-        : `↑ ${t('review.dir.long')}`;
+      const openTag = isShort ? t('review.study.openShort') : t('review.study.openLong');
+      const levTag = tr.leverage > 0 ? ` ${Math.round(tr.leverage)}x` : '';
+      const dirSym = isShort ? '▼' : '▲';
+      const exitTag = tr.net_pnl >= 0 ? t('review.study.closeWin') : t('review.study.closeLoss');
+      const trimPrice = (p: number) => fmtPrice(p).replace(/\.00$/, '');
       return {
         entryTime: selectedBounds.entrySec,
         entryPrice: tr.entry_price,
@@ -2121,12 +2340,12 @@ export function ReviewWorkspace({
         profitable: showExit ? tr.net_pnl >= 0 : undefined,
         side,
         roiPct,
-        entryLabel: t('review.study.entryBadge', { dir: dirBadgeText }),
+        entryLabel: `${dirSym} ${openTag}${levTag} · ${trimPrice(tr.entry_price)}`,
         exitLabel:
           showExit && roiPct != null
-            ? t('review.study.exitBadge', { pct: fmtPctPoints(roiPct, 1) })
+            ? `${exitTag} ${fmtPctPoints(roiPct, 1)} · ${trimPrice(tr.exit_price)}`
             : showExit
-              ? t('review.priceLine.exit')
+              ? `${exitTag} · ${trimPrice(tr.exit_price)}`
               : undefined,
       };
     }
@@ -2163,10 +2382,15 @@ export function ReviewWorkspace({
       if (hideFuture && openSec > cursorTs) continue;
       const closeSec = toEpochSec(d.close_time);
       const revealClose =
-        closeSec > openSec &&
+        closeSec > 0 &&
+        closeSec >= openSec &&
         Number.isFinite(d.exit_price) &&
         d.exit_price > 0 &&
-        (!hideFuture || closeSec <= cursorTs);
+        (!hideFuture || (closeSec > openSec ? closeSec <= cursorTs : cursorTs >= openSec + 60));
+      const isShort = d.side === 'short';
+      const openTag = isShort ? t('review.study.openShort') : t('review.study.openLong');
+      const levTag = d.leverage > 0 ? ` ${Math.round(d.leverage)}x` : '';
+      const exitTag = d.realized_pnl >= 0 ? t('review.study.closeWin') : t('review.study.closeLoss');
       out.push({
         id: d.id,
         entryTime: openSec,
@@ -2176,10 +2400,14 @@ export function ReviewWorkspace({
         profitable: revealClose ? d.realized_pnl >= 0 : undefined,
         side: d.side,
         roiPct: revealClose ? d.roi_pct : null,
+        leverage: d.leverage,
+        realizedPnl: revealClose ? d.realized_pnl : null,
+        entryLabel: `${isShort ? '▼' : '▲'} ${openTag}${levTag}`,
+        exitLabel: revealClose ? `${exitTag} ${fmtPctPoints(d.roi_pct, 0)}` : undefined,
       });
     }
     return out;
-  }, [plotMode, sourceMode, symbolDeliveries, activeDelivery?.id, hideFuture, cursorTs]);
+  }, [plotMode, sourceMode, symbolDeliveries, activeDelivery?.id, hideFuture, cursorTs, t]);
 
   const handleSelectBackgroundDelivery = useCallback(
     (deliveryId: string) => {
@@ -2197,7 +2425,14 @@ export function ReviewWorkspace({
           fullBars[0].time <= tOpen + tfStepSec &&
           fullBars[fullBars.length - 1].time >= tClose - tfStepSec
         ) {
-          reviewBarCacheRef.current.set(nextSliceKey, fullBars);
+          setReviewCachedBars(
+            reviewBarCacheRef.current,
+            nextSliceKey,
+            fullBars,
+            Date.now(),
+            barsSourceInfo?.key === sliceKey ? barsSourceInfo.source : undefined,
+            barsSourceInfo?.key === sliceKey ? barsSourceInfo.fallbackFrom : undefined,
+          );
           setBarsSlice({ key: nextSliceKey, bars: fullBars });
           setLoadTiming({ key: nextSliceKey, ms: 0, fromCache: true });
         }
@@ -2233,6 +2468,8 @@ export function ReviewWorkspace({
         realizedPnl: revealClose ? activeDelivery.realized_pnl : 0,
         roiPct: revealClose ? activeDelivery.roi_pct : 0,
         status: activeDelivery.status,
+        compactReplayBadge: true,
+        suppressMarker: reviewTradeSegment != null,
       },
     ];
     if (plotMode === 'all' && symbolDeliveries.length > 1) {
@@ -2246,7 +2483,10 @@ export function ReviewWorkspace({
         const endT = dClose > dOpen ? dClose : dOpen;
         if (endT < minT || dOpen > maxT) continue;
         if (hideFuture && dOpen > cursorTs) continue;
-        const dReveal = dClose > dOpen && (!hideFuture || dClose <= cursorTs);
+        const dReveal =
+          dClose > 0 &&
+          dClose >= dOpen &&
+          (!hideFuture || (dClose > dOpen ? dClose <= cursorTs : cursorTs >= dOpen + 60));
         out.push({
           id: d.id,
           traderId: d.trader_id,
@@ -2262,6 +2502,7 @@ export function ReviewWorkspace({
           realizedPnl: dReveal ? d.realized_pnl : 0,
           roiPct: dReveal ? d.roi_pct : 0,
           status: d.status,
+          compactReplayBadge: true,
         });
       }
     }
@@ -2372,15 +2613,15 @@ export function ReviewWorkspace({
     }
     const requestKey = `${resetRangeNonce}|${symbol}|${activeTf}`;
     if (hideFuture) {
-      // Zero-lookahead framing: show 35 bars before entry and 6 bars past the replay anchor without touching exitSec.
+      // Zero-lookahead framing: show 140 bars of prior trend context and 12 bars right padding without touching exitSec.
       const anchor = frameAnchorTs || selectedBounds.entrySec;
       const baseLeft = Math.min(selectedBounds.entrySec, anchor);
-      const from = baseLeft - 35 * tfStepSec;
-      const to = Math.max(from + tfStepSec, anchor + 6 * tfStepSec);
+      const from = baseLeft - 140 * tfStepSec;
+      const to = Math.max(from + tfStepSec, anchor + 12 * tfStepSec);
       return { from: from as Time, to: to as Time, requestKey };
     }
-    const from = selectedBounds.entrySec - 35 * tfStepSec;
-    const to = Math.max(selectedBounds.exitSec, selectedBounds.entrySec) + 18 * tfStepSec;
+    const from = selectedBounds.entrySec - 120 * tfStepSec;
+    const to = Math.max(selectedBounds.exitSec, selectedBounds.entrySec) + 36 * tfStepSec;
     return { from: from as Time, to: Math.max(from + tfStepSec, to) as Time, requestKey };
   }, [
     resetRangeNonce,
@@ -2476,7 +2717,6 @@ export function ReviewWorkspace({
     [bootstrap.status],
   );
   const referenceCapital = capitalResolution.amount;
-  const capitalSource = capitalResolution.source;
 
   const activeLoadBadge = loadTiming && loadTiming.key === sliceKey ? loadTiming : null;
 
@@ -2515,33 +2755,237 @@ export function ReviewWorkspace({
   const exitPinPct =
     !deliveryOutcomeMasked &&
     !tradeOutcomeMasked &&
-    selectedBounds.exitSec > selectedBounds.entrySec &&
+    hasClosedExit &&
+    selectedBounds.exitSec >= selectedBounds.entrySec &&
     fullBars.length > 0
       ? Math.max(0, Math.min(100, ((selectedBounds.exitSec - minCursorTs) / scrubSpan) * 100))
       : null;
   const clampedCursor = Math.min(Math.max(cursorTs, minCursorTs), Math.max(minCursorTs + 60, maxCursorTs));
 
+  const activeTraderKey = activeTrader?.id ?? '';
+  const phasedDeliveries = useMemo(
+    () =>
+      sourceMode === 'traders'
+        ? filterDeliveriesByPhase(deliveries, phaseFilter, activeTraderKey)
+        : [],
+    [sourceMode, deliveries, phaseFilter, activeTraderKey],
+  );
+
+  const effectiveStartCapital = useMemo(() => {
+    if (startCapitalOverride && startCapitalOverride.traderId === activeTraderKey) {
+      return startCapitalOverride.amount;
+    }
+    return defaultStartCapital(activeTraderKey, phasedDeliveries);
+  }, [activeTraderKey, phasedDeliveries, startCapitalOverride]);
+
+  const reviewCampaigns = useMemo(
+    () => buildReviewCampaigns(phasedDeliveries),
+    [phasedDeliveries],
+  );
+
+  // Fetch long-range real BTC 1d bars once per trader/exchange for bull/bear/range & sentiment cycle tagging.
+  const btcDailyMaxTs = useMemo(() => {
+    if (sourceMode !== 'traders' || deliveries.length === 0) return 0;
+    let maxTs = 0;
+    for (const d of deliveries) {
+      const t = toEpochSec(d.close_time) || toEpochSec(d.open_time);
+      if (t > maxTs) maxTs = t;
+    }
+    return maxTs > 0 ? maxTs + 86400 : 0;
+  }, [sourceMode, deliveries]);
+
+  const btcDailyKey =
+    sourceMode === 'traders' && btcDailyMaxTs > 0
+      ? `${activeDeliveryExchange ?? ''}|${Math.ceil(btcDailyMaxTs / (7 * 86400))}`
+      : '';
+
+  useEffect(() => {
+    if (!btcDailyKey) return;
+    if (btcDailyState?.key === btcDailyKey) return;
+    const ac = new AbortController();
+    void client
+      .getMarketBars({
+        symbol: 'BTC/USDT:USDT',
+        tf: '1d',
+        limit: 1000,
+        beforeTs: btcDailyMaxTs,
+        includeCycle: false,
+        exchange: activeDeliveryExchange,
+        signal: ac.signal,
+      })
+      .then((res) => {
+        if (!ac.signal.aborted && res.bars?.length) {
+          setBtcDailyState({ key: btcDailyKey, bars: res.bars });
+        }
+      })
+      .catch(() => {
+        // Honest fallback: leave cycle labels hidden when BTC history is unavailable.
+      });
+    return () => ac.abort();
+  }, [client, btcDailyKey, btcDailyMaxTs, activeDeliveryExchange, btcDailyState?.key]);
+
+  const btcDailyBars =
+    btcDailyKey && btcDailyState?.key === btcDailyKey ? btcDailyState.bars : [];
+
+  const densityBuckets = useMemo(
+    () => buildDensityBuckets(phasedDeliveries, btcDailyBars),
+    [phasedDeliveries, btcDailyBars],
+  );
+
+  const activeBtcCycle = useMemo(() => {
+    if (btcDailyBars.length === 0) return null;
+    const ts = hideFuture
+      ? cursorTs
+      : activeDelivery
+        ? toEpochSec(activeDelivery.close_time) || toEpochSec(activeDelivery.open_time)
+        : cursorTs;
+    return classifyBtcMarketCycle(btcDailyBars, ts);
+  }, [btcDailyBars, hideFuture, cursorTs, activeDelivery]);
+
+  const grayZoneStats = useMemo(
+    () => computeGrayZoneStats(phasedDeliveries, effectiveStartCapital),
+    [phasedDeliveries, effectiveStartCapital],
+  );
+
+  const activeMarkPrice =
+    chartBars.length > 0 ? chartBars[chartBars.length - 1].close : 0;
+
+  const accountCursorSnapshot = useMemo(
+    () =>
+      snapshotAccountAtCursor(
+        phasedDeliveries,
+        hideFuture ? cursorTs : Number.MAX_SAFE_INTEGER,
+        effectiveStartCapital,
+        symbol,
+        activeMarkPrice,
+      ),
+    [phasedDeliveries, hideFuture, cursorTs, effectiveStartCapital, symbol, activeMarkPrice],
+  );
+
+  // Fetch daily bars once per symbol/exchange/anchor month for zero-lookahead EMA20 + RSI14 sparkline.
+  const dailyAnchorAnchorTs = useMemo(() => {
+    if (sourceMode !== 'traders' || !activeDelivery) return 0;
+    const base = toEpochSec(activeDelivery.close_time) || toEpochSec(activeDelivery.open_time);
+    return base > 0 ? Math.ceil(base / (30 * 86400)) * (30 * 86400) : 0;
+  }, [sourceMode, activeDelivery]);
+
+  const dailyAnchorKey =
+    sourceMode === 'traders' && symbol && dailyAnchorAnchorTs > 0
+      ? `${activeDeliveryExchange ?? ''}|${symbol}|${dailyAnchorAnchorTs}`
+      : '';
+
+  useEffect(() => {
+    if (!dailyAnchorKey || !hudOpen) return;
+    if (dailyAnchorBarsState?.key === dailyAnchorKey) return;
+    const ac = new AbortController();
+    void client
+      .getMarketBars({
+        symbol,
+        tf: '1d',
+        limit: 60,
+        beforeTs: dailyAnchorAnchorTs,
+        includeCycle: false,
+        exchange: activeDeliveryExchange,
+        signal: ac.signal,
+      })
+      .then((res) => {
+        if (!ac.signal.aborted && res.bars?.length) {
+          setDailyAnchorBarsState({ key: dailyAnchorKey, bars: res.bars });
+        }
+      })
+      .catch(() => {
+        // Non-blocking decorative HTF anchor.
+      });
+    return () => ac.abort();
+  }, [client, dailyAnchorKey, hudOpen, symbol, dailyAnchorAnchorTs, activeDeliveryExchange, dailyAnchorBarsState?.key]);
+
+  const dailyAnchorSnapshot = useMemo(() => {
+    if (!dailyAnchorKey || dailyAnchorBarsState?.key !== dailyAnchorKey) return null;
+    const ts = hideFuture ? cursorTs : dailyAnchorAnchorTs;
+    return computeDailyAnchor(dailyAnchorBarsState.bars, ts);
+  }, [dailyAnchorKey, dailyAnchorBarsState, hideFuture, cursorTs, dailyAnchorAnchorTs]);
+
+  const handlePlayCampaign = useCallback(
+    (camp: ReviewCampaign, autoPlay = false) => {
+      stopLifecyclePlayback();
+      handleChangePlotMode('all');
+      setSymbol(camp.symbol);
+      setSelectedKey(`delivery:${camp.firstTradeId}`);
+      const dur = camp.endSec - camp.startSec;
+      const nextTf: Timeframe = dur > 18 * 3600 ? '15m' : dur > 3 * 3600 ? '5m' : '1m';
+      setActiveTf(nextTf);
+      setHideFuture(true);
+      setStoryboardAct('before');
+      setCursorTs(camp.startSec);
+      setFrameAnchorTs(camp.startSec);
+      setResetRangeNonce((n) => n + 1);
+      setPlaying(autoPlay);
+    },
+    [handleChangePlotMode, stopLifecyclePlayback],
+  );
+
+  const handleJumpDensity = useCallback(
+    (bucket: ReviewDensityBucket, autoPlay = false) => {
+      stopLifecyclePlayback();
+      handleChangePlotMode('all');
+      setSymbol(bucket.topSymbol);
+      setSelectedKey(`delivery:${bucket.firstTradeId}`);
+      setActiveTf('15m');
+      setHideFuture(true);
+      setStoryboardAct('before');
+      setCursorTs(bucket.startSec);
+      setFrameAnchorTs(bucket.startSec);
+      setResetRangeNonce((n) => n + 1);
+      setPlaying(autoPlay);
+    },
+    [handleChangePlotMode, stopLifecyclePlayback],
+  );
+
+  const handlePlayWindow = useCallback(() => {
+    if (symbolDeliveries.length === 0) return;
+    const sorted = [...symbolDeliveries].sort(
+      (a, b) => toEpochSec(a.open_time) - toEpochSec(b.open_time),
+    );
+    const activeId = activeDelivery?.id;
+    const camp = reviewCampaigns.find((c) => c.trades.some((tr) => tr.id === activeId));
+    const startSec = camp ? camp.startSec : toEpochSec(sorted[0].open_time);
+    stopLifecyclePlayback();
+    handleChangePlotMode('all');
+    setHideFuture(true);
+    setStoryboardAct('before');
+    setCursorTs(startSec);
+    setFrameAnchorTs(startSec);
+    setResetRangeNonce((n) => n + 1);
+    setPlaying(true);
+  }, [symbolDeliveries, activeDelivery?.id, reviewCampaigns, stopLifecyclePlayback, handleChangePlotMode]);
+
+  const handleJumpCampaignTrade = useCallback(
+    (tradeId: string) => {
+      const target = deliveries.find((d) => d.id === tradeId);
+      if (!target) return;
+      handleSelectSubject({ kind: 'delivery', id: target.id, delivery: target });
+    },
+    [deliveries, handleSelectSubject],
+  );
+
   // Minimal toolbar controls inside KairosChart
   const reviewToolbarSlot = (
-    <div className="flex shrink-0 items-center gap-1.5">
+    <div className="flex shrink-0 items-center gap-1">
       {sourceMode === 'traders' && symbolDeliveries.length > 0 ? (
         <div
           role="group"
           aria-label={t('review.plotMode.all')}
-          className="flex shrink-0 items-center rounded-[5px] border p-0.5 text-[10px]"
-          style={{
-            backgroundColor: 'var(--bg-canvas)',
-            borderColor: 'var(--border-hairline)',
-          }}
+          className="flex shrink-0 items-center rounded-[5px] p-0.5 text-[11px]"
+          style={{ backgroundColor: 'var(--bg-canvas)' }}
         >
           <button
             type="button"
             aria-pressed={plotMode === 'single'}
             onClick={() => handleChangePlotMode('single')}
-            className="rounded-[4px] px-1.5 py-0.5 font-medium whitespace-nowrap transition-colors"
+            className="rounded-[4px] px-2 py-0.5 font-medium whitespace-nowrap transition-colors"
             style={{
-              backgroundColor: plotMode === 'single' ? 'var(--bg-elevated)' : 'transparent',
-              color: plotMode === 'single' ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
+              backgroundColor: plotMode === 'single' ? 'var(--bg-active)' : 'transparent',
+              color: plotMode === 'single' ? 'var(--text-primary)' : 'var(--text-muted)',
             }}
           >
             {t('review.plotMode.single')}
@@ -2550,10 +2994,10 @@ export function ReviewWorkspace({
             type="button"
             aria-pressed={plotMode === 'all'}
             onClick={() => handleChangePlotMode('all')}
-            className="rounded-[4px] px-1.5 py-0.5 font-mono font-medium whitespace-nowrap tabular-nums transition-colors"
+            className="rounded-[4px] px-2 py-0.5 font-mono font-medium whitespace-nowrap tabular-nums transition-colors"
             style={{
-              backgroundColor: plotMode === 'all' ? 'var(--accent-brand-soft)' : 'transparent',
-              color: plotMode === 'all' ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
+              backgroundColor: plotMode === 'all' ? 'var(--bg-active)' : 'transparent',
+              color: plotMode === 'all' ? 'var(--text-primary)' : 'var(--text-muted)',
             }}
           >
             {t('review.plotMode.allCount', { count: symbolDeliveries.length })}
@@ -2561,21 +3005,48 @@ export function ReviewWorkspace({
         </div>
       ) : null}
 
-      <button
-        type="button"
-        onClick={() => setEventsPanelOpen((v) => !v)}
-        title={t('review.eventsBtnTitle')}
-        aria-pressed={eventsPanelOpen}
-        className="kairos-btn flex items-center gap-1 rounded-[5px] border px-2 py-0.5 text-[11px] font-medium"
-        style={{
-          backgroundColor: eventsPanelOpen ? 'var(--accent-brand-soft)' : 'transparent',
-          borderColor: eventsPanelOpen ? 'var(--accent-brand)' : 'var(--border-hairline)',
-          color: eventsPanelOpen ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
-        }}
-      >
-        <Bookmark className="h-3 w-3" />
-        <span>{t('review.eventsBtn')}</span>
-      </button>
+      {sourceMode === 'traders' && deliveries.length > 0 ? (
+        <button
+          type="button"
+          onClick={() => setCampaignModalOpen(true)}
+          aria-pressed={campaignModalOpen}
+          className="flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          style={{
+            backgroundColor: campaignModalOpen ? 'var(--bg-active)' : 'transparent',
+            color: campaignModalOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
+          }}
+        >
+          <Activity className="h-3.5 w-3.5" style={{ color: campaignModalOpen ? 'var(--accent-brand)' : undefined }} />
+          <span>{t('review.camp.btn')}</span>
+        </button>
+      ) : null}
+
+      <ToolbarDropdown
+        label={locale === 'zh' ? '显示' : 'View'}
+        icon={<Layers className="h-3.5 w-3.5" />}
+        activeDot={Boolean((sourceMode === 'traders' && hudOpen) || eventsPanelOpen)}
+        items={[
+          ...(sourceMode === 'traders' && deliveries.length > 0
+            ? [
+                {
+                  id: 'hud',
+                  label: t('review.hud.toggle'),
+                  icon: <Eye className="h-3.5 w-3.5" />,
+                  active: hudOpen,
+                  onSelect: () => setHudOpen((v) => !v),
+                },
+              ]
+            : []),
+          {
+            id: 'events',
+            label: t('review.eventsBtn'),
+            icon: <Bookmark className="h-3.5 w-3.5" />,
+            active: eventsPanelOpen,
+            title: t('review.eventsBtnTitle'),
+            onSelect: () => setEventsPanelOpen((v) => !v),
+          },
+        ]}
+      />
 
       {syncingAccount ? (
         <span
@@ -2589,8 +3060,53 @@ export function ReviewWorkspace({
     </div>
   );
 
+  const activeSourceInfo = barsSourceInfo && barsSourceInfo.key === sliceKey ? barsSourceInfo : null;
+  const activeBtcAnchor = btcAnchorState && btcAnchorState.key === btcAnchorKey ? btcAnchorState.data : null;
+
   // Single-line context strip rendering
   const renderContextStrip = () => {
+    const sourceFallbackBadge = activeSourceInfo?.fallbackFrom && activeSourceInfo.source ? (
+      <span
+        title={t('review.tape.sourceFallbackTitle', { source: activeSourceInfo.source.toUpperCase() })}
+        className="inline-flex shrink-0 items-center whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[9.5px] font-medium"
+        style={{
+          backgroundColor: 'var(--state-warn-soft)',
+          color: 'var(--state-warn)',
+        }}
+      >
+        {t('review.tape.sourceFallbackBadge', { source: activeSourceInfo.source.toUpperCase() })}
+      </span>
+    ) : null;
+
+    const btcAnchorBadge = activeBtcAnchor ? (
+      <span
+        title={t('review.tape.btcAnchorTitle')}
+        className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[9.5px] tabular-nums lg:inline-flex"
+        style={{
+          backgroundColor: 'var(--bg-elevated)',
+          color: 'var(--text-secondary)',
+        }}
+      >
+        <span>BTC</span>
+        <span
+          style={{
+            color: activeBtcAnchor.ret1hPct >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+          }}
+        >
+          1h {fmtPctPoints(activeBtcAnchor.ret1hPct, 1, true)}
+        </span>
+        {activeBtcAnchor.ret4hPct != null ? (
+          <span
+            style={{
+              color: activeBtcAnchor.ret4hPct >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+            }}
+          >
+            4h {fmtPctPoints(activeBtcAnchor.ret4hPct, 1, true)}
+          </span>
+        ) : null}
+      </span>
+    ) : null;
+
     const cacheBadge = activeLoadBadge ? (
       <span
         className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
@@ -2627,22 +3143,22 @@ export function ReviewWorkspace({
       </button>
     );
 
-    const expandRailBtn = !railOpen ? (
+    const expandRailBtn = (
       <button
         type="button"
-        onClick={() => setRailOpen(true)}
+        onClick={() => setRailOpen((v) => !v)}
         title={t('review.tape.expand')}
         aria-label={t('review.tape.expand')}
         className="kairos-btn grid h-6 w-6 shrink-0 place-items-center rounded-[5px] border"
         style={{
-          backgroundColor: 'var(--bg-canvas)',
-          borderColor: 'var(--border-hairline)',
-          color: 'var(--text-primary)',
+          backgroundColor: railOpen ? 'var(--accent-brand-soft)' : 'var(--bg-canvas)',
+          borderColor: railOpen ? 'var(--accent-brand)' : 'var(--border-hairline)',
+          color: railOpen ? 'var(--accent-brand-text)' : 'var(--text-primary)',
         }}
       >
         <PanelLeftOpen className="h-3.5 w-3.5" />
       </button>
-    ) : null;
+    );
 
     const cycleButtons =
       activeCycleList.length > 0 ? (
@@ -2763,24 +3279,11 @@ export function ReviewWorkspace({
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
+            {sourceFallbackBadge}
+            {btcAnchorBadge}
             {cacheBadge}
             {cycleButtons}
             {hideFutureBtn}
-            <button
-              type="button"
-              onClick={() => setStudyRailOpen((v) => !v)}
-              aria-pressed={studyRailOpen}
-              title={t('review.study.notebookFullTitle')}
-              className="kairos-btn flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 py-0.5 text-[11px] font-medium"
-              style={{
-                backgroundColor: studyRailOpen ? 'var(--accent-brand-soft)' : 'var(--bg-canvas)',
-                borderColor: studyRailOpen ? 'var(--accent-brand)' : 'var(--border-hairline)',
-                color: studyRailOpen ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
-              }}
-            >
-              <PanelRightOpen className="h-3 w-3" />
-              <span>{t('review.study.notebookTitle')}</span>
-            </button>
           </div>
         </div>
       );
@@ -3075,7 +3578,8 @@ export function ReviewWorkspace({
         onDeleteImportedTrader={handleDeleteImportedTrader}
         isDeliveryCached={isDeliveryCached}
         maskActiveOutcome={deliveryOutcomeMasked}
-        studyNotes={studyNotes}
+        maskAllOutcomes={hideFuture}
+        onFilteredDeliveriesChange={setFilteredDeliveries}
       />
 
       <TraderImportModal
@@ -3083,6 +3587,27 @@ export function ReviewWorkspace({
         onClose={() => setImportModalOpen(false)}
         client={client}
         onImported={handleTraderImported}
+      />
+
+      <ReviewCampaignModal
+        open={campaignModalOpen}
+        onClose={() => setCampaignModalOpen(false)}
+        traderName={activeTrader?.nickname || activeDelivery?.trader_name || ''}
+        phase={phaseFilter}
+        onChangePhase={setPhaseFilter}
+        startCapital={effectiveStartCapital}
+        onChangeStartCapital={(val) =>
+          setStartCapitalOverride({ traderId: activeTraderKey, amount: val })
+        }
+        campaigns={reviewCampaigns}
+        densityBuckets={densityBuckets}
+        btcDailyBars={btcDailyBars}
+        stats={grayZoneStats}
+        account={accountCursorSnapshot}
+        allDeliveries={phasedDeliveries}
+        onPlayCampaign={handlePlayCampaign}
+        onJumpDensity={handleJumpDensity}
+        onJumpTrade={handleJumpCampaignTrade}
       />
 
       {/* Right Main Full-Width Replay Stage */}
@@ -3133,13 +3658,37 @@ export function ReviewWorkspace({
                     <DetailDatum label={t('review.detail.notional')} value={fmtUsd(notional)} />
                     <DetailDatum label={t('review.detail.margin')} value={fmtUsd(margin)} />
                     {pos.take_profit != null && pos.take_profit > 0 ? (
-                      <DetailDatum label={t('review.detail.tp')} value={fmtPrice(pos.take_profit)} color="var(--pnl-pos)" />
+                      <DetailDatum
+                        label={t('review.detail.tp')}
+                        value={
+                          pos.entry_price > 0
+                            ? `${fmtPrice(pos.take_profit)} (${fmtPctPoints(((pos.take_profit - pos.entry_price) / pos.entry_price) * 100)})`
+                            : fmtPrice(pos.take_profit)
+                        }
+                        color="var(--pnl-pos)"
+                      />
                     ) : null}
                     {pos.stop_loss != null && pos.stop_loss > 0 ? (
-                      <DetailDatum label={t('review.detail.sl')} value={fmtPrice(pos.stop_loss)} color="var(--pnl-neg)" />
+                      <DetailDatum
+                        label={t('review.detail.sl')}
+                        value={
+                          pos.entry_price > 0
+                            ? `${fmtPrice(pos.stop_loss)} (${fmtPctPoints(((pos.stop_loss - pos.entry_price) / pos.entry_price) * 100)})`
+                            : fmtPrice(pos.stop_loss)
+                        }
+                        color="var(--pnl-neg)"
+                      />
                     ) : null}
                     {pos.liq_price > 0 ? (
-                      <DetailDatum label={t('review.detail.liq')} value={fmtPrice(pos.liq_price)} color="var(--state-warn)" />
+                      <DetailDatum
+                        label={t('review.detail.liq')}
+                        value={
+                          pos.entry_price > 0
+                            ? `${fmtPrice(pos.liq_price)} (${fmtPctPoints(((pos.liq_price - pos.entry_price) / pos.entry_price) * 100)})`
+                            : fmtPrice(pos.liq_price)
+                        }
+                        color="var(--state-warn)"
+                      />
                     ) : null}
                     {pos.break_even_price != null && pos.break_even_price > 0 ? (
                       <DetailDatum label={t('review.detail.breakEven')} value={fmtPrice(pos.break_even_price)} />
@@ -3260,12 +3809,24 @@ export function ReviewWorkspace({
             }}
             hideFuture={hideFuture}
             futureCount={futureCount}
-            followLatest={playing}
+            followLatest={playing || hideFuture}
             onUserDrawing={handleUserDrawing}
             onUpdateDrawing={handleUpdateDrawing}
             onDeleteDrawing={handleDeleteDrawing}
             onEraseDrawings={handleEraseDrawings}
           />
+
+          {sourceMode === 'traders' && phasedDeliveries.length > 0 ? (
+            <ReviewFloatingHud
+              open={hudOpen && !campaignModalOpen}
+              onClose={() => setHudOpen(false)}
+              onOpenModal={() => setCampaignModalOpen(true)}
+              traderName={activeTrader?.nickname || activeDelivery?.trader_name || ''}
+              account={accountCursorSnapshot}
+              dailyAnchor={dailyAnchorSnapshot}
+              btcCycle={activeBtcCycle}
+            />
+          ) : null}
         </div>
 
         {/* Unified Bottom Playback Dock (Act pills + Scrub timeline + Step/Speed) */}
@@ -3362,6 +3923,22 @@ export function ReviewWorkspace({
                     ? t('review.scrub.pausePosition')
                     : t('review.scrub.playPosition')}
                 </span>
+              </button>
+            ) : null}
+            {sourceMode === 'traders' && symbolDeliveries.length > 1 ? (
+              <button
+                type="button"
+                onClick={handlePlayWindow}
+                title={t('review.camp.playWindowTitle')}
+                className="kairos-press flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 py-0.5 text-[10px] font-medium"
+                style={{
+                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-hairline)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <Play className="h-3 w-3" />
+                <span>{t('review.camp.playWindow')}</span>
               </button>
             ) : null}
           </div>
@@ -3522,7 +4099,8 @@ export function ReviewWorkspace({
               disabled={
                 deliveryOutcomeMasked ||
                 tradeOutcomeMasked ||
-                selectedBounds.exitSec <= selectedBounds.entrySec ||
+                !hasClosedExit ||
+                selectedBounds.exitSec < selectedBounds.entrySec ||
                 fullBars.length === 0
               }
               onClick={handleJumpExit}
@@ -3608,31 +4186,6 @@ export function ReviewWorkspace({
           </div>
         </div>
       </section>
-
-      {/* Collapsible Right Study Notebook Rail (public trader deliveries) */}
-      {studyRailOpen && activeDelivery && subjectMatchesSymbol ? (
-        <StudyNotebookRail
-          delivery={activeDelivery}
-          bars={fullBars}
-          outcomeMasked={deliveryOutcomeMasked}
-          referenceCapital={referenceCapital}
-          capitalSource={capitalSource}
-          tfStepSec={tfStepSec}
-          note={studyNotes[activeDelivery.id]}
-          onToggleCheck={handleToggleStudyCheck}
-          onChangeTakeaway={handleChangeStudyTakeaway}
-          onClose={() => setStudyRailOpen(false)}
-          hasPrev={
-            deliveries.findIndex((d) => d.id === activeDelivery.id) > 0
-          }
-          hasNext={(() => {
-            const idx = deliveries.findIndex((d) => d.id === activeDelivery.id);
-            return idx >= 0 && idx < deliveries.length - 1;
-          })()}
-          onPrev={() => stepSubject(-1)}
-          onNext={() => stepSubject(1)}
-        />
-      ) : null}
     </div>
   );
 }

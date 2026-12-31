@@ -626,14 +626,22 @@
 /* Floating glass surface (command palette, modal, popover) */
 .kairos-floating {
   background-color: var(--bg-surface);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-hairline);
   box-shadow: var(--inset-highlight), var(--shadow-floating);
 }
 
 .kairos-glass-backdrop {
   background-color: var(--bg-overlay);
-  backdrop-filter: blur(5px);
-  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(10px) saturate(1.1);
+  -webkit-backdrop-filter: blur(10px) saturate(1.1);
+}
+
+:root[data-motion="reduced"] *,
+:root[data-motion="reduced"] *::before,
+:root[data-motion="reduced"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
 }
 
 /* Keycap badge */
@@ -854,18 +862,12 @@
     var(--shimmer-base) 75%
   );
   background-size: 200% 100%;
-  animation: kairosShimmer 1.6s ease-in-out infinite;
+  animation: kairosShimmer 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
-@keyframes kairosCandleWave {
-  0%,
-  100% {
-    transform: scaleY(0.45);
-    opacity: 0.45;
-  }
-  50% {
-    transform: scaleY(1);
-    opacity: 1;
+@keyframes kairosOrbitSpin {
+  to {
+    transform: rotate(360deg);
   }
 }
 
@@ -878,15 +880,18 @@
   }
 }
 
-.kairos-candle-bar {
-  transform-origin: bottom center;
-  animation: kairosCandleWave 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+.kairos-spinner-ring {
+  border-radius: 9999px;
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--text-primary) 16%, transparent);
+  border-top-color: color-mix(in srgb, var(--text-primary) 86%, transparent);
+  animation: kairosOrbitSpin 0.82s cubic-bezier(0.55, 0.15, 0.45, 0.85) infinite;
 }
 
 .kairos-progress-track {
   position: relative;
   overflow: hidden;
-  height: 2px;
+  height: 1.5px;
   width: 100%;
   background: transparent;
 }
@@ -894,14 +899,24 @@
 .kairos-progress-bar {
   position: absolute;
   inset: 0 auto 0 0;
-  width: 38%;
+  width: 36%;
   border-radius: 999px;
-  background: linear-gradient(90deg, transparent, var(--accent-brand), transparent);
-  animation: kairosProgressSweep 1.35s var(--ease-out-expo) infinite;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--text-primary) 52%, transparent),
+    transparent
+  );
+  animation: kairosProgressSweep 1.3s var(--ease-out-expo) infinite;
 }
 
 .kairos-progress-bar-info {
-  background: linear-gradient(90deg, transparent, var(--accent-info), transparent);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--text-secondary) 55%, transparent),
+    transparent
+  );
 }
 
 /* Smooth slide-over drawer transitions */

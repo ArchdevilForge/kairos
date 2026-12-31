@@ -161,6 +161,8 @@ export interface MarketBarsResponse {
   symbol: string;
   tf: Timeframe;
   exchange?: string;
+  source?: string;
+  fallback_from?: string;
   bars: Bar[];
   market_cycle?: CycleMap | null;
   symbol_cycle?: CycleMap | null;
@@ -1265,10 +1267,112 @@ export interface TrainWorkspaceProps {
   bootstrap: BootstrapPayload;
 }
 
+export interface WatchlistItem {
+  symbol: string;
+  tier: number;
+  note: string;
+  added_at: number;
+}
+
+export interface WatchlistUpsertRequest {
+  symbol: string;
+  tier?: number;
+  note?: string;
+}
+
+export interface OptionsPulse {
+  currency: 'BTC' | 'ETH';
+  spot: number;
+  dvol: number;
+  dvol_chg_24h: number;
+  dvol_pctile_30d: number;
+  dvol_state: 'compressed' | 'normal' | 'elevated';
+  atm_iv: number;
+  call_wall_strike: number;
+  call_wall_oi: number;
+  call_wall_dist_pct: number;
+  put_wall_strike: number;
+  put_wall_oi: number;
+  put_wall_dist_pct: number;
+  max_pain_strike: number;
+  put_call_oi_ratio: number;
+  near_wall: boolean;
+  vol_expansion_hint: boolean;
+  expiry_note: string;
+  contracts_count: number;
+  updated_at: number;
+}
+
+export type ScreenerOiSignal =
+  | 'quiet_build'
+  | 'trend_build'
+  | 'short_build'
+  | 'squeeze'
+  | 'none';
+
+export type ScreenerRegime =
+  | 'squeeze_seed'
+  | 'oi_anomaly'
+  | 'leader'
+  | 'extended'
+  | 'neutral';
+
+export interface ScreenerItem {
+  symbol: string;
+  price: number;
+  quote_vol_24h: number;
+  oi_usd: number;
+  change_24h_pct: number;
+  rs_vs_btc_24h_pct: number;
+  rs_resilience_score: number;
+  bbw_pctile_4h: number;
+  atr_squeeze_ratio: number;
+  atr_4h_pct: number;
+  headroom_30d_pct: number;
+  headroom_90d_pct?: number;
+  sector?: string;
+  is_new_listing?: boolean;
+  turnover_rank?: number;
+  leader_score?: number;
+  leader_tier?: 'true_leader' | 'emerging' | 'follower';
+  is_sector_leader?: boolean;
+  oi_chg_1h_pct: number | null;
+  oi_chg_4h_pct: number | null;
+  oi_chg_24h_pct: number | null;
+  oi_to_vol_ratio: number;
+  oi_signal: ScreenerOiSignal;
+  funding_rate_pct: number | null;
+  crowded: boolean;
+  activity_14d: number;
+  seed_score: number;
+  fit_score?: number;
+  rec_rank?: number;
+  rec_tier?: 'top' | 'watch' | 'avoid';
+  rec_bias?: 'long' | 'short' | 'neutral';
+  ema20_dist_pct?: number;
+  rec_reasons?: string[];
+  regime: ScreenerRegime;
+  tags: string[];
+  watchlisted: boolean;
+}
+
+export interface ScreenerResponse {
+  exchange: string;
+  updated_at: number;
+  stale: boolean;
+  refreshing: boolean;
+  btc_change_24h_pct: number;
+  market_pulse_state: string;
+  options: OptionsPulse[];
+  items: ScreenerItem[];
+  error?: string;
+}
+
 export interface KairosDesktopBridge {
   getConfig: () => Promise<{ url: string; wsUrl: string; token: string }>;
   syncNow: () => Promise<void>;
   notify: (payload: { id?: string; title: string; body: string; symbol?: string }) => void;
+  setZoomFactor?: (factor: number) => void;
   onTriggerSync?: (cb: () => void) => () => void;
   onFocusSymbol?: (cb: (symbol: string) => void) => () => void;
 }

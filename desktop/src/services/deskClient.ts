@@ -10,6 +10,7 @@ import type {
   ImportTraderResponse,
   MarketBarsResponse,
   ReplayStateResponse,
+  ScreenerResponse,
   StatsPayload,
   Timeframe,
   TraderListResponse,
@@ -28,6 +29,8 @@ import type {
   TrainStage2Submission,
   UpdateDrawingRequest,
   UpdateSettingsRequest,
+  WatchlistItem,
+  WatchlistUpsertRequest,
   WsEvent,
 } from '../types/kairos';
 
@@ -62,7 +65,7 @@ interface BarWindowCacheEntry {
   cachedAt: number;
 }
 
-const BAR_WINDOW_CACHE_MAX = 64;
+const BAR_WINDOW_CACHE_MAX = 192;
 const BAR_WINDOW_CACHE_TTL_MS = 5 * 60_000;
 
 function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -615,6 +618,41 @@ export class DeskClient {
       method: 'DELETE',
       params: { symbol },
     });
+  }
+
+  async listWatchlist(signal?: AbortSignal): Promise<WatchlistItem[]> {
+    const res = await this.request<{ items?: WatchlistItem[] }>('/api/v1/watchlist', {
+      signal,
+    });
+    return Array.isArray(res?.items) ? res.items : [];
+  }
+
+  async upsertWatchlistItem(req: WatchlistUpsertRequest): Promise<WatchlistItem> {
+    const res = await this.request<{ item: WatchlistItem }>('/api/v1/watchlist', {
+      method: 'PUT',
+      body: JSON.stringify(req),
+    });
+    return res.item;
+  }
+
+  async deleteWatchlistItem(symbol: string): Promise<{ ok: boolean }> {
+    return this.request<{ ok: boolean }>('/api/v1/watchlist', {
+      method: 'DELETE',
+      params: { symbol },
+    });
+  }
+
+  async getScreener(refresh = false, signal?: AbortSignal): Promise<ScreenerResponse> {
+    const res = await this.request<ScreenerResponse>('/api/v1/screener', {
+      params: { refresh: refresh ? 1 : 0 },
+      signal,
+      timeoutMs: refresh ? 30_000 : 20_000,
+    });
+    return {
+      ...res,
+      options: Array.isArray(res?.options) ? res.options : [],
+      items: Array.isArray(res?.items) ? res.items : [],
+    };
   }
 
   async syncAccount(opts?: { ifStaleSec?: number }): Promise<AccountSyncResponse> {

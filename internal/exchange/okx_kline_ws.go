@@ -35,6 +35,7 @@ type okxKlineMux struct {
 	nextID     uint64
 	running    bool
 	closed     bool
+	closedCh   chan struct{}
 	idleTimer  *time.Timer
 	activeConn *websocket.Conn
 	writeMu    sync.Mutex
@@ -56,6 +57,7 @@ func getOKXKlineMux(ep string) *okxKlineMux {
 	m := &okxKlineMux{
 		endpoint: ep,
 		subs:     make(map[okxTopicKey][]okxKlineSub),
+		closedCh: make(chan struct{}),
 	}
 	okxKlineMuxes[ep] = m
 	return m
@@ -80,7 +82,10 @@ func (m *okxKlineMux) writeFrame(ctx context.Context, conn *websocket.Conn, payl
 
 func (m *okxKlineMux) shutdown() {
 	m.mu.Lock()
-	m.closed = true
+	if !m.closed {
+		m.closed = true
+		close(m.closedCh)
+	}
 	if m.idleTimer != nil {
 		m.idleTimer.Stop()
 		m.idleTimer = nil
@@ -107,6 +112,7 @@ func (m *okxKlineMux) closeIfIdle() {
 		return
 	}
 	m.closed = true
+	close(m.closedCh)
 	m.idleTimer = nil
 	cancel := m.loopCancel
 	conn := m.activeConn
@@ -158,12 +164,17 @@ func (m *okxKlineMux) subscribe(ctx context.Context, key okxTopicKey, onKline fu
 			"args": []map[string]string{{"channel": key.channel, "instId": key.instID}},
 		})
 		wCancel()
-		if err != nil {
+		if err != nil && ctx.Err() == nil {
 			_ = conn.CloseNow()
 		}
 	}
 
-	<-ctx.Done()
+	muxClosed := false
+	select {
+	case <-ctx.Done():
+	case <-m.closedCh:
+		muxClosed = true
+	}
 
 	m.mu.Lock()
 	list := m.subs[key]
@@ -180,13 +191,14 @@ func (m *okxKlineMux) subscribe(ctx context.Context, key okxTopicKey, onKline fu
 		m.subs[key] = list
 	}
 	emptyAll := len(m.subs) == 0
+	closed := m.closed
 	conn = m.activeConn
 	if emptyAll && m.idleTimer == nil && !m.closed && m.running {
 		m.idleTimer = time.AfterFunc(klineMuxIdleGrace, m.closeIfIdle)
 	}
 	m.mu.Unlock()
 
-	if lastForTopic && conn != nil {
+	if lastForTopic && conn != nil && !closed {
 		uCtx, uCancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_ = m.writeFrame(uCtx, conn, map[string]any{
 			"op":   "unsubscribe",
@@ -194,7 +206,13 @@ func (m *okxKlineMux) subscribe(ctx context.Context, key okxTopicKey, onKline fu
 		})
 		uCancel()
 	}
-	return ctx.Err()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if muxClosed {
+		return fmt.Errorf("okx kline mux closed")
+	}
+	return nil
 }
 
 func (m *okxKlineMux) runLoop(loopCtx context.Context) {
@@ -241,7 +259,10 @@ func (m *okxKlineMux) runLoop(loopCtx context.Context) {
 		m.activeConn = conn
 		m.mu.Unlock()
 
-		if err := m.writeFrame(loopCtx, conn, map[string]any{"op": "subscribe", "args": args}); err != nil {
+		sCtx, sCancel := context.WithTimeout(loopCtx, 5*time.Second)
+		subErr := m.writeFrame(sCtx, conn, map[string]any{"op": "subscribe", "args": args})
+		sCancel()
+		if subErr != nil {
 			m.mu.Lock()
 			if m.activeConn == conn {
 				m.activeConn = nil
@@ -250,7 +271,7 @@ func (m *okxKlineMux) runLoop(loopCtx context.Context) {
 			_ = conn.CloseNow()
 			if loopCtx.Err() == nil {
 				flog.Warn("subscribe", "kline ws subscribe failed, retrying",
-					"endpoint", m.endpoint, "topics", len(args), "error", err, "backoff", backoff)
+					"endpoint", m.endpoint, "topics", len(args), "error", subErr, "backoff", backoff)
 			}
 			if sleepErr := ctxSleep(loopCtx, backoff); sleepErr != nil {
 				continue
@@ -270,9 +291,15 @@ func (m *okxKlineMux) runLoop(loopCtx context.Context) {
 				case <-pingStop:
 					return
 				case <-ticker.C:
+					pCtx, pCancel := context.WithTimeout(loopCtx, 4*time.Second)
 					m.writeMu.Lock()
-					_ = c.Write(loopCtx, websocket.MessageText, []byte("ping"))
+					err := c.Write(pCtx, websocket.MessageText, []byte("ping"))
 					m.writeMu.Unlock()
+					pCancel()
+					if err != nil {
+						_ = c.CloseNow()
+						return
+					}
 				}
 			}
 		}(conn)
@@ -310,7 +337,9 @@ func (m *okxKlineMux) runLoop(loopCtx context.Context) {
 func (m *okxKlineMux) readLoop(ctx context.Context, conn *websocket.Conn) (bool, error) {
 	gotData := false
 	for {
-		_, msg, err := conn.Read(ctx)
+		readCtx, readCancel := context.WithTimeout(ctx, klineMuxReadIdleTimeout)
+		_, msg, err := conn.Read(readCtx)
+		readCancel()
 		if err != nil {
 			return gotData, err
 		}

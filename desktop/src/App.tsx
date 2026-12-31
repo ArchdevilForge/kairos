@@ -18,6 +18,12 @@ import type {
 import { formatExchangeLabel, resolveAccountExchange } from './utils/doctrine';
 import { createCoalescedRunner, type CoalescedRunner } from './utils/asyncGuards';
 import {
+  applyDisplayPrefs,
+  loadDisplayPrefs,
+  resetDisplayPrefs,
+  stepUiScale,
+} from './utils/displayPrefs';
+import {
   DEFAULT_THEME,
   isLightTheme,
   normalizeThemeId,
@@ -648,7 +654,28 @@ function AppShell() {
   modalStateRef.current = { paletteOpen, settingsOpen, shortcutsOpen };
 
   useEffect(() => {
+    applyDisplayPrefs(loadDisplayPrefs());
+  }, []);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+        if (e.key === '=' || e.key === '+') {
+          e.preventDefault();
+          stepUiScale(1);
+          return;
+        }
+        if (e.key === '-' || e.key === '_') {
+          e.preventDefault();
+          stepUiScale(-1);
+          return;
+        }
+        if (e.key === '0') {
+          e.preventDefault();
+          resetDisplayPrefs();
+          return;
+        }
+      }
       const m = modalStateRef.current;
       const anyModalOpen = m.paletteOpen || m.settingsOpen || m.shortcutsOpen;
 
@@ -841,7 +868,7 @@ function AppShell() {
         className="flex h-full w-full items-center justify-center p-6"
         style={{ backgroundColor: 'var(--bg-canvas)' }}
       >
-        <div className="kairos-floating kairos-animate-modal w-full max-w-[440px] rounded-[10px] p-5">
+        <div className="kairos-floating kairos-animate-modal w-full max-w-[460px] rounded-[12px] p-5">
           <div className="mb-3 flex items-center gap-2">
             <AlertTriangle className="h-4 w-4" style={{ color: 'var(--state-warn)' }} />
             <h1 className="font-editorial text-[18px] font-medium">

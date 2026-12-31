@@ -228,6 +228,7 @@ type Config struct {
 	Exchanges       ExchangesConfig       `mapstructure:"exchanges" json:"exchanges" yaml:"exchanges"`
 	Storage         StorageConfig         `mapstructure:"storage" json:"storage" yaml:"storage"`
 	MarketPulse     MarketPulseConfig     `mapstructure:"marketPulse" json:"marketPulse" yaml:"marketPulse"`
+	InPlay          InPlayConfig          `mapstructure:"inPlay" json:"inPlay" yaml:"inPlay"`
 	Opportunity     OpportunityConfig     `mapstructure:"opportunity" json:"opportunity" yaml:"opportunity"`
 	RiskGate        RiskGateConfig        `mapstructure:"riskGate" json:"riskGate" yaml:"riskGate"`
 	Notice          NoticeConfig          `mapstructure:"notice" json:"notice" yaml:"notice"`
@@ -436,4 +437,26 @@ type StorageConfig struct {
 	WatchHintsPath          string  `mapstructure:"watchHintsPath" json:"watchHintsPath" yaml:"watchHintsPath"`
 	WatchHintRetentionHours float64 `mapstructure:"watchHintRetentionHours" json:"watchHintRetentionHours" yaml:"watchHintRetentionHours"`
 	WatchHintScoreBoost     float64 `mapstructure:"watchHintScoreBoost" json:"watchHintScoreBoost" yaml:"watchHintScoreBoost"`
+}
+
+// InPlayConfig configures the independent closed-bar altcoin scanner (Scheme B).
+// It runs on a separate top-turnover USDT perpetual universe from MarketPulse and
+// emits desktop-only Tier-1 (in_play_breakout) and Tier-2 (in_play_watch) events.
+type InPlayConfig struct {
+	Enabled              bool    `mapstructure:"enabled" json:"enabled" yaml:"enabled"`
+	UniverseTopN         int     `mapstructure:"universeTopN" json:"universeTopN" yaml:"universeTopN"`
+	ScanIntervalMinutes  int     `mapstructure:"scanIntervalMinutes" json:"scanIntervalMinutes" yaml:"scanIntervalMinutes"`
+	PrefilterLimit       int     `mapstructure:"prefilterLimit" json:"prefilterLimit" yaml:"prefilterLimit"`
+	Concurrency          int     `mapstructure:"concurrency" json:"concurrency" yaml:"concurrency"`
+	MinQuoteVol24h       float64 `mapstructure:"minQuoteVol24h" json:"minQuoteVol24h" yaml:"minQuoteVol24h"`
+	MinOIUSD             float64 `mapstructure:"minOIUSD" json:"minOIUSD" yaml:"minOIUSD"`
+	RVOLMin              float64 `mapstructure:"rvolMin" json:"rvolMin" yaml:"rvolMin"`
+	RS15mMinPct          float64 `mapstructure:"rs15mMinPct" json:"rs15mMinPct" yaml:"rs15mMinPct"`
+	RS1hMinPct           float64 `mapstructure:"rs1hMinPct" json:"rs1hMinPct" yaml:"rs1hMinPct"`
+	OIDeltaMinPct        float64 `mapstructure:"oiDeltaMinPct" json:"oiDeltaMinPct" yaml:"oiDeltaMinPct"`
+	MaxTier1PerScan      int     `mapstructure:"maxTier1PerScan" json:"maxTier1PerScan" yaml:"maxTier1PerScan"`
+	MaxTier2PerScan      int     `mapstructure:"maxTier2PerScan" json:"maxTier2PerScan" yaml:"maxTier2PerScan"`
+	Tier1CooldownMinutes int     `mapstructure:"tier1CooldownMinutes" json:"tier1CooldownMinutes" yaml:"tier1CooldownMinutes"`
+	Tier2CooldownMinutes int     `mapstructure:"tier2CooldownMinutes" json:"tier2CooldownMinutes" yaml:"tier2CooldownMinutes"`
+	Tier1MaxPerDay       int     `mapstructure:"tier1MaxPerDay" json:"tier1MaxPerDay" yaml:"tier1MaxPerDay"`
 }

@@ -272,6 +272,12 @@ func (s *Store) initSchema(ctx context.Context) error {
 			created_at INTEGER NOT NULL,
 			updated_at INTEGER NOT NULL
 		);`,
+		`CREATE TABLE IF NOT EXISTS watchlist (
+			symbol TEXT PRIMARY KEY,
+			tier INTEGER NOT NULL DEFAULT 1,
+			note TEXT NOT NULL DEFAULT '',
+			added_at INTEGER NOT NULL
+		);`,
 	}
 	for _, stmt := range createStmts {
 		if _, err := s.writeDB.ExecContext(ctx, stmt); err != nil {

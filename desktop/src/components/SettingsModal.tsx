@@ -6,10 +6,22 @@ import {
   EyeOff,
   Globe,
   Lock,
+  Maximize2,
+  Palette,
   RefreshCw,
+  RotateCcw,
   Save,
-  X,
+  SlidersHorizontal,
 } from 'lucide-react';
+import { ModalShell } from './ModalShell';
+import {
+  CHART_FONT_SIZE_OPTIONS,
+  UI_SCALE_OPTIONS,
+  resetDisplayPrefs,
+  updateDisplayPrefs,
+  useDisplayPrefs,
+  type ModalScale,
+} from '../utils/displayPrefs';
 import { useI18n, type Locale } from '../i18n';
 import type {
   AccountSyncResponse,
@@ -54,6 +66,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onSaveSettings,
 }) => {
   const { locale, setLocale, t } = useI18n();
+  const displayPrefs = useDisplayPrefs();
   const initialMarketExchange = resolveMarketExchange(status);
   const initialAccountExchange = resolveAccountExchange(status);
 
@@ -65,6 +78,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [apiSecret, setApiSecret] = useState('');
   const [apiPassphrase, setApiPassphrase] = useState('');
   const [showSecret, setShowSecret] = useState(false);
+  const [section, setSection] = useState<'display' | 'market' | 'account' | 'prefs' | 'appearance' | 'network'>('display');
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -280,492 +294,102 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const navItems: Array<{
+    id: 'display' | 'market' | 'account' | 'prefs' | 'appearance' | 'network';
+    label: string;
+    pageTitle: string;
+    icon: React.ReactNode;
+  }> = [
+    {
+      id: 'display',
+      label: locale === 'zh' ? '显示与缩放' : 'Display & Scale',
+      pageTitle: locale === 'zh' ? '显示与缩放' : 'Display & Scale',
+      icon: <Maximize2 className="h-3.5 w-3.5" />,
+    },
+    {
+      id: 'market',
+      label: locale === 'zh' ? '行情数据源' : 'Market Data',
+      pageTitle: t('settings.section.marketSource'),
+      icon: <Globe className="h-3.5 w-3.5" />,
+    },
+    {
+      id: 'account',
+      label: locale === 'zh' ? '账户对账' : 'Account API',
+      pageTitle: t('settings.accountExchangeLabel'),
+      icon: <Lock className="h-3.5 w-3.5" />,
+    },
+    {
+      id: 'prefs',
+      label: locale === 'zh' ? '偏好与声音' : 'Preferences',
+      pageTitle: t('settings.section.preferences'),
+      icon: <SlidersHorizontal className="h-3.5 w-3.5" />,
+    },
+    {
+      id: 'appearance',
+      label: t('settings.themeLabel'),
+      pageTitle: t('settings.themeLabel'),
+      icon: <Palette className="h-3.5 w-3.5" />,
+    },
+    {
+      id: 'network',
+      label: t('settings.section.network'),
+      pageTitle: t('settings.section.network'),
+      icon: <RefreshCw className="h-3.5 w-3.5" />,
+    },
+  ];
+
+  const activeNavLabel = navItems.find((n) => n.id === section)?.pageTitle ?? t('settings.title');
+
   return (
-    <div
-      className="kairos-glass-backdrop kairos-animate-backdrop fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4"
-      onClick={onClose}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('settings.title')}
-        className="kairos-floating kairos-animate-modal kairos-contain-panel max-h-[88dvh] w-full max-w-[500px] overflow-y-auto rounded-[10px]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div
-          className="sticky top-0 z-10 flex items-center justify-between border-b px-4 py-3"
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: 'var(--border-hairline)',
-          }}
-        >
-          <div>
-            <h2
-              className="font-editorial text-[17px] font-medium leading-tight"
-              style={{ color: 'var(--text-primary)' }}
-            >
+    <ModalShell
+      onClose={onClose}
+      title={activeNavLabel}
+      ariaLabel={t('settings.title')}
+      closeAriaLabel={t('settings.closeAria')}
+      closeBtnRef={closeBtnRef}
+      size="xl"
+      heightClass="h-[540px]"
+      maxHeightClass="max-h-[86dvh]"
+      bodyClassName="px-6 py-5"
+      sidebar={
+        <div className="flex h-full flex-col">
+          <div className="px-2.5 pt-1 pb-3">
+            <div className="text-[13px] font-semibold tracking-[-0.015em]" style={{ color: 'var(--text-primary)' }}>
               {t('settings.title')}
-            </h2>
-            <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-              {t('settings.subtitle')}
-            </p>
+            </div>
           </div>
-          <button
-            ref={closeBtnRef}
-            type="button"
-            onClick={onClose}
-            className="kairos-btn rounded-[6px] border border-transparent p-1"
-            style={{ color: 'var(--text-muted)' }}
-            aria-label={t('settings.closeAria')}
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="space-y-4 p-4">
-          {/* Section 1: Perpetual Futures Market Data Source */}
-          <section
-            className="rounded-[8px] border p-3 space-y-2"
-            style={{
-              backgroundColor: 'var(--bg-canvas)',
-              borderColor: 'var(--border-hairline)',
-            }}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span
-                className="flex items-center gap-1.5 text-[11px] font-medium"
-                style={{ color: 'var(--text-primary)' }}
-              >
-                <Globe className="h-3.5 w-3.5" style={{ color: 'var(--accent-brand)' }} />
-                {t('settings.section.marketSource')}
-              </span>
-              <SegmentedControl<AccountExchange>
-                options={exchangeOptions}
-                value={marketExchange}
-                onChange={(v) => {
-                  setMarketExchange(v);
-                  setErrorMsg(null);
-                  setSuccessMsg(null);
-                }}
-                ariaLabel={t('settings.section.marketSource')}
-                size="xs"
-              />
-            </div>
-            <p className="text-[10px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-              {t('settings.marketSourceHint')}
-            </p>
-          </section>
-
-          {/* Section 2: Read-Only Exchange Account API */}
-          <section
-            className="rounded-[8px] border p-3 space-y-2.5"
-            style={{
-              backgroundColor: 'var(--bg-canvas)',
-              borderColor: 'var(--border-hairline)',
-            }}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span
-                className="flex items-center gap-1.5 text-[11px] font-medium"
-                style={{ color: 'var(--text-primary)' }}
-              >
-                <Lock className="h-3.5 w-3.5" style={{ color: 'var(--accent-info)' }} />
-                {t('settings.accountExchangeLabel')}
-              </span>
-              <SegmentedControl<AccountExchange>
-                options={exchangeOptions}
-                value={accountExchange}
-                onChange={handleAccountExchangeSwitch}
-                ariaLabel={t('settings.accountExchangeLabel')}
-                size="xs"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-              <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>
-                {t('settings.apiSectionTitle', { exchange: exchangeLabel })}
-              </span>
-              <span
-                className="tabular-nums rounded px-1.5 py-0.5 text-[10px] font-medium"
-                style={{
-                  backgroundColor: acctConfigured
-                    ? 'var(--candle-bull-soft)'
-                    : 'var(--bg-elevated)',
-                  color: acctConfigured ? 'var(--pnl-pos)' : 'var(--text-muted)',
-                }}
-              >
-                {acctConfigured
-                  ? t('settings.apiConfigured', {
-                      masked: acctMasked,
-                      balance: acctBalance.toFixed(2),
-                    })
-                  : t('settings.apiNotConfigured')}
-              </span>
-            </div>
-
-            <div className="space-y-2">
-              <input
-                type="text"
-                value={apiKey}
-                onChange={(e) => handleApiKeyChange(e.target.value)}
-                placeholder={
-                  acctConfigured
-                    ? t('settings.apiKeyKeepPlaceholder', { masked: acctMasked })
-                    : t('settings.apiKeyPlaceholder', { envPrefix })
-                }
-                autoComplete="off"
-                className="tabular-nums w-full rounded-[6px] border px-2.5 py-1.5 text-[12px] outline-none transition-colors focus:border-[var(--accent-brand)]"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-primary)',
-                }}
-              />
-
-              <div className="relative">
-                <input
-                  type={showSecret ? 'text' : 'password'}
-                  value={apiSecret}
-                  onChange={(e) => {
-                    setErrorMsg(null);
-                    setSuccessMsg(null);
-                    setApiSecret(e.target.value);
-                  }}
-                  placeholder={t('settings.apiSecretPlaceholder', { envPrefix })}
-                  autoComplete="new-password"
-                  className="tabular-nums w-full rounded-[6px] border py-1.5 pr-8 pl-2.5 text-[12px] outline-none transition-colors focus:border-[var(--accent-brand)]"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-hairline)',
-                    color: 'var(--text-primary)',
-                  }}
-                />
+          <nav className="space-y-0.5" aria-label={t('settings.title')}>
+            {navItems.map((item) => {
+              const active = item.id === section;
+              return (
                 <button
+                  key={item.id}
                   type="button"
-                  onClick={() => setShowSecret((v) => !v)}
-                  className="kairos-press absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-1 hover:opacity-80"
-                  style={{ color: 'var(--text-muted)' }}
-                  aria-label={
-                    showSecret
-                      ? t('settings.hideSecretAria')
-                      : t('settings.showSecretAria')
-                  }
-                >
-                  {showSecret ? (
-                    <EyeOff className="h-3.5 w-3.5" />
-                  ) : (
-                    <Eye className="h-3.5 w-3.5" />
-                  )}
-                </button>
-              </div>
-
-              {accountExchange === 'okx' ? (
-                <input
-                  type={showSecret ? 'text' : 'password'}
-                  value={apiPassphrase}
-                  onChange={(e) => {
-                    setErrorMsg(null);
-                    setSuccessMsg(null);
-                    setApiPassphrase(e.target.value);
-                  }}
-                  placeholder={t('settings.apiPassphrasePlaceholder')}
-                  autoComplete="new-password"
-                  className="tabular-nums w-full rounded-[6px] border px-2.5 py-1.5 text-[12px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+                  onClick={() => setSection(item.id)}
+                  className="flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[12.5px] transition-colors"
                   style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-hairline)',
-                    color: 'var(--text-primary)',
-                  }}
-                />
-              ) : null}
-            </div>
-
-            <p className="text-[10px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-              {t(permHintKey)}
-            </p>
-
-            {acctSyncError && !errorMsg ? (
-              <p className="text-[11px]" style={{ color: 'var(--pnl-neg)' }}>
-                {t('settings.lastSyncError', { error: acctSyncError })}
-              </p>
-            ) : null}
-
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[10px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                {t('settings.secretsPrefix')}
-                <code>~/.config/kairos/secrets.env</code>
-                {t('settings.secretsSuffix')}
-              </p>
-              <button
-                type="button"
-                disabled={syncingAccount || saving}
-                onClick={() => void handleImmediateSync()}
-                className="kairos-btn flex shrink-0 items-center gap-1.5 rounded-[6px] border px-2.5 py-1 text-[11px] font-medium disabled:opacity-60"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-hairline)',
-                  color: acctSyncError ? 'var(--pnl-neg)' : 'var(--text-primary)',
-                }}
-              >
-                <RefreshCw
-                  className={`h-3 w-3 ${syncingAccount || saving ? 'animate-spin' : ''}`}
-                />
-                <span>{t('settings.syncNow')}</span>
-              </button>
-            </div>
-          </section>
-
-          {/* Section 3: Interface & Audio */}
-          <section className="space-y-2.5">
-            <div
-              className="text-[10px] font-semibold uppercase tracking-wider"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              {t('settings.section.preferences')}
-            </div>
-
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              <label className="block">
-                <span
-                  className="mb-1 block text-[11px] font-medium"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  {t('settings.timezoneLabel')}
-                </span>
-                <input
-                  type="text"
-                  value={timezone}
-                  onChange={(e) => setTimezone(e.target.value)}
-                  placeholder="Asia/Shanghai"
-                  className="w-full rounded-[6px] border px-2.5 py-1.5 text-[12px] outline-none transition-colors focus:border-[var(--accent-brand)]"
-                  style={{
-                    backgroundColor: 'var(--bg-canvas)',
-                    borderColor: 'var(--border-hairline)',
-                    color: 'var(--text-primary)',
-                  }}
-                />
-              </label>
-
-              <div className="flex flex-col justify-end">
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={chimeEnabled}
-                  onClick={onToggleChime}
-                  className="kairos-btn flex h-[34px] items-center justify-between rounded-[6px] border px-2.5 text-[12px]"
-                  style={{
-                    backgroundColor: 'var(--bg-canvas)',
-                    borderColor: 'var(--border-hairline)',
-                    color: chimeEnabled ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    backgroundColor: active ? 'var(--bg-active)' : 'transparent',
+                    color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    fontWeight: active ? 500 : 400,
                   }}
                 >
-                  <span className="flex items-center gap-1.5">
-                    {chimeEnabled ? (
-                      <Bell className="h-3.5 w-3.5" style={{ color: 'var(--accent-brand)' }} />
-                    ) : (
-                      <BellOff className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
-                    )}
-                    <span>{t('settings.chimeLabel')}</span>
+                  <span style={{ color: active ? 'var(--accent-brand)' : 'var(--text-muted)' }}>
+                    {item.icon}
                   </span>
-                  <span
-                    className="relative inline-flex h-[18px] w-[32px] shrink-0 items-center rounded-full transition-colors duration-200"
-                    style={{
-                      backgroundColor: chimeEnabled
-                        ? 'var(--accent-brand)'
-                        : 'var(--bg-elevated)',
-                    }}
-                  >
-                    <span
-                      className="inline-block h-[14px] w-[14px] rounded-full transition-transform duration-200"
-                      style={{
-                        backgroundColor: 'var(--text-primary)',
-                        transform: chimeEnabled ? 'translateX(16px)' : 'translateX(2px)',
-                      }}
-                    />
-                  </span>
+                  <span className="truncate">{item.label}</span>
                 </button>
-              </div>
-            </div>
-
-            <div
-              className="flex items-center justify-between rounded-[7px] border px-3 py-2 text-[12px]"
-              style={{
-                backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-hairline)',
-              }}
-            >
-              <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>
-                {t('settings.languageLabel')}
-              </span>
-              <SegmentedControl<Locale>
-                options={localeOptions}
-                value={locale}
-                onChange={setLocale}
-                ariaLabel={t('settings.languageLabel')}
-                size="xs"
-              />
-            </div>
-
-            <div
-              className="rounded-[7px] border px-3 py-2"
-              style={{
-                backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-hairline)',
-              }}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                  {t('settings.themeLabel')}
-                </span>
-                <span className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                  {t('settings.themeActive')}
-                </span>
-              </div>
-              <div
-                role="group"
-                aria-label={t('settings.themeLabel')}
-                className="mt-1.5 grid grid-cols-2 gap-1.5"
-              >
-                {THEME_OPTIONS.map((option) => {
-                  const active = option.id === theme;
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => onChangeTheme(option.id)}
-                      className="kairos-btn flex items-center gap-1.5 rounded-[6px] border px-2 py-1 text-left text-[11px]"
-                      style={{
-                        backgroundColor: active ? 'var(--bg-elevated)' : 'var(--bg-surface)',
-                        borderColor: active ? 'var(--accent-brand)' : 'var(--border-hairline)',
-                        color: active ? 'var(--text-primary)' : 'var(--text-muted)',
-                      }}
-                    >
-                      <span
-                        aria-hidden="true"
-                        data-theme={option.id}
-                        className="flex shrink-0 items-center gap-[3px]"
-                      >
-                        <span
-                          className="h-2 w-2 rounded-full border"
-                          style={{
-                            backgroundColor: 'var(--bg-canvas)',
-                            borderColor: 'var(--border-strong)',
-                          }}
-                        />
-                        <span
-                          className="h-2 w-2 rounded-full"
-                          style={{ backgroundColor: 'var(--accent-brand)' }}
-                        />
-                        <span
-                          className="h-2 w-2 rounded-full"
-                          style={{ backgroundColor: 'var(--candle-bull)' }}
-                        />
-                      </span>
-                      <span className="truncate">
-                        {locale === 'zh' ? option.labelZh : option.labelEn}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="mt-1.5 text-[10px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                {t('settings.themeHint')}
-              </p>
-            </div>
-          </section>
-
-          {/* Section 4: Network Proxy */}
-          <section className="space-y-2">
-            <div
-              className="text-[10px] font-semibold uppercase tracking-wider"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              {t('settings.section.network')}
-            </div>
-            <label
-              className="block rounded-[7px] border p-3"
-              style={{
-                backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-hairline)',
-              }}
-            >
-              <span
-                className="mb-1.5 block text-[11px] font-medium"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                {t('settings.proxyLabel')}
-              </span>
-              <input
-                type="text"
-                value={proxyUrl}
-                onChange={(e) => {
-                  setErrorMsg(null);
-                  setSuccessMsg(null);
-                  setProxyUrl(e.target.value);
-                }}
-                placeholder={t('settings.proxyPlaceholder')}
-                className="w-full rounded-[6px] border px-2.5 py-1.5 font-mono text-[12px] outline-none transition-colors focus:border-[var(--accent-brand)]"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-primary)',
-                }}
-              />
-              <span
-                className="mt-1.5 block text-[10px] leading-relaxed"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                {t('settings.proxyHint')}
-              </span>
-            </label>
-          </section>
-
-          {successMsg ? (
-            <div
-              className="kairos-animate-view tabular-nums rounded-[6px] border px-3 py-2 text-[12px]"
-              style={{
-                backgroundColor: 'var(--candle-bull-soft)',
-                borderColor: 'var(--candle-bull)',
-                color: 'var(--pnl-pos)',
-              }}
-            >
-              {successMsg}
-            </div>
-          ) : null}
-
-          {errorMsg ? (
-            <div
-              className="kairos-animate-view rounded-[6px] border px-3 py-2 text-[12px]"
-              style={{
-                backgroundColor: 'var(--candle-bear-soft)',
-                borderColor: 'var(--candle-bear)',
-                color: 'var(--pnl-neg)',
-              }}
-            >
-              {errorMsg}
-            </div>
-          ) : null}
+              );
+            })}
+          </nav>
         </div>
-
-        {/* Sticky Footer */}
-        <div
-          className="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t px-4 py-3"
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: 'var(--border-hairline)',
-          }}
-        >
+      }
+      footer={
+        <>
           <button
             type="button"
             onClick={onClose}
-            className="kairos-btn rounded-[6px] border px-3 py-1.5 text-[12px] font-medium"
-            style={{
-              backgroundColor: 'var(--bg-canvas)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-secondary)',
-            }}
+            className="kairos-btn rounded-[6px] px-3 py-1.5 text-[12px] font-medium hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
           >
             {t('settings.cancel')}
           </button>
@@ -777,7 +401,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             className="kairos-btn flex items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-[12px] font-medium disabled:opacity-60"
             style={{
               backgroundColor: 'var(--bg-elevated)',
-              borderColor: 'var(--border-strong)',
+              borderColor: 'var(--border-hairline)',
               color: 'var(--text-primary)',
             }}
           >
@@ -789,7 +413,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             type="button"
             disabled={saving}
             onClick={() => void submit(true)}
-            className="kairos-press flex items-center gap-1.5 rounded-[6px] px-3 py-1.5 text-[12px] font-medium hover:brightness-105 disabled:opacity-60"
+            className="kairos-press flex items-center gap-1.5 rounded-[6px] px-3.5 py-1.5 text-[12px] font-medium hover:brightness-105 disabled:opacity-60"
             style={{
               backgroundColor: 'var(--accent-brand-solid)',
               color: 'var(--bg-canvas)',
@@ -798,8 +422,536 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <RefreshCw className={`h-3.5 w-3.5 ${saving ? 'animate-spin' : ''}`} />
             {t('settings.saveAndSync')}
           </button>
+        </>
+      }
+    >
+      {section === 'display' ? (
+        <div>
+          <div
+            className="flex flex-wrap items-center justify-between gap-4 border-b pb-4"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <div>
+              <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                {locale === 'zh' ? '界面整体缩放' : 'UI Scale'}
+              </div>
+              <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+                {locale === 'zh'
+                  ? '原生矢量缩放文字、图标与图表（快捷键 Ctrl + / - / 0）'
+                  : 'Native vector scaling for text, icons and charts (Ctrl + / - / 0)'}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              {UI_SCALE_OPTIONS.map((scale) => {
+                const active = displayPrefs.uiScale === scale;
+                return (
+                  <button
+                    key={scale}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => updateDisplayPrefs({ uiScale: scale })}
+                    className="rounded-[6px] px-2.5 py-1 font-mono text-[11.5px] font-medium tabular-nums transition-colors"
+                    style={{
+                      backgroundColor: active ? 'var(--bg-active)' : 'var(--bg-canvas)',
+                      boxShadow: active ? 'inset 0 0 0 1px var(--accent-brand)' : 'none',
+                      color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {Math.round(scale * 100)}%
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div
+            className="flex flex-wrap items-center justify-between gap-4 border-b py-4"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <div>
+              <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                {locale === 'zh' ? '弹窗默认宽度' : 'Modal Width'}
+              </div>
+              <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+                {locale === 'zh' ? '统一放大或收紧设置、选币、异动与复盘弹窗' : 'Scale all modal widths uniformly'}
+              </div>
+            </div>
+            <SegmentedControl<ModalScale>
+              options={[
+                { value: 'compact', label: locale === 'zh' ? '紧凑' : 'Compact' },
+                { value: 'standard', label: locale === 'zh' ? '标准' : 'Standard' },
+                { value: 'wide', label: locale === 'zh' ? '宽大' : 'Wide' },
+              ]}
+              value={displayPrefs.modalScale}
+              onChange={(modalScale) => updateDisplayPrefs({ modalScale })}
+              size="xs"
+            />
+          </div>
+
+          <div
+            className="flex flex-wrap items-center justify-between gap-4 border-b py-4"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <div>
+              <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                {locale === 'zh' ? 'K 线坐标字号' : 'Chart Axis Font Size'}
+              </div>
+              <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+                {locale === 'zh' ? '同步调整价格轴与时间轴字号' : 'Updates price and time axes across all charts'}
+              </div>
+            </div>
+            <div className="flex items-center gap-1">
+              {CHART_FONT_SIZE_OPTIONS.map((sz) => {
+                const active = displayPrefs.chartFontSize === sz;
+                return (
+                  <button
+                    key={sz}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => updateDisplayPrefs({ chartFontSize: sz })}
+                    className="rounded-[6px] px-2.5 py-1 font-mono text-[11.5px] font-medium tabular-nums transition-colors"
+                    style={{
+                      backgroundColor: active ? 'var(--bg-active)' : 'var(--bg-canvas)',
+                      boxShadow: active ? 'inset 0 0 0 1px var(--accent-brand)' : 'none',
+                      color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {sz}px
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div
+            className="flex flex-wrap items-center justify-between gap-4 border-b py-4"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+              {locale === 'zh' ? '显示图表网格线' : 'Show Chart Grid'}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={displayPrefs.showChartGrid}
+              onClick={() => updateDisplayPrefs({ showChartGrid: !displayPrefs.showChartGrid })}
+              className="relative inline-flex h-[20px] w-[36px] shrink-0 items-center rounded-full transition-colors duration-200"
+              style={{
+                backgroundColor: displayPrefs.showChartGrid ? 'var(--accent-brand)' : 'var(--bg-elevated)',
+              }}
+            >
+              <span
+                className="inline-block h-[16px] w-[16px] rounded-full transition-transform duration-200"
+                style={{
+                  backgroundColor: 'var(--text-primary)',
+                  transform: displayPrefs.showChartGrid ? 'translateX(18px)' : 'translateX(2px)',
+                }}
+              />
+            </button>
+          </div>
+
+          <div
+            className="flex flex-wrap items-center justify-between gap-4 border-b py-4"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+              {locale === 'zh' ? '精简界面动效' : 'Reduce Motion'}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={displayPrefs.reducedMotion}
+              onClick={() => updateDisplayPrefs({ reducedMotion: !displayPrefs.reducedMotion })}
+              className="relative inline-flex h-[20px] w-[36px] shrink-0 items-center rounded-full transition-colors duration-200"
+              style={{
+                backgroundColor: displayPrefs.reducedMotion ? 'var(--accent-brand)' : 'var(--bg-elevated)',
+              }}
+            >
+              <span
+                className="inline-block h-[16px] w-[16px] rounded-full transition-transform duration-200"
+                style={{
+                  backgroundColor: 'var(--text-primary)',
+                  transform: displayPrefs.reducedMotion ? 'translateX(18px)' : 'translateX(2px)',
+                }}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between pt-4">
+            <span className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+              {locale === 'zh' ? '所有显示调整立即生效并自动保存' : 'Changes apply immediately and persist locally'}
+            </span>
+            <button
+              type="button"
+              onClick={() => resetDisplayPrefs()}
+              className="flex items-center gap-1.5 rounded-[6px] border px-2.5 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+              style={{
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>{locale === 'zh' ? '恢复默认' : 'Reset'}</span>
+            </button>
+          </div>
         </div>
-      </div>
-    </div>
+      ) : null}
+
+      {section === 'market' ? (
+        <div className="flex flex-wrap items-start justify-between gap-4 py-1">
+          <p className="min-w-0 max-w-[360px] text-[12.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            {t('settings.marketSourceHint')}
+          </p>
+          <SegmentedControl<AccountExchange>
+            options={exchangeOptions}
+            value={marketExchange}
+            onChange={(v) => {
+              setMarketExchange(v);
+              setErrorMsg(null);
+              setSuccessMsg(null);
+            }}
+            ariaLabel={t('settings.section.marketSource')}
+            size="xs"
+          />
+        </div>
+      ) : null}
+
+      {section === 'account' ? (
+        <div className="space-y-5">
+          <div
+            className="flex flex-wrap items-center justify-between gap-4 border-b pb-4"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <div>
+              <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                {t('settings.accountExchangeLabel')}
+              </div>
+              <div className="mt-0.5 text-[12px]" style={{ color: 'var(--text-muted)' }}>
+                {t('settings.apiSectionTitle', { exchange: exchangeLabel })}
+              </div>
+            </div>
+            <SegmentedControl<AccountExchange>
+              options={exchangeOptions}
+              value={accountExchange}
+              onChange={handleAccountExchangeSwitch}
+              ariaLabel={t('settings.accountExchangeLabel')}
+              size="xs"
+            />
+          </div>
+
+          <div className="space-y-3">
+            <div className="flex items-center justify-between text-[12px]">
+              <span style={{ color: 'var(--text-secondary)' }}>
+                {t('settings.apiSectionTitle', { exchange: exchangeLabel })}
+              </span>
+              <span
+                className="tabular-nums font-medium"
+                style={{ color: acctConfigured ? 'var(--pnl-pos)' : 'var(--text-muted)' }}
+              >
+                {acctConfigured
+                  ? t('settings.apiConfigured', {
+                      masked: acctMasked,
+                      balance: acctBalance.toFixed(2),
+                    })
+                  : t('settings.apiNotConfigured')}
+              </span>
+            </div>
+
+            <input
+              type="text"
+              value={apiKey}
+              onChange={(e) => handleApiKeyChange(e.target.value)}
+              placeholder={
+                acctConfigured
+                  ? t('settings.apiKeyKeepPlaceholder', { masked: acctMasked })
+                  : t('settings.apiKeyPlaceholder', { envPrefix })
+              }
+              autoComplete="off"
+              className="tabular-nums w-full rounded-[7px] border px-3 py-2 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-primary)',
+              }}
+            />
+
+            <div className="relative">
+              <input
+                type={showSecret ? 'text' : 'password'}
+                value={apiSecret}
+                onChange={(e) => {
+                  setErrorMsg(null);
+                  setSuccessMsg(null);
+                  setApiSecret(e.target.value);
+                }}
+                placeholder={t('settings.apiSecretPlaceholder', { envPrefix })}
+                autoComplete="new-password"
+                className="tabular-nums w-full rounded-[7px] border py-2 pr-9 pl-3 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+                style={{
+                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-hairline)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setShowSecret((v) => !v)}
+                className="kairos-press absolute top-1/2 right-2 -translate-y-1/2 rounded p-1 hover:bg-[var(--bg-hover)]"
+                style={{ color: 'var(--text-muted)' }}
+                aria-label={
+                  showSecret
+                    ? t('settings.hideSecretAria')
+                    : t('settings.showSecretAria')
+                }
+              >
+                {showSecret ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              </button>
+            </div>
+
+            {accountExchange === 'okx' ? (
+              <input
+                type={showSecret ? 'text' : 'password'}
+                value={apiPassphrase}
+                onChange={(e) => {
+                  setErrorMsg(null);
+                  setSuccessMsg(null);
+                  setApiPassphrase(e.target.value);
+                }}
+                placeholder={t('settings.apiPassphrasePlaceholder')}
+                autoComplete="new-password"
+                className="tabular-nums w-full rounded-[7px] border px-3 py-2 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+                style={{
+                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-hairline)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+            ) : null}
+
+            <p className="text-[11.5px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              {t(permHintKey)}
+            </p>
+
+            {acctSyncError && !errorMsg ? (
+              <p className="text-[12px]" style={{ color: 'var(--pnl-neg)' }}>
+                {t('settings.lastSyncError', { error: acctSyncError })}
+              </p>
+            ) : null}
+          </div>
+
+          <div
+            className="flex flex-wrap items-center justify-between gap-3 border-t pt-4"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <p className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+              {t('settings.secretsPrefix')}
+              <code>~/.config/kairos/secrets.env</code>
+              {t('settings.secretsSuffix')}
+            </p>
+            <button
+              type="button"
+              disabled={syncingAccount || saving}
+              onClick={() => void handleImmediateSync()}
+              className="kairos-btn flex shrink-0 items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-[12px] font-medium disabled:opacity-60"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-hairline)',
+                color: acctSyncError ? 'var(--pnl-neg)' : 'var(--text-primary)',
+              }}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${syncingAccount || saving ? 'animate-spin' : ''}`} />
+              <span>{t('settings.syncNow')}</span>
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {section === 'prefs' ? (
+        <div>
+          <div
+            className="flex flex-wrap items-center justify-between gap-4 border-b pb-4"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+              {t('settings.languageLabel')}
+            </div>
+            <SegmentedControl<Locale>
+              options={localeOptions}
+              value={locale}
+              onChange={setLocale}
+              ariaLabel={t('settings.languageLabel')}
+              size="xs"
+            />
+          </div>
+
+          <div
+            className="flex flex-wrap items-center justify-between gap-4 border-b py-4"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+              {t('settings.timezoneLabel')}
+            </div>
+            <input
+              type="text"
+              value={timezone}
+              onChange={(e) => setTimezone(e.target.value)}
+              placeholder="Asia/Shanghai"
+              className="w-[210px] rounded-[7px] border px-3 py-1.5 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-primary)',
+              }}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 py-4">
+            <div className="flex items-center gap-2">
+              {chimeEnabled ? (
+                <Bell className="h-3.5 w-3.5" style={{ color: 'var(--accent-brand)' }} />
+              ) : (
+                <BellOff className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
+              )}
+              <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                {t('settings.chimeLabel')}
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={chimeEnabled}
+              onClick={onToggleChime}
+              className="relative inline-flex h-[20px] w-[36px] shrink-0 items-center rounded-full transition-colors duration-200"
+              style={{
+                backgroundColor: chimeEnabled ? 'var(--accent-brand)' : 'var(--bg-elevated)',
+              }}
+            >
+              <span
+                className="inline-block h-[16px] w-[16px] rounded-full transition-transform duration-200"
+                style={{
+                  backgroundColor: 'var(--text-primary)',
+                  transform: chimeEnabled ? 'translateX(18px)' : 'translateX(2px)',
+                }}
+              />
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {section === 'appearance' ? (
+        <div className="space-y-4">
+          <div className="flex items-center justify-between">
+            <span className="text-[12px]" style={{ color: 'var(--text-muted)' }}>
+              {t('settings.themeHint')}
+            </span>
+            <span className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+              {t('settings.themeActive')}
+            </span>
+          </div>
+          <div
+            role="group"
+            aria-label={t('settings.themeLabel')}
+            className="grid grid-cols-2 gap-2"
+          >
+            {THEME_OPTIONS.map((option) => {
+              const active = option.id === theme;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onChangeTheme(option.id)}
+                  className="flex items-center gap-2.5 rounded-[8px] px-3 py-2.5 text-left text-[12.5px] transition-colors"
+                  style={{
+                    backgroundColor: active ? 'var(--bg-active)' : 'var(--bg-canvas)',
+                    boxShadow: active ? 'inset 0 0 0 1px var(--accent-brand)' : 'none',
+                    color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    fontWeight: active ? 500 : 400,
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    data-theme={option.id}
+                    className="flex shrink-0 items-center gap-[3px]"
+                  >
+                    <span
+                      className="h-2.5 w-2.5 rounded-full"
+                      style={{
+                        backgroundColor: 'var(--bg-canvas)',
+                        boxShadow: 'inset 0 0 0 1px var(--border-strong)',
+                      }}
+                    />
+                    <span
+                      className="h-2.5 w-2.5 rounded-full"
+                      style={{ backgroundColor: 'var(--accent-brand)' }}
+                    />
+                    <span
+                      className="h-2.5 w-2.5 rounded-full"
+                      style={{ backgroundColor: 'var(--candle-bull)' }}
+                    />
+                  </span>
+                  <span className="truncate">
+                    {locale === 'zh' ? option.labelZh : option.labelEn}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {section === 'network' ? (
+        <div className="space-y-3">
+          <div>
+            <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+              {t('settings.proxyLabel')}
+            </div>
+            <p className="mt-1 text-[12px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              {t('settings.proxyHint')}
+            </p>
+          </div>
+          <input
+            type="text"
+            value={proxyUrl}
+            onChange={(e) => {
+              setErrorMsg(null);
+              setSuccessMsg(null);
+              setProxyUrl(e.target.value);
+            }}
+            placeholder={t('settings.proxyPlaceholder')}
+            className="w-full rounded-[7px] border px-3 py-2 font-mono text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+            style={{
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-primary)',
+            }}
+          />
+        </div>
+      ) : null}
+
+      {successMsg ? (
+        <div
+          className="kairos-animate-view tabular-nums mt-4 rounded-[7px] px-3 py-2 text-[12px]"
+          style={{
+            backgroundColor: 'var(--candle-bull-soft)',
+            color: 'var(--pnl-pos)',
+          }}
+        >
+          {successMsg}
+        </div>
+      ) : null}
+
+      {errorMsg ? (
+        <div
+          className="kairos-animate-view mt-4 rounded-[7px] px-3 py-2 text-[12px]"
+          style={{
+            backgroundColor: 'var(--candle-bear-soft)',
+            color: 'var(--pnl-neg)',
+          }}
+        >
+          {errorMsg}
+        </div>
+      ) : null}
+    </ModalShell>
   );
 };

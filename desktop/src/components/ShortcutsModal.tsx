@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import { ArrowLeft, ArrowRight, Command, Keyboard, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Command, Keyboard } from 'lucide-react';
+import { ModalShell } from './ModalShell';
 import { useI18n } from '../i18n';
 
 export interface ShortcutsModalProps {
@@ -98,51 +99,30 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose })
         { keys: ['A', 'N'], label: t('shortcuts.item.jumpAnomaly') },
       ],
     },
+    {
+      title: t('shortcuts.group.train'),
+      rows: [
+        { keys: ['1', '2', '3'], label: t('shortcuts.item.trainSizing') },
+        { keys: ['L', 'S'], label: t('shortcuts.item.trainOpen') },
+        { keys: ['C', 'H'], label: t('shortcuts.item.trainClose') },
+        { keys: ['T', 'E'], label: t('shortcuts.item.trainSlTp') },
+        { keys: ['P', 'F'], label: t('shortcuts.item.trainReplay') },
+        { keys: ['B', 'Shift+B'], label: t('shortcuts.item.trainDock') },
+      ],
+    },
   ];
 
   return (
-    <div
-      className="kairos-glass-backdrop kairos-animate-backdrop fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4"
-      onClick={onClose}
+    <ModalShell
+      onClose={onClose}
+      title={t('shortcuts.title')}
+      subtitle={t('shortcuts.subtitle')}
+      icon={<Keyboard className="h-3.5 w-3.5" />}
+      closeAriaLabel={t('shortcuts.closeAria')}
+      closeBtnRef={closeBtnRef}
+      size="md"
+      bodyClassName="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2"
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('shortcuts.title')}
-        className="kairos-floating kairos-animate-modal max-h-[85dvh] w-full max-w-[540px] overflow-y-auto rounded-[10px]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div
-          className="flex items-center justify-between border-b px-4 py-3"
-          style={{ borderColor: 'var(--border-hairline)' }}
-        >
-          <div className="flex items-center gap-2">
-            <Keyboard className="h-4 w-4" style={{ color: 'var(--accent-brand-text)' }} />
-            <div>
-              <h2
-                className="font-editorial text-[16px] font-medium leading-tight"
-                style={{ color: 'var(--text-primary)' }}
-              >
-                {t('shortcuts.title')}
-              </h2>
-              <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                {t('shortcuts.subtitle')}
-              </p>
-            </div>
-          </div>
-          <button
-            ref={closeBtnRef}
-            type="button"
-            onClick={onClose}
-            className="kairos-btn rounded-[6px] border border-transparent p-1"
-            style={{ color: 'var(--text-muted)' }}
-            aria-label={t('shortcuts.closeAria')}
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2">
           {groups.map((group) => (
             <div
               key={group.title}
@@ -192,8 +172,6 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose })
               </div>
             </div>
           ))}
-        </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 };

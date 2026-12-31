@@ -2,13 +2,10 @@ export function SkeletonBlock({ className = '' }: { className?: string }) {
   return <div aria-hidden="true" className={`kairos-shimmer rounded-[6px] ${className}`} />;
 }
 
-const LOADER_BARS = [
-  { hMd: 'h-4', hSm: 'h-3', delay: '0ms', color: 'var(--text-secondary)' },
-  { hMd: 'h-7', hSm: 'h-5', delay: '110ms', color: 'var(--candle-bull)' },
-  { hMd: 'h-5', hSm: 'h-3.5', delay: '220ms', color: 'var(--text-secondary)' },
-  { hMd: 'h-9', hSm: 'h-6', delay: '330ms', color: 'var(--accent-brand)' },
-  { hMd: 'h-6', hSm: 'h-4', delay: '440ms', color: 'var(--candle-bull)' },
-] as const;
+const LOADER_RING_CLASSES = {
+  sm: 'h-4 w-4 border-[1.5px]',
+  md: 'h-6 w-6 border-[1.75px]',
+} as const;
 
 export function CandlestickLoader({
   label,
@@ -19,37 +16,47 @@ export function CandlestickLoader({
   sublabel?: string;
   size?: 'sm' | 'md';
 }) {
-  const barWidth = size === 'sm' ? 'w-1' : 'w-1.5';
-  const gap = size === 'sm' ? 'gap-1' : 'gap-1.5';
   return (
-    <div className="flex flex-col items-center gap-2.5 select-none">
-      <div className={`flex items-end ${gap}`} aria-hidden="true">
-        {LOADER_BARS.map((bar, idx) => (
-          <span
-            key={idx}
-            className={`kairos-candle-bar inline-block ${size === 'sm' ? bar.hSm : bar.hMd} ${barWidth} rounded-full`}
-            style={{
-              backgroundColor: bar.color,
-              animationDelay: bar.delay,
-            }}
-          />
-        ))}
-      </div>
-      {label ? (
-        <span
-          className={size === 'sm' ? 'text-[11px] font-medium tracking-wide' : 'text-[12px] font-medium tracking-wide'}
-          style={{ color: 'var(--text-primary)' }}
+    <div
+      className={
+        size === 'sm'
+          ? 'flex items-center gap-2 select-none'
+          : 'flex flex-col items-center gap-3 select-none'
+      }
+    >
+      <span
+        aria-hidden="true"
+        className={`kairos-spinner-ring inline-block shrink-0 ${LOADER_RING_CLASSES[size]}`}
+      />
+      {label || sublabel ? (
+        <div
+          className={
+            size === 'sm'
+              ? 'flex flex-col'
+              : 'flex flex-col items-center gap-1 text-center'
+          }
         >
-          {label}
-        </span>
-      ) : null}
-      {sublabel ? (
-        <span
-          className="max-w-[280px] truncate font-mono text-[11px] tabular-nums"
-          style={{ color: 'var(--text-secondary)' }}
-        >
-          {sublabel}
-        </span>
+          {label ? (
+            <span
+              className={
+                size === 'sm'
+                  ? 'text-[11.5px] font-medium tracking-[-0.01em]'
+                  : 'text-[12.5px] font-medium tracking-[-0.01em]'
+              }
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              {label}
+            </span>
+          ) : null}
+          {sublabel ? (
+            <span
+              className="max-w-[280px] truncate font-mono text-[11px] tabular-nums"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              {sublabel}
+            </span>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );
@@ -167,6 +174,84 @@ export function StatsSkeleton() {
           ))}
         </div>
       </div>
+    </div>
+  );
+}
+
+export function OptionsPairSkeleton() {
+  return (
+    <div className="grid grid-cols-2" aria-busy="true">
+      {[0, 1].map((idx) => (
+        <div
+          key={idx}
+          className={idx === 0 ? 'space-y-2 border-r pr-4' : 'space-y-2 pl-4'}
+          style={idx === 0 ? { borderColor: 'var(--border-hairline)' } : undefined}
+        >
+          <div className="flex items-center justify-between">
+            <SkeletonBlock className="h-3.5 w-20" />
+            <SkeletonBlock className="h-3 w-12" />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <SkeletonBlock className="h-3 w-full" />
+            <SkeletonBlock className="h-3 w-full" />
+          </div>
+          <SkeletonBlock className="h-3 w-3/4" />
+          <SkeletonBlock className="h-3 w-2/3" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function ListRowSkeleton({ count = 5 }: { count?: number }) {
+  return (
+    <div aria-busy="true">
+      {Array.from({ length: count }).map((_, idx) => (
+        <div
+          key={idx}
+          className="space-y-2 border-b px-4 py-3 last:border-b-0"
+          style={{ borderColor: 'var(--border-hairline)' }}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <SkeletonBlock className="h-3.5 w-3.5 rounded-[4px]" />
+              <SkeletonBlock className="h-3.5 w-16" />
+              <SkeletonBlock className="h-3 w-24" />
+            </div>
+            <div className="flex items-center gap-3">
+              <SkeletonBlock className="h-3 w-8" />
+              <SkeletonBlock className="h-3 w-12" />
+            </div>
+          </div>
+          <SkeletonBlock className="ml-6 h-2.5 w-2/3" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function TraderRowSkeleton({ count = 6 }: { count?: number }) {
+  return (
+    <div aria-busy="true">
+      {Array.from({ length: count }).map((_, idx) => (
+        <div
+          key={idx}
+          className="flex items-center justify-between gap-3 border-b px-5 py-2.5 last:border-b-0"
+          style={{ borderColor: 'var(--border-hairline)' }}
+        >
+          <div className="flex items-center gap-2.5">
+            <SkeletonBlock className="h-4 w-4 rounded-[4px]" />
+            <SkeletonBlock className="h-3 w-10" />
+            <SkeletonBlock className="h-3.5 w-28" />
+          </div>
+          <div className="flex items-center gap-4">
+            <SkeletonBlock className="h-3 w-14" />
+            <SkeletonBlock className="h-3 w-14" />
+            <SkeletonBlock className="hidden h-3 w-10 sm:block" />
+            <SkeletonBlock className="hidden h-3 w-12 sm:block" />
+          </div>
+        </div>
+      ))}
     </div>
   );
 }

@@ -17,7 +17,10 @@ var (
 	_ KlineSubscriber = (*bybitExchange)(nil)
 )
 
-const klineMuxIdleGrace = 30 * time.Second
+const (
+	klineMuxIdleGrace       = 30 * time.Second
+	klineMuxReadIdleTimeout = 75 * time.Second
+)
 
 type bybitKlineSub struct {
 	id uint64
@@ -33,6 +36,7 @@ type bybitKlineMux struct {
 	nextID     uint64
 	running    bool
 	closed     bool
+	closedCh   chan struct{}
 	idleTimer  *time.Timer
 	activeConn *bybitWSConn
 	loopCancel context.CancelFunc
@@ -54,6 +58,7 @@ func getBybitKlineMux(ep string, pingInterval time.Duration) *bybitKlineMux {
 		endpoint:     ep,
 		pingInterval: pingInterval,
 		subs:         make(map[string][]bybitKlineSub),
+		closedCh:     make(chan struct{}),
 	}
 	bybitKlineMuxes[ep] = m
 	return m
@@ -94,7 +99,10 @@ func (m *bybitKlineMux) isClosed() bool {
 
 func (m *bybitKlineMux) shutdown() {
 	m.mu.Lock()
-	m.closed = true
+	if !m.closed {
+		m.closed = true
+		close(m.closedCh)
+	}
 	if m.idleTimer != nil {
 		m.idleTimer.Stop()
 		m.idleTimer = nil
@@ -121,6 +129,7 @@ func (m *bybitKlineMux) closeIfIdle() {
 		return
 	}
 	m.closed = true
+	close(m.closedCh)
 	m.idleTimer = nil
 	cancel := m.loopCancel
 	wconn := m.activeConn
@@ -169,12 +178,17 @@ func (m *bybitKlineMux) subscribe(ctx context.Context, topic string, onKline fun
 		wCtx, wCancel := context.WithTimeout(ctx, 3*time.Second)
 		err := wconn.writeJSON(wCtx, map[string]any{"op": "subscribe", "args": []string{topic}})
 		wCancel()
-		if err != nil {
+		if err != nil && ctx.Err() == nil {
 			_ = wconn.conn.CloseNow()
 		}
 	}
 
-	<-ctx.Done()
+	muxClosed := false
+	select {
+	case <-ctx.Done():
+	case <-m.closedCh:
+		muxClosed = true
+	}
 
 	m.mu.Lock()
 	list := m.subs[topic]
@@ -191,18 +205,25 @@ func (m *bybitKlineMux) subscribe(ctx context.Context, topic string, onKline fun
 		m.subs[topic] = list
 	}
 	emptyAll := len(m.subs) == 0
+	closed := m.closed
 	wconn = m.activeConn
 	if emptyAll && m.idleTimer == nil && !m.closed && m.running {
 		m.idleTimer = time.AfterFunc(klineMuxIdleGrace, m.closeIfIdle)
 	}
 	m.mu.Unlock()
 
-	if lastForTopic && wconn != nil {
+	if lastForTopic && wconn != nil && !closed {
 		uCtx, uCancel := context.WithTimeout(context.Background(), 2*time.Second)
 		_ = wconn.writeJSON(uCtx, map[string]any{"op": "unsubscribe", "args": []string{topic}})
 		uCancel()
 	}
-	return ctx.Err()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if muxClosed {
+		return fmt.Errorf("bybit kline mux closed")
+	}
+	return nil
 }
 
 func (m *bybitKlineMux) runLoop(loopCtx context.Context) {
@@ -252,7 +273,10 @@ func (m *bybitKlineMux) runLoop(loopCtx context.Context) {
 
 		subFailed := false
 		for _, chunk := range chunkBybitSubscribeArgs(topics, bybitMaxSubscribeArgsPerMsg, bybitMaxSubscribeArgsChars) {
-			if err := wconn.writeJSON(loopCtx, map[string]any{"op": "subscribe", "args": chunk}); err != nil {
+			sCtx, sCancel := context.WithTimeout(loopCtx, 5*time.Second)
+			err := wconn.writeJSON(sCtx, map[string]any{"op": "subscribe", "args": chunk})
+			sCancel()
+			if err != nil {
 				if loopCtx.Err() == nil {
 					flog.Warn("subscribe", "kline ws subscribe failed, retrying",
 						"endpoint", m.endpoint, "topics", len(topics), "error", err, "backoff", backoff)
@@ -307,9 +331,15 @@ func (m *bybitKlineMux) runLoop(loopCtx context.Context) {
 }
 
 func (m *bybitKlineMux) readLoop(ctx context.Context, wconn *bybitWSConn) (bool, error) {
+	idleTimeout := klineMuxReadIdleTimeout
+	if pi := m.pingInterval; pi > 0 && pi*3 > idleTimeout {
+		idleTimeout = pi * 3
+	}
 	gotData := false
 	for {
-		_, msg, err := wconn.conn.Read(ctx)
+		readCtx, readCancel := context.WithTimeout(ctx, idleTimeout)
+		_, msg, err := wconn.conn.Read(readCtx)
+		readCancel()
 		if err != nil {
 			return gotData, err
 		}

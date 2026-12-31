@@ -6,6 +6,7 @@ package deskapi
 
 import (
 	"github.com/ArchdevilForge/kairos/internal/cache"
+	"github.com/ArchdevilForge/kairos/internal/detector"
 	"github.com/ArchdevilForge/kairos/internal/evaluation"
 	"github.com/ArchdevilForge/kairos/internal/exchange"
 	"github.com/ArchdevilForge/kairos/internal/storage"
@@ -25,15 +26,17 @@ type Bar struct {
 
 // MarketBarsResponse is returned by GET /api/v1/market/bars.
 type MarketBarsResponse struct {
-	Symbol      string                  `json:"symbol"`
-	TF          string                  `json:"tf"`
-	Exchange    string                  `json:"exchange,omitempty"`
-	Bars        []Bar                   `json:"bars"`
-	Stale       bool                    `json:"stale,omitempty"`
-	MarketCycle *types.CycleMap         `json:"market_cycle,omitempty"`
-	SymbolCycle *types.CycleMap         `json:"symbol_cycle,omitempty"`
-	Box         *types.BoxPattern       `json:"box,omitempty"`
-	Metrics     []exchange.MetricsPoint `json:"metrics"`
+	Symbol       string                  `json:"symbol"`
+	TF           string                  `json:"tf"`
+	Exchange     string                  `json:"exchange,omitempty"`
+	Source       string                  `json:"source,omitempty"`
+	FallbackFrom string                  `json:"fallback_from,omitempty"`
+	Bars         []Bar                   `json:"bars"`
+	Stale        bool                    `json:"stale,omitempty"`
+	MarketCycle  *types.CycleMap         `json:"market_cycle,omitempty"`
+	SymbolCycle  *types.CycleMap         `json:"symbol_cycle,omitempty"`
+	Box          *types.BoxPattern       `json:"box,omitempty"`
+	Metrics      []exchange.MetricsPoint `json:"metrics"`
 }
 
 // PulseStatus summarizes the live MarketPulse state for TopStatusBar and WS updates.
@@ -318,4 +321,34 @@ type StatsPayload struct {
 	HourlyUTC8           []HourlyBucket           `json:"hourly_utc8"`
 	TagBreakdown         TagBreakdown             `json:"tag_breakdown"`
 	BySymbol             []SymbolStatsRow         `json:"by_symbol"`
+}
+
+// ScreenerResponse is returned by GET /api/v1/screener.
+type ScreenerResponse struct {
+	Exchange         string                         `json:"exchange"`
+	UpdatedAt        int64                          `json:"updated_at"`
+	Stale            bool                           `json:"stale"`
+	Refreshing       bool                           `json:"refreshing"`
+	BTCChange24hPct  float64                        `json:"btc_change_24h_pct"`
+	MarketPulseState types.MarketState              `json:"market_pulse_state"`
+	Options          []exchange.DeribitOptionsPulse `json:"options"`
+	Items            []detector.ScreenerItem        `json:"items"`
+	Error            string                         `json:"error,omitempty"`
+}
+
+// WatchlistListResponse is returned by GET /api/v1/watchlist.
+type WatchlistListResponse struct {
+	Items []cache.WatchlistItem `json:"items"`
+}
+
+// UpsertWatchlistRequest is accepted by PUT /api/v1/watchlist.
+type UpsertWatchlistRequest struct {
+	Symbol string `json:"symbol"`
+	Tier   int    `json:"tier,omitempty"`
+	Note   string `json:"note,omitempty"`
+}
+
+// WatchlistItemResponse is returned by PUT /api/v1/watchlist.
+type WatchlistItemResponse struct {
+	Item cache.WatchlistItem `json:"item"`
 }

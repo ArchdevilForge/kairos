@@ -602,11 +602,16 @@ export function drawPriceDragPreview(
   price: number,
   color: string,
   theme: ChartTheme,
+  referencePrice?: number | null,
+  alpha = 1,
 ): void {
   if (!Number.isFinite(y)) return;
   ctx.save();
+  if (alpha < 1) {
+    ctx.globalAlpha = alpha;
+  }
   ctx.strokeStyle = color;
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = alpha < 1 ? 1 : 1.5;
   ctx.setLineDash([6, 4]);
   ctx.beginPath();
   ctx.moveTo(0, y + 0.5);
@@ -614,7 +619,15 @@ export function drawPriceDragPreview(
   ctx.stroke();
   ctx.setLineDash([]);
 
-  const label = `${title} ${fmtPrice(price)}`;
+  const pct =
+    referencePrice != null && Number.isFinite(referencePrice) && referencePrice > 0
+      ? ((price - referencePrice) / referencePrice) * 100
+      : null;
+  const pctStr =
+    pct != null && Number.isFinite(pct)
+      ? ` (${pct > 0 ? '+' : ''}${pct.toFixed(2)}%)`
+      : '';
+  const label = `${title} ${fmtPrice(price)}${pctStr}`;
   ctx.font = `11px ${theme.fontMono}`;
   const tw = ctx.measureText(label).width;
   const boxW = tw + 14;

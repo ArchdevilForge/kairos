@@ -34,6 +34,10 @@ export interface BackgroundTradeSegmentSpec {
   profitable?: boolean;
   side: 'long' | 'short';
   roiPct?: number | null;
+  leverage?: number | null;
+  realizedPnl?: number | null;
+  entryLabel?: string;
+  exitLabel?: string;
 }
 
 interface PillBox {
@@ -105,12 +109,16 @@ function paintPillBadge(
     bg: string;
     border: string;
     text: string;
+    halo?: string;
+    accentBar?: string;
     hRatio: number;
     vRatio: number;
     nodeRadius: number;
+    borderWidth?: number;
+    solid?: boolean;
   },
 ): void {
-  // Subtle stem connecting ringed node to callout pill
+  // Subtle stem connecting beacon node to callout pill
   const targetX = Math.max(box.x, Math.min(box.x + box.w, anchorX));
   const targetY = anchorY < box.y ? box.y : anchorY > box.y + box.h ? box.y + box.h : box.y + box.h / 2;
   const dx = targetX - anchorX;
@@ -119,8 +127,17 @@ function paintPillBadge(
   if (dist > opts.nodeRadius + 2 * opts.vRatio) {
     const startX = anchorX + (dx / dist) * opts.nodeRadius;
     const startY = anchorY + (dy / dist) * opts.nodeRadius;
-    ctx.strokeStyle = withAlpha(opts.border, 0.55);
-    ctx.lineWidth = Math.max(1, 1.1 * opts.vRatio);
+    if (opts.halo) {
+      ctx.strokeStyle = withAlpha(opts.halo, 0.85);
+      ctx.lineWidth = Math.max(2, 3 * opts.vRatio);
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(startX, startY);
+      ctx.lineTo(targetX, targetY);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = withAlpha(opts.border, opts.solid ? 0.95 : 0.78);
+    ctx.lineWidth = Math.max(1.2, (opts.solid ? 1.8 : 1.3) * opts.vRatio);
     ctx.setLineDash([]);
     ctx.beginPath();
     ctx.moveTo(startX, startY);
@@ -128,17 +145,129 @@ function paintPillBadge(
     ctx.stroke();
   }
 
-  drawRoundedRectPath(ctx, box.x, box.y, box.w, box.h, 4 * opts.vRatio);
-  ctx.fillStyle = withAlpha(opts.bg, 0.94);
+  drawRoundedRectPath(ctx, box.x, box.y, box.w, box.h, 4.5 * opts.vRatio);
+  ctx.fillStyle = opts.solid ? opts.bg : withAlpha(opts.bg, 0.95);
   ctx.fill();
-  ctx.strokeStyle = withAlpha(opts.border, 0.72);
-  ctx.lineWidth = Math.max(1, opts.vRatio);
+
+  if (opts.accentBar) {
+    ctx.save();
+    drawRoundedRectPath(ctx, box.x, box.y, box.w, box.h, 4.5 * opts.vRatio);
+    ctx.clip();
+    ctx.fillStyle = opts.accentBar;
+    ctx.fillRect(box.x, box.y, 3 * opts.hRatio, box.h);
+    ctx.restore();
+    drawRoundedRectPath(ctx, box.x, box.y, box.w, box.h, 4.5 * opts.vRatio);
+  }
+
+  ctx.strokeStyle = opts.solid ? withAlpha(opts.halo ?? opts.border, 0.92) : withAlpha(opts.border, 0.9);
+  ctx.lineWidth = Math.max(1, (opts.borderWidth ?? 1.25) * opts.vRatio);
   ctx.stroke();
 
+  const barShift = opts.accentBar ? 1.5 * opts.hRatio : 0;
   ctx.fillStyle = opts.text;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(label, box.x + box.w / 2, box.y + box.h / 2 + 0.5 * opts.vRatio);
+  ctx.fillText(label, box.x + box.w / 2 + barShift, box.y + box.h / 2 + 0.5 * opts.vRatio);
+}
+
+function drawBeaconNode(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  kind: 'entryLong' | 'entryShort' | 'exit',
+  fill: string,
+  outline: string,
+  radius: number,
+  vRatio: number,
+  haloRing = false,
+): void {
+  if (haloRing) {
+    ctx.save();
+    ctx.strokeStyle = withAlpha(fill, 0.35);
+    ctx.lineWidth = Math.max(2, 3 * vRatio);
+    ctx.beginPath();
+    ctx.arc(x, y, radius + 3.2 * vRatio, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+  ctx.fillStyle = fill;
+  ctx.strokeStyle = outline;
+  ctx.lineWidth = Math.max(1.3, 1.8 * vRatio);
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  if (kind === 'entryLong') {
+    // Filled upward triangle pointing up into entry price.
+    ctx.moveTo(x, y - radius * 1.15);
+    ctx.lineTo(x + radius * 1.05, y + radius * 0.85);
+    ctx.lineTo(x - radius * 1.05, y + radius * 0.85);
+    ctx.closePath();
+  } else if (kind === 'entryShort') {
+    // Filled downward triangle pointing down into entry price.
+    ctx.moveTo(x, y + radius * 1.15);
+    ctx.lineTo(x + radius * 1.05, y - radius * 0.85);
+    ctx.lineTo(x - radius * 1.05, y - radius * 0.85);
+    ctx.closePath();
+  } else {
+    // Filled diamond marking exit price cleanly apart from entries.
+    const d = radius * 1.08;
+    ctx.moveTo(x, y - d);
+    ctx.lineTo(x + d, y);
+    ctx.lineTo(x, y + d);
+    ctx.lineTo(x - d, y);
+    ctx.closePath();
+  }
+  ctx.fill();
+  ctx.stroke();
+}
+
+function findNonOverlappingPillBox(
+  ctx: CanvasRenderingContext2D,
+  anchorX: number,
+  anchorY: number,
+  label: string,
+  preferAbove: boolean,
+  placed: PillBox[],
+  opts: {
+    hRatio: number;
+    vRatio: number;
+    width: number;
+    height: number;
+    baseOffsetY: number;
+    fontSize: number;
+    pad?: number;
+    maxAttempts?: number;
+    force?: boolean;
+  },
+): PillBox | null {
+  const pad = opts.pad ?? 3 * opts.vRatio;
+  const step = Math.round(opts.fontSize + 10 * opts.vRatio);
+  const maxAttempts = opts.maxAttempts ?? 4;
+  const dirs: readonly boolean[] = [preferAbove, !preferAbove];
+  for (let tier = 0; tier < maxAttempts; tier += 1) {
+    const offsetY = opts.baseOffsetY + tier * step;
+    for (const above of dirs) {
+      const candidate = computePillBox(ctx, anchorX, anchorY, label, above, {
+        hRatio: opts.hRatio,
+        vRatio: opts.vRatio,
+        width: opts.width,
+        height: opts.height,
+        offsetY,
+        fontSize: opts.fontSize,
+      });
+      if (!placed.some((p) => boxesOverlap(candidate, p, pad))) {
+        return candidate;
+      }
+    }
+  }
+  if (!opts.force) return null;
+  return computePillBox(ctx, anchorX, anchorY, label, preferAbove, {
+    hRatio: opts.hRatio,
+    vRatio: opts.vRatio,
+    width: opts.width,
+    height: opts.height,
+    offsetY: opts.baseOffsetY,
+    fontSize: opts.fontSize,
+  });
 }
 
 export interface TicketOverlaySpec {
@@ -403,9 +532,18 @@ class KairosOverlayRenderer implements IPrimitivePaneRenderer {
               : seg.profitable === true
                 ? this.theme.candleBull
                 : this.theme.textMuted;
-          ctx.strokeStyle = withAlpha(outcomeColor, 0.5);
-          ctx.lineWidth = Math.max(1, 1.3 * vRatio);
-          ctx.setLineDash([3 * hRatio, 3 * hRatio]);
+          // High-contrast halo behind dashed entry->exit pairing line.
+          ctx.strokeStyle = withAlpha(this.theme.bgCanvas, 0.72);
+          ctx.lineWidth = Math.max(2.6, 3.2 * vRatio);
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+
+          ctx.strokeStyle = withAlpha(outcomeColor, 0.86);
+          ctx.lineWidth = Math.max(1.6, 1.9 * vRatio);
+          ctx.setLineDash([5 * hRatio, 3.5 * hRatio]);
           ctx.beginPath();
           ctx.moveTo(x1, y1);
           ctx.lineTo(x2, y2);
@@ -430,24 +568,32 @@ class KairosOverlayRenderer implements IPrimitivePaneRenderer {
         const outcomeColor =
           seg.profitable === false ? this.theme.candleBear : this.theme.candleBull;
 
-        // Subtle semi-transparent holding zone ONLY when both entry and exit are revealed
+        // Visible semi-transparent holding zone when both entry and exit are revealed
         if (hasEntry && hasExit) {
           const zoneLeft = Math.min(x1, x2);
           const zoneTop = Math.min(y1, y2);
           const zoneW = Math.max(2 * hRatio, Math.abs(x2 - x1));
           const zoneH = Math.max(2 * vRatio, Math.abs(y2 - y1));
 
-          ctx.fillStyle = withAlpha(outcomeColor, 0.09);
+          ctx.fillStyle = withAlpha(outcomeColor, 0.14);
           ctx.fillRect(zoneLeft, zoneTop, zoneW, zoneH);
-          ctx.strokeStyle = withAlpha(outcomeColor, 0.25);
-          ctx.lineWidth = Math.max(1, vRatio);
+          ctx.strokeStyle = withAlpha(outcomeColor, 0.42);
+          ctx.lineWidth = Math.max(1, 1.2 * vRatio);
           ctx.setLineDash([]);
           ctx.strokeRect(zoneLeft, zoneTop, zoneW, zoneH);
 
-          // Bold 2.4px connector line across the holding zone
+          // Halo + bold 2.8px dashed connector line across the holding zone
+          ctx.strokeStyle = withAlpha(this.theme.bgCanvas, 0.78);
+          ctx.lineWidth = Math.max(4, 4.8 * vRatio);
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.stroke();
+
           ctx.strokeStyle = outcomeColor;
-          ctx.lineWidth = Math.max(2, 2.4 * vRatio);
-          ctx.setLineDash([6 * hRatio, 4 * hRatio]);
+          ctx.lineWidth = Math.max(2.4, 2.8 * vRatio);
+          ctx.setLineDash([7 * hRatio, 4 * hRatio]);
           ctx.beginPath();
           ctx.moveTo(x1, y1);
           ctx.lineTo(x2, y2);
@@ -584,19 +730,83 @@ class TradeSegmentCalloutRenderer implements IPrimitivePaneRenderer {
       };
 
       ctx.save();
+      const placedBoxes: PillBox[] = [];
 
-      // Draw restrained background trade dots above candles (under the active highlighted trade).
+      // Pre-compute active trade callout boxes first so background labels never collide with them.
+      const activeDraw = (() => {
+        if (!seg) return null;
+        const c1 = timeScale.timeToCoordinate(seg.entryBarTime as Time);
+        const y1 = yForPrice(seg.entryPrice);
+        const c2 =
+          seg.exitBarTime != null ? timeScale.timeToCoordinate(seg.exitBarTime as Time) : null;
+        const y2 = seg.exitPrice != null ? yForPrice(seg.exitPrice) : null;
+        const hasEntry = c1 != null && y1 != null && Number.isFinite(c1);
+        const hasExit = c2 != null && y2 != null && Number.isFinite(c2);
+        if (!hasEntry && !hasExit) return null;
+        const x1 = hasEntry ? c1 * hRatio : 0;
+        const x2 = hasExit ? c2 * hRatio : 0;
+        const activeFontSize = Math.round(11 * vRatio);
+        ctx.font = `700 ${activeFontSize}px ${this.theme.fontMono}`;
+        const entryAbove = seg.side === 'short';
+        const exitAbove = !entryAbove;
+        const hitsCornerHud = (box: PillBox) =>
+          box.x + box.w > width - 225 * hRatio && box.y < 175 * vRatio;
+        const tryActiveBox = (
+          ax: number,
+          ay: number,
+          lbl: string,
+          preferAbove: boolean,
+        ): PillBox | null => {
+          const first = findNonOverlappingPillBox(ctx, ax, ay, lbl, preferAbove, placedBoxes, {
+            hRatio,
+            vRatio,
+            width,
+            height,
+            baseOffsetY: 20 * vRatio,
+            fontSize: activeFontSize,
+            pad: 4 * vRatio,
+            force: true,
+          });
+          if (!first || !hitsCornerHud(first)) return first;
+          const shiftedX = Math.max(4 * hRatio, width - 225 * hRatio - first.w - 6 * hRatio);
+          const shifted: PillBox = { ...first, x: shiftedX };
+          if (!placedBoxes.some((p) => boxesOverlap(shifted, p, 4 * vRatio))) return shifted;
+          const flipped = findNonOverlappingPillBox(ctx, ax, ay, lbl, !preferAbove, placedBoxes, {
+            hRatio,
+            vRatio,
+            width,
+            height,
+            baseOffsetY: 20 * vRatio,
+            fontSize: activeFontSize,
+            pad: 4 * vRatio,
+            force: true,
+          });
+          return flipped ?? shifted;
+        };
+        const entryBox =
+          hasEntry && seg.entryLabel ? tryActiveBox(x1, y1, seg.entryLabel, entryAbove) : null;
+        if (entryBox) placedBoxes.push(entryBox);
+        const exitBox =
+          hasExit && seg.exitLabel ? tryActiveBox(x2, y2, seg.exitLabel, exitAbove) : null;
+        if (exitBox) placedBoxes.push(exitBox);
+        return { seg, hasEntry, hasExit, x1, y1: y1 ?? 0, x2, y2: y2 ?? 0, entryBox, exitBox, activeFontSize };
+      })();
+
+      // Draw visible background trades with high-contrast triangles/diamonds + collision-free pills.
       if (bgList && bgList.length > 0) {
         const hoveredId = this.spec.hoveredBackgroundTradeId ?? null;
-        const marginPx = 28 * hRatio;
-        let hoveredSpec: {
+        const marginPx = 32 * hRatio;
+        type VisibleBg = {
           seg: BackgroundTradeSegmentSpec;
+          hasEntry: boolean;
           x1: number;
           y1: number;
           hasExit: boolean;
           x2: number;
           y2: number;
-        } | null = null;
+        };
+        const visibleBgs: VisibleBg[] = [];
+        let hoveredSpec: VisibleBg | null = null;
 
         for (let i = 0; i < bgList.length; i += 1) {
           const bseg = bgList[i];
@@ -615,11 +825,25 @@ class TradeSegmentCalloutRenderer implements IPrimitivePaneRenderer {
           const maxX = hasBEntry && hasBExit ? Math.max(bx1, bx2) : hasBEntry ? bx1 : bx2;
           if (maxX < -marginPx || minX > width + marginPx) continue;
 
+          const entry: VisibleBg = {
+            seg: bseg,
+            hasEntry: hasBEntry,
+            x1: bx1,
+            y1: by1 ?? 0,
+            hasExit: hasBExit,
+            x2: bx2,
+            y2: by2 ?? by1 ?? 0,
+          };
           if (hoveredId != null && bseg.id === hoveredId && hasBEntry) {
-            hoveredSpec = { seg: bseg, x1: bx1, y1: by1, hasExit: hasBExit, x2: bx2, y2: by2 ?? by1 };
+            hoveredSpec = entry;
             continue;
           }
+          visibleBgs.push(entry);
+        }
 
+        // First paint all beacons so lines/markers always sit cleanly on screen regardless of density.
+        for (const item of visibleBgs) {
+          const { seg: bseg, hasEntry, x1, y1, hasExit, x2, y2 } = item;
           const bEntryColor = bseg.side === 'short' ? this.theme.candleBear : this.theme.candleBull;
           const bOutcomeColor =
             bseg.profitable === false
@@ -627,24 +851,126 @@ class TradeSegmentCalloutRenderer implements IPrimitivePaneRenderer {
               : bseg.profitable === true
                 ? this.theme.candleBull
                 : this.theme.textMuted;
-
-          if (hasBEntry) {
-            ctx.fillStyle = withAlpha(this.theme.bgCanvas, 0.85);
-            ctx.strokeStyle = withAlpha(bEntryColor, 0.86);
-            ctx.lineWidth = Math.max(1.2, 1.5 * vRatio);
-            ctx.beginPath();
-            ctx.arc(bx1, by1, 3.4 * vRatio, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.stroke();
+          if (hasEntry) {
+            drawBeaconNode(
+              ctx,
+              x1,
+              y1,
+              bseg.side === 'short' ? 'entryShort' : 'entryLong',
+              bEntryColor,
+              this.theme.bgCanvas,
+              5.2 * vRatio,
+              vRatio,
+            );
           }
-          if (hasBExit) {
-            ctx.fillStyle = withAlpha(bOutcomeColor, 0.82);
-            ctx.strokeStyle = withAlpha(this.theme.bgCanvas, 0.9);
-            ctx.lineWidth = Math.max(1, 1.1 * vRatio);
-            ctx.beginPath();
-            ctx.arc(bx2, by2, 2.7 * vRatio, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.stroke();
+          if (hasExit) {
+            drawBeaconNode(
+              ctx,
+              x2,
+              y2,
+              'exit',
+              bOutcomeColor,
+              this.theme.bgCanvas,
+              4.6 * vRatio,
+              vRatio,
+            );
+          }
+        }
+
+        // Boxed pills for background entries & exits (cluster same-bar same-role badges when crowded).
+        const showBgPills = visibleBgs.length <= 28;
+        if (showBgPills) {
+          const bgFontSize = Math.round(9.5 * vRatio);
+          ctx.font = `700 ${bgFontSize}px ${this.theme.fontMono}`;
+          type ClusterPill = {
+            x: number;
+            y: number;
+            above: boolean;
+            border: string;
+            text: string;
+            label: string;
+            count: number;
+            nodeRadius: number;
+          };
+          const clusters = new Map<string, ClusterPill>();
+          const pushCluster = (
+            x: number,
+            y: number,
+            role: string,
+            above: boolean,
+            border: string,
+            text: string,
+            label: string,
+            nodeRadius: number,
+          ) => {
+            const bx = Math.round(x / (10 * hRatio));
+            const key = `${bx}|${role}`;
+            const prev = clusters.get(key);
+            if (!prev) {
+              clusters.set(key, { x, y, above, border, text, label, count: 1, nodeRadius });
+              return;
+            }
+            prev.count += 1;
+            if (above ? y < prev.y : y > prev.y) {
+              prev.x = x;
+              prev.y = y;
+            }
+          };
+
+          for (const item of visibleBgs) {
+            const { seg: bseg, hasEntry, x1, y1, hasExit, x2, y2 } = item;
+            if (hasEntry && bseg.entryLabel) {
+              pushCluster(
+                x1,
+                y1,
+                bseg.side === 'short' ? 'entryS' : 'entryL',
+                bseg.side === 'short',
+                bseg.side === 'short' ? this.theme.candleBear : this.theme.candleBull,
+                bseg.side === 'short' ? this.theme.candleBearWick : this.theme.candleBullWick,
+                bseg.entryLabel,
+                5.2 * vRatio,
+              );
+            }
+            if (hasExit && bseg.exitLabel) {
+              const isWin = bseg.profitable !== false;
+              pushCluster(
+                x2,
+                y2,
+                isWin ? 'exitW' : 'exitL',
+                bseg.side !== 'short',
+                isWin ? this.theme.candleBull : this.theme.candleBear,
+                isWin ? this.theme.candleBullWick : this.theme.candleBearWick,
+                bseg.exitLabel,
+                4.6 * vRatio,
+              );
+            }
+          }
+
+          for (const cl of clusters.values()) {
+            const finalLabel = cl.count > 1 ? `${cl.label} ×${cl.count}` : cl.label;
+            const box = findNonOverlappingPillBox(ctx, cl.x, cl.y, finalLabel, cl.above, placedBoxes, {
+              hRatio,
+              vRatio,
+              width,
+              height,
+              baseOffsetY: 14 * vRatio,
+              fontSize: bgFontSize,
+              pad: 3 * vRatio,
+              maxAttempts: 4,
+            });
+            if (!box) continue;
+            placedBoxes.push(box);
+            paintPillBadge(ctx, box, cl.x, cl.y, finalLabel, {
+              bg: this.theme.bgCanvas,
+              border: cl.border,
+              text: cl.text,
+              halo: this.theme.bgCanvas,
+              accentBar: cl.border,
+              hRatio,
+              vRatio,
+              nodeRadius: cl.nodeRadius,
+              borderWidth: 1.35,
+            });
           }
         }
 
@@ -659,9 +985,17 @@ class TradeSegmentCalloutRenderer implements IPrimitivePaneRenderer {
                 : this.theme.textSecondary;
 
           if (hHasExit) {
-            ctx.strokeStyle = withAlpha(hOutcomeColor, 0.9);
-            ctx.lineWidth = Math.max(1.5, 1.8 * vRatio);
-            ctx.setLineDash([4 * hRatio, 3 * hRatio]);
+            ctx.strokeStyle = withAlpha(this.theme.bgCanvas, 0.85);
+            ctx.lineWidth = Math.max(3.6, 4.4 * vRatio);
+            ctx.setLineDash([]);
+            ctx.beginPath();
+            ctx.moveTo(hx1, hy1);
+            ctx.lineTo(hx2, hy2);
+            ctx.stroke();
+
+            ctx.strokeStyle = hOutcomeColor;
+            ctx.lineWidth = Math.max(2.2, 2.6 * vRatio);
+            ctx.setLineDash([6 * hRatio, 3.5 * hRatio]);
             ctx.beginPath();
             ctx.moveTo(hx1, hy1);
             ctx.lineTo(hx2, hy2);
@@ -669,159 +1003,132 @@ class TradeSegmentCalloutRenderer implements IPrimitivePaneRenderer {
             ctx.setLineDash([]);
           }
 
-          ctx.fillStyle = this.theme.bgCanvas;
-          ctx.strokeStyle = hEntryColor;
-          ctx.lineWidth = Math.max(1.5, 1.9 * vRatio);
-          ctx.beginPath();
-          ctx.arc(hx1, hy1, 4.4 * vRatio, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-
+          drawBeaconNode(
+            ctx,
+            hx1,
+            hy1,
+            hseg.side === 'short' ? 'entryShort' : 'entryLong',
+            hEntryColor,
+            this.theme.bgCanvas,
+            6.6 * vRatio,
+            vRatio,
+            true,
+          );
           if (hHasExit) {
-            ctx.fillStyle = hOutcomeColor;
-            ctx.strokeStyle = this.theme.bgCanvas;
-            ctx.lineWidth = Math.max(1, 1.3 * vRatio);
-            ctx.beginPath();
-            ctx.arc(hx2, hy2, 3.6 * vRatio, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.stroke();
+            drawBeaconNode(
+              ctx,
+              hx2,
+              hy2,
+              'exit',
+              hOutcomeColor,
+              this.theme.bgCanvas,
+              6 * vRatio,
+              vRatio,
+              true,
+            );
           }
 
-          const dirSym = hseg.side === 'short' ? '↓' : '↑';
-          const roiTxt =
-            hseg.roiPct != null && Number.isFinite(hseg.roiPct)
-              ? ` ${hseg.roiPct >= 0 ? '+' : ''}${hseg.roiPct.toFixed(1)}%`
-              : '';
-          const hoverLabel = `${dirSym}${roiTxt}`;
-          const fontSize = Math.round(9.5 * vRatio);
-          ctx.font = `600 ${fontSize}px ${this.theme.fontMono}`;
+          const parts: string[] = [];
+          if (hseg.entryLabel) parts.push(`${hseg.entryLabel} @ ${fmtPrice(hseg.entryPrice)}`);
+          else parts.push(`${hseg.side === 'short' ? '↓' : '↑'} @ ${fmtPrice(hseg.entryPrice)}`);
+          if (hHasExit && hseg.exitLabel) parts.push(`→ ${hseg.exitLabel}`);
+          else if (hseg.roiPct != null && Number.isFinite(hseg.roiPct)) {
+            parts.push(`→ ${hseg.roiPct >= 0 ? '+' : ''}${hseg.roiPct.toFixed(1)}%`);
+          }
+          const hoverLabel = parts.join(' ');
+          const fontSize = Math.round(10.5 * vRatio);
+          ctx.font = `700 ${fontSize}px ${this.theme.fontMono}`;
           const box = computePillBox(ctx, hx1, hy1, hoverLabel, hseg.side === 'short', {
             hRatio,
             vRatio,
             width,
             height,
-            offsetY: 14 * vRatio,
+            offsetY: 18 * vRatio,
             fontSize,
           });
           paintPillBadge(ctx, box, hx1, hy1, hoverLabel, {
             bg: this.theme.bgElevated,
             border: hHasExit ? hOutcomeColor : hEntryColor,
             text: this.theme.textPrimary,
+            halo: this.theme.bgCanvas,
+            accentBar: hHasExit ? hOutcomeColor : hEntryColor,
             hRatio,
             vRatio,
-            nodeRadius: 4.4 * vRatio,
+            nodeRadius: 6.6 * vRatio,
+            borderWidth: 1.6,
           });
         }
       }
 
-      if (!seg) {
+      if (!activeDraw) {
         ctx.restore();
         return;
       }
 
-      const c1 = timeScale.timeToCoordinate(seg.entryBarTime as Time);
-      const y1 = yForPrice(seg.entryPrice);
-      const c2 =
-        seg.exitBarTime != null ? timeScale.timeToCoordinate(seg.exitBarTime as Time) : null;
-      const y2 = seg.exitPrice != null ? yForPrice(seg.exitPrice) : null;
-      const hasEntry = c1 != null && y1 != null && Number.isFinite(c1);
-      const hasExit = c2 != null && y2 != null && Number.isFinite(c2);
-      if (!hasEntry && !hasExit) {
-        ctx.restore();
-        return;
-      }
-
-      const x1 = hasEntry ? c1 * hRatio : 0;
-      const x2 = hasExit ? c2 * hRatio : 0;
+      const { seg: aSeg, hasEntry, hasExit, x1, y1, x2, y2, entryBox, exitBox, activeFontSize } =
+        activeDraw;
       const entryColor =
-        seg.side === 'short'
+        aSeg.side === 'short'
           ? this.theme.candleBear
-          : seg.side === 'long'
+          : aSeg.side === 'long'
             ? this.theme.candleBull
             : this.theme.accentBrand;
-      const entryTextColor =
-        seg.side === 'short'
-          ? this.theme.candleBearWick
-          : seg.side === 'long'
-            ? this.theme.candleBullWick
-            : this.theme.textPrimary;
       const outcomeColor =
-        seg.profitable === false ? this.theme.candleBear : this.theme.candleBull;
-      const outcomeTextColor =
-        seg.profitable === false ? this.theme.candleBearWick : this.theme.candleBullWick;
+        aSeg.profitable === false ? this.theme.candleBear : this.theme.candleBull;
 
-      const nodeRadius = 5.5 * vRatio;
+      const nodeRadius = 6.8 * vRatio;
       if (hasEntry) {
-        ctx.fillStyle = this.theme.bgCanvas;
-        ctx.strokeStyle = entryColor;
-        ctx.lineWidth = Math.max(2, 2.2 * vRatio);
-        ctx.beginPath();
-        ctx.arc(x1, y1, nodeRadius, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+        drawBeaconNode(
+          ctx,
+          x1,
+          y1,
+          aSeg.side === 'short' ? 'entryShort' : 'entryLong',
+          entryColor,
+          this.theme.bgCanvas,
+          nodeRadius,
+          vRatio,
+          true,
+        );
       }
       if (hasExit) {
-        ctx.fillStyle = this.theme.bgCanvas;
-        ctx.strokeStyle = outcomeColor;
-        ctx.lineWidth = Math.max(2, 2.2 * vRatio);
-        ctx.beginPath();
-        ctx.arc(x2, y2, nodeRadius, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+        drawBeaconNode(
+          ctx,
+          x2,
+          y2,
+          'exit',
+          outcomeColor,
+          this.theme.bgCanvas,
+          nodeRadius * 0.92,
+          vRatio,
+          true,
+        );
       }
 
-      const fontSize = Math.round(10 * vRatio);
-      ctx.font = `600 ${fontSize}px ${this.theme.fontMono}`;
-      const badgeOpts = {
-        hRatio,
-        vRatio,
-        width,
-        height,
-        offsetY: 22 * vRatio,
-        fontSize,
-      };
-      const entryAbove = seg.side === 'short';
-      const exitAbove = !entryAbove;
-
-      const entryBox =
-        hasEntry && seg.entryLabel
-          ? computePillBox(ctx, x1, y1, seg.entryLabel, entryAbove, badgeOpts)
-          : null;
-      let exitBox =
-        hasExit && seg.exitLabel
-          ? computePillBox(ctx, x2, y2, seg.exitLabel, exitAbove, badgeOpts)
-          : null;
-
-      if (entryBox && exitBox && y2 != null && seg.exitLabel && boxesOverlap(entryBox, exitBox, 4 * vRatio)) {
-        const flipped = computePillBox(ctx, x2, y2, seg.exitLabel, !exitAbove, badgeOpts);
-        if (!boxesOverlap(entryBox, flipped, 4 * vRatio)) {
-          exitBox = flipped;
-        } else {
-          const shiftedY = exitAbove
-            ? Math.max(4 * vRatio, entryBox.y - exitBox.h - 6 * vRatio)
-            : Math.min(height - exitBox.h - 4 * vRatio, entryBox.y + entryBox.h + 6 * vRatio);
-          exitBox = { ...exitBox, y: shiftedY };
-        }
-      }
-
-      if (entryBox && hasEntry && seg.entryLabel) {
-        paintPillBadge(ctx, entryBox, x1, y1, seg.entryLabel, {
-          bg: this.theme.bgElevated,
+      ctx.font = `700 ${activeFontSize}px ${this.theme.fontMono}`;
+      if (entryBox && hasEntry && aSeg.entryLabel) {
+        paintPillBadge(ctx, entryBox, x1, y1, aSeg.entryLabel, {
+          bg: entryColor,
           border: entryColor,
-          text: entryTextColor,
+          text: this.theme.bgCanvas,
+          halo: this.theme.bgCanvas,
           hRatio,
           vRatio,
           nodeRadius,
+          borderWidth: 1.6,
+          solid: true,
         });
       }
-      if (exitBox && hasExit && seg.exitLabel) {
-        paintPillBadge(ctx, exitBox, x2, y2, seg.exitLabel, {
-          bg: this.theme.bgElevated,
+      if (exitBox && hasExit && aSeg.exitLabel) {
+        paintPillBadge(ctx, exitBox, x2, y2, aSeg.exitLabel, {
+          bg: outcomeColor,
           border: outcomeColor,
-          text: outcomeTextColor,
+          text: this.theme.bgCanvas,
+          halo: this.theme.bgCanvas,
           hRatio,
           vRatio,
           nodeRadius,
+          borderWidth: 1.6,
+          solid: true,
         });
       }
       ctx.restore();

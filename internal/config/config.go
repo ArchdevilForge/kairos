@@ -313,4 +313,23 @@ func setDefaults(v *viper.Viper) {
 		"stressCooldownSeconds":         900,
 		"gateIndividualAlertsWhenQuiet": false, // Phase 3 switch; off in Phase 1
 	})
+
+	v.SetDefault("inPlay", map[string]any{
+		"enabled":              false,
+		"universeTopN":         150,
+		"scanIntervalMinutes":  5,
+		"prefilterLimit":       20,
+		"concurrency":          4,
+		"minQuoteVol24h":       15_000_000.0,
+		"minOIUSD":             5_000_000.0,
+		"rvolMin":              2.8,
+		"rs15mMinPct":          2.2,
+		"rs1hMinPct":           3.5,
+		"oiDeltaMinPct":        3.0,
+		"maxTier1PerScan":      2,
+		"maxTier2PerScan":      4,
+		"tier1CooldownMinutes": 120,
+		"tier2CooldownMinutes": 60,
+		"tier1MaxPerDay":       12,
+	})
 }

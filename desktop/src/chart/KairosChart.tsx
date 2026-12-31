@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { useDisplayPrefs, type DisplayPrefs } from '../utils/displayPrefs';
 import {
   CandlestickSeries,
   ColorType,
@@ -103,13 +104,25 @@ import {
 } from './ticketPrimitive';
 import { computeSmcOverlay } from '../utils/smc';
 
+const INCREMENTAL_UPDATE_MAX_APPEND = 2;
+
 export interface ChartPriceLineSpec {
   id: string;
   price: number;
   title: string;
+  /** Base label shown while dragging (avoids duplicating static `%` suffixes). */
+  dragTitle?: string;
+  /** Reference price used to show signed `%` distance during drag. */
+  referencePrice?: number;
   color: string;
   dashed?: boolean;
   draggable?: boolean;
+}
+
+export interface ChartPricePickPreviewSpec {
+  label: string;
+  color: string;
+  referencePrice: number;
 }
 
 export type ChartDrawMode = 'none' | 'ruler' | 'hline' | 'trend' | 'ray' | 'region' | 'fib';
@@ -127,6 +140,10 @@ export interface ChartBackgroundTradeInput {
   profitable?: boolean;
   side: 'long' | 'short';
   roiPct?: number | null;
+  leverage?: number | null;
+  realizedPnl?: number | null;
+  entryLabel?: string;
+  exitLabel?: string;
 }
 
 export interface ChartVisibleRangeRequest {
@@ -177,6 +194,8 @@ export interface ChartTraderDelivery {
   realizedPnl: number;
   roiPct: number;
   status: string;
+  compactReplayBadge?: boolean;
+  suppressMarker?: boolean;
 }
 
 export interface KairosChartProps {
@@ -235,6 +254,7 @@ export interface KairosChartProps {
   priceFormatterOverride?: (price: number) => string;
   disableAutoShiftRight?: boolean;
   onChartPriceClick?: (price: number) => void;
+  pricePickPreview?: ChartPricePickPreviewSpec | null;
 
   // Callbacks
   onTimeframeChange?: (tf: Timeframe) => void;
@@ -467,6 +487,36 @@ function buildChartMarkers(
     }
   }
 
+  const compactBuckets = new Map<
+    string,
+    {
+      time: number;
+      position: 'aboveBar' | 'belowBar';
+      color: string;
+      shape: 'arrowUp' | 'arrowDown' | 'circle';
+      labels: string[];
+      count: number;
+    }
+  >();
+  const pushCompactMarker = (
+    time: number,
+    position: 'aboveBar' | 'belowBar',
+    color: string,
+    shape: 'arrowUp' | 'arrowDown' | 'circle',
+    text: string,
+  ) => {
+    const key = `${time}|${position}`;
+    const existing = compactBuckets.get(key);
+    if (!existing) {
+      compactBuckets.set(key, { time, position, color, shape, labels: [text], count: 1 });
+      return;
+    }
+    existing.count += 1;
+    existing.labels.push(text);
+    existing.color = color;
+    existing.shape = 'circle';
+  };
+
   for (const td of traderDeliveries) {
     const markerColor = resolveThemeColor(td.color, theme);
     const tag = shortTraderTag(td.traderName);
@@ -474,14 +524,25 @@ function buildChartMarkers(
     const levText = td.leverage > 0 ? ` ${Math.round(td.leverage)}x` : '';
     const openSnapped = snapTimestampToBars(bars, td.openTime, tfSec);
     if (openSnapped != null) {
-      if (!suppressTraderDeliveryMarkers) {
-        markers.push({
-          time: openSnapped as Time,
-          position: td.side === 'long' ? 'belowBar' : 'aboveBar',
-          color: markerColor,
-          shape: td.side === 'long' ? 'arrowUp' : 'arrowDown',
-          text: `${tag} ${sideCode}`,
-        });
+      if (!td.suppressMarker && !suppressTraderDeliveryMarkers) {
+        if (td.compactReplayBadge) {
+          const openColor = resolveThemeColor(td.side === 'long' ? 'var(--candle-bull)' : 'var(--candle-bear)', theme);
+          pushCompactMarker(
+            openSnapped,
+            td.side === 'long' ? 'belowBar' : 'aboveBar',
+            openColor,
+            td.side === 'long' ? 'arrowUp' : 'arrowDown',
+            `${td.side === 'long' ? 'B' : 'S'}${td.leverage > 0 ? ` ${Math.round(td.leverage)}x` : ''}`,
+          );
+        } else {
+          markers.push({
+            time: openSnapped as Time,
+            position: td.side === 'long' ? 'belowBar' : 'aboveBar',
+            color: markerColor,
+            shape: td.side === 'long' ? 'arrowUp' : 'arrowDown',
+            text: `${tag} ${sideCode}`,
+          });
+        }
       }
       pushNote(
         openSnapped,
@@ -493,14 +554,25 @@ function buildChartMarkers(
       if (closeSnapped != null) {
         const roiSign = td.roiPct >= 0 ? '+' : '';
         const pnlSign = td.realizedPnl >= 0 ? '+' : '';
-        if (!suppressTraderDeliveryMarkers) {
-          markers.push({
-            time: closeSnapped as Time,
-            position: td.side === 'long' ? 'aboveBar' : 'belowBar',
-            color: markerColor,
-            shape: 'circle',
-            text: `${tag} ${roiSign}${td.roiPct.toFixed(0)}%`,
-          });
+        if (!td.suppressMarker && !suppressTraderDeliveryMarkers) {
+          if (td.compactReplayBadge) {
+            const closeColor = resolveThemeColor(td.realizedPnl >= 0 ? 'var(--candle-bull)' : 'var(--candle-bear)', theme);
+            pushCompactMarker(
+              closeSnapped,
+              td.side === 'long' ? 'aboveBar' : 'belowBar',
+              closeColor,
+              'circle',
+              `${td.realizedPnl >= 0 ? 'TP' : 'SL'} ${roiSign}${td.roiPct.toFixed(0)}%`,
+            );
+          } else {
+            markers.push({
+              time: closeSnapped as Time,
+              position: td.side === 'long' ? 'aboveBar' : 'belowBar',
+              color: markerColor,
+              shape: 'circle',
+              text: `${tag} ${roiSign}${td.roiPct.toFixed(0)}%`,
+            });
+          }
         }
         pushNote(
           closeSnapped,
@@ -508,6 +580,16 @@ function buildChartMarkers(
         );
       }
     }
+  }
+
+  for (const bkt of compactBuckets.values()) {
+    markers.push({
+      time: bkt.time as Time,
+      position: bkt.position,
+      color: bkt.color,
+      shape: bkt.shape,
+      text: bkt.count === 1 ? bkt.labels[0] : `${bkt.labels[0]} ×${bkt.count}`,
+    });
   }
 
   markers.sort((a, b) => Number(a.time) - Number(b.time));
@@ -526,17 +608,20 @@ function toChartOptions(
   locale: Locale,
   overrides?: ChartFormatOverrides,
   includeInitialViewport = true,
+  displayPrefs?: Pick<DisplayPrefs, 'chartFontSize' | 'showChartGrid'>,
 ) {
+  const fontSize = displayPrefs?.chartFontSize ?? 12;
+  const gridColor = displayPrefs?.showChartGrid === false ? 'transparent' : theme.gridLine;
   return {
     layout: {
       background: { type: ColorType.Solid, color: theme.bgCanvas },
       textColor: theme.textSecondary,
       fontFamily: theme.fontMono,
-      fontSize: 11,
+      fontSize,
     },
     grid: {
-      vertLines: { color: theme.gridLine },
-      horzLines: { color: theme.gridLine },
+      vertLines: { color: gridColor },
+      horzLines: { color: gridColor },
     },
     crosshair: {
       mode: CrosshairMode.Normal,
@@ -632,6 +717,7 @@ const KairosChart = memo(function KairosChart({
   priceFormatterOverride,
   disableAutoShiftRight = false,
   onChartPriceClick,
+  pricePickPreview = null,
   onTimeframeChange,
   onLoadMoreHistory,
   onClosePane,
@@ -645,6 +731,7 @@ const KairosChart = memo(function KairosChart({
   onChartReady,
 }: KairosChartProps) {
   const { t, locale } = useI18n();
+  const displayPrefs = useDisplayPrefs();
   const localeRef = useRef<Locale>(locale);
   localeRef.current = locale;
 
@@ -662,6 +749,9 @@ const KairosChart = memo(function KairosChart({
   };
   const onChartPriceClickRef = useRef(onChartPriceClick);
   onChartPriceClickRef.current = onChartPriceClick;
+  const pricePickPreviewRef = useRef<ChartPricePickPreviewSpec | null>(pricePickPreview);
+  pricePickPreviewRef.current = pricePickPreview;
+  const pickHoverRef = useRef<{ price: number; y: number } | null>(null);
   const onChartReadyRef = useRef(onChartReady);
   onChartReadyRef.current = onChartReady;
   const overlayHandledPointerRef = useRef(false);
@@ -763,9 +853,13 @@ const KairosChart = memo(function KairosChart({
     previewPoints: ChartDrawingPoint[];
     moved: boolean;
   } | null>(null);
-  const dragLineRef = useRef<{ id: string; title: string; color: string; price: number } | null>(
-    null,
-  );
+  const dragLineRef = useRef<{
+    id: string;
+    title: string;
+    color: string;
+    price: number;
+    referencePrice?: number;
+  } | null>(null);
   const cursorDragRef = useRef(false);
   const cursorTsRef = useRef<number | null>(cursorTs);
   cursorTsRef.current = cursorTs;
@@ -853,7 +947,7 @@ const KairosChart = memo(function KairosChart({
       const target = legendRef.current;
       if (!target) return;
       if (!bar) {
-        target.textContent = t('chart.noBars');
+        target.textContent = loading ? '' : t('chart.noBars');
         target.style.color = 'var(--text-muted)';
         return;
       }
@@ -871,7 +965,7 @@ const KairosChart = memo(function KairosChart({
       });
       target.style.color = chg >= 0 ? 'var(--candle-bull)' : 'var(--candle-bear)';
     },
-    [t],
+    [loading, t],
   );
   const renderLegendRef = useRef<(bar?: Bar) => void>(updateLegend);
   renderLegendRef.current = updateLegend;
@@ -1181,7 +1275,35 @@ const KairosChart = memo(function KairosChart({
     if (drag) {
       const y = priceToY(drag.price);
       if (y != null) {
-        drawPriceDragPreview(ctx, plotWidth, y, drag.title, drag.price, drag.color, currentTheme);
+        drawPriceDragPreview(
+          ctx,
+          plotWidth,
+          y,
+          drag.title,
+          drag.price,
+          resolveThemeColor(drag.color, currentTheme),
+          currentTheme,
+          drag.referencePrice,
+        );
+      }
+    } else if (mode === 'none') {
+      const pp = pricePickPreviewRef.current;
+      const ph = pickHoverRef.current;
+      if (pp && ph && pp.referencePrice > 0 && ph.price > 0) {
+        const y = priceToY(ph.price);
+        if (y != null && Number.isFinite(y)) {
+          drawPriceDragPreview(
+            ctx,
+            plotWidth,
+            y,
+            pp.label,
+            ph.price,
+            resolveThemeColor(pp.color, currentTheme),
+            currentTheme,
+            pp.referencePrice,
+            0.85,
+          );
+        }
       }
     }
 
@@ -1227,6 +1349,7 @@ const KairosChart = memo(function KairosChart({
     quickRulerStartRef.current = null;
     editDragRef.current = null;
     dragLineRef.current = null;
+    pickHoverRef.current = null;
     cursorDragRef.current = false;
     setRulerHintKey(null);
     paintOverlayRef.current();
@@ -1470,6 +1593,7 @@ const KairosChart = memo(function KairosChart({
             disableAutoShiftRight,
           },
           false,
+          displayPrefs,
         ),
       );
       bundle.candleSeries.applyOptions({
@@ -1511,6 +1635,8 @@ const KairosChart = memo(function KairosChart({
     timeFormatterOverride,
     priceFormatterOverride,
     disableAutoShiftRight,
+    displayPrefs.chartFontSize,
+    displayPrefs.showChartGrid,
   ]);
 
   // Refresh OHLC legend immediately when locale changes
@@ -1554,7 +1680,7 @@ const KairosChart = memo(function KairosChart({
       prevFirstOpenRef.current === firstOpen &&
       prevLenRef.current > 0 &&
       bars.length >= prevLenRef.current &&
-      bars.length <= prevLenRef.current + 20 &&
+      bars.length <= prevLenRef.current + INCREMENTAL_UPDATE_MAX_APPEND &&
       (prevLenRef.current < 2 || prevCheckCloseRef.current === checkClose);
 
     const isPrepend =
@@ -1743,6 +1869,8 @@ const KairosChart = memo(function KairosChart({
     reportVisibleBgCountRef.current();
   }, [bars, symbol, timeframe, sessionKey, followLatest, chartEpoch]);
 
+  const markerBarKey = `${bars.length}|${bars[0]?.time ?? 0}|${bars[bars.length - 1]?.time ?? 0}`;
+
   // Apply explicit visibleRange updates at most once per requestKey/signature
   // once loaded bars cover the target window (prevents double-jump & prepend reset).
   useEffect(() => {
@@ -1762,6 +1890,9 @@ const KairosChart = memo(function KairosChart({
         to: visibleRange.to,
       });
       appliedVisibleRangeSigRef.current = vrSig;
+      if (followLatest) {
+        followEndRef.current = true;
+      }
       paintOverlayRef.current();
       reportVisibleBgCountRef.current();
     } catch {
@@ -1769,14 +1900,13 @@ const KairosChart = memo(function KairosChart({
     } finally {
       isRestoringPrependRef.current = false;
     }
-  }, [visibleRange, chartEpoch]);
+  }, [visibleRange, chartEpoch, markerBarKey, followLatest]);
 
-  const markerBarKey = `${bars.length}|${bars[0]?.time ?? 0}|${bars[bars.length - 1]?.time ?? 0}`;
   const smcBarKey = `${bars.length}|${bars[0]?.time ?? 0}|${bars[bars.length - 1]?.time ?? 0}|${bars.length >= 2 ? bars[bars.length - 2].close : 0}`;
 
-  // Update markers
+  // Update markers: suppress tiny unboxed lightweight-charts text when Canvas overlay draws boxed pills.
   const suppressTraderDeliveryMarkers =
-    tradeSegment != null && (traderDeliveries.length === 1 || backgroundTrades.length > 0);
+    tradeSegment != null || backgroundTrades.length > 0;
   useEffect(() => {
     const bundle = bundleRef.current;
     if (!bundle || !markerBarKey) return;
@@ -1846,6 +1976,10 @@ const KairosChart = memo(function KairosChart({
         profitable: tr.profitable,
         side: tr.side,
         roiPct: tr.roiPct,
+        leverage: tr.leverage,
+        realizedPnl: tr.realizedPnl,
+        entryLabel: tr.entryLabel,
+        exitLabel: tr.exitLabel,
       });
     }
     return out;
@@ -1975,6 +2109,7 @@ const KairosChart = memo(function KairosChart({
     hoveredHitRef.current = null;
     editDragRef.current = null;
     hoverPreviewRef.current = null;
+    pickHoverRef.current = null;
     magnetRingRef.current = null;
   }, [symbol, clearTransientRuler]);
 
@@ -2157,9 +2292,10 @@ const KairosChart = memo(function KairosChart({
         suppressChartClickUntilRef.current = performance.now() + 200;
         dragLineRef.current = {
           id: line.id,
-          title: line.title,
+          title: line.dragTitle ?? line.title,
           color: line.color,
           price,
+          referencePrice: line.referencePrice,
         };
         paintOverlayRef.current();
         e.preventDefault();
@@ -2270,10 +2406,11 @@ const KairosChart = memo(function KairosChart({
       if (!isActiveInteraction) {
         const target = e.target as Node | null;
         if (!target || !el.contains(target)) {
-          if (hoveredHitRef.current || magnetRingRef.current || hoverPreviewRef.current) {
+          if (hoveredHitRef.current || magnetRingRef.current || hoverPreviewRef.current || pickHoverRef.current) {
             hoveredHitRef.current = null;
             magnetRingRef.current = null;
             hoverPreviewRef.current = null;
+            pickHoverRef.current = null;
             if (el.style.cursor !== '') el.style.cursor = '';
             paintOverlayRef.current();
           }
@@ -2428,8 +2565,9 @@ const KairosChart = memo(function KairosChart({
       }
 
       if (!isInsidePlot(x, y, plotWidth, pane0Height)) {
-        if (hoveredHitRef.current) {
+        if (hoveredHitRef.current || pickHoverRef.current) {
           hoveredHitRef.current = null;
+          pickHoverRef.current = null;
           paintOverlayRef.current();
         }
         if (el.style.cursor !== '') el.style.cursor = '';
@@ -2507,6 +2645,30 @@ const KairosChart = memo(function KairosChart({
       if (hoveredBgTradeIdRef.current !== nextBgHoverId) {
         hoveredBgTradeIdRef.current = nextBgHoverId;
         bundle.primitive.setHoveredBackgroundTradeId(nextBgHoverId);
+      }
+
+      const showPickPreview =
+        !nearCursor &&
+        !nearLine &&
+        !hit &&
+        !nextBgHoverId &&
+        pricePickPreviewRef.current != null &&
+        pricePickPreviewRef.current.referencePrice > 0;
+      if (showPickPreview) {
+        const hoverPx = bundle.candleSeries.coordinateToPrice(y) as number | null;
+        if (hoverPx != null && Number.isFinite(hoverPx) && hoverPx > 0) {
+          pickHoverRef.current = { price: hoverPx, y };
+          if (moveRaf) cancelAnimationFrame(moveRaf);
+          moveRaf = requestAnimationFrame(() => paintOverlayRef.current());
+        } else if (pickHoverRef.current) {
+          pickHoverRef.current = null;
+          if (moveRaf) cancelAnimationFrame(moveRaf);
+          moveRaf = requestAnimationFrame(() => paintOverlayRef.current());
+        }
+      } else if (pickHoverRef.current) {
+        pickHoverRef.current = null;
+        if (moveRaf) cancelAnimationFrame(moveRaf);
+        moveRaf = requestAnimationFrame(() => paintOverlayRef.current());
       }
 
       const wantCursor = nearCursor
@@ -2647,10 +2809,11 @@ const KairosChart = memo(function KairosChart({
         !cursorDragRef.current &&
         !quickRulerActiveRef.current
       ) {
-        if (hoveredHitRef.current || magnetRingRef.current || hoverPreviewRef.current) {
+        if (hoveredHitRef.current || magnetRingRef.current || hoverPreviewRef.current || pickHoverRef.current) {
           hoveredHitRef.current = null;
           magnetRingRef.current = null;
           hoverPreviewRef.current = null;
+          pickHoverRef.current = null;
           el.style.cursor = '';
           paintOverlayRef.current();
         }
@@ -2923,7 +3086,7 @@ const KairosChart = memo(function KairosChart({
       { mode: 'region', label: t('chart.toolRegion'), icon: <Square className="h-3.5 w-3.5" /> },
       { mode: 'fib', label: t('chart.toolFib'), icon: <SlidersHorizontal className="h-3.5 w-3.5" /> },
     ],
-    [t],
+    [loading, t],
   );
   const isExtraDrawActive =
     drawMode === 'trend' || drawMode === 'ray' || drawMode === 'region' || drawMode === 'fib';
@@ -3029,11 +3192,12 @@ const KairosChart = memo(function KairosChart({
               {t('chart.loadingMore')}
             </span>
           ) : null}
-          {error && bars.length === 0 ? (
+          {error ? (
             <span
               className="max-w-[220px] truncate text-[11px]"
               style={{ color: 'var(--candle-bear)' }}
               role="alert"
+              title={error}
             >
               {error}
             </span>

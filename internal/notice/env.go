@@ -14,7 +14,7 @@ import (
 // IsSupportedTriggerEvent reports whether an AnomalyEvent type drives Phase 3c Notices (§3 B2).
 func IsSupportedTriggerEvent(eventType string) bool {
 	switch eventType {
-	case "volume_spike", "price_velocity", "open_interest_change", "resonance":
+	case "volume_spike", "price_velocity", "open_interest_change", "resonance", "in_play_breakout":
 		return true
 	default:
 		return false
@@ -112,6 +112,55 @@ func ExtractTriggerFacts(evt types.AnomalyEvent) (types.NoticeTriggerFacts, bool
 		} else {
 			facts.FactSummary = fmt.Sprintf("%d 维异动共振", facts.DimensionCount)
 		}
+
+	case "in_play_breakout":
+		rvol := numFromMap(data, "rvol")
+		rs15 := numFromMap(data, "rs_vs_btc_15m_pct")
+		rs1h := numFromMap(data, "rs_vs_btc_1h_pct")
+		oiDelta := numFromMap(data, "oi_delta_pct")
+		oiReady, _ := data["oi_ready"].(bool)
+		boxBO, _ := data["box_breakout"].(bool)
+		dir, _ := data["direction"].(string)
+		facts.VolumeRatio = rvol
+		facts.VolumeWindowMin = 15
+		if math.Abs(rs15) >= math.Abs(rs1h) {
+			facts.PriceChangePct = rs15
+			facts.VelocityWindowSec = 900
+		} else {
+			facts.PriceChangePct = rs1h
+			facts.VelocityWindowSec = 3600
+		}
+		if oiReady {
+			facts.OIChangePct = oiDelta
+		}
+		dirLabel := "上行"
+		boundLabel := "高"
+		if dir == "short" {
+			dirLabel = "下行"
+			boundLabel = "低"
+		}
+		var parts []string
+		if rvol > 0 {
+			parts = append(parts, fmt.Sprintf("15m 量 %.2f×", rvol))
+		}
+		if math.Abs(rs15) > 0 || math.Abs(rs1h) > 0 {
+			if math.Abs(rs15) >= math.Abs(rs1h) {
+				parts = append(parts, fmt.Sprintf("15m 相对 BTC %+.2f%%", rs15))
+			} else {
+				parts = append(parts, fmt.Sprintf("1h 相对 BTC %+.2f%%", rs1h))
+			}
+		}
+		if boxBO {
+			parts = append(parts, fmt.Sprintf("突破 24h %s点", boundLabel))
+		}
+		if oiReady && oiDelta != 0 {
+			parts = append(parts, fmt.Sprintf("OI %+.2f%%", oiDelta))
+		}
+		if len(parts) > 0 {
+			facts.FactSummary = fmt.Sprintf("闭线异动（%s）：%s", dirLabel, strings.Join(parts, "；"))
+		} else {
+			facts.FactSummary = fmt.Sprintf("闭线异动（%s）", dirLabel)
+		}
 	}
 
 	return facts, true
@@ -190,7 +239,9 @@ func classifyBoxState(currentPrice float64, c4h []types.Candle) (types.NoticeBox
 		return types.NoticeBoxOutside, widthPct, posRounded
 	}
 	// Consolidating box: interior [0.22, 0.78] is inside_box (suppressed by default per §3 B3).
-	if widthPct >= 2.0 && er <= 0.35 && pos >= 0.22 && pos <= 0.78 {
+	// Cap width at 15% so giant 28%-37% wide swings are not misclassified as tight boxes.
+	const maxInsideBoxWidthPct = 15.0
+	if widthPct >= 2.0 && widthPct <= maxInsideBoxWidthPct && er <= 0.35 && pos >= 0.22 && pos <= 0.78 {
 		return types.NoticeBoxInside, widthPct, posRounded
 	}
 	return types.NoticeBoxBoundary, widthPct, posRounded

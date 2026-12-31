@@ -37,6 +37,65 @@ let cleanupDone = false;
 let lastPulseState = '';
 let lastPulseDir = '';
 const notifiedIds = new Set();
+const anomalyCooldownByKey = new Map();
+const IN_PLAY_NOTIFY_COOLDOWN_MS = 15 * 60 * 1000;
+const LEGACY_ANOMALY_NOTIFY_COOLDOWN_MS = 10 * 60 * 1000;
+
+function shortCoin(sym) {
+  return String(sym || '')
+    .replace(/\/USDT(:USDT)?$/i, '')
+    .replace(/:USDT$/i, '');
+}
+
+function shouldPassCooldown(key, cooldownMs) {
+  const now = Date.now();
+  const prev = anomalyCooldownByKey.get(key) || 0;
+  if (now - prev < cooldownMs) return false;
+  anomalyCooldownByKey.set(key, now);
+  if (anomalyCooldownByKey.size > 500) {
+    for (const [k, ts] of anomalyCooldownByKey) {
+      if (now - ts > IN_PLAY_NOTIFY_COOLDOWN_MS) anomalyCooldownByKey.delete(k);
+    }
+  }
+  return true;
+}
+
+function formatInPlayNotification(a) {
+  const d = a?.data || {};
+  const coin = shortCoin(a.symbol);
+  const dir = d.direction === 'short' ? 'short' : 'long';
+  const dirLabel = dir === 'short' ? '下行破位' : '上行突破';
+  const prefix = a.severity === 'HIGH' ? '强异动' : '异动启动';
+  const title = `${prefix} · ${coin} ${dirLabel}`;
+
+  const factors = Array.isArray(d.factors) ? d.factors : [];
+  const tags = [];
+  if (factors.includes('rvol') && Number(d.rvol) > 0) {
+    tags.push(`RVOL ${Number(d.rvol).toFixed(1)}×`);
+  }
+  if (factors.includes('rs_vs_btc')) {
+    const rs15 = Number(d.rs_vs_btc_15m_pct || 0);
+    const rs1h = Number(d.rs_vs_btc_1h_pct || 0);
+    const rs = Math.abs(rs15) >= Math.abs(rs1h) ? rs15 : rs1h;
+    const tf = Math.abs(rs15) >= Math.abs(rs1h) ? '15m' : '1h';
+    tags.push(`RS ${tf} ${rs >= 0 ? '+' : ''}${rs.toFixed(1)}%`);
+  }
+  if (factors.includes('box_breakout') || d.box_breakout) {
+    tags.push(`突破24h${dir === 'short' ? '低' : '高'}`);
+  }
+  if (factors.includes('oi_delta') && d.oi_ready) {
+    const oi = Number(d.oi_delta_pct || 0);
+    tags.push(`OI ${oi >= 0 ? '+' : ''}${oi.toFixed(1)}%`);
+  }
+  const price = Number(d.price || 0);
+  if (price > 0) {
+    tags.push(`现价 ${price < 1 ? price.toPrecision(4) : price.toFixed(price < 10 ? 3 : 2)}`);
+  }
+  return {
+    title,
+    body: tags.length > 0 ? tags.join(' · ') : `闭线多因子 ${dirLabel}`,
+  };
+}
 
 const PULSE_NOTIFY_TITLE = {
   IMPULSE_UP: '大盘脉冲上攻',
@@ -328,9 +387,45 @@ function connectDaemonNotifications() {
               t.symbol,
             );
           }
+        } else if (evt.type === 'anomaly' && evt.anomaly) {
+          const a = evt.anomaly;
+          const evType = a.event_type || '';
+          const sev = String(a.severity || '').toUpperCase();
+          if (evType === 'in_play_watch') {
+            // Tier-2 watch stays silently in the Watch queue.
+          } else if (evType === 'in_play_breakout') {
+            const tier = Number(a.data?.tier || 0);
+            if (tier === 1 || sev === 'HIGH' || sev === 'MEDIUM') {
+              const barKey = a.data?.bar_close_ts || a.event_id || Math.floor(Date.now() / 60_000);
+              const symKey = `in_play:${a.symbol}`;
+              if (shouldPassCooldown(symKey, IN_PLAY_NOTIFY_COOLDOWN_MS)) {
+                const { title, body } = formatInPlayNotification(a);
+                showNotification(`anomaly:${evType}:${a.symbol}:${barKey}`, title, body, a.symbol);
+              }
+            }
+          } else if (
+            !a.data?.suppressed &&
+            (sev === 'HIGH' || sev === 'CRITICAL')
+          ) {
+            const symKey = `legacy:${evType}:${a.symbol}`;
+            if (shouldPassCooldown(symKey, LEGACY_ANOMALY_NOTIFY_COOLDOWN_MS)) {
+              const coin = shortCoin(a.symbol);
+              const chg = Number(a.data?.change_pct || 0);
+              const detail = chg !== 0 ? `变动 ${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%` : evType;
+              showNotification(
+                `anomaly:${a.event_id || `${evType}:${a.symbol}:${Math.floor(Date.now() / 60_000)}`}`,
+                `异动告警 · ${coin}`,
+                detail,
+                a.symbol,
+              );
+            }
+          }
         } else if (evt.type === 'notice' && evt.notice) {
           const n = evt.notice;
-          if (n.delivery_status !== 'suppressed') {
+          if (
+            n.delivery_status !== 'suppressed' &&
+            n.trigger_facts?.event_type !== 'in_play_breakout'
+          ) {
             showNotification(
               `notice:${n.notice_id}`,
               `Notice · ${n.symbol}`,
@@ -501,6 +596,14 @@ ipcMain.handle('kairos:sync-now', async () => {
 ipcMain.on('kairos:notify', (_evt, payload) => {
   if (!payload || !payload.title) return;
   showNotification(payload.id, payload.title, payload.body || '', payload.symbol);
+});
+ipcMain.on('kairos:set-zoom', (_evt, rawFactor) => {
+  const factor = Number(rawFactor);
+  if (!Number.isFinite(factor)) return;
+  const clamped = Math.max(0.85, Math.min(1.45, factor));
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.setZoomFactor(clamped);
+  }
 });
 
 const singleLock = app.requestSingleInstanceLock();

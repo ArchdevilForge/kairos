@@ -17,6 +17,7 @@ import (
 	"github.com/ArchdevilForge/kairos/internal/cache"
 	"github.com/ArchdevilForge/kairos/internal/cycle"
 	"github.com/ArchdevilForge/kairos/internal/decision"
+	"github.com/ArchdevilForge/kairos/internal/detector"
 	"github.com/ArchdevilForge/kairos/internal/engine"
 	"github.com/ArchdevilForge/kairos/internal/exchange"
 	"github.com/ArchdevilForge/kairos/internal/storage"
@@ -80,10 +81,18 @@ type Server struct {
 	tradersMu          sync.Mutex
 	traderListMem      map[string]traderListMemEntry
 	traderRecMem       map[string]traderRecMemEntry
+	traderRecSeq       uint64
 	traderListInFlight map[string]bool
 	traderRecInFlight  map[string]bool
 
 	trainer *trainer.Service
+
+	screener       *detector.ScreenerEngine
+	watchlistMu    sync.RWMutex
+	watchlistSet   map[string]bool
+	watchlistAt    time.Time
+	optionsWarmMu  sync.Mutex
+	optionsWarming bool
 }
 
 type cachedCycle struct {
@@ -323,30 +332,39 @@ func (c *klineMemCache) put(source, sym, tf string, candles []types.Candle) []ty
 	return cp
 }
 
-func (c *klineMemCache) upsertOne(source, sym, tf string, candle types.Candle) {
+func (c *klineMemCache) upsertOne(source, sym, tf string, candle types.Candle) bool {
 	if c == nil || candle.Timestamp <= 0 {
-		return
+		return false
 	}
 	key := klineMemKey(source, sym, tf)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	ent, ok := c.items[key]
 	if !ok || len(ent.candles) == 0 {
-		return
+		return false
 	}
 	lastIdx := len(ent.candles) - 1
 	lastTS := ent.candles[lastIdx].Timestamp
 	if candle.Timestamp == lastTS {
 		ent.candles[lastIdx] = candle
-	} else if candle.Timestamp > lastTS {
+		c.order.MoveToFront(ent.elem)
+		return true
+	}
+	if candle.Timestamp > lastTS {
+		tfSec := maxInt64(60, tfDurationSec(tf))
+		if candle.Timestamp-lastTS > tfSec+tfSec/2 {
+			return false
+		}
 		ent.candles = append(ent.candles, candle)
 		if len(ent.candles) > c.maxBars {
 			ent.candles = ent.candles[len(ent.candles)-c.maxBars:]
 		}
-	} else {
-		ent.candles = mergeCandlesAscending(ent.candles, []types.Candle{candle}, c.maxBars)
+		c.order.MoveToFront(ent.elem)
+		return true
 	}
+	ent.candles = mergeCandlesAscending(ent.candles, []types.Candle{candle}, c.maxBars)
 	c.order.MoveToFront(ent.elem)
+	return false
 }
 
 func (c *klineMemCache) clear() {
@@ -456,6 +474,10 @@ func NewServer(pipeline *engine.Pipeline, cacheStore *cache.Store, token string)
 		traderListInFlight:   make(map[string]bool),
 		traderRecInFlight:    make(map[string]bool),
 		trainer:              trainer.NewService(trainer.NewPackStore(""), cacheStore),
+	}
+	s.screener = s.newScreenerEngine()
+	if pipeline != nil {
+		pipeline.SetWatchlistFunc(s.isWatchlisted)
 	}
 	s.wsHub = newWSHub(s)
 	return s
@@ -742,6 +764,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/drawings/{id}", s.handleUpdateDrawing)
 	mux.HandleFunc("DELETE /api/v1/drawings/{id}", s.handleDeleteDrawing)
 	mux.HandleFunc("DELETE /api/v1/drawings", s.handleDeleteDrawingsForSymbol)
+	mux.HandleFunc("GET /api/v1/screener", s.handleScreener)
+	mux.HandleFunc("GET /api/v1/watchlist", s.handleListWatchlist)
+	mux.HandleFunc("PUT /api/v1/watchlist", s.handleUpsertWatchlist)
+	mux.HandleFunc("DELETE /api/v1/watchlist", s.handleDeleteWatchlist)
 	mux.HandleFunc("POST /api/v1/account/sync", s.handleAccountSync)
 	mux.HandleFunc("GET /api/v1/stats", s.handleStats)
 	mux.HandleFunc("PUT /api/v1/settings", s.handleUpdateSettings)
@@ -1334,7 +1360,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 			_ = s.cache.SetAccountMeta(r.Context(), "setting_timezone", strings.TrimSpace(*req.Timezone))
 		}
 	}
-	if marketChanged {
+	if marketChanged || proxyChanged {
 		s.clearBarsFetchCache()
 		s.cycleCacheMu.Lock()
 		clear(s.cycleCache)
@@ -1347,9 +1373,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if proxyChanged {
-		s.clearBarsFetchCache()
 		if s.isBackgroundLoopsRunning() {
-			s.warmCatalogAsync()
 			s.triggerBackgroundAccountSync(0)
 		}
 		if s.pipeline != nil && s.bgCtx.Err() == nil {
@@ -1476,6 +1500,10 @@ func (s *Server) applyReadonlyKeySettings(ctx context.Context, req UpdateSetting
 }
 
 func (s *Server) handleSystemWake(w http.ResponseWriter, r *http.Request) {
+	s.clearBarsFetchCache()
+	if s.wsHub != nil {
+		s.wsHub.restartKlines()
+	}
 	if s.pipeline != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 		defer cancel()

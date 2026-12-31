@@ -147,8 +147,11 @@ func (s *Service) ProcessAnomaly(ctx context.Context, req ProcessRequest) (*type
 	}
 	ntc.RenderedTelegram = FormatNoticeTelegram(ntc)
 
+	isInPlay := facts.EventType == "in_play_breakout"
+
 	// Gate 1: Box-interior suppression (default true, configurable via notice.suppressInsideBox, §3 B3).
-	if s.cfg.ShouldSuppressInsideBox() && env.BoxState == types.NoticeBoxInside {
+	// in_play_breakout is already evaluated on closed-bar factors/breakouts, so do not double-suppress.
+	if !isInPlay && s.cfg.ShouldSuppressInsideBox() && env.BoxState == types.NoticeBoxInside {
 		ntc.DeliveryStatus = types.NoticeStatusSuppressed
 		ntc.SuppressReason = types.NoticeSuppressInsideBox
 		ntc.SuppressDetail = fmt.Sprintf("4h 箱体内部抑制 (宽度 %.1f%%, 位置 %.2f)", env.BoxWidthPct, env.BoxPos)
@@ -159,7 +162,7 @@ func (s *Service) ProcessAnomaly(ctx context.Context, req ProcessRequest) (*type
 	// windows (60s then 120s) report the same underlying move; holding the notice
 	// briefly lets the most informative window represent it instead of whichever
 	// fired first. Displaced windows are journaled as suppressed, never dropped.
-	if s.journal != nil && s.coalesce > 0 {
+	if !isInPlay && s.journal != nil && s.coalesce > 0 {
 		return s.coalesceCandidate(ntc)
 	}
 	return s.deliverNow(ctx, ntc, now)
@@ -188,6 +191,13 @@ func (s *Service) deliverNow(ctx context.Context, ntc types.Notice, now time.Tim
 // deliverLocked applies the same-event dedup, symbol cooldown and daily cap gates
 // to ntc and delivers it. The caller must hold s.mu.
 func (s *Service) deliverLocked(ctx context.Context, ntc types.Notice, now time.Time) deliverOutcome {
+	// in_play_breakout enforces its own closed-bar cooldown/budget inside InPlayScanner
+	// and is strictly desktop-only (never sent to Telegram even when configured).
+	if ntc.TriggerFacts.EventType == "in_play_breakout" {
+		ntc.DeliveryStatus = types.NoticeStatusDryRun
+		return s.recordOutcome(ntc)
+	}
+
 	// Gate 3: Same-event dedup — one underlying move reported by several velocity
 	// windows (60s and 120s) becomes one Notice; the rest stay in the journal as
 	// suppressed so the accounting is auditable instead of silently dropped.

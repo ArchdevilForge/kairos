@@ -24,6 +24,7 @@ import (
 	"github.com/ArchdevilForge/kairos/internal/engine"
 	"github.com/ArchdevilForge/kairos/internal/notify"
 	"github.com/ArchdevilForge/kairos/internal/types"
+	"go.yaml.in/yaml/v3"
 )
 
 // pipelineRunner is the slice of engine.Pipeline that the daemon lifecycle
@@ -234,20 +235,65 @@ func parseChatID(s string) (int64, error) {
 }
 
 func applyDesktopDaemonProfile(cfg *types.Config) {
+	applyDesktopDaemonProfileWithExplicit(cfg, false, false)
+}
+
+func applyDesktopDaemonProfileWithExplicit(cfg *types.Config, explicitGateQuiet, explicitInPlay bool) {
 	if cfg == nil {
 		return
 	}
 	cfg.MarketPulse.Enabled = true
 	cfg.MarketPulse.ShadowMode = false
-	cfg.MarketPulse.GateIndividualAlertsWhenQuiet = true
+	if !explicitGateQuiet {
+		cfg.MarketPulse.GateIndividualAlertsWhenQuiet = true
+	}
 	if cfg.MarketPulse.Stress.MinMedianReturnPct < 0.85 {
 		cfg.MarketPulse.Stress.MinMedianReturnPct = 0.85
 	}
 	if cfg.MarketPulse.Leaders.Limit > 3 || cfg.MarketPulse.Leaders.Limit <= 0 {
 		cfg.MarketPulse.Leaders.Limit = 3
 	}
+	if !explicitInPlay {
+		cfg.InPlay.Enabled = true
+	}
 	cfg.Opportunity.Enabled = true
 	cfg.Notice.Enabled = true
+}
+
+func detectExplicitDesktopKeys(cfgPath string) (explicitGateQuiet, explicitInPlay bool) {
+	raw, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return false, false
+	}
+	var root map[string]any
+	if err := yaml.Unmarshal(raw, &root); err != nil {
+		return false, false
+	}
+	if mp := nestedMapFold(root, "marketPulse"); mp != nil {
+		_, explicitGateQuiet = lookupFold(mp, "gateIndividualAlertsWhenQuiet")
+	}
+	if ip := nestedMapFold(root, "inPlay"); ip != nil {
+		_, explicitInPlay = lookupFold(ip, "enabled")
+	}
+	return explicitGateQuiet, explicitInPlay
+}
+
+func nestedMapFold(m map[string]any, key string) map[string]any {
+	v, ok := lookupFold(m, key)
+	if !ok {
+		return nil
+	}
+	sub, _ := v.(map[string]any)
+	return sub
+}
+
+func lookupFold(m map[string]any, key string) (any, bool) {
+	for k, v := range m {
+		if strings.EqualFold(k, key) {
+			return v, true
+		}
+	}
+	return nil, false
 }
 
 func loadDaemonConfig(cfgPath string, deskFallback bool) (*types.Config, error) {
@@ -266,7 +312,8 @@ func loadDaemonConfig(cfgPath string, deskFallback bool) (*types.Config, error) 
 		return nil, err
 	}
 	if deskFallback {
-		applyDesktopDaemonProfile(cfg)
+		explicitGateQuiet, explicitInPlay := detectExplicitDesktopKeys(cfgPath)
+		applyDesktopDaemonProfileWithExplicit(cfg, explicitGateQuiet, explicitInPlay)
 	}
 	return cfg, nil
 }

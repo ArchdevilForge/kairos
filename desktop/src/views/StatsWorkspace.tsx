@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowUpRight, RefreshCw } from 'lucide-react';
 import EquityCurve from '../chart/EquityCurve';
+import { PaginationBar } from '../components/PaginationBar';
 import { StatsSkeleton } from '../components/Skeleton';
 import { useI18n } from '../i18n';
 import type {
@@ -87,6 +88,9 @@ export function StatsWorkspace({
   const [loading, setLoading] = useState(true);
   const [errorState, setErrorState] = useState<{ raw: string | null } | null>(null);
   const [hoveredBucket, setHoveredBucket] = useState<string | null>(null);
+  const [statsTab, setStatsTab] = useState<'overview' | 'breakdown' | 'rdist'>('overview');
+  const [symbolPage, setSymbolPage] = useState(1);
+  const [recentPage, setRecentPage] = useState(1);
   const statsGuardRef = useRef(createLatestRequestGuard());
 
   useEffect(() => {
@@ -368,10 +372,10 @@ export function StatsWorkspace({
 
   return (
     <div
-      className="h-full w-full overflow-y-auto"
+      className="flex h-full w-full flex-col overflow-hidden"
       style={{ backgroundColor: 'var(--bg-canvas)' }}
     >
-      <div className="mx-auto max-w-[1120px] space-y-6 px-4 py-5 sm:px-8 sm:py-6">
+      <div className="mx-auto flex min-h-0 w-full max-w-[1120px] flex-1 flex-col gap-4 px-4 py-4 sm:px-8 sm:py-5">
         {/* Header */}
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
@@ -546,17 +550,57 @@ export function StatsWorkspace({
           />
         </div>
 
-        {/* Equity Curve */}
-        <EquityCurve
-          points={stats.equity_curve ?? []}
-          height={224}
-          walletSummary={t('stats.walletSummary', {
-            exchange: exchangeLabel,
-            balance: fmtUsd(recon.wallet_balance_usd),
-            equity: fmtUsd(equityVal),
-            unrealized: fmtUsd(recon.unrealized_pnl_usd, true),
+        {/* Underline Workspace Tabs (Single-Screen, No Page Scrollbar) */}
+        <div
+          className="flex shrink-0 items-center gap-6 border-b text-[12.5px]"
+          style={{ borderColor: 'var(--border-hairline)' }}
+        >
+          {(
+            [
+              { id: 'overview', label: locale === 'zh' ? '资金曲线' : 'Equity Curve' },
+              { id: 'breakdown', label: locale === 'zh' ? '分品种与记录' : 'Symbols & Recent', count: bySymbol.length + recentRecords.length },
+              { id: 'rdist', label: locale === 'zh' ? 'R 倍数分布' : 'R Distribution', count: rBuckets.length },
+            ] as const
+          ).map((item) => {
+            const active = statsTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setStatsTab(item.id)}
+                className="relative flex items-center gap-1.5 pb-2.5 font-medium transition-colors"
+                style={{ color: active ? 'var(--text-primary)' : 'var(--text-muted)' }}
+              >
+                <span>{item.label}</span>
+                {'count' in item && item.count > 0 ? (
+                  <span className="font-mono text-[10.5px] tabular-nums opacity-65">{item.count}</span>
+                ) : null}
+                {active ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute right-0 bottom-0 left-0 h-[2px] rounded-t-full"
+                    style={{ backgroundColor: 'var(--accent-brand)' }}
+                  />
+                ) : null}
+              </button>
+            );
           })}
-        />
+        </div>
+
+        {/* Tab 1: Equity Curve + Live Positions */}
+        {statsTab === 'overview' ? (
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden">
+          <EquityCurve
+            points={stats.equity_curve ?? []}
+            height={openPositions.length > 0 ? 220 : 320}
+            walletSummary={t('stats.walletSummary', {
+              exchange: exchangeLabel,
+              balance: fmtUsd(recon.wallet_balance_usd),
+              equity: fmtUsd(equityVal),
+              unrealized: fmtUsd(recon.unrealized_pnl_usd, true),
+            })}
+          />
 
         {/* Live Open Positions */}
         {openPositions.length > 0 ? (
@@ -766,9 +810,12 @@ export function StatsWorkspace({
             </div>
           </section>
         ) : null}
+        </div>
+        ) : null}
 
-        {/* Per-Symbol Breakdown + Recent Records Grid */}
-        <div className="grid grid-cols-1 gap-8 lg:grid-cols-5 lg:gap-10">
+        {/* Tab 2: Per-Symbol Breakdown + Recent Records Grid (Paginated) */}
+        {statsTab === 'breakdown' ? (
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-8 overflow-hidden lg:grid-cols-5 lg:gap-10">
           {/* Performance by Symbol */}
           <section className="kairos-contain-panel lg:col-span-3">
             <h2
@@ -801,7 +848,7 @@ export function StatsWorkspace({
                     <span className="text-right">{t('stats.bySymbol.colNetPnl')}</span>
                   </div>
                   <div className="divide-y divide-[var(--border-hairline)]">
-                  {bySymbol.map((row) => {
+                  {bySymbol.slice((Math.min(Math.max(1, symbolPage), Math.max(1, Math.ceil(bySymbol.length / 6))) - 1) * 6, Math.min(Math.max(1, symbolPage), Math.max(1, Math.ceil(bySymbol.length / 6))) * 6).map((row) => {
                     const hasClosed = row.closed_count > 0;
                     const primaryPnl = hasClosed ? row.net_pnl_usd : row.unrealized_pnl_usd;
                     return (
@@ -879,6 +926,13 @@ export function StatsWorkspace({
                   })}
                   </div>
                 </div>
+                <PaginationBar
+                  page={symbolPage}
+                  pageSize={6}
+                  totalItems={bySymbol.length}
+                  onChangePage={setSymbolPage}
+                  className="mt-2 px-0"
+                />
               </div>
             )}
           </section>
@@ -901,7 +955,7 @@ export function StatsWorkspace({
               </div>
             ) : (
               <div className="divide-y divide-[var(--border-hairline)]">
-                {recentRecords.map((row) => {
+                {recentRecords.slice((Math.min(Math.max(1, recentPage), Math.max(1, Math.ceil(recentRecords.length / 6))) - 1) * 6, Math.min(Math.max(1, recentPage), Math.max(1, Math.ceil(recentRecords.length / 6))) * 6).map((row) => {
                   const badgeBg =
                     row.badgeTone === 'pos'
                       ? 'var(--candle-bull-soft)'
@@ -976,13 +1030,22 @@ export function StatsWorkspace({
                     </button>
                   );
                 })}
+                <PaginationBar
+                  page={recentPage}
+                  pageSize={6}
+                  totalItems={recentRecords.length}
+                  onChangePage={setRecentPage}
+                  className="mt-2 px-0"
+                />
               </div>
             )}
           </section>
         </div>
+        ) : null}
 
-        {/* R-Multiple Distribution */}
-        <section className="kairos-contain-panel">
+        {/* Tab 3: R-Multiple Distribution */}
+        {statsTab === 'rdist' ? (
+        <section className="kairos-contain-panel flex min-h-0 flex-1 flex-col overflow-hidden">
           <div
             className="mb-4 flex items-baseline justify-between gap-2 border-b pb-2.5"
             style={{ borderColor: 'var(--border-hairline)' }}
@@ -1098,6 +1161,7 @@ export function StatsWorkspace({
             </div>
           )}
         </section>
+        ) : null}
       </div>
     </div>
   );

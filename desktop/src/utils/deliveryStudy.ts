@@ -3,24 +3,6 @@ import { DEFAULT_LEVERAGE, calcTranchePlan } from './positionSizing';
 
 export type StoryboardAct = 'before' | 'during' | 'reveal';
 
-export type StudyChecklistKey = 'trend' | 'pullback' | 'hold' | 'copyable';
-
-export const STUDY_CHECKLIST_KEYS: readonly StudyChecklistKey[] = [
-  'trend',
-  'pullback',
-  'hold',
-  'copyable',
-];
-
-export interface DeliveryStudyNote {
-  checklist: Record<StudyChecklistKey, boolean>;
-  takeaway: string;
-  updatedAt: number;
-}
-
-const STUDY_NOTES_STORAGE_KEY = 'kairos.review.studyNotes.v1';
-const MAX_STORED_NOTES = 400;
-
 export function toEpochSec(ts: number | null | undefined): number {
   if (ts == null || !Number.isFinite(ts) || ts <= 0) return 0;
   return ts > 1e12 ? Math.floor(ts / 1000) : Math.floor(ts);
@@ -29,6 +11,8 @@ export function toEpochSec(ts: number | null | undefined): number {
 /**
  * Single source of truth for anti-spoiler masking on public trader deliveries.
  * Returns true while zero-lookahead replay is active and the close time has not been reached.
+ * For sub-minute/same-minute closed trades (closeSec <= openSec), reveal once cursorTs >= openSec + 60
+ * so entry stays blind and stepping past entry or playing the trade always reveals cleanly.
  */
 export function isDeliveryOutcomeMasked(
   delivery: Pick<TraderDelivery, 'open_time' | 'close_time'>,
@@ -38,7 +22,10 @@ export function isDeliveryOutcomeMasked(
   if (!hideFuture) return false;
   const openSec = toEpochSec(delivery.open_time);
   const closeSec = toEpochSec(delivery.close_time);
-  if (closeSec <= 0 || closeSec <= openSec) return true;
+  if (closeSec <= 0) return true;
+  if (closeSec <= openSec) {
+    return openSec <= 0 || cursorTs < openSec + 60;
+  }
   return cursorTs < closeSec;
 }
 
@@ -56,72 +43,15 @@ export function resolveEffectiveStoryboardAct(
   const openSec = toEpochSec(delivery.open_time);
   const closeSec = toEpochSec(delivery.close_time);
   if (closeSec > openSec && cursorTs >= closeSec) return 'reveal';
+  if (closeSec > 0 && closeSec <= openSec && openSec > 0 && cursorTs >= openSec + 60) {
+    return 'reveal';
+  }
+  if (closeSec > 0 && closeSec <= openSec && preferredAct === 'before' && cursorTs === openSec) {
+    return 'before';
+  }
   if (cursorTs > openSec) return 'during';
   if (preferredAct === 'during' && cursorTs >= openSec && openSec <= 0) return 'during';
   return 'before';
-}
-
-export function emptyStudyNote(): DeliveryStudyNote {
-  return {
-    checklist: {
-      trend: false,
-      pullback: false,
-      hold: false,
-      copyable: false,
-    },
-    takeaway: '',
-    updatedAt: 0,
-  };
-}
-
-export function loadStudyNotes(): Record<string, DeliveryStudyNote> {
-  if (typeof window === 'undefined') return {};
-  try {
-    const raw = window.localStorage.getItem(STUDY_NOTES_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, Partial<DeliveryStudyNote>>;
-    if (!parsed || typeof parsed !== 'object') return {};
-    const out: Record<string, DeliveryStudyNote> = {};
-    for (const [id, item] of Object.entries(parsed)) {
-      if (!item || typeof item !== 'object') continue;
-      const cl = item.checklist;
-      out[id] = {
-        checklist: {
-          trend: Boolean(cl?.trend),
-          pullback: Boolean(cl?.pullback),
-          hold: Boolean(cl?.hold),
-          copyable: Boolean(cl?.copyable),
-        },
-        takeaway: typeof item.takeaway === 'string' ? item.takeaway : '',
-        updatedAt: typeof item.updatedAt === 'number' ? item.updatedAt : 0,
-      };
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-export function persistStudyNotes(notes: Record<string, DeliveryStudyNote>): void {
-  if (typeof window === 'undefined') return;
-  try {
-    const entries = Object.entries(notes);
-    if (entries.length > MAX_STORED_NOTES) {
-      entries.sort((a, b) => (b[1].updatedAt || 0) - (a[1].updatedAt || 0));
-      const trimmed = Object.fromEntries(entries.slice(0, MAX_STORED_NOTES));
-      window.localStorage.setItem(STUDY_NOTES_STORAGE_KEY, JSON.stringify(trimmed));
-      return;
-    }
-    window.localStorage.setItem(STUDY_NOTES_STORAGE_KEY, JSON.stringify(notes));
-  } catch {
-    // Ignore storage quota or private mode failures.
-  }
-}
-
-export function hasStudyNoteContent(note: DeliveryStudyNote | undefined): boolean {
-  if (!note) return false;
-  if (note.takeaway.trim().length > 0) return true;
-  return STUDY_CHECKLIST_KEYS.some((k) => note.checklist[k]);
 }
 
 export interface DeliveryMetrics {
@@ -157,7 +87,7 @@ export function computeDeliveryMetrics(
   const midpointTs =
     holdDurationSec > 0
       ? openSec + Math.floor(holdDurationSec / 2)
-      : openSec + Math.max(tfStepSec * 2, 60);
+      : openSec + Math.max(tfStepSec, 60);
 
   const plan = calcTranchePlan(referenceCapital, DEFAULT_LEVERAGE);
   const equivMargin = plan.unitMargin;
@@ -221,6 +151,51 @@ export function computeDeliveryPositionSize(
   return { marginUsd, notionalUsd };
 }
 
+/**
+ * Detects aggregated multi-fill delivery rows where realized_pnl diverges >5%
+ * from naive (exit_price - entry_price) * size * dir due to scaling/partial closes.
+ */
+export function isMultiFillAggregated(
+  delivery: Pick<TraderDelivery, 'side' | 'size' | 'entry_price' | 'exit_price' | 'realized_pnl'>,
+): boolean {
+  if (
+    !Number.isFinite(delivery.size) ||
+    delivery.size <= 0 ||
+    !Number.isFinite(delivery.entry_price) ||
+    delivery.entry_price <= 0 ||
+    !Number.isFinite(delivery.exit_price) ||
+    delivery.exit_price <= 0 ||
+    !Number.isFinite(delivery.realized_pnl)
+  ) {
+    return false;
+  }
+  const dir = delivery.side === 'short' ? -1 : 1;
+  const implied = (delivery.exit_price - delivery.entry_price) * delivery.size * dir;
+  return Math.abs(implied - delivery.realized_pnl) / Math.max(Math.abs(delivery.realized_pnl), 1) > 0.05;
+}
+
+/**
+ * True when an external trader's capital scale dwarfs the user's reference bankroll,
+ * signaling the UI should lead with original ROI%/move%/duration rather than personal sizing.
+ */
+export function isExternalLargeTrader(
+  delivery: Pick<TraderDelivery, 'source' | 'entry_price' | 'leverage' | 'size' | 'margin'>,
+  referenceCapital: number,
+): boolean {
+  const isExternal =
+    delivery.source === 'snapshot' ||
+    delivery.source === 'binance' ||
+    delivery.source === 'okx' ||
+    delivery.source === 'hyperliquid';
+  if (!isExternal || !Number.isFinite(referenceCapital) || referenceCapital <= 0) {
+    return false;
+  }
+  const pos = computeDeliveryPositionSize(delivery);
+  if (pos.marginUsd != null && pos.marginUsd >= referenceCapital * 5) return true;
+  if (pos.notionalUsd != null && pos.notionalUsd >= referenceCapital * 10) return true;
+  return false;
+}
+
 export interface DeliveryExcursions {
   /** Best favorable excursion in price % (>= 0). */
   mfePct: number;
@@ -229,11 +204,14 @@ export interface DeliveryExcursions {
   /** Favorable-to-adverse ratio when adverse excursion is strictly negative. */
   rewardRisk: number | null;
   barCount: number;
+  /** True when tfStepSec > 60 and at least one bar straddles openSec or closeSec. */
+  approx: boolean;
 }
 
 /**
  * Computes pure-data MAE / MFE strictly from candles intersecting [open_time, close_time].
- * Returns null when delivery prices/timestamps are invalid or no bars overlap the hold window.
+ * Excludes strictly pre-entry and post-exit bars, and flags coarse-timeframe straddling bars
+ * with approx: true so the UI avoids presenting contaminated wicks as exact.
  */
 export function computeDeliveryExcursions(
   bars: ReadonlyArray<Pick<Bar, 'time' | 'high' | 'low'>>,
@@ -251,13 +229,20 @@ export function computeDeliveryExcursions(
   }
 
   const step = Number.isFinite(tfStepSec) && tfStepSec > 0 ? tfStepSec : 60;
+  const isSameMinute = closeSec === openSec;
   let maxHigh = -Infinity;
   let minLow = Infinity;
   let barCount = 0;
+  let hasStraddle = false;
 
   for (let i = 0; i < bars.length; i += 1) {
     const b = bars[i];
-    if (b.time + step <= openSec || b.time > closeSec) continue;
+    if (isSameMinute) {
+      if (b.time > openSec || b.time + step <= openSec) continue;
+    } else {
+      // Strictly exclude pre-entry bars (end <= openSec) and post-exit bars (start >= closeSec).
+      if (b.time + step <= openSec || b.time >= closeSec) continue;
+    }
     if (
       !Number.isFinite(b.high) ||
       !Number.isFinite(b.low) ||
@@ -265,6 +250,9 @@ export function computeDeliveryExcursions(
       b.low <= 0
     ) {
       continue;
+    }
+    if (step > 60 && (b.time < openSec || b.time + step > closeSec)) {
+      hasStraddle = true;
     }
     if (b.high > maxHigh) maxHigh = b.high;
     if (b.low < minLow) minLow = b.low;
@@ -288,7 +276,7 @@ export function computeDeliveryExcursions(
   const maePct = Math.min(0, rawMae);
   const rewardRisk = maePct < -1e-9 ? mfePct / Math.abs(maePct) : null;
 
-  return { mfePct, maePct, rewardRisk, barCount };
+  return { mfePct, maePct, rewardRisk, barCount, approx: hasStraddle };
 }
 
 export function shortTraderSource(source: TraderSource): string {

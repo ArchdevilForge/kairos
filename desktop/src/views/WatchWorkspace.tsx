@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  Activity,
   Bookmark,
   ChevronDown,
   Columns2,
+  Grid2x2,
   GripHorizontal,
+  Layers,
   LayoutGrid,
   Link2,
   Maximize2,
+  Radar,
   Search,
+  Star,
   Users,
   X,
 } from 'lucide-react';
@@ -20,9 +25,15 @@ import KairosChart, {
 } from '../chart/KairosChart';
 import { syncChartGroup, type SyncChartHandle } from '../chart/syncCharts';
 import { KeyEventsPopover } from '../components/KeyEventsPopover';
+import { ModalShell } from '../components/ModalShell';
+import { PaginationBar } from '../components/PaginationBar';
 import { SegmentedControl, type SegmentedOption } from '../components/SegmentedControl';
+import { ToolbarDropdown } from '../components/ToolbarDropdown';
 import { useToast } from '../components/ToastViewport';
 import { TraderOverlayPanel } from '../components/TraderOverlayPanel';
+import { WatchMultiSymbolGrid } from '../components/WatchMultiSymbolGrid';
+import { WatchScreenerPanel } from '../components/WatchScreenerPanel';
+import { WatchSymbolTabs, type SymbolLeaderBadge, type SymbolTabMeta } from '../components/WatchSymbolTabs';
 import {
   TIMEFRAMES,
   type AnomalyItem,
@@ -34,12 +45,15 @@ import {
   type DrawingKind,
   type MetricsPoint,
   type Notice,
+  type ScreenerItem,
   type SymbolCatalogItem,
   type Timeframe,
   type WatchWorkspaceProps,
+  type WatchlistItem,
 } from '../types/kairos';
 import { useI18n } from '../i18n';
-import { PHASE_LABEL, sameSymbol } from '../utils/doctrine';
+import { createLatestRequestGuard } from '../utils/asyncGuards';
+import { normalizeSymbolKey, PHASE_LABEL, sameSymbol } from '../utils/doctrine';
 import { TIMEFRAME_SECONDS, fmtDateTimeSec, fmtIsoUtc8, fmtPctPoints } from '../utils/format';
 import {
   BUILTIN_TRAIN_EVENTS,
@@ -56,14 +70,14 @@ const HOTKEY_TFS: readonly Timeframe[] = ['1m', '5m', '15m', '1h', '4h'];
 const ALL_WATCH_TFS: readonly Timeframe[] = TIMEFRAMES;
 const EMPTY_ANOMALIES: AnomalyItem[] = [];
 const EMPTY_NOTICES: Notice[] = [];
-const FRESH_CACHE_MS = 15_000;
+const FRESH_CACHE_MS = 90_000;
 const FAST_PAINT_LIMIT = 240;
 const BACKFILL_LIMIT = 560;
 const MULTI_BACKFILL_LIMIT = 260;
 const FULL_BARS_THRESHOLD = 500;
 const PREFETCH_TFS: readonly Timeframe[] = ['15m', '5m', '1h', '4h', '1m', '1d'];
-const PREFETCH_FRESH_MS = 60_000;
-const PREFETCH_DELAY_MS = 350;
+const PREFETCH_FRESH_MS = 180_000;
+const PREFETCH_DELAY_MS = 300;
 const DEFAULT_MULTI_TFS: readonly [Timeframe, Timeframe, Timeframe, Timeframe] = [
   '4h',
   '1h',
@@ -72,6 +86,87 @@ const DEFAULT_MULTI_TFS: readonly [Timeframe, Timeframe, Timeframe, Timeframe] =
 ];
 const MULTI_TFS_STORAGE_KEY = 'kairos.desk.watch.multiTfs';
 const MULTI_SYNC_STORAGE_KEY = 'kairos.desk.watch.multiSync';
+const SYMBOL_TABS_STORAGE_KEY = 'kairos.desk.watch.symbolTabs';
+const PINNED_TABS_STORAGE_KEY = 'kairos.desk.watch.pinnedTabs';
+const MULTI_SYM_MODE_STORAGE_KEY = 'kairos.desk.watch.multiSymbolMode';
+const MULTI_SYMS_STORAGE_KEY = 'kairos.desk.watch.multiSymbols';
+const MULTI_SYM_TFS_STORAGE_KEY = 'kairos.desk.watch.multiSymbolTfs';
+const DEFAULT_MULTI_SYMBOLS: readonly [string, string, string, string] = [
+  'BTC/USDT:USDT',
+  'ETH/USDT:USDT',
+  'SOL/USDT:USDT',
+  'BNB/USDT:USDT',
+];
+const MAX_SYMBOL_TABS = 12;
+
+function readInitialSymbolTabs(activeSymbol: string): string[] {
+  try {
+    const raw = localStorage.getItem(SYMBOL_TABS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const clean = parsed
+          .filter((x): x is string => typeof x === 'string' && x.includes('/') && x.toUpperCase() !== 'MARKET')
+          .slice(0, MAX_SYMBOL_TABS);
+        if (clean.length > 0) {
+          if (!clean.some((s) => sameSymbol(s, activeSymbol))) {
+            return [...clean.slice(-(MAX_SYMBOL_TABS - 1)), activeSymbol];
+          }
+          return clean;
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+  const seed = [activeSymbol];
+  for (const fallback of DEFAULT_MULTI_SYMBOLS) {
+    if (!seed.some((s) => sameSymbol(s, fallback)) && seed.length < 3) {
+      seed.push(fallback);
+    }
+  }
+  return seed;
+}
+
+function readInitialMultiSymbols(activeSymbol: string): [string, string, string, string] {
+  try {
+    const raw = localStorage.getItem(MULTI_SYMS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (
+        Array.isArray(parsed) &&
+        parsed.length === 4 &&
+        parsed.every((x) => typeof x === 'string' && x.includes('/'))
+      ) {
+        return [parsed[0], parsed[1], parsed[2], parsed[3]];
+      }
+    }
+  } catch {
+    // ignore
+  }
+  const list = [activeSymbol];
+  for (const fallback of DEFAULT_MULTI_SYMBOLS) {
+    if (!list.some((s) => sameSymbol(s, fallback)) && list.length < 4) {
+      list.push(fallback);
+    }
+  }
+  return [list[0], list[1] ?? 'ETH/USDT:USDT', list[2] ?? 'SOL/USDT:USDT', list[3] ?? 'BNB/USDT:USDT'];
+}
+
+function readInitialMultiSymbolTfs(): [Timeframe, Timeframe, Timeframe, Timeframe] {
+  try {
+    const raw = localStorage.getItem(MULTI_SYM_TFS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length === 4 && parsed.every(isValidTimeframe)) {
+        return [parsed[0], parsed[1], parsed[2], parsed[3]];
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return ['15m', '15m', '15m', '15m'];
+}
 
 interface MultiTfPreset {
   id: 'doctrine' | 'trend' | 'scalp';
@@ -140,9 +235,35 @@ function anomalyTypeLabel(eventType: string, t: WatchTranslate): string {
       return t('watch.anomaly.fundingAnomaly');
     case 'resonance':
       return t('watch.anomaly.resonance');
+    case 'in_play_breakout':
+      return t('watch.anomaly.inPlayBreakout');
+    case 'in_play_watch':
+      return t('watch.anomaly.inPlayWatch');
     default:
       return eventType;
   }
+}
+
+function extractInPlayTags(
+  data: Record<string, unknown> | undefined,
+  t: WatchTranslate,
+): { dir: string | null; tags: string[] } {
+  if (!data) return { dir: null, tags: [] };
+  const dirRaw = typeof data.direction === 'string' ? data.direction.toLowerCase() : '';
+  const dir = dirRaw === 'long' || dirRaw === 'short' ? dirRaw : null;
+  const tags: string[] = [];
+  const rvol = asFiniteNumber(data.rvol);
+  if (rvol != null && rvol > 0) tags.push(`RVOL ${rvol.toFixed(1)}x`);
+  const rs1h = asFiniteNumber(data.rs_vs_btc_1h_pct);
+  const rs15m = asFiniteNumber(data.rs_vs_btc_15m_pct);
+  const rs = rs1h != null && Math.abs(rs1h) >= Math.abs(rs15m ?? 0) ? rs1h : rs15m;
+  if (rs != null) tags.push(`RS ${fmtPctPoints(rs, 1, true)}`);
+  if (data.box_breakout === true) tags.push(t('watch.anomaly.factorBreakout'));
+  const oiDelta = asFiniteNumber(data.oi_delta_pct);
+  if (data.oi_ready !== false && oiDelta != null && Math.abs(oiDelta) >= 0.1) {
+    tags.push(`OI ${fmtPctPoints(oiDelta, 1, true)}`);
+  }
+  return { dir, tags };
 }
 
 interface ChartSliceState {
@@ -166,6 +287,26 @@ const EMPTY_SLICE: ChartSliceState = {
   error: null,
   errorKey: null,
 };
+
+function barsEqual(a: Bar[], b: Bar[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = a.length - 1; i >= 0; i -= 1) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      x.time !== y.time ||
+      x.open !== y.open ||
+      x.high !== y.high ||
+      x.low !== y.low ||
+      x.close !== y.close ||
+      x.volume !== y.volume
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 function mergeBarsAscending(older: Bar[], current: Bar[]): Bar[] {
   const byTime = new Map<number, Bar>();
@@ -407,6 +548,7 @@ export function WatchWorkspace({
   // Queue drawer closed by default for 100% chart breathing room
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [queueTab, setQueueTab] = useState<QueueTab>('all');
+  const [queuePage, setQueuePage] = useState(1);
   const [selectedQueueId, setSelectedQueueId] = useState<string>('');
   const queueToggleBtnRef = useRef<HTMLButtonElement | null>(null);
   const queueCloseBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -426,6 +568,182 @@ export function WatchWorkspace({
     }
     return undefined;
   }, [drawerOpen]);
+
+  // Right slide-over Watchlist & Screener Radar drawer (closed by default)
+  const [screenerOpen, setScreenerOpen] = useState(false);
+  const [screenerItems, setScreenerItems] = useState<ScreenerItem[]>([]);
+  const [watchlistItems, setWatchlistItems] = useState<WatchlistItem[]>([]);
+  const [watchlistPending, setWatchlistPending] = useState<Set<string>>(() => new Set());
+  const watchlistPendingRef = useRef<Set<string>>(new Set());
+  const watchlistItemsRef = useRef<WatchlistItem[]>(watchlistItems);
+  watchlistItemsRef.current = watchlistItems;
+  const watchlistLoadGenRef = useRef(0);
+  const screenerToggleBtnRef = useRef<HTMLButtonElement | null>(null);
+  const screenerCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const screenerDrawerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (screenerOpen) {
+      const timer = window.setTimeout(() => screenerCloseBtnRef.current?.focus(), 10);
+      return () => window.clearTimeout(timer);
+    }
+    if (
+      screenerDrawerRef.current &&
+      document.activeElement &&
+      screenerDrawerRef.current.contains(document.activeElement)
+    ) {
+      screenerToggleBtnRef.current?.focus();
+    }
+    return undefined;
+  }, [screenerOpen]);
+
+  const marketExchange = bootstrap.status.exchange;
+  useEffect(() => {
+    const ac = new AbortController();
+    void client
+      .getScreener(false, ac.signal)
+      .then((res) => {
+        if (!ac.signal.aborted && res.items?.length) {
+          setScreenerItems(res.items);
+        }
+      })
+      .catch(() => {
+        // Non-blocking background leader badge seed.
+      });
+    return () => ac.abort();
+  }, [client, marketExchange]);
+
+  const leaderBadges = useMemo(() => {
+    const map = new Map<string, SymbolLeaderBadge>();
+    for (const item of screenerItems) {
+      map.set(normalizeSymbolKey(item.symbol), {
+        tier: item.leader_tier ?? 'follower',
+        sector: item.sector,
+        isNew: Boolean(item.is_new_listing),
+        isSectorLeader: Boolean(item.is_sector_leader),
+      });
+    }
+    return map;
+  }, [screenerItems]);
+
+  const tabMetaMap = useMemo(() => {
+    const map = new Map<string, SymbolTabMeta>();
+    for (const item of screenerItems) {
+      map.set(normalizeSymbolKey(item.symbol), {
+        price: item.price,
+        change24hPct: item.change_24h_pct,
+        rsVsBtc24hPct: item.rs_vs_btc_24h_pct,
+        recTier: item.rec_tier,
+        fitScore: item.fit_score,
+        sector: item.sector,
+      });
+    }
+    return map;
+  }, [screenerItems]);
+
+  const watchlistKeySet = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of watchlistItems) {
+      set.add(normalizeSymbolKey(item.symbol));
+    }
+    return set;
+  }, [watchlistItems]);
+
+  const activeLeaderBadge = useMemo(
+    () => leaderBadges.get(normalizeSymbolKey(activeSymbol)) ?? null,
+    [activeSymbol, leaderBadges],
+  );
+
+  useEffect(() => {
+    const ac = new AbortController();
+    const loadGen = watchlistLoadGenRef.current;
+    void client
+      .listWatchlist(ac.signal)
+      .then((items) => {
+        if (ac.signal.aborted || loadGen !== watchlistLoadGenRef.current) return;
+        setWatchlistItems(items);
+      })
+      .catch((err) => {
+        if (ac.signal.aborted) return;
+        console.warn('加载自选失败', err);
+      });
+    return () => ac.abort();
+  }, [client, marketExchange]);
+
+  const activeSymbolNorm = normalizeSymbolKey(activeSymbol);
+  const activeIsMarket = activeSymbolNorm === 'MARKET' || !activeSymbolNorm;
+  const activeWatchlisted = useMemo(
+    () => !activeIsMarket && watchlistItems.some((item) => sameSymbol(item.symbol, activeSymbol)),
+    [activeIsMarket, activeSymbol, watchlistItems],
+  );
+  const activeWatchBusy = watchlistPending.has(activeSymbolNorm);
+
+  const handleToggleWatchlist = useCallback(
+    async (rawSymbol: string) => {
+      const normKey = normalizeSymbolKey(rawSymbol);
+      if (!normKey || normKey === 'MARKET' || watchlistPendingRef.current.has(normKey)) return;
+
+      watchlistLoadGenRef.current += 1;
+      watchlistPendingRef.current.add(normKey);
+      setWatchlistPending(new Set(watchlistPendingRef.current));
+
+      const existing = watchlistItemsRef.current.find((it) => sameSymbol(it.symbol, rawSymbol));
+      const label = shortTicker(existing?.symbol ?? rawSymbol);
+
+      try {
+        if (existing) {
+          setWatchlistItems((prev) => prev.filter((it) => !sameSymbol(it.symbol, existing.symbol)));
+          await client.deleteWatchlistItem(existing.symbol);
+          pushToast({
+            tone: 'info',
+            title: t('watch.watchlist.removed', { symbol: label }),
+            durationMs: 2200,
+          });
+        } else {
+          const optimistic: WatchlistItem = {
+            symbol: rawSymbol,
+            tier: 1,
+            note: '',
+            added_at: Math.floor(Date.now() / 1000),
+          };
+          setWatchlistItems((prev) =>
+            prev.some((it) => sameSymbol(it.symbol, rawSymbol)) ? prev : [optimistic, ...prev],
+          );
+          const saved = await client.upsertWatchlistItem({
+            symbol: rawSymbol,
+            tier: 1,
+            note: '',
+          });
+          setWatchlistItems((prev) =>
+            prev.map((it) => (sameSymbol(it.symbol, rawSymbol) ? saved : it)),
+          );
+          pushToast({
+            tone: 'info',
+            title: t('watch.watchlist.added', { symbol: shortTicker(saved.symbol || rawSymbol) }),
+            durationMs: 2200,
+          });
+        }
+      } catch (err) {
+        if (existing) {
+          setWatchlistItems((prev) =>
+            prev.some((it) => sameSymbol(it.symbol, existing.symbol)) ? prev : [existing, ...prev],
+          );
+        } else {
+          setWatchlistItems((prev) => prev.filter((it) => !sameSymbol(it.symbol, rawSymbol)));
+        }
+        pushToast({
+          tone: 'error',
+          title: t('watch.watchlist.updateFailed'),
+          description: err instanceof Error ? err.message : undefined,
+          durationMs: 3000,
+        });
+      } finally {
+        watchlistPendingRef.current.delete(normKey);
+        setWatchlistPending(new Set(watchlistPendingRef.current));
+      }
+    },
+    [client, pushToast, t],
+  );
 
   // Resizable split ratio (primary pane fraction, persisted on drag end / key adjust)
   const splitContainerRef = useRef<HTMLDivElement | null>(null);
@@ -579,13 +897,249 @@ export function WatchWorkspace({
     }
   }, [timeSync]);
 
+  // Multi-symbol tabs & 4-pair side-by-side grid
+  const [symbolTabs, setSymbolTabs] = useState<string[]>(() => readInitialSymbolTabs(activeSymbol));
+  const [pinnedTabKeys, setPinnedTabKeys] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(PINNED_TABS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((x): x is string => typeof x === 'string' && x.length > 0);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return [];
+  });
+  const [recentlyClosedTabs, setRecentlyClosedTabs] = useState<string[]>([]);
+  const [multiSymbolMode, setMultiSymbolMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(MULTI_SYM_MODE_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [multiSymbols, setMultiSymbols] = useState<[string, string, string, string]>(() =>
+    readInitialMultiSymbols(activeSymbol),
+  );
+  const [multiSymbolTfs, setMultiSymbolTfs] = useState<[Timeframe, Timeframe, Timeframe, Timeframe]>(
+    readInitialMultiSymbolTfs,
+  );
+  const multiSymbolsKey = multiSymbols.join('|');
+  const multiSymbolTfsKey = multiSymbolTfs.join('|');
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SYMBOL_TABS_STORAGE_KEY, JSON.stringify(symbolTabs));
+    } catch {
+      // ignore
+    }
+  }, [symbolTabs]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(PINNED_TABS_STORAGE_KEY, JSON.stringify(pinnedTabKeys));
+    } catch {
+      // ignore
+    }
+  }, [pinnedTabKeys]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(MULTI_SYM_MODE_STORAGE_KEY, String(multiSymbolMode));
+    } catch {
+      // ignore
+    }
+  }, [multiSymbolMode]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(MULTI_SYMS_STORAGE_KEY, JSON.stringify(multiSymbols));
+    } catch {
+      // ignore
+    }
+  }, [multiSymbols]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(MULTI_SYM_TFS_STORAGE_KEY, JSON.stringify(multiSymbolTfs));
+    } catch {
+      // ignore
+    }
+  }, [multiSymbolTfs]);
+  useEffect(() => {
+    if (!activeSymbol || activeSymbol.toUpperCase() === 'MARKET') return;
+    setSymbolTabs((prev) => {
+      if (prev.some((s) => sameSymbol(s, activeSymbol))) return prev;
+      return [...prev.slice(-(MAX_SYMBOL_TABS - 1)), activeSymbol];
+    });
+  }, [activeSymbol]);
+
+  const handleSelectSymbolTab = useCallback(
+    (sym: string) => {
+      setMultiSymbolMode(false);
+      onSelectSymbol(sym);
+    },
+    [onSelectSymbol],
+  );
+  const handleAddSymbolTab = useCallback(
+    (sym: string) => {
+      setMultiSymbolMode(false);
+      setSymbolTabs((prev) => {
+        if (prev.some((s) => sameSymbol(s, sym))) return prev;
+        return [...prev.slice(-(MAX_SYMBOL_TABS - 1)), sym];
+      });
+      onSelectSymbol(sym);
+    },
+    [onSelectSymbol],
+  );
+  const handleCloseSymbolTab = useCallback(
+    (sym: string) => {
+      const norm = normalizeSymbolKey(sym);
+      if (pinnedTabKeys.includes(norm) || symbolTabs.length <= 1) return;
+      const idx = symbolTabs.findIndex((s) => sameSymbol(s, sym));
+      if (idx < 0) return;
+      const next = symbolTabs.filter((_, i) => i !== idx);
+      setSymbolTabs(next);
+      setRecentlyClosedTabs((hist) =>
+        [sym, ...hist.filter((h) => !sameSymbol(h, sym))].slice(0, 8),
+      );
+      if (sameSymbol(sym, activeSymbol)) {
+        const fallback = next[Math.min(idx, next.length - 1)] ?? next[0];
+        if (fallback) onSelectSymbol(fallback);
+      }
+    },
+    [symbolTabs, activeSymbol, onSelectSymbol, pinnedTabKeys],
+  );
+  const handleCloseOtherTabs = useCallback(
+    (keepSym: string) => {
+      const pinnedSet = new Set(pinnedTabKeys);
+      const closed = symbolTabs.filter(
+        (s) => !sameSymbol(s, keepSym) && !pinnedSet.has(normalizeSymbolKey(s)),
+      );
+      const next = symbolTabs.filter(
+        (s) => sameSymbol(s, keepSym) || pinnedSet.has(normalizeSymbolKey(s)),
+      );
+      const finalNext = next.length > 0 ? next : [keepSym];
+      setSymbolTabs(finalNext);
+      if (closed.length > 0) {
+        const rev = closed.slice().reverse();
+        setRecentlyClosedTabs((hist) =>
+          [...rev, ...hist.filter((h) => !closed.some((c) => sameSymbol(c, h)))].slice(0, 8),
+        );
+      }
+      if (!finalNext.some((s) => sameSymbol(s, activeSymbol))) {
+        onSelectSymbol(keepSym);
+      }
+    },
+    [symbolTabs, activeSymbol, onSelectSymbol, pinnedTabKeys],
+  );
+  const handleCloseRightTabs = useCallback(
+    (pivotSym: string) => {
+      const idx = symbolTabs.findIndex((s) => sameSymbol(s, pivotSym));
+      if (idx < 0) return;
+      const pinnedSet = new Set(pinnedTabKeys);
+      const closed: string[] = [];
+      const next = symbolTabs.filter((s, i) => {
+        if (i <= idx || pinnedSet.has(normalizeSymbolKey(s))) return true;
+        closed.push(s);
+        return false;
+      });
+      setSymbolTabs(next);
+      if (closed.length > 0) {
+        const rev = closed.slice().reverse();
+        setRecentlyClosedTabs((hist) =>
+          [...rev, ...hist.filter((h) => !closed.some((c) => sameSymbol(c, h)))].slice(0, 8),
+        );
+      }
+      if (!next.some((s) => sameSymbol(s, activeSymbol))) {
+        onSelectSymbol(pivotSym);
+      }
+    },
+    [symbolTabs, activeSymbol, onSelectSymbol, pinnedTabKeys],
+  );
+  const handleTogglePinTab = useCallback(
+    (sym: string) => {
+      const norm = normalizeSymbolKey(sym);
+      const has = pinnedTabKeys.includes(norm);
+      const nextPins = has ? pinnedTabKeys.filter((k) => k !== norm) : [...pinnedTabKeys, norm];
+      const nextSet = new Set(nextPins);
+      setPinnedTabKeys(nextPins);
+      setSymbolTabs((tabs) => {
+        const pinned = tabs.filter((s) => nextSet.has(normalizeSymbolKey(s)));
+        const unpinned = tabs.filter((s) => !nextSet.has(normalizeSymbolKey(s)));
+        return [...pinned, ...unpinned];
+      });
+    },
+    [pinnedTabKeys],
+  );
+  const handleReorderTabs = useCallback(
+    (fromSym: string, toSym: string) => {
+      const pinnedSet = new Set(pinnedTabKeys);
+      if (
+        pinnedSet.has(normalizeSymbolKey(fromSym)) !==
+        pinnedSet.has(normalizeSymbolKey(toSym))
+      ) {
+        return;
+      }
+      setSymbolTabs((prev) => {
+        const fromIdx = prev.findIndex((s) => sameSymbol(s, fromSym));
+        const toIdx = prev.findIndex((s) => sameSymbol(s, toSym));
+        if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return prev;
+        const copy = prev.slice();
+        const [moved] = copy.splice(fromIdx, 1);
+        copy.splice(toIdx, 0, moved);
+        return copy;
+      });
+    },
+    [pinnedTabKeys],
+  );
+  const handleReopenClosedTab = useCallback(
+    (specific?: string) => {
+      const target = specific ?? recentlyClosedTabs[0];
+      if (!target) return;
+      setRecentlyClosedTabs((hist) => hist.filter((h) => !sameSymbol(h, target)));
+      handleAddSymbolTab(target);
+    },
+    [recentlyClosedTabs, handleAddSymbolTab],
+  );
+  const handleSendTabToGrid = useCallback((sym: string) => {
+    setMultiSymbols((prev) => {
+      if (prev.some((s) => sameSymbol(s, sym))) return prev;
+      return [prev[0], prev[1], prev[2], sym];
+    });
+    setMultiSymbolMode(true);
+  }, []);
+  const handleCopyTabSymbol = useCallback(
+    (sym: string) => {
+      const clean = sym.replace(/:USDT$/i, '');
+      void navigator.clipboard
+        ?.writeText(clean)
+        .then(() => {
+          pushToast({
+            tone: 'info',
+            title: t('watch.tabs.copied', { symbol: clean }),
+            durationMs: 1800,
+          });
+        })
+        .catch(() => {});
+    },
+    [pushToast, t],
+  );
+
   const uniqueMultiTfs = useMemo(() => Array.from(new Set(multiTfs)), [multiTfs]);
   const uniqueMultiTfsKey = uniqueMultiTfs.join(',');
 
-  // Chart data slices
+  // Chart data slices (paired with live refs so WS events never read stale React state)
   const [primarySlice, setPrimarySlice] = useState<ChartSliceState>(EMPTY_SLICE);
+  const primarySliceRef = useRef<ChartSliceState>(primarySlice);
+  primarySliceRef.current = primarySlice;
   const [compareSlice, setCompareSlice] = useState<ChartSliceState>(EMPTY_SLICE);
+  const compareSliceRef = useRef<ChartSliceState>(compareSlice);
+  compareSliceRef.current = compareSlice;
   const [multiSlices, setMultiSlices] = useState<Partial<Record<Timeframe, ChartSliceState>>>({});
+  const multiSlicesRef = useRef<Partial<Record<Timeframe, ChartSliceState>>>(multiSlices);
+  multiSlicesRef.current = multiSlices;
+  const pendingJumpRef = useRef<{ symbol: string; tf: Timeframe } | null>(null);
+  const jumpGuardRef = useRef(createLatestRequestGuard());
   const [drawings, setDrawings] = useState<ChartDrawingItem[]>([]);
   const [compareDrawings, setCompareDrawings] = useState<ChartDrawingItem[]>([]);
 
@@ -750,6 +1304,15 @@ export function WatchWorkspace({
   // Load primary chart bars whenever activeSymbol or activeTf changes (0ms instant from shared cache)
   useEffect(() => {
     if (multiTfMode) return;
+    const pendingJump = pendingJumpRef.current;
+    if (
+      pendingJump &&
+      sameSymbol(pendingJump.symbol, activeSymbol) &&
+      pendingJump.tf === activeTf
+    ) {
+      pendingJumpRef.current = null;
+      return;
+    }
     let cancelled = false;
     const ac = new AbortController();
     const key = `${activeSymbol}|${activeTf}`;
@@ -758,7 +1321,7 @@ export function WatchWorkspace({
     const cached = getCachedSlice(activeSymbol, activeTf);
     const hasCached = Boolean(cached && cached.bars.length > 0);
     if (cached && cached.bars.length > 0) {
-      setPrimarySlice({
+      const nextSlice: ChartSliceState = {
         bars: cached.bars,
         metrics: [],
         marketCycle: cached.marketCycle,
@@ -767,9 +1330,13 @@ export function WatchWorkspace({
         loadingMore: false,
         error: null,
         errorKey: null,
-      });
+      };
+      primarySliceRef.current = nextSlice;
+      setPrimarySlice(nextSlice);
     } else {
-      setPrimarySlice({ ...EMPTY_SLICE, loading: true });
+      const nextSlice: ChartSliceState = { ...EMPTY_SLICE, loading: true };
+      primarySliceRef.current = nextSlice;
+      setPrimarySlice(nextSlice);
     }
 
     const isFreshFull = Boolean(
@@ -819,10 +1386,12 @@ export function WatchWorkspace({
           if (!sameSymbol(sym, activeSymbol)) {
             setCachedSlice(sym, activeTf, nextEntry);
           }
-          setPrimarySlice((prev) => ({
-            ...prev,
+          const nextBackfillSlice: ChartSliceState = {
+            ...primarySliceRef.current,
             bars: mergedAll,
-          }));
+          };
+          primarySliceRef.current = nextBackfillSlice;
+          setPrimarySlice(nextBackfillSlice);
         })
         .catch(() => {
           // Non-fatal: first-paint bars remain visible.
@@ -867,7 +1436,7 @@ export function WatchWorkspace({
           setCachedSlice(resolvedSym, activeTf, cacheEntry);
           onSelectSymbol(resolvedSym);
         }
-        setPrimarySlice({
+        const nextSlice: ChartSliceState = {
           bars: mergedBars,
           metrics: res.metrics ?? [],
           marketCycle,
@@ -876,20 +1445,23 @@ export function WatchWorkspace({
           loadingMore: false,
           error: null,
           errorKey: null,
-        });
+        };
+        primarySliceRef.current = nextSlice;
+        setPrimarySlice(nextSlice);
         if (needBackfill && loaded.length > 0) {
           silentBackfill(targetSym, loaded[0].time);
         }
       })
       .catch((err) => {
         if (cancelled) return;
-        if (hasCached) return;
-        setPrimarySlice((prev) => ({
-          ...prev,
+        const nextSlice: ChartSliceState = {
+          ...primarySliceRef.current,
           loading: false,
           error: err instanceof Error ? err.message : null,
           errorKey: err instanceof Error ? null : 'watch.error.loadBars',
-        }));
+        };
+        primarySliceRef.current = nextSlice;
+        setPrimarySlice(nextSlice);
       });
 
     return () => {
@@ -897,6 +1469,52 @@ export function WatchWorkspace({
       ac.abort();
     };
   }, [client, activeSymbol, activeTf, multiTfMode, getCachedSlice, setCachedSlice, onSelectSymbol]);
+
+  const hasPrimaryBars = primarySlice.bars.length > 0;
+  // Silently warm up to 4 inactive open symbol tabs so switching tabs is 0ms instant.
+  useEffect(() => {
+    if (symbolTabs.length <= 1 || !hasPrimaryBars) return;
+    let cancelled = false;
+    const ac = new AbortController();
+    const timer = window.setTimeout(() => {
+      const inactive = symbolTabs
+        .filter((sym) => !sameSymbol(sym, activeSymbol))
+        .slice(0, 4);
+      for (const sym of inactive) {
+        const existing = getCachedSlice(sym, activeTf);
+        if (existing && existing.bars.length > 0 && Date.now() - existing.updatedAt < PREFETCH_FRESH_MS) {
+          continue;
+        }
+        void client
+          .getMarketBars({
+            symbol: sym,
+            tf: activeTf,
+            limit: FAST_PAINT_LIMIT,
+            includeCycle: false,
+            useWindowCache: true,
+            signal: ac.signal,
+          })
+          .then((res) => {
+            if (cancelled || !res.bars || res.bars.length === 0) return;
+            const prev = getCachedSlice(sym, activeTf);
+            setCachedSlice(sym, activeTf, {
+              bars: res.bars,
+              marketCycle: prev?.marketCycle ?? null,
+              symbolCycle: prev?.symbolCycle ?? null,
+              fullLoaded: prev?.fullLoaded ?? false,
+            });
+          })
+          .catch(() => {
+            // Non-blocking background warm-up.
+          });
+      }
+    }, 600);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      ac.abort();
+    };
+  }, [client, symbolTabs, activeSymbol, activeTf, hasPrimaryBars, getCachedSlice, setCachedSlice]);
 
   // Load all unique multi-timeframe slices when multiTfMode is active
   useEffect(() => {
@@ -934,6 +1552,7 @@ export function WatchWorkspace({
         initial[tf] = { ...EMPTY_SLICE, loading: true };
       }
     });
+    multiSlicesRef.current = { ...multiSlicesRef.current, ...initial };
     setMultiSlices((prev) => ({ ...prev, ...initial }));
 
     const silentBackfillMulti = (sym: string, tf: Timeframe, oldestTime: number) => {
@@ -971,12 +1590,14 @@ export function WatchWorkspace({
           if (!sameSymbol(sym, activeSymbol)) {
             setCachedSlice(sym, tf, nextEntry);
           }
+          const nextMultiSlice: ChartSliceState = {
+            ...(multiSlicesRef.current[tf] ?? EMPTY_SLICE),
+            bars: mergedAll,
+          };
+          multiSlicesRef.current = { ...multiSlicesRef.current, [tf]: nextMultiSlice };
           setMultiSlices((prev) => ({
             ...prev,
-            [tf]: {
-              ...(prev[tf] ?? EMPTY_SLICE),
-              bars: mergedAll,
-            },
+            [tf]: nextMultiSlice,
           }));
         })
         .catch(() => {
@@ -987,7 +1608,6 @@ export function WatchWorkspace({
     uniqueMultiTfs.forEach((tf, idx) => {
       if (skipFetch.has(tf)) return;
       const key = `${activeSymbol}|${tf}`;
-      const hasCached = Boolean(getCachedSlice(activeSymbol, tf)?.bars.length);
       client
         .getMarketBars({
           symbol: activeSymbol,
@@ -1034,34 +1654,32 @@ export function WatchWorkspace({
               onSelectSymbol(resolvedSym);
             }
           }
-          setMultiSlices((prev) => ({
-            ...prev,
-            [tf]: {
-              bars: mergedBars,
-              metrics: res.metrics ?? [],
-              marketCycle,
-              symbolCycle,
-              loading: false,
-              loadingMore: false,
-              error: null,
-              errorKey: null,
-            },
-          }));
+          const nextSlice: ChartSliceState = {
+            bars: mergedBars,
+            metrics: res.metrics ?? [],
+            marketCycle,
+            symbolCycle,
+            loading: false,
+            loadingMore: false,
+            error: null,
+            errorKey: null,
+          };
+          multiSlicesRef.current = { ...multiSlicesRef.current, [tf]: nextSlice };
+          setMultiSlices((prev) => ({ ...prev, [tf]: nextSlice }));
           if (needBackfill && loaded.length > 0) {
             silentBackfillMulti(targetSym, tf, loaded[0].time);
           }
         })
         .catch((err) => {
-          if (cancelled || hasCached) return;
-          setMultiSlices((prev) => ({
-            ...prev,
-            [tf]: {
-              ...(prev[tf] ?? EMPTY_SLICE),
-              loading: false,
-              error: err instanceof Error ? err.message : null,
-              errorKey: err instanceof Error ? null : 'watch.error.loadBars',
-            },
-          }));
+          if (cancelled) return;
+          const nextSlice: ChartSliceState = {
+            ...(multiSlicesRef.current[tf] ?? EMPTY_SLICE),
+            loading: false,
+            error: err instanceof Error ? err.message : null,
+            errorKey: err instanceof Error ? null : 'watch.error.loadBars',
+          };
+          multiSlicesRef.current = { ...multiSlicesRef.current, [tf]: nextSlice };
+          setMultiSlices((prev) => ({ ...prev, [tf]: nextSlice }));
         });
     });
 
@@ -1100,7 +1718,7 @@ export function WatchWorkspace({
     const cached = getCachedSlice(compareSymbol, compareTf);
     const hasCached = Boolean(cached && cached.bars.length > 0);
     if (cached && cached.bars.length > 0) {
-      setCompareSlice({
+      const nextSlice: ChartSliceState = {
         bars: cached.bars,
         metrics: [],
         marketCycle: cached.marketCycle,
@@ -1109,9 +1727,13 @@ export function WatchWorkspace({
         loadingMore: false,
         error: null,
         errorKey: null,
-      });
+      };
+      compareSliceRef.current = nextSlice;
+      setCompareSlice(nextSlice);
     } else {
-      setCompareSlice({ ...EMPTY_SLICE, loading: true });
+      const nextSlice: ChartSliceState = { ...EMPTY_SLICE, loading: true };
+      compareSliceRef.current = nextSlice;
+      setCompareSlice(nextSlice);
     }
 
     const isFreshFull = Boolean(
@@ -1160,10 +1782,12 @@ export function WatchWorkspace({
           if (!sameSymbol(sym, compareSymbol)) {
             setCachedSlice(sym, compareTf, nextEntry);
           }
-          setCompareSlice((prev) => ({
-            ...prev,
+          const nextBackfillSlice: ChartSliceState = {
+            ...compareSliceRef.current,
             bars: mergedAll,
-          }));
+          };
+          compareSliceRef.current = nextBackfillSlice;
+          setCompareSlice(nextBackfillSlice);
         })
         .catch(() => {
           // Non-fatal: first-paint bars remain visible.
@@ -1212,7 +1836,7 @@ export function WatchWorkspace({
           setCachedSlice(resolvedSym, compareTf, cacheEntry);
           setCompareSymbol(resolvedSym);
         }
-        setCompareSlice({
+        const nextSlice: ChartSliceState = {
           bars: mergedBars,
           metrics: res.metrics ?? [],
           marketCycle,
@@ -1221,19 +1845,23 @@ export function WatchWorkspace({
           loadingMore: false,
           error: null,
           errorKey: null,
-        });
+        };
+        compareSliceRef.current = nextSlice;
+        setCompareSlice(nextSlice);
         if (needBackfill && loaded.length > 0) {
           silentBackfillCompare(targetSym, loaded[0].time);
         }
       })
       .catch((err) => {
-        if (cancelled || hasCached) return;
-        setCompareSlice((prev) => ({
-          ...prev,
+        if (cancelled) return;
+        const nextSlice: ChartSliceState = {
+          ...compareSliceRef.current,
           loading: false,
           error: err instanceof Error ? err.message : null,
           errorKey: err instanceof Error ? null : 'watch.error.loadCompareBars',
-        }));
+        };
+        compareSliceRef.current = nextSlice;
+        setCompareSlice(nextSlice);
       });
 
     return () => {
@@ -1263,12 +1891,26 @@ export function WatchWorkspace({
 
   type SliceUpdater = (updater: (prev: ChartSliceState) => ChartSliceState) => void;
 
+  const updatePrimarySlice = useCallback<SliceUpdater>((updater) => {
+    const next = updater(primarySliceRef.current);
+    primarySliceRef.current = next;
+    setPrimarySlice(next);
+  }, []);
+
+  const updateCompareSlice = useCallback<SliceUpdater>((updater) => {
+    const next = updater(compareSliceRef.current);
+    compareSliceRef.current = next;
+    setCompareSlice(next);
+  }, []);
+
   const makeMultiSetter = useCallback(
     (tf: Timeframe): SliceUpdater =>
       (updater) => {
+        const next = updater(multiSlicesRef.current[tf] ?? EMPTY_SLICE);
+        multiSlicesRef.current = { ...multiSlicesRef.current, [tf]: next };
         setMultiSlices((prev) => ({
           ...prev,
-          [tf]: updater(prev[tf] ?? EMPTY_SLICE),
+          [tf]: next,
         }));
       },
     [],
@@ -1346,14 +1988,14 @@ export function WatchWorkspace({
         (next) => {
           primaryHistoryRef.current = next;
         },
-        setPrimarySlice,
+        updatePrimarySlice,
         () =>
           !paneRef.current.multiTfMode &&
           sameSymbol(paneRef.current.activeSymbol, activeSymbol) &&
           paneRef.current.activeTf === activeTf,
       );
     },
-    [loadOlderWithGuard, activeSymbol, activeTf],
+    [loadOlderWithGuard, activeSymbol, activeTf, updatePrimarySlice],
   );
 
   const loadMoreCompare = useCallback(
@@ -1367,7 +2009,7 @@ export function WatchWorkspace({
         (next) => {
           compareHistoryRef.current = next;
         },
-        setCompareSlice,
+        updateCompareSlice,
         () =>
           !paneRef.current.multiTfMode &&
           paneRef.current.splitMode &&
@@ -1375,7 +2017,7 @@ export function WatchWorkspace({
           paneRef.current.compareTf === compareTf,
       );
     },
-    [loadOlderWithGuard, splitMode, compareSymbol, compareTf],
+    [loadOlderWithGuard, splitMode, compareSymbol, compareTf, updateCompareSlice],
   );
 
   const loadMoreMultiTf = useCallback(
@@ -1450,7 +2092,7 @@ export function WatchWorkspace({
           }));
         })
         .catch(() => {
-          // Keep existing bars if backfill fails; pending gap bar falls through below.
+          // Keep existing bars if backfill fails; do not permanently bridge the gap below.
         })
         .finally(() => {
           const cur = refreshGuardRef.current.get(key);
@@ -1462,18 +2104,22 @@ export function WatchWorkspace({
           pendingGapBarRef.current.delete(key);
           if (!pending.isCurrent()) return;
           const tfSec = TIMEFRAME_SECONDS[tf] ?? 300;
-          const anchor =
-            refreshedLastTime > 0
-              ? refreshedLastTime
-              : (getCachedSlice(sym, tf)?.bars.slice(-1)[0]?.time ?? 0);
-          const stillGapped = anchor > 0 && pending.bar.time - anchor > tfSec * 1.5;
-          if (stillGapped) {
-            gapFallbackAnchorRef.current.set(key, anchor);
-          }
           const prevCached = getCachedSlice(sym, tf);
           pending.setter((prev) => {
             if (prev.loading && prev.bars.length === 0) return prev;
-            const nextBars = upsertBar(prev.bars, pending.bar, tfSec, stillGapped);
+            const curAnchor = prev.bars[prev.bars.length - 1]?.time ?? 0;
+            const isGap = curAnchor > 0 && pending.bar.time - curAnchor > tfSec * 1.5;
+            let allowGap = false;
+            if (isGap) {
+              // Only bridge a gap when REST actually returned bars and still had none
+              // before pending.bar (e.g. a real trading halt). Never hide holes on error/empty.
+              if (refreshedLastTime <= 0) return prev;
+              if (pending.bar.time - refreshedLastTime > tfSec * 1.5) {
+                gapFallbackAnchorRef.current.set(key, refreshedLastTime);
+                allowGap = true;
+              }
+            }
+            const nextBars = upsertBar(prev.bars, pending.bar, tfSec, allowGap);
             if (nextBars === prev.bars) return prev;
             setCachedSlice(sym, tf, {
               bars: nextBars,
@@ -1490,12 +2136,27 @@ export function WatchWorkspace({
     [client, getCachedSlice, setCachedSlice],
   );
 
-  // Subscribe WebSocket to primary (+ optional compare or 4-pane multi-TF) symbol & timeframes
+  // Subscribe WebSocket to primary (+ optional compare, 4-pane multi-TF, or 4-pair multi-symbol)
   useEffect(() => {
-    const subs: Array<{ symbol: string; tfs: Timeframe[] }> = multiTfMode
-      ? [{ symbol: activeSymbol, tfs: uniqueMultiTfs }]
-      : [{ symbol: activeSymbol, tfs: [activeTf] }];
-    if (!multiTfMode && splitMode && compareSymbol) {
+    const subs: Array<{ symbol: string; tfs: Timeframe[] }> = multiSymbolMode
+      ? (() => {
+          const bySym = new Map<string, Timeframe[]>();
+          for (let i = 0; i < 4; i += 1) {
+            const sym = multiSymbols[i];
+            const tf = multiSymbolTfs[i];
+            const existing = bySym.get(sym);
+            if (existing) {
+              if (!existing.includes(tf)) existing.push(tf);
+            } else {
+              bySym.set(sym, [tf]);
+            }
+          }
+          return Array.from(bySym.entries()).map(([symbol, tfs]) => ({ symbol, tfs }));
+        })()
+      : multiTfMode
+        ? [{ symbol: activeSymbol, tfs: uniqueMultiTfs }]
+        : [{ symbol: activeSymbol, tfs: [activeTf] }];
+    if (!multiSymbolMode && !multiTfMode && splitMode && compareSymbol) {
       if (sameSymbol(compareSymbol, activeSymbol)) {
         if (compareTf !== activeTf) {
           subs[0].tfs.push(compareTf);
@@ -1543,8 +2204,7 @@ export function WatchWorkspace({
             return;
           }
           pendingGapBarRef.current.delete(key);
-          gapFallbackAnchorRef.current.set(key, lastTime);
-          allowGap = true;
+          return;
         }
       }
       const prevCached = getCachedSlice(sym, tf);
@@ -1571,23 +2231,28 @@ export function WatchWorkspace({
         const prevCached = getCachedSlice(evt.symbol, evt.tf);
         if (prevCached) {
           const nextCachedBars = mergeLatestBars(prevCached.bars, incoming, tfSec);
-          setCachedSlice(evt.symbol, evt.tf, {
-            bars: nextCachedBars,
-            marketCycle: prevCached.marketCycle,
-            symbolCycle: prevCached.symbolCycle,
-            fullLoaded: prevCached.fullLoaded || nextCachedBars.length >= FULL_BARS_THRESHOLD,
-          });
+          if (!barsEqual(prevCached.bars, nextCachedBars)) {
+            setCachedSlice(evt.symbol, evt.tf, {
+              bars: nextCachedBars,
+              marketCycle: prevCached.marketCycle,
+              symbolCycle: prevCached.symbolCycle,
+              fullLoaded: prevCached.fullLoaded || nextCachedBars.length >= FULL_BARS_THRESHOLD,
+            });
+          }
         }
         const applyBarsUpdate = (symKey: string, setter: SliceUpdater) => {
           setter((prev) => {
             const nextBars = mergeLatestBars(prev.bars, incoming, tfSec);
-            if (nextBars === prev.bars && !prev.loading) return prev;
-            setCachedSlice(symKey, evt.tf, {
-              bars: nextBars,
-              marketCycle: prev.marketCycle,
-              symbolCycle: prev.symbolCycle,
-              fullLoaded: nextBars.length >= FULL_BARS_THRESHOLD,
-            });
+            const sameBars = barsEqual(prev.bars, nextBars);
+            if (sameBars && !prev.loading && !prev.error && !prev.errorKey) return prev;
+            if (!sameBars) {
+              setCachedSlice(symKey, evt.tf, {
+                bars: nextBars,
+                marketCycle: prev.marketCycle,
+                symbolCycle: prev.symbolCycle,
+                fullLoaded: nextBars.length >= FULL_BARS_THRESHOLD,
+              });
+            }
             return {
               ...prev,
               bars: nextBars,
@@ -1604,10 +2269,10 @@ export function WatchWorkspace({
           return;
         }
         if (sameSymbol(evt.symbol, activeSymbol) && evt.tf === activeTf) {
-          applyBarsUpdate(activeSymbol, setPrimarySlice);
+          applyBarsUpdate(activeSymbol, updatePrimarySlice);
         }
         if (splitMode && sameSymbol(evt.symbol, compareSymbol) && evt.tf === compareTf) {
-          applyBarsUpdate(compareSymbol, setCompareSlice);
+          applyBarsUpdate(compareSymbol, updateCompareSlice);
         }
         return;
       }
@@ -1633,7 +2298,7 @@ export function WatchWorkspace({
           primaryTfSec,
           primaryLastTimeRef.current,
           evt.bar,
-          setPrimarySlice,
+          updatePrimarySlice,
           isPrimaryCurrent,
         );
       }
@@ -1644,7 +2309,7 @@ export function WatchWorkspace({
           compareTfSec,
           compareLastTimeRef.current,
           evt.bar,
-          setCompareSlice,
+          updateCompareSlice,
           isCompareCurrent,
         );
       }
@@ -1666,10 +2331,10 @@ export function WatchWorkspace({
         return;
       }
       gapFallbackAnchorRef.current.delete(`${activeSymbol}|${activeTf}`);
-      refreshLatestFor(activeSymbol, activeTf, setPrimarySlice, isPrimaryCurrent, true);
+      refreshLatestFor(activeSymbol, activeTf, updatePrimarySlice, isPrimaryCurrent, true);
       if (splitMode && compareSymbol) {
         gapFallbackAnchorRef.current.delete(`${compareSymbol}|${compareTf}`);
-        refreshLatestFor(compareSymbol, compareTf, setCompareSlice, isCompareCurrent, true);
+        refreshLatestFor(compareSymbol, compareTf, updateCompareSlice, isCompareCurrent, true);
       }
     });
 
@@ -1689,7 +2354,7 @@ export function WatchWorkspace({
       }
       if (primaryLastTimeRef.current > 0 && nowSec - primaryLastTimeRef.current >= primaryTfSec) {
         gapFallbackAnchorRef.current.delete(`${activeSymbol}|${activeTf}`);
-        refreshLatestFor(activeSymbol, activeTf, setPrimarySlice, isPrimaryCurrent);
+        refreshLatestFor(activeSymbol, activeTf, updatePrimarySlice, isPrimaryCurrent);
       }
       if (
         splitMode &&
@@ -1698,7 +2363,7 @@ export function WatchWorkspace({
         nowSec - compareLastTimeRef.current >= compareTfSec
       ) {
         gapFallbackAnchorRef.current.delete(`${compareSymbol}|${compareTf}`);
-        refreshLatestFor(compareSymbol, compareTf, setCompareSlice, isCompareCurrent);
+        refreshLatestFor(compareSymbol, compareTf, updateCompareSlice, isCompareCurrent);
       }
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -1716,10 +2381,15 @@ export function WatchWorkspace({
     compareSymbol,
     compareTf,
     multiTfMode,
+    multiSymbolMode,
+    multiSymbolsKey,
+    multiSymbolTfsKey,
     uniqueMultiTfsKey,
     getCachedSlice,
     setCachedSlice,
     refreshLatestFor,
+    updatePrimarySlice,
+    updateCompareSlice,
     makeMultiSetter,
   ]);
 
@@ -1817,7 +2487,7 @@ export function WatchWorkspace({
     refreshLatestFor(
       p.activeSymbol,
       p.activeTf,
-      setPrimarySlice,
+      updatePrimarySlice,
       () =>
         !paneRef.current.multiTfMode &&
         sameSymbol(paneRef.current.activeSymbol, p.activeSymbol) &&
@@ -1828,7 +2498,7 @@ export function WatchWorkspace({
       refreshLatestFor(
         p.compareSymbol,
         p.compareTf,
-        setCompareSlice,
+        updateCompareSlice,
         () =>
           !paneRef.current.multiTfMode &&
           paneRef.current.splitMode &&
@@ -1837,7 +2507,7 @@ export function WatchWorkspace({
         true,
       );
     }
-  }, [bootstrap.status.proxy_url, refreshLatestFor, makeMultiSetter]);
+  }, [client, bootstrap.status.proxy_url, refreshLatestFor, updatePrimarySlice, updateCompareSlice, makeMultiSetter]);
 
   // Synchronize Top/Bottom dual charts (re-attaches cleanly once both have bars)
   useEffect(() => {
@@ -2028,6 +2698,7 @@ export function WatchWorkspace({
     splitMode,
     multiTfMode,
     drawerOpen,
+    screenerOpen,
   });
   hotkeyRef.current = {
     queueItems,
@@ -2039,12 +2710,19 @@ export function WatchWorkspace({
     splitMode,
     multiTfMode,
     drawerOpen,
+    screenerOpen,
   };
 
-  // Keyboard shortcuts (1-5 TFs, s split, m multi-TF, j/k nav, Esc close queue drawer)
+  // Keyboard shortcuts (1-5 TFs, s split, m multi-TF, j/k nav, Esc close drawers)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'Escape' && hotkeyRef.current.screenerOpen) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setScreenerOpen(false);
+        return;
+      }
       if (e.key === 'Escape' && hotkeyRef.current.drawerOpen) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -2150,6 +2828,23 @@ export function WatchWorkspace({
     );
   }, [bootstrap.status.available_symbols, bootstrap.status.symbols]);
 
+  const tabCandidateSymbols = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    const push = (sym: string | undefined) => {
+      if (!sym) return;
+      const norm = normalizeSymbolKey(sym);
+      if (!norm || norm === 'MARKET' || seen.has(norm)) return;
+      seen.add(norm);
+      out.push(sym);
+    };
+    for (const item of watchlistItems) push(item.symbol);
+    for (const item of screenerItems) push(item.symbol);
+    for (const sym of cryptoSymbols) push(sym);
+    for (const sym of symbolTabs) push(sym);
+    return out;
+  }, [watchlistItems, screenerItems, cryptoSymbols, symbolTabs]);
+
   // Shared key events & chart annotations for Watch
   const allKeyEvents = useMemo<TrainKeyEvent[]>(
     () => [...customEvents, ...BUILTIN_TRAIN_EVENTS].sort((a, b) => b.time - a.time),
@@ -2205,12 +2900,17 @@ export function WatchWorkspace({
 
   const handleJumpWatchEvent = useCallback(
     async (ev: TrainKeyEvent) => {
+      const token = jumpGuardRef.current.begin();
       setEventsPanelOpen(false);
       setShowEventContext(true);
       setPinnedWatchEvent(ev);
       const targetSym = ev.symbol || activeSymbol;
       const tfSec = TIMEFRAME_SECONDS[activeTf] ?? 300;
-      if (!sameSymbol(targetSym, activeSymbol)) {
+      const switchedSymbol = !sameSymbol(targetSym, activeSymbol);
+      if (switchedSymbol) {
+        pendingJumpRef.current = { symbol: targetSym, tf: activeTf };
+        // Clear previous symbol's bars immediately so targetSym never shows old candles.
+        updatePrimarySlice(() => ({ ...EMPTY_SLICE, loading: true }));
         onSelectSymbol(targetSym);
       }
       try {
@@ -2220,9 +2920,10 @@ export function WatchWorkspace({
           limit: 600,
           beforeTs: ev.time + tfSec * 120,
         });
+        if (!token.isCurrent()) return;
         const bars = res.bars ?? [];
         if (bars.length > 0) {
-          setPrimarySlice((prev) => ({
+          updatePrimarySlice((prev) => ({
             ...prev,
             bars,
             loading: false,
@@ -2233,12 +2934,27 @@ export function WatchWorkspace({
             from: (ev.time - tfSec * 80) as Time,
             to: (ev.time + tfSec * 80) as Time,
           });
+        } else if (switchedSymbol) {
+          updatePrimarySlice(() => ({
+            ...EMPTY_SLICE,
+            loading: false,
+            error: null,
+            errorKey: 'watch.error.loadBars',
+          }));
         }
-      } catch {
-        // Keep existing bars if jump fetch fails.
+      } catch (err) {
+        if (!token.isCurrent()) return;
+        if (switchedSymbol) {
+          updatePrimarySlice(() => ({
+            ...EMPTY_SLICE,
+            loading: false,
+            error: err instanceof Error ? err.message : null,
+            errorKey: err instanceof Error ? null : 'watch.error.loadBars',
+          }));
+        }
       }
     },
-    [activeSymbol, activeTf, client, onSelectSymbol],
+    [activeSymbol, activeTf, client, onSelectSymbol, updatePrimarySlice],
   );
 
   // Live trader delivery markers & open position price lines for Watch
@@ -2311,12 +3027,83 @@ export function WatchWorkspace({
   const traderOverlayEnabled = traderOverlay.enabled;
   const traderOverlayCount = traderOverlay.selected.length;
   const setTraderOverlayEnabled = traderOverlay.setEnabled;
-  const chartControls = useMemo(
-    () => (
-      <div className="flex shrink-0 items-center gap-1.5">
+  const activeLayoutMode: 'single' | 'split' | 'multiTf' | 'multiSym' = multiSymbolMode
+    ? 'multiSym'
+    : multiTfMode
+      ? 'multiTf'
+      : splitMode
+        ? 'split'
+        : 'single';
+
+  const setLayoutMode = useCallback(
+    (next: 'single' | 'split' | 'multiTf' | 'multiSym') => {
+      if (next === 'multiSym') {
+        setMultiSymbolMode(true);
+        if (splitMode) onToggleSplit();
+        if (multiTfMode) onToggleMultiTf();
+        return;
+      }
+      setMultiSymbolMode(false);
+      if (next === 'single') {
+        if (splitMode) onToggleSplit();
+        if (multiTfMode) onToggleMultiTf();
+      } else if (next === 'split') {
+        if (multiTfMode) onToggleMultiTf();
+        if (!splitMode) onToggleSplit();
+      } else if (next === 'multiTf') {
+        if (splitMode) onToggleSplit();
+        if (!multiTfMode) onToggleMultiTf();
+      }
+    },
+    [multiTfMode, onToggleMultiTf, onToggleSplit, splitMode],
+  );
+
+  const chartControls = useMemo(() => {
+    const layoutMeta =
+      activeLayoutMode === 'split'
+        ? { label: t('watch.split.label'), icon: <Columns2 className="h-3.5 w-3.5" /> }
+        : activeLayoutMode === 'multiTf'
+          ? { label: t('watch.multi.label'), icon: <LayoutGrid className="h-3.5 w-3.5" /> }
+          : activeLayoutMode === 'multiSym'
+            ? { label: t('watch.multiSym.label'), icon: <Grid2x2 className="h-3.5 w-3.5" /> }
+            : { label: t('watch.layout.single'), icon: <Maximize2 className="h-3.5 w-3.5" /> };
+
+    return (
+      <div className="flex shrink-0 items-center gap-1">
+        {activeLeaderBadge &&
+        (activeLeaderBadge.tier === 'true_leader' ||
+          activeLeaderBadge.tier === 'emerging' ||
+          activeLeaderBadge.isNew) ? (
+          <span
+            className="hidden px-1.5 text-[11px] font-medium sm:inline"
+            style={{
+              color:
+                activeLeaderBadge.tier === 'true_leader'
+                  ? 'var(--accent-brand-text)'
+                  : activeLeaderBadge.tier === 'emerging'
+                    ? 'var(--pnl-pos)'
+                    : 'var(--accent-info)',
+            }}
+          >
+            {[
+              activeLeaderBadge.tier === 'true_leader'
+                ? t('watch.screener.leaderTrue')
+                : activeLeaderBadge.tier === 'emerging'
+                  ? t('watch.screener.leaderEmerging')
+                  : null,
+              activeLeaderBadge.sector && activeLeaderBadge.sector !== 'Major'
+                ? activeLeaderBadge.sector
+                : null,
+              activeLeaderBadge.isNew ? t('watch.screener.newListing') : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+        ) : null}
+
         {cycleHintText ? (
           <span
-            className="hidden px-1 text-[11px] md:inline"
+            className="hidden px-1 text-[11px] lg:inline"
             style={{ color: 'var(--text-muted)' }}
             title={t('watch.cycle.hintTitle')}
           >
@@ -2326,96 +3113,156 @@ export function WatchWorkspace({
 
         <button
           type="button"
-          onClick={() => {
-            // One click shows/hides the overlay; the panel stays available for re-picking.
-            setTraderOverlayEnabled(!traderOverlayEnabled);
-            setTraderPanelOpen(true);
-            setEventsPanelOpen(false);
-          }}
-          title={t('watch.traders.btnTitle')}
-          aria-pressed={traderOverlayEnabled}
-          className="kairos-btn flex items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-[11px] font-medium"
+          disabled={activeIsMarket || activeWatchBusy}
+          aria-pressed={activeWatchlisted}
+          aria-label={
+            activeIsMarket
+              ? t('watch.watchlist.pinUnavailable')
+              : activeWatchlisted
+                ? t('watch.watchlist.unpin')
+                : t('watch.watchlist.pin')
+          }
+          title={
+            activeIsMarket
+              ? t('watch.watchlist.pinUnavailable')
+              : activeWatchlisted
+                ? t('watch.watchlist.unpin')
+                : t('watch.watchlist.pin')
+          }
+          onClick={() => void handleToggleWatchlist(activeSymbol)}
+          className="grid h-7 w-7 place-items-center rounded-[5px] transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-40"
           style={{
-            backgroundColor: traderOverlayEnabled ? 'var(--accent-brand-soft)' : 'transparent',
-            borderColor: traderOverlayEnabled ? 'var(--accent-brand)' : 'var(--border-hairline)',
-            color: traderOverlayEnabled ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
+            color: activeWatchlisted ? 'var(--accent-brand)' : 'var(--text-muted)',
           }}
         >
-          <Users className="h-3 w-3" />
-          <span>{t('watch.traders.btn')}</span>
-          {traderOverlayCount > 0 ? (
-            <span
-              className="font-mono text-[10px] tabular-nums"
-              style={{
-                color: traderOverlayEnabled ? 'var(--accent-brand-text)' : 'var(--text-muted)',
-              }}
-            >
-              ({traderOverlayCount})
+          <Star className="h-3.5 w-3.5" fill={activeWatchlisted ? 'currentColor' : 'none'} />
+        </button>
+
+        <span aria-hidden="true" className="mx-0.5 h-3.5 w-[1px]" style={{ backgroundColor: 'var(--border-hairline)' }} />
+
+        <ToolbarDropdown
+          label={layoutMeta.label}
+          icon={layoutMeta.icon}
+          title={t('watch.layout.singleTooltip')}
+          items={[
+            {
+              id: 'single',
+              label: t('watch.layout.single'),
+              icon: <Maximize2 className="h-3.5 w-3.5" />,
+              active: activeLayoutMode === 'single',
+              onSelect: () => setLayoutMode('single'),
+            },
+            {
+              id: 'split',
+              label: t('watch.split.label'),
+              icon: <Columns2 className="h-3.5 w-3.5" />,
+              active: activeLayoutMode === 'split',
+              title: t('watch.split.tooltip'),
+              onSelect: () => setLayoutMode('split'),
+            },
+            {
+              id: 'multiTf',
+              label: t('watch.multi.label'),
+              icon: <LayoutGrid className="h-3.5 w-3.5" />,
+              active: activeLayoutMode === 'multiTf',
+              title: t('watch.multi.tooltip'),
+              onSelect: () => setLayoutMode('multiTf'),
+            },
+            {
+              id: 'multiSym',
+              label: t('watch.multiSym.label'),
+              icon: <Grid2x2 className="h-3.5 w-3.5" />,
+              active: activeLayoutMode === 'multiSym',
+              title: t('watch.multiSym.tooltip'),
+              onSelect: () => setLayoutMode('multiSym'),
+            },
+          ]}
+        />
+
+        <ToolbarDropdown
+          label={locale === 'zh' ? '叠加' : 'Layers'}
+          icon={<Layers className="h-3.5 w-3.5" />}
+          activeDot={traderOverlayEnabled || eventsPanelOpen}
+          items={[
+            {
+              id: 'traders',
+              label: t('watch.traders.btn'),
+              icon: <Users className="h-3.5 w-3.5" />,
+              active: traderOverlayEnabled,
+              meta: traderOverlayCount > 0 ? traderOverlayCount : undefined,
+              title: t('watch.traders.btnTitle'),
+              onSelect: () => {
+                setTraderOverlayEnabled(!traderOverlayEnabled);
+                setTraderPanelOpen(true);
+                setEventsPanelOpen(false);
+                setScreenerOpen(false);
+              },
+            },
+            {
+              id: 'events',
+              label: t('watch.events.btn'),
+              icon: <Bookmark className="h-3.5 w-3.5" />,
+              active: eventsPanelOpen,
+              title: t('watch.events.btnTitle'),
+              onSelect: () => {
+                setEventsPanelOpen((v) => !v);
+                setTraderPanelOpen(false);
+                setScreenerOpen(false);
+              },
+            },
+          ]}
+        />
+
+        <button
+          ref={screenerToggleBtnRef}
+          type="button"
+          onClick={() => {
+            setScreenerOpen((prev) => {
+              const next = !prev;
+              if (next) {
+                setDrawerOpen(false);
+                setTraderPanelOpen(false);
+                setEventsPanelOpen(false);
+              }
+              return next;
+            });
+          }}
+          title={t('watch.screener.toggleTooltip')}
+          aria-pressed={screenerOpen}
+          className="flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          style={{
+            backgroundColor: screenerOpen ? 'var(--bg-active)' : 'transparent',
+            color: screenerOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
+          }}
+        >
+          <Radar className="h-3.5 w-3.5" style={{ color: screenerOpen ? 'var(--accent-brand)' : undefined }} />
+          <span>{t('watch.screener.toggleLabel')}</span>
+          {watchlistItems.length > 0 ? (
+            <span className="font-mono text-[10.5px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+              {watchlistItems.length}
             </span>
           ) : null}
         </button>
 
         <button
-          type="button"
-          onClick={() => {
-            setEventsPanelOpen((v) => !v);
-            setTraderPanelOpen(false);
-          }}
-          title={t('watch.events.btnTitle')}
-          aria-pressed={eventsPanelOpen}
-          className="kairos-btn flex items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-[11px] font-medium"
-          style={{
-            backgroundColor: eventsPanelOpen ? 'var(--accent-brand-soft)' : 'transparent',
-            borderColor: eventsPanelOpen ? 'var(--accent-brand)' : 'var(--border-hairline)',
-            color: eventsPanelOpen ? 'var(--accent-brand)' : 'var(--text-secondary)',
-          }}
-        >
-          <Bookmark className="h-3 w-3" />
-          <span>{t('watch.events.btn')}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onToggleSplit}
-          title={t('watch.split.tooltip')}
-          aria-pressed={splitMode}
-          className="kairos-btn flex items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-[11px] font-medium"
-          style={{
-            backgroundColor: splitMode ? 'var(--accent-brand-soft)' : 'transparent',
-            borderColor: splitMode ? 'var(--accent-brand)' : 'var(--border-hairline)',
-            color: splitMode ? 'var(--accent-brand)' : 'var(--text-secondary)',
-          }}
-        >
-          <Columns2 className="h-3 w-3" />
-          <span>{t('watch.split.label')}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={onToggleMultiTf}
-          title={t('watch.multi.tooltip')}
-          aria-pressed={multiTfMode}
-          className="kairos-btn flex items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-[11px] font-medium"
-          style={{
-            backgroundColor: multiTfMode ? 'var(--accent-brand-soft)' : 'transparent',
-            borderColor: multiTfMode ? 'var(--accent-brand)' : 'var(--border-hairline)',
-            color: multiTfMode ? 'var(--accent-brand)' : 'var(--text-secondary)',
-          }}
-        >
-          <LayoutGrid className="h-3 w-3" />
-          <span>{t('watch.multi.label')}</span>
-        </button>
-
-        <button
           ref={queueToggleBtnRef}
           type="button"
-          onClick={() => setDrawerOpen((v) => !v)}
+          onClick={() => {
+            setDrawerOpen((prev) => {
+              const next = !prev;
+              if (next) {
+                setScreenerOpen(false);
+                setTraderPanelOpen(false);
+                setEventsPanelOpen(false);
+              }
+              return next;
+            });
+          }}
           title={t('watch.queue.toggleTooltip')}
-          className="kairos-btn flex items-center gap-1.5 rounded-[5px] border px-1.5 py-0.5 text-[11px] font-medium"
+          className="flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           style={{
-            backgroundColor: drawerOpen ? 'var(--accent-brand-soft)' : 'transparent',
-            borderColor: drawerOpen ? 'var(--accent-brand)' : 'var(--border-hairline)',
-            color: drawerOpen ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
+            backgroundColor: drawerOpen ? 'var(--bg-active)' : 'transparent',
+            color: drawerOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
           }}
         >
           <span>{t('watch.queue.toggleLabel')}</span>
@@ -2427,20 +3274,27 @@ export function WatchWorkspace({
           ) : null}
         </button>
       </div>
-    ),
-    [
+    );
+  }, [
+      activeIsMarket,
+      activeLayoutMode,
+      activeLeaderBadge,
+      activeSymbol,
+      activeWatchBusy,
+      activeWatchlisted,
       cycleHintText,
       drawerOpen,
       eventsPanelOpen,
-      multiTfMode,
-      onToggleMultiTf,
-      onToggleSplit,
+      handleToggleWatchlist,
+      locale,
       queueItems.length,
+      screenerOpen,
+      setLayoutMode,
       setTraderOverlayEnabled,
-      splitMode,
       t,
       traderOverlayCount,
       traderOverlayEnabled,
+      watchlistItems.length,
     ],
   );
 
@@ -2482,49 +3336,58 @@ export function WatchWorkspace({
       className="relative flex h-full min-h-0 w-full overflow-hidden"
       style={{ backgroundColor: 'var(--bg-canvas)' }}
     >
-      {/* Left Slide-Over Queue Drawer (GPU slide transition, inert when closed) */}
-      <div
-        data-open={drawerOpen}
-        className="kairos-drawer-scrim kairos-glass-backdrop absolute inset-0 z-10 sm:hidden"
-        onClick={() => setDrawerOpen(false)}
-        aria-hidden="true"
-      />
-      <aside
-        ref={queueDrawerRef}
-        data-open={drawerOpen}
-        aria-hidden={!drawerOpen}
-        inert={!drawerOpen ? true : undefined}
-        className="kairos-drawer-left kairos-contain-panel absolute top-0 bottom-0 left-0 z-20 flex w-[min(86vw,280px)] flex-col border-r sm:w-[272px]"
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: 'var(--border-strong)',
-          boxShadow: drawerOpen ? 'var(--shadow-floating)' : 'none',
-        }}
-      >
-        <div
-          className="flex items-center justify-between gap-2 border-b px-2.5 py-2"
-          style={{ borderColor: 'var(--border-hairline)' }}
+      {/* Queue Modal Popup (keeps chart 100% unobstructed, paginated) */}
+      {drawerOpen ? (() => {
+        const queuePageSize = 7;
+        const queueTotalPages = Math.max(1, Math.ceil(queueItems.length / queuePageSize));
+        const safeQueuePage = Math.min(Math.max(1, queuePage), queueTotalPages);
+        const visibleQueueItems = queueItems.slice(
+          (safeQueuePage - 1) * queuePageSize,
+          safeQueuePage * queuePageSize,
+        );
+        return (
+        <ModalShell
+          onClose={() => setDrawerOpen(false)}
+          title={t('watch.queue.modalTitle')}
+          icon={<Activity className="h-3.5 w-3.5" />}
+          size="md"
+          maxHeightClass="max-h-[82dvh]"
+          panelRef={queueDrawerRef as React.Ref<HTMLDivElement>}
+          closeBtnRef={queueCloseBtnRef}
+          closeAriaLabel={t('watch.queue.closeAria')}
+          bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden p-0"
+          subHeader={
+            <div
+              className="shrink-0 border-b px-4 py-2.5"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-hairline)',
+              }}
+            >
+              <SegmentedControl<QueueTab>
+                options={queueTabOptions}
+                value={queueTab}
+                onChange={(next) => {
+                  setQueueTab(next);
+                  setQueuePage(1);
+                }}
+                size="xs"
+                fullWidth
+              />
+            </div>
+          }
+          footer={
+            queueItems.length > queuePageSize ? (
+              <PaginationBar
+                page={safeQueuePage}
+                pageSize={queuePageSize}
+                totalItems={queueItems.length}
+                onChangePage={setQueuePage}
+                className="w-full border-t-0 px-0 py-0"
+              />
+            ) : undefined
+          }
         >
-          <SegmentedControl<QueueTab>
-            options={queueTabOptions}
-            value={queueTab}
-            onChange={setQueueTab}
-            size="xs"
-            fullWidth
-          />
-          <button
-            ref={queueCloseBtnRef}
-            type="button"
-            onClick={() => setDrawerOpen(false)}
-            className="kairos-btn shrink-0 rounded-[5px] border border-transparent p-1"
-            style={{ color: 'var(--text-muted)' }}
-            aria-label={t('watch.queue.closeAria')}
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-
-        <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto p-2">
           {!drawerOpen ? null : queueItems.length === 0 ? (
             <div
               className="px-3 py-10 text-center text-xs"
@@ -2533,7 +3396,7 @@ export function WatchWorkspace({
               {t('watch.queue.empty')}
             </div>
           ) : (
-            queueItems.map((item) => {
+            visibleQueueItems.map((item) => {
               const isSelected = item.id === selectedQueueId;
               const marketMeta =
                 item.kind === 'anomaly' && isMarketAnomaly(item.anomaly)
@@ -2559,26 +3422,26 @@ export function WatchWorkspace({
                   key={item.id}
                   role="button"
                   tabIndex={0}
-                  onClick={() => selectQueueItem(item)}
+                  onClick={() => {
+                    selectQueueItem(item);
+                    setDrawerOpen(false);
+                  }}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
                       selectQueueItem(item);
+                      setDrawerOpen(false);
                     }
                   }}
-                  className="kairos-list-item kairos-row relative w-full cursor-pointer overflow-hidden rounded-[6px] border py-2 pr-2.5 pl-3 text-left"
+                  className="kairos-list-item relative w-full cursor-pointer border-b py-3 pr-4 pl-5 text-left transition-colors hover:bg-[var(--bg-hover)]"
                   style={{
-                    backgroundColor: isSelected
-                      ? 'var(--bg-elevated)'
-                      : 'var(--bg-canvas)',
-                    borderColor: isSelected
-                      ? 'var(--accent-brand)'
-                      : 'var(--border-hairline)',
+                    backgroundColor: isSelected ? 'var(--bg-active)' : 'transparent',
+                    borderColor: 'var(--border-hairline)',
                   }}
                 >
                   <span
                     aria-hidden="true"
-                    className="absolute top-0 bottom-0 left-0 w-[2.5px]"
+                    className="absolute top-2.5 bottom-2.5 left-0 w-[2px] rounded-r-full"
                     style={{ backgroundColor: stripeColor }}
                   />
                   {item.kind === 'notice' ? (
@@ -2729,14 +3592,39 @@ export function WatchWorkspace({
                       const changePct = asFiniteNumber(item.anomaly.data?.change_pct);
                       const winSec = asFiniteNumber(item.anomaly.data?.window_seconds);
                       const label = anomalyTypeLabel(item.anomaly.event_type, t);
+                      const isInPlay =
+                        item.anomaly.event_type === 'in_play_breakout' ||
+                        item.anomaly.event_type === 'in_play_watch';
+                      const inPlayMeta = isInPlay
+                        ? extractInPlayTags(item.anomaly.data, t)
+                        : null;
                       return (
                         <>
                           <div className="flex items-center justify-between gap-1">
                             <span
-                              className="font-mono text-xs font-medium tabular-nums"
+                              className="flex items-center gap-1 font-mono text-xs font-medium tabular-nums"
                               style={{ color: 'var(--text-primary)' }}
                             >
-                              {cleanSymbol(item.anomaly.symbol, marketAllLabel)}
+                              <span>{cleanSymbol(item.anomaly.symbol, marketAllLabel)}</span>
+                              {inPlayMeta?.dir ? (
+                                <span
+                                  className="rounded px-1 py-0.5 text-[9px] font-semibold"
+                                  style={{
+                                    backgroundColor:
+                                      inPlayMeta.dir === 'short'
+                                        ? 'var(--candle-bear-soft)'
+                                        : 'var(--candle-bull-soft)',
+                                    color:
+                                      inPlayMeta.dir === 'short'
+                                        ? 'var(--pnl-neg)'
+                                        : 'var(--pnl-pos)',
+                                  }}
+                                >
+                                  {inPlayMeta.dir === 'short'
+                                    ? t('watch.dir.short')
+                                    : t('watch.dir.long')}
+                                </span>
+                              ) : null}
                             </span>
                             {changePct != null ? (
                               <span
@@ -2754,13 +3642,32 @@ export function WatchWorkspace({
                                   color:
                                     item.anomaly.severity === 'HIGH'
                                       ? 'var(--pnl-neg)'
-                                      : 'var(--state-warn)',
+                                      : item.anomaly.severity === 'MEDIUM'
+                                        ? 'var(--state-warn)'
+                                        : 'var(--text-muted)',
                                 }}
                               >
                                 {item.anomaly.severity}
                               </span>
                             )}
                           </div>
+                          {inPlayMeta && inPlayMeta.tags.length > 0 ? (
+                            <div className="mt-1 flex flex-wrap gap-1 font-mono text-[9.5px] tabular-nums">
+                              {inPlayMeta.tags.map((tag) => (
+                                <span
+                                  key={tag}
+                                  className="rounded border px-1 py-0.5"
+                                  style={{
+                                    backgroundColor: 'var(--bg-surface)',
+                                    borderColor: 'var(--border-hairline)',
+                                    color: 'var(--text-secondary)',
+                                  }}
+                                >
+                                  {tag}
+                                </span>
+                              ))}
+                            </div>
+                          ) : null}
                           <div
                             className="mt-0.5 flex items-center justify-between font-mono text-[10px] tabular-nums"
                             style={{ color: 'var(--text-muted)' }}
@@ -2776,11 +3683,36 @@ export function WatchWorkspace({
               );
             })
           )}
-        </div>
-      </aside>
+        </ModalShell>
+        );
+      })() : null}
 
       {/* Main 100% Full-Bleed Chart Stage */}
       <section className="relative flex min-w-0 flex-1 flex-col">
+        <WatchSymbolTabs
+          tabs={symbolTabs}
+          pinnedKeys={pinnedTabKeys}
+          recentlyClosed={recentlyClosedTabs}
+          activeSymbol={activeSymbol}
+          availableSymbols={tabCandidateSymbols}
+          symbolCatalog={bootstrap.status.symbol_catalog}
+          leaderBadges={leaderBadges}
+          tabMeta={tabMetaMap}
+          watchlistKeys={watchlistKeySet}
+          onSelectTab={handleSelectSymbolTab}
+          onAddTab={handleAddSymbolTab}
+          onCloseTab={handleCloseSymbolTab}
+          onCloseOtherTabs={handleCloseOtherTabs}
+          onCloseRightTabs={handleCloseRightTabs}
+          onTogglePinTab={handleTogglePinTab}
+          onReorderTabs={handleReorderTabs}
+          onReopenClosed={handleReopenClosedTab}
+          onToggleWatchlist={(sym) => {
+            void handleToggleWatchlist(sym);
+          }}
+          onSendToGrid={handleSendTabToGrid}
+          onCopySymbol={handleCopyTabSymbol}
+        />
         {watchActiveContextEvent ? (
           <div
             className="kairos-animate-view flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1 text-[11px]"
@@ -2818,10 +3750,10 @@ export function WatchWorkspace({
                 setPinnedWatchEvent(null);
                 setWatchVisibleRange(null);
               }}
-              className="kairos-btn rounded border border-transparent p-0.5"
+              className="kairos-btn grid h-6 w-6 shrink-0 place-items-center rounded-[5px] border border-transparent"
               style={{ color: 'var(--text-muted)' }}
             >
-              <X className="h-3 w-3" />
+              <X className="h-3.5 w-3.5" />
             </button>
           </div>
         ) : null}
@@ -2859,7 +3791,54 @@ export function WatchWorkspace({
             align="right"
           />
         </div>
-        {multiTfMode ? (
+        {multiSymbolMode ? (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div
+              className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-2.5"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-hairline)',
+              }}
+            >
+              <span
+                className="truncate text-[11px] font-semibold"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                {t('watch.multiSym.tooltip')}
+              </span>
+              <div className="flex shrink-0 items-center gap-1.5">{chartControls}</div>
+            </div>
+            <WatchMultiSymbolGrid
+              client={client}
+              symbols={multiSymbols}
+              tfs={multiSymbolTfs}
+              availableSymbols={cryptoSymbols}
+              symbolCatalog={bootstrap.status.symbol_catalog}
+              leaderBadges={leaderBadges}
+              onChangeSlotSymbol={(slotIdx, nextSym) => {
+                setMultiSymbols((prev) => {
+                  const copy: [string, string, string, string] = [...prev];
+                  copy[slotIdx] = nextSym;
+                  return copy;
+                });
+              }}
+              onChangeSlotTf={(slotIdx, nextTf) => {
+                setMultiSymbolTfs((prev) => {
+                  const copy: [Timeframe, Timeframe, Timeframe, Timeframe] = [...prev];
+                  copy[slotIdx] = nextTf;
+                  return copy;
+                });
+              }}
+              onMaximizeSlot={(sym, tf) => {
+                setMultiSymbolMode(false);
+                if (multiTfMode) onToggleMultiTf();
+                if (splitMode) onToggleSplit();
+                onSelectSymbol(sym);
+                onSelectTf(tf);
+              }}
+            />
+          </div>
+        ) : multiTfMode ? (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <div
               className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-2.5"
@@ -3121,6 +4100,21 @@ export function WatchWorkspace({
           />
         )}
       </section>
+
+      <WatchScreenerPanel
+        open={screenerOpen}
+        onClose={() => setScreenerOpen(false)}
+        client={client}
+        exchange={marketExchange}
+        activeSymbol={activeSymbol}
+        watchlist={watchlistItems}
+        pendingSymbols={watchlistPending}
+        onToggleWatchlist={(sym) => void handleToggleWatchlist(sym)}
+        onSelectSymbol={onSelectSymbol}
+        onScreenerItemsLoaded={setScreenerItems}
+        drawerRef={screenerDrawerRef}
+        closeBtnRef={screenerCloseBtnRef}
+      />
     </div>
   );
 }

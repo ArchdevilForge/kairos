@@ -25,7 +25,7 @@ const (
 	maxTraderImportBodyBytes = 8 * 1024 * 1024
 	maxImportedDeliveries    = 10000
 	maxImportWarnings        = 50
-	maxTraderRecMemEntries   = 128
+	maxTraderRecMemEntries   = 64
 )
 
 type traderListMemEntry struct {
@@ -36,6 +36,7 @@ type traderListMemEntry struct {
 type traderRecMemEntry struct {
 	res       exchange.TraderRecordsResult
 	fetchedAt int64
+	lastUsed  uint64
 }
 
 func normalizeTraderListSource(raw string) string {
@@ -108,6 +109,9 @@ func (s *Server) getTraderRecMem(traderID string) (exchange.TraderRecordsResult,
 	if !ok {
 		return exchange.TraderRecordsResult{}, 0, false
 	}
+	s.traderRecSeq++
+	ent.lastUsed = s.traderRecSeq
+	s.traderRecMem[traderID] = ent
 	cp := ent.res
 	cp.Deliveries = append([]exchange.TraderDelivery(nil), ent.res.Deliveries...)
 	cp.Positions = append([]exchange.TraderLivePosition(nil), ent.res.Positions...)
@@ -122,12 +126,29 @@ func (s *Server) putTraderRecMem(traderID string, res exchange.TraderRecordsResu
 	cp.Stale = false
 	s.tradersMu.Lock()
 	if s.traderRecMem == nil {
-		s.traderRecMem = make(map[string]traderRecMemEntry)
+		s.traderRecMem = make(map[string]traderRecMemEntry, maxTraderRecMemEntries)
 	}
-	if len(s.traderRecMem) >= maxTraderRecMemEntries {
-		clear(s.traderRecMem)
+	if _, exists := s.traderRecMem[traderID]; !exists && len(s.traderRecMem) >= maxTraderRecMemEntries {
+		var oldestKey string
+		var oldestSeq uint64
+		first := true
+		for k, v := range s.traderRecMem {
+			if first || v.lastUsed < oldestSeq {
+				oldestKey = k
+				oldestSeq = v.lastUsed
+				first = false
+			}
+		}
+		if !first {
+			delete(s.traderRecMem, oldestKey)
+		}
 	}
-	s.traderRecMem[traderID] = traderRecMemEntry{res: cp, fetchedAt: res.FetchedAt}
+	s.traderRecSeq++
+	s.traderRecMem[traderID] = traderRecMemEntry{
+		res:       cp,
+		fetchedAt: res.FetchedAt,
+		lastUsed:  s.traderRecSeq,
+	}
 	s.tradersMu.Unlock()
 }
 

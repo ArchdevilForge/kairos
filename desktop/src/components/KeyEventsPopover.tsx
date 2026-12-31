@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Bookmark, Plus, Trash2, X } from 'lucide-react';
+import { Bookmark, Plus, Trash2 } from 'lucide-react';
+import { ModalShell } from './ModalShell';
 import { useI18n } from '../i18n';
 import type { TrainEventTone, TrainKeyEvent } from '../utils/trainEvents';
 
@@ -52,7 +53,6 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
   onAddEvent,
   onDeleteEvent,
   onJumpEvent,
-  align = 'left',
 }) => {
   const { t } = useI18n();
   const [newTime, setNewTime] = useState<string>(() =>
@@ -87,44 +87,30 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
   };
 
   return (
-    <div
-      className={`kairos-floating kairos-animate-popover absolute top-1 ${
-        align === 'left' ? 'left-3' : 'right-3'
-      } z-[65] w-[560px] max-w-[calc(100vw-24px)] rounded-[8px]`}
-      role="dialog"
-      aria-label={t('train.eventsTitle')}
+    <ModalShell
+      onClose={onClose}
+      title={t('train.eventsTitle')}
+      icon={<Bookmark className="h-3.5 w-3.5" />}
+      size="md"
+      bodyClassName=""
+      headerActions={
+        <label
+          className="flex cursor-pointer items-center gap-1.5 rounded-[6px] border px-2 py-1 text-[11px]"
+          style={{
+            backgroundColor: 'var(--bg-canvas)',
+            borderColor: 'var(--border-hairline)',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          <input
+            type="checkbox"
+            checked={showOnChart}
+            onChange={(e) => onToggleShowOnChart(e.target.checked)}
+          />
+          <span>{t('train.eventsShowOnChart')}</span>
+        </label>
+      }
     >
-      <div
-        className="flex items-center justify-between border-b px-3 py-2 text-[11px]"
-        style={{ borderColor: 'var(--border-hairline)' }}
-      >
-        <div className="flex items-center gap-2 font-semibold">
-          <Bookmark className="h-3.5 w-3.5" style={{ color: 'var(--accent-brand)' }} />
-          <span>{t('train.eventsTitle')}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <label
-            className="flex cursor-pointer items-center gap-1 text-[10px]"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <input
-              type="checkbox"
-              checked={showOnChart}
-              onChange={(e) => onToggleShowOnChart(e.target.checked)}
-            />
-            <span>{t('train.eventsShowOnChart')}</span>
-          </label>
-          <button
-            type="button"
-            aria-label="Close"
-            onClick={onClose}
-            className="kairos-btn rounded-[5px] border border-transparent p-0.5"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
 
       {/* Add Custom Key Event Form */}
       <div
@@ -303,6 +289,6 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
           );
         })}
       </div>
-    </div>
+    </ModalShell>
   );
 };

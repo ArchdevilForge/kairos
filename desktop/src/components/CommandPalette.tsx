@@ -455,7 +455,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         role="dialog"
         aria-modal="true"
         aria-label={t('palette.ariaLabel')}
-        className="kairos-floating kairos-animate-palette kairos-contain-panel w-full max-w-[548px] overflow-hidden rounded-[10px]"
+        className="kairos-floating kairos-animate-palette kairos-contain-panel w-full max-w-[548px] overflow-hidden rounded-[12px]"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
       >

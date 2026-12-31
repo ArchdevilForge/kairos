@@ -4,13 +4,15 @@ import {
   Crosshair,
   Eye,
   EyeOff,
-  Loader2,
   Plus,
   RefreshCw,
   Search,
   Users,
   X,
 } from 'lucide-react';
+import { ModalShell } from './ModalShell';
+import { PaginationBar } from './PaginationBar';
+import { TraderRowSkeleton } from './Skeleton';
 import { useI18n } from '../i18n';
 import type { DeskClient } from '../services/deskClient';
 import type {
@@ -94,7 +96,6 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
   onRefreshRecords,
   onJumpToDelivery,
   onSwitchSymbol,
-  align = 'right',
 }) => {
   const { t } = useI18n();
   const [tab, setTab] = useState<'board' | 'deliveries'>(() =>
@@ -104,7 +105,10 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
   const [sortBy, setSortBy] = useState<'roi' | 'pnl' | 'winrate' | 'aum'>('roi');
   const [searchQuery, setSearchQuery] = useState('');
   const [boardList, setBoardList] = useState<TraderProfile[]>([]);
-  const [loadingBoard, setLoadingBoard] = useState(false);
+  const [boardPage, setBoardPage] = useState(1);
+  const [deliveryPage, setDeliveryPage] = useState(1);
+  const [loadingBoard, setLoadingBoard] = useState(true);
+  const [boardLoaded, setBoardLoaded] = useState(false);
   const [boardErr, setBoardErr] = useState<string | null>(null);
   const [customSource, setCustomSource] = useState<TraderSource>('hyperliquid');
   const [customId, setCustomId] = useState('');
@@ -113,8 +117,8 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
   useEffect(() => {
     if (!open) return;
     const ac = new AbortController();
+    setLoadingBoard(true);
     const timer = window.setTimeout(async () => {
-      setLoadingBoard(true);
       setBoardErr(null);
       try {
         const res = await client.getPublicTraders({
@@ -126,12 +130,14 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
         });
         if (!ac.signal.aborted) {
           setBoardList(res.traders);
+          setBoardLoaded(true);
           if (res.traders.length === 0 && res.warnings && res.warnings.length > 0) {
             setBoardErr(res.warnings[0]);
           }
         }
       } catch (err) {
         if (!ac.signal.aborted) {
+          setBoardLoaded(true);
           setBoardErr(err instanceof Error ? err.message : String(err));
         }
       } finally {
@@ -139,7 +145,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
           setLoadingBoard(false);
         }
       }
-    }, searchQuery.trim() ? 280 : 0);
+    }, searchQuery.trim() ? 220 : 0);
 
     return () => {
       window.clearTimeout(timer);
@@ -197,41 +203,36 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
   if (!open) return null;
 
   return (
-    <div
-      className={`kairos-floating kairos-animate-popover absolute top-1 ${
-        align === 'left' ? 'left-3' : 'right-3'
-      } z-[65] w-[620px] max-w-[calc(100vw-24px)] rounded-[8px]`}
-      role="dialog"
-      aria-label={t('traders.panelTitle')}
-    >
-      {/* Header */}
-      <div
-        className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-[11px]"
-        style={{ borderColor: 'var(--border-hairline)' }}
-      >
-        <div className="flex items-center gap-2 font-semibold">
-          <Users className="h-3.5 w-3.5" style={{ color: 'var(--accent-brand)' }} />
-          <span>{t('traders.panelTitle')}</span>
-          <span
-            className="rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
-            style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-secondary)' }}
-          >
-            {t('traders.selectedCount', { count: selected.length })}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-1.5">
+    <ModalShell
+      onClose={onClose}
+      title={t('traders.panelTitle')}
+      icon={<Users className="h-3.5 w-3.5" />}
+      size="lg"
+      bodyClassName=""
+      titleMeta={
+        <span
+          className="rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
+          style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-secondary)' }}
+        >
+          {t('traders.selectedCount', { count: selected.length })}
+        </span>
+      }
+      headerActions={
+        <>
           <button
             type="button"
             onClick={onToggleEnabled}
-            className="kairos-press flex items-center gap-1 rounded-[5px] border px-2 py-0.5 text-[10px] font-semibold"
+            className="flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[11.5px] font-medium transition-colors"
             style={{
-              backgroundColor: enabled ? 'var(--accent-brand-soft)' : 'var(--bg-canvas)',
-              borderColor: enabled ? 'var(--accent-brand)' : 'var(--border-hairline)',
-              color: enabled ? 'var(--accent-brand)' : 'var(--text-muted)',
+              backgroundColor: enabled ? 'var(--bg-active)' : 'transparent',
+              color: enabled ? 'var(--text-primary)' : 'var(--text-muted)',
             }}
           >
-            {enabled ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+            {enabled ? (
+              <Eye className="h-3.5 w-3.5" style={{ color: 'var(--accent-brand)' }} />
+            ) : (
+              <EyeOff className="h-3.5 w-3.5" />
+            )}
             <span>{enabled ? t('traders.toggleOn') : t('traders.toggleOff')}</span>
           </button>
 
@@ -239,105 +240,93 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
             type="button"
             onClick={() => onRefreshRecords(true)}
             disabled={loadingRecords || selected.length === 0}
-            className="kairos-btn rounded-[5px] border border-transparent p-1 disabled:opacity-40"
+            className="kairos-btn grid h-7 w-7 place-items-center rounded-[6px] border border-transparent hover:bg-[var(--bg-hover)] disabled:opacity-40"
             style={{ color: 'var(--text-secondary)' }}
             title={t('traders.loadingRecords')}
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loadingRecords ? 'animate-spin' : ''}`} />
           </button>
-
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="kairos-btn rounded-[5px] border border-transparent p-1"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </div>
-
-      {/* Sub-Tabs & Selected Chips */}
-      <div
-        className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-[10px]"
-        style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-      >
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setTab('board')}
-            className="kairos-btn rounded-[5px] border px-2 py-0.5 font-medium"
-            style={{
-              backgroundColor: tab === 'board' ? 'var(--bg-elevated)' : 'transparent',
-              borderColor: tab === 'board' ? 'var(--accent-brand)' : 'transparent',
-              color: tab === 'board' ? 'var(--text-primary)' : 'var(--text-secondary)',
-            }}
-          >
-            {t('traders.tabBoard')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('deliveries')}
-            className="kairos-btn rounded-[5px] border px-2 py-0.5 font-medium"
-            style={{
-              backgroundColor: tab === 'deliveries' ? 'var(--bg-elevated)' : 'transparent',
-              borderColor: tab === 'deliveries' ? 'var(--accent-brand)' : 'transparent',
-              color: tab === 'deliveries' ? 'var(--text-primary)' : 'var(--text-secondary)',
-            }}
-          >
-            {t('traders.tabDeliveries')} ({mergedDeliveries.length})
-          </button>
-        </div>
-
-        {selected.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-1">
-            {selected.map((sel) => (
-              <span
-                key={sel.id}
-                className="flex items-center gap-1 rounded-[4px] border py-0.5 pr-0.5 pl-1.5 text-[10px]"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-primary)',
-                }}
-              >
-                <span
-                  className="inline-block h-1.5 w-1.5 rounded-full"
-                  style={{ backgroundColor: sel.colorVar }}
-                />
-                <span className="max-w-[82px] truncate">{sel.nickname}</span>
+        </>
+      }
+      subHeader={
+        <div
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-5"
+          style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
+        >
+          <div className="flex items-center gap-4">
+            {(
+              [
+                { id: 'board', label: t('traders.tabBoard') },
+                { id: 'deliveries', label: `${t('traders.tabDeliveries')} (${mergedDeliveries.length})` },
+              ] as const
+            ).map((item) => {
+              const active = tab === item.id;
+              return (
                 <button
+                  key={item.id}
                   type="button"
-                  onClick={() =>
-                    onToggleTrader({
-                      id: sel.id,
-                      source: sel.source,
-                      external_id: sel.externalId,
-                      nickname: sel.nickname,
-                    })
-                  }
-                  aria-label={t('traders.removeTrader', { name: sel.nickname })}
-                  title={t('traders.removeTrader', { name: sel.nickname })}
-                  className="kairos-btn grid h-6 w-6 place-items-center rounded-[3px]"
-                  style={{ color: 'var(--text-muted)' }}
+                  onClick={() => setTab(item.id)}
+                  className="relative py-2.5 text-[12px] font-medium transition-colors"
+                  style={{ color: active ? 'var(--text-primary)' : 'var(--text-muted)' }}
                 >
-                  <X className="h-2.5 w-2.5" aria-hidden="true" />
+                  {item.label}
+                  {active ? (
+                    <span
+                      aria-hidden="true"
+                      className="absolute right-0 bottom-0 left-0 h-[1.5px]"
+                      style={{ backgroundColor: 'var(--accent-brand)' }}
+                    />
+                  ) : null}
                 </button>
-              </span>
-            ))}
+              );
+            })}
           </div>
-        ) : null}
-      </div>
 
+          {selected.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5 py-1.5">
+              {selected.map((sel) => (
+                <span
+                  key={sel.id}
+                  className="flex items-center gap-1 rounded-[5px] py-0.5 pr-0.5 pl-2 text-[11px]"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <span
+                    className="inline-block h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: sel.colorVar }}
+                  />
+                  <span className="max-w-[84px] truncate">{sel.nickname}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onToggleTrader({
+                        id: sel.id,
+                        source: sel.source,
+                        external_id: sel.externalId,
+                        nickname: sel.nickname,
+                      })
+                    }
+                    aria-label={t('traders.removeTrader', { name: sel.nickname })}
+                    title={t('traders.removeTrader', { name: sel.nickname })}
+                    className="grid h-5 w-5 place-items-center rounded-[4px] hover:bg-[var(--bg-hover)]"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      }
+    >
       {tab === 'board' ? (
-        <div className="space-y-2 p-2.5 text-[10px]">
+        <div className="flex flex-col text-[12px]">
           {/* Source filter + Sort + Search */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <div
-              className="inline-flex items-center rounded-[5px] border p-0.5"
-              style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-            >
+          <div className="flex flex-wrap items-center gap-2 border-b px-5 py-2.5" style={{ borderColor: 'var(--border-hairline)' }}>
+            <div className="inline-flex items-center gap-0.5 text-[11.5px]">
               {(['all', 'imported', 'binance', 'okx', 'hyperliquid'] as const).map((src) => {
                 const active = sourceFilter === src;
                 return (
@@ -345,10 +334,10 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                     key={src}
                     type="button"
                     onClick={() => setSourceFilter(src)}
-                    className="rounded-[4px] px-2 py-0.5 font-medium"
+                    className="rounded-[5px] px-2 py-1 font-medium transition-colors"
                     style={{
-                      backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
-                      color: active ? 'var(--accent-brand)' : 'var(--text-secondary)',
+                      backgroundColor: active ? 'var(--bg-active)' : 'transparent',
+                      color: active ? 'var(--text-primary)' : 'var(--text-muted)',
                     }}
                   >
                     {src === 'all'
@@ -365,11 +354,30 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
               })}
             </div>
 
+            <div className="relative min-w-[160px] flex-1">
+              <Search
+                className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2"
+                style={{ color: 'var(--text-muted)' }}
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={t('traders.searchPlaceholder')}
+                className="w-full rounded-[6px] border py-1.5 pr-2.5 pl-8 text-[12px] outline-none focus:border-[var(--accent-brand)]"
+                style={{
+                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-hairline)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+            </div>
+
             <select
               aria-label="Sort"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as 'roi' | 'pnl' | 'winrate' | 'aum')}
-              className="rounded-[5px] border px-1.5 py-1 text-[10px]"
+              className="rounded-[6px] border px-2 py-1.5 text-[11.5px]"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
@@ -381,78 +389,14 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
               <option value="winrate">{t('traders.sortWin')}</option>
               <option value="aum">{t('traders.sortAum')}</option>
             </select>
-
-            <div className="relative min-w-[160px] flex-1">
-              <Search
-                className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2"
-                style={{ color: 'var(--text-muted)' }}
-              />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={t('traders.searchPlaceholder')}
-                className="w-full rounded-[5px] border py-1 pr-2 pl-6 text-[10px]"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-primary)',
-                }}
-              />
-            </div>
           </div>
 
-          {/* Manual add by wallet / trader code */}
-          <div className="flex items-center gap-1.5">
-            <select
-              aria-label="Source"
-              value={customSource}
-              onChange={(e) => setCustomSource(e.target.value as TraderSource)}
-              className="rounded-[5px] border px-1.5 py-1 text-[10px]"
-              style={{
-                backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              <option value="hyperliquid">Hyperliquid</option>
-              <option value="okx">OKX</option>
-              <option value="binance">Binance</option>
-            </select>
-            <input
-              type="text"
-              value={customId}
-              onChange={(e) => setCustomId(e.target.value)}
-              placeholder={t('traders.customPlaceholder')}
-              className="min-w-0 flex-1 rounded-[5px] border px-2 py-1 font-mono text-[10px]"
-              style={{
-                backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--text-primary)',
-              }}
-            />
-            <button
-              type="button"
-              disabled={!customId.trim()}
-              onClick={() => {
-                onAddCustomTrader(customSource, customId);
-                setCustomId('');
-                setTab('deliveries');
-              }}
-              className="kairos-press flex shrink-0 items-center gap-1 rounded-[5px] px-2.5 py-1 font-semibold disabled:opacity-45"
-              style={{ backgroundColor: 'var(--accent-brand)', color: 'var(--bg-canvas)' }}
-            >
-              <Plus className="h-3 w-3" />
-              <span>{t('traders.customAdd')}</span>
-            </button>
-          </div>
-
-          {/* Selection shortcuts + cap hint */}
-          <div className="flex items-center justify-between gap-2">
+          {/* Selection shortcuts */}
+          <div className="flex items-center justify-between gap-2 px-5 py-2 text-[11px]">
             <span style={{ color: 'var(--text-muted)' }}>
               {t('traders.maxSelected', { count: MAX_SELECTED_TRADERS })}
             </span>
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-3">
               <button
                 type="button"
                 disabled={
@@ -461,12 +405,8 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                   !boardList.some((trader) => !selectedMap.has(trader.id))
                 }
                 onClick={() => onSelectTraders(boardList)}
-                className="kairos-btn rounded-[5px] border px-2 py-0.5 font-medium disabled:opacity-40"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--accent-brand-text)',
-                }}
+                className="font-medium disabled:opacity-35 hover:underline"
+                style={{ color: 'var(--accent-brand-text)' }}
               >
                 {t('traders.selectAll')}
               </button>
@@ -474,34 +414,34 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                 type="button"
                 disabled={selected.length === 0}
                 onClick={onClearTraders}
-                className="kairos-btn rounded-[5px] border px-2 py-0.5 font-medium disabled:opacity-40"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-secondary)',
-                }}
+                className="font-medium disabled:opacity-35 hover:underline"
+                style={{ color: 'var(--text-secondary)' }}
               >
                 {t('traders.clearAll')}
               </button>
             </div>
           </div>
 
-          {/* Board rows */}
+          {/* Hairline Board rows (paginated, no scrollbar) */}
+          {(() => {
+            const pageSize = 7;
+            const totalPages = Math.max(1, Math.ceil(boardList.length / pageSize));
+            const safePage = Math.min(Math.max(1, boardPage), totalPages);
+            const pageBoard = boardList.slice((safePage - 1) * pageSize, safePage * pageSize);
+            return (
+              <>
           <div
-            className="max-h-[280px] divide-y overflow-y-auto rounded-[6px] border"
-            style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+            className="min-h-0 flex-1 overflow-hidden border-t"
+            style={{ borderColor: 'var(--border-hairline)' }}
           >
-            {loadingBoard && boardList.length === 0 ? (
-              <div className="flex items-center justify-center gap-2 py-8" style={{ color: 'var(--text-secondary)' }}>
-                <Loader2 className="h-3.5 w-3.5 animate-spin" style={{ color: 'var(--accent-brand)' }} />
-                <span>{t('traders.loadingList')}</span>
-              </div>
+            {(loadingBoard || !boardLoaded) && boardList.length === 0 ? (
+              <TraderRowSkeleton count={6} />
             ) : boardList.length === 0 ? (
-              <div className="p-4 text-center" style={{ color: 'var(--text-muted)' }}>
+              <div className="py-10 text-center text-[12px]" style={{ color: 'var(--text-muted)' }}>
                 {boardErr ? `${boardErr}` : t('traders.emptyBoard')}
               </div>
             ) : (
-              boardList.map((tr) => {
+              pageBoard.map((tr) => {
                 const pinned = selectedMap.get(tr.id);
                 return (
                   <button
@@ -510,13 +450,13 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                     aria-pressed={Boolean(pinned)}
                     disabled={!pinned && selected.length >= MAX_SELECTED_TRADERS}
                     onClick={() => onToggleTrader(tr)}
-                    className="kairos-list-item kairos-row flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left disabled:opacity-50"
+                    className="kairos-list-item flex w-full items-center justify-between gap-3 border-b px-5 py-2.5 text-left transition-colors last:border-b-0 hover:bg-[var(--bg-hover)] disabled:opacity-45"
                     style={{
-                      backgroundColor: pinned ? 'var(--bg-elevated)' : 'transparent',
+                      backgroundColor: pinned ? 'var(--bg-active)' : 'transparent',
                       borderColor: 'var(--border-hairline)',
                     }}
                   >
-                    <div className="flex min-w-0 items-center gap-2">
+                    <div className="flex min-w-0 items-center gap-2.5">
                       <span
                         className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border"
                         style={{
@@ -527,27 +467,21 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                       >
                         {pinned ? <Check className="h-2.5 w-2.5" /> : null}
                       </span>
-                      <span
-                        className="shrink-0 rounded px-1 py-0.5 font-mono text-[9px] font-semibold"
-                        style={{
-                          backgroundColor: 'var(--bg-surface)',
-                          color: 'var(--text-secondary)',
-                        }}
-                      >
+                      <span className="truncate text-[12.5px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                        {tr.nickname}
+                      </span>
+                      <span className="shrink-0 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                         {sourceLabel(
                           tr.source,
                           t('traders.sourceImported'),
                           t('traders.sourceSnapshot'),
                         )}
                       </span>
-                      <span className="truncate font-medium" style={{ color: 'var(--text-primary)' }}>
-                        {tr.nickname}
-                      </span>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-3 font-mono tabular-nums">
+                    <div className="flex shrink-0 items-center gap-4 font-mono text-[11.5px] tabular-nums">
                       <span
-                        className="font-semibold"
+                        className="font-medium"
                         style={{
                           color: tr.snapshot
                             ? 'var(--text-muted)'
@@ -561,7 +495,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                           : `${tr.roi_30d >= 0 ? '+' : ''}${tr.roi_30d.toFixed(1)}%`}
                       </span>
                       <span
-                        className="w-[62px] text-right"
+                        className="w-[68px] text-right"
                         style={{ color: tr.pnl_30d >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
                       >
                         {fmtCompactUsd(tr.pnl_30d, true)}
@@ -578,19 +512,79 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
               })
             )}
           </div>
+          <PaginationBar
+            page={safePage}
+            pageSize={pageSize}
+            totalItems={boardList.length}
+            onChangePage={setBoardPage}
+          />
+              </>
+            );
+          })()}
+
+          {/* Subtle manual add strip */}
+          <div
+            className="flex items-center gap-2 border-t px-5 py-2.5"
+            style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+          >
+            <select
+              aria-label="Source"
+              value={customSource}
+              onChange={(e) => setCustomSource(e.target.value as TraderSource)}
+              className="rounded-[6px] border px-2 py-1.5 text-[11.5px]"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <option value="hyperliquid">Hyperliquid</option>
+              <option value="okx">OKX</option>
+              <option value="binance">Binance</option>
+            </select>
+            <input
+              type="text"
+              value={customId}
+              onChange={(e) => setCustomId(e.target.value)}
+              placeholder={t('traders.customPlaceholder')}
+              className="min-w-0 flex-1 rounded-[6px] border px-2.5 py-1.5 font-mono text-[11.5px] outline-none focus:border-[var(--accent-brand)]"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-primary)',
+              }}
+            />
+            <button
+              type="button"
+              disabled={!customId.trim()}
+              onClick={() => {
+                onAddCustomTrader(customSource, customId);
+                setCustomId('');
+                setTab('deliveries');
+              }}
+              className="flex shrink-0 items-center gap-1 rounded-[6px] border px-2.5 py-1.5 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-elevated)] disabled:opacity-40"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{t('traders.customAdd')}</span>
+            </button>
+          </div>
         </div>
       ) : (
-        <div className="space-y-2 p-2.5 text-[10px]">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1">
+        <div className="space-y-0 text-[12px]">
+          <div className="flex items-center justify-between gap-2 border-b px-5 py-2.5" style={{ borderColor: 'var(--border-hairline)' }}>
+            <div className="flex items-center gap-1 text-[11.5px]">
               <button
                 type="button"
                 onClick={() => setOnlyCurrentSymbol(false)}
-                className="kairos-btn rounded-[5px] border px-2 py-0.5"
+                className="rounded-[5px] px-2.5 py-1 font-medium transition-colors"
                 style={{
-                  backgroundColor: !onlyCurrentSymbol ? 'var(--bg-elevated)' : 'transparent',
-                  borderColor: !onlyCurrentSymbol ? 'var(--accent-brand)' : 'var(--border-hairline)',
-                  color: !onlyCurrentSymbol ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  backgroundColor: !onlyCurrentSymbol ? 'var(--bg-active)' : 'transparent',
+                  color: !onlyCurrentSymbol ? 'var(--text-primary)' : 'var(--text-muted)',
                 }}
               >
                 {t('traders.filterAllSymbols')}
@@ -598,11 +592,10 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setOnlyCurrentSymbol(true)}
-                className="kairos-btn rounded-[5px] border px-2 py-0.5 font-mono"
+                className="rounded-[5px] px-2.5 py-1 font-mono font-medium transition-colors"
                 style={{
-                  backgroundColor: onlyCurrentSymbol ? 'var(--bg-elevated)' : 'transparent',
-                  borderColor: onlyCurrentSymbol ? 'var(--accent-brand)' : 'var(--border-hairline)',
-                  color: onlyCurrentSymbol ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  backgroundColor: onlyCurrentSymbol ? 'var(--bg-active)' : 'transparent',
+                  color: onlyCurrentSymbol ? 'var(--text-primary)' : 'var(--text-muted)',
                 }}
               >
                 {t('traders.filterSymbol')} ({stripQuote(activeSymbol)})
@@ -610,7 +603,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
             </div>
 
             {hiddenSelectedNames.length > 0 ? (
-              <span style={{ color: 'var(--state-warn)' }}>
+              <span className="text-[11px]" style={{ color: 'var(--state-warn)' }}>
                 {hiddenSelectedNames.join(', ')}: {t('traders.hiddenRecords')}
               </span>
             ) : null}
@@ -620,12 +613,39 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
             <div className="py-8 text-center" style={{ color: 'var(--text-muted)' }}>
               {t('traders.emptySelected', { count: MAX_SELECTED_TRADERS })}
             </div>
-          ) : (
+          ) : (() => {
+            const combinedItems: Array<
+              | { kind: 'pos'; key: string; pos: (typeof mergedPositions)[number] }
+              | { kind: 'del'; key: string; del: (typeof mergedDeliveries)[number] }
+            > = [
+              ...mergedPositions.map((p, idx) => ({
+                kind: 'pos' as const,
+                key: `${p.trader_id}-${p.symbol}-${idx}`,
+                pos: p,
+              })),
+              ...mergedDeliveries.map((d) => ({
+                kind: 'del' as const,
+                key: d.id,
+                del: d,
+              })),
+            ];
+            const pageSize = 7;
+            const totalPages = Math.max(1, Math.ceil(combinedItems.length / pageSize));
+            const safePage = Math.min(Math.max(1, deliveryPage), totalPages);
+            const pageItems = combinedItems.slice((safePage - 1) * pageSize, safePage * pageSize);
+            const visiblePositions = pageItems
+              .filter((x): x is { kind: 'pos'; key: string; pos: (typeof mergedPositions)[number] } => x.kind === 'pos')
+              .map((x) => x.pos);
+            const visibleDeliveries = pageItems
+              .filter((x): x is { kind: 'del'; key: string; del: (typeof mergedDeliveries)[number] } => x.kind === 'del')
+              .map((x) => x.del);
+            return (
+            <>
             <div
-              className="max-h-[300px] divide-y overflow-y-auto rounded-[6px] border"
-              style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+              className="min-h-0 flex-1 overflow-hidden border-t"
+              style={{ borderColor: 'var(--border-hairline)' }}
             >
-              {mergedPositions.map((p, idx) => (
+              {visiblePositions.map((p, idx) => (
                 <div
                   key={`${p.trader_id}-${p.symbol}-${idx}`}
                   className="kairos-list-item flex items-center justify-between gap-2 px-2.5 py-1.5 font-mono tabular-nums"
@@ -678,11 +698,15 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
               ))}
 
               {mergedDeliveries.length === 0 && mergedPositions.length === 0 ? (
-                <div className="py-8 text-center" style={{ color: 'var(--text-muted)' }}>
-                  {loadingRecords ? t('traders.loadingRecords') : t('traders.noDeliveries')}
-                </div>
+                loadingRecords ? (
+                  <TraderRowSkeleton count={5} />
+                ) : (
+                  <div className="py-10 text-center text-[12px]" style={{ color: 'var(--text-muted)' }}>
+                    {t('traders.noDeliveries')}
+                  </div>
+                )
               ) : (
-                mergedDeliveries.map((d) => (
+                visibleDeliveries.map((d) => (
                   <div
                     key={d.id}
                     className="kairos-list-item kairos-row flex items-center justify-between gap-2 px-2.5 py-1.5 font-mono tabular-nums"
@@ -774,9 +798,17 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                 ))
               )}
             </div>
-          )}
+            <PaginationBar
+              page={safePage}
+              pageSize={pageSize}
+              totalItems={combinedItems.length}
+              onChangePage={setDeliveryPage}
+            />
+            </>
+            );
+          })()}
         </div>
       )}
-    </div>
+    </ModalShell>
   );
 };

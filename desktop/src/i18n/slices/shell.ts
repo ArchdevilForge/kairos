@@ -65,6 +65,7 @@ export const shellZh = {
   'shortcuts.group.watch': '看盘工作区',
   'shortcuts.group.chart': '图表与画线',
   'shortcuts.group.review': '复盘回放',
+  'shortcuts.group.train': '训练下单',
   'shortcuts.item.palette': '打开指令与币种切换',
   'shortcuts.item.help': '显示 / 隐藏快捷键',
   'shortcuts.item.escape': '取消画线 / 关闭浮层',
@@ -78,6 +79,12 @@ export const shellZh = {
   'shortcuts.item.playPause': '播放 / 暂停复盘回放',
   'shortcuts.item.stepCursor': '回放游标单步前进 / 后退',
   'shortcuts.item.jumpAnomaly': '跳至上一条 / 下一条异动',
+  'shortcuts.item.trainOpen': '空仓时开多 / 开空',
+  'shortcuts.item.trainClose': '全部平仓 / 减仓 50%',
+  'shortcuts.item.trainSlTp': '切止盈点选 / 移至保本止损',
+  'shortcuts.item.trainSizing': '快选 1 / 2 / 3 份仓位',
+  'shortcuts.item.trainReplay': '播放暂停 / 快进至止盈止损',
+  'shortcuts.item.trainDock': '收起浮窗 / 打开完整账本',
 
   // CommandPalette footer & extras
   'palette.action.shortcutsLabel': '查看键盘快捷键 (?)',
@@ -291,6 +298,7 @@ export const shellEn: Record<keyof typeof shellZh, string> = {
   'shortcuts.group.watch': 'Watch Workspace',
   'shortcuts.group.chart': 'Chart & Drawings',
   'shortcuts.group.review': 'Review Replay',
+  'shortcuts.group.train': 'Training Desk',
   'shortcuts.item.palette': 'Command palette & symbol search',
   'shortcuts.item.help': 'Toggle shortcuts reference',
   'shortcuts.item.escape': 'Cancel drawing / close overlay',
@@ -304,6 +312,12 @@ export const shellEn: Record<keyof typeof shellZh, string> = {
   'shortcuts.item.playPause': 'Play / pause bar replay',
   'shortcuts.item.stepCursor': 'Step replay cursor back / forward',
   'shortcuts.item.jumpAnomaly': 'Jump to previous / next anomaly',
+  'shortcuts.item.trainOpen': 'Open Long / Short (when flat)',
+  'shortcuts.item.trainClose': 'Close all / trim 50%',
+  'shortcuts.item.trainSlTp': 'Toggle TP click / breakeven SL',
+  'shortcuts.item.trainSizing': 'Quick select 1 / 2 / 3 units',
+  'shortcuts.item.trainReplay': 'Play/pause / run to SL or TP',
+  'shortcuts.item.trainDock': 'Toggle dock / full blotter',
 
   // CommandPalette footer & extras
   'palette.action.shortcutsLabel': 'Keyboard Shortcuts (?)',

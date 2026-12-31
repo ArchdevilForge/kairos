@@ -86,6 +86,11 @@ func ResetTradableCaches() {
 	bybitTradableCache.catalog = nil
 	bybitTradableCache.inFlight = nil
 	bybitTradableCache.mu.Unlock()
+	binanceCryptoCache.mu.Lock()
+	binanceCryptoCache.fetchedAt = time.Time{}
+	binanceCryptoCache.allow = nil
+	binanceCryptoCache.sorted = nil
+	binanceCryptoCache.mu.Unlock()
 	resetOKXTradableCache()
 }
 

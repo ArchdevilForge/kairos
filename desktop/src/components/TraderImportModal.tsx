@@ -6,8 +6,8 @@ import {
   FileSpreadsheet,
   Loader2,
   Upload,
-  X,
 } from 'lucide-react';
+import { ModalShell } from './ModalShell';
 import { useI18n } from '../i18n';
 import type { DeskClient } from '../services/deskClient';
 import type { ImportTraderResponse } from '../types/kairos';
@@ -208,49 +208,48 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
     !submitting;
 
   return (
-    <div
-      className="kairos-glass-backdrop kairos-animate-backdrop fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4"
-      onClick={onClose}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={t('review.import.title')}
-        className="kairos-floating kairos-animate-modal kairos-contain-panel max-h-[88dvh] w-full max-w-[540px] overflow-y-auto rounded-[10px]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        {/* Header */}
-        <div
-          className="sticky top-0 z-10 flex items-center justify-between border-b px-4 py-3"
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: 'var(--border-hairline)',
-          }}
-        >
-          <div>
-            <h2
-              className="font-editorial text-[17px] font-medium leading-tight"
-              style={{ color: 'var(--text-primary)' }}
-            >
-              {t('review.import.title')}
-            </h2>
-            <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-              {t('review.import.subtitle')}
-            </p>
-          </div>
+    <ModalShell
+      onClose={onClose}
+      title={t('review.import.title')}
+      subtitle={t('review.import.subtitle')}
+      icon={<Upload className="h-3.5 w-3.5" />}
+      closeAriaLabel={t('review.import.cancel')}
+      closeBtnRef={closeBtnRef}
+      size="md"
+      maxHeightClass="max-h-[88dvh]"
+      bodyClassName="space-y-3.5 p-4"
+      asFormSubmit={handleSubmit}
+      footer={
+        <>
           <button
-            ref={closeBtnRef}
             type="button"
             onClick={onClose}
-            aria-label={t('review.import.cancel')}
-            className="kairos-btn grid h-7 w-7 shrink-0 place-items-center rounded-[6px] border border-transparent"
-            style={{ color: 'var(--text-muted)' }}
+            className="kairos-btn rounded-[6px] border px-3 py-1.5 text-[12px] font-medium"
+            style={{
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-secondary)',
+            }}
           >
-            <X className="h-4 w-4" />
+            {t('review.import.cancel')}
           </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-3.5 p-4">
+          <button
+            type="submit"
+            disabled={!canSubmit}
+            className="kairos-press flex items-center gap-1.5 rounded-[6px] px-3.5 py-1.5 text-[12px] font-semibold disabled:opacity-45"
+            style={{
+              backgroundColor: 'var(--accent-brand)',
+              color: 'var(--bg-canvas)',
+            }}
+          >
+            {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+            <span>
+              {submitting ? t('review.import.submitting') : t('review.import.submit')}
+            </span>
+          </button>
+        </>
+      }
+    >
           <input
             ref={fileInputRef}
             type="file"
@@ -610,38 +609,6 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
               {errorMsg}
             </div>
           ) : null}
-
-          {/* Footer actions */}
-          <div className="flex items-center justify-end gap-2 pt-1">
-            <button
-              type="button"
-              onClick={onClose}
-              className="kairos-btn rounded-[6px] border px-3 py-1.5 text-[11px] font-medium"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              {t('review.import.cancel')}
-            </button>
-            <button
-              type="submit"
-              disabled={!canSubmit}
-              className="kairos-press flex items-center gap-1.5 rounded-[6px] px-3.5 py-1.5 text-[11px] font-semibold disabled:opacity-45"
-              style={{
-                backgroundColor: 'var(--accent-brand)',
-                color: 'var(--bg-canvas)',
-              }}
-            >
-              {submitting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-              <span>
-                {submitting ? t('review.import.submitting') : t('review.import.submit')}
-              </span>
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+    </ModalShell>
   );
 };

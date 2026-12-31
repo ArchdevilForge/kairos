@@ -12,6 +12,7 @@ import {
   TrendingDown,
   TrendingUp,
   Users,
+  Wallet,
 } from 'lucide-react';
 import KairosChart, {
   type ChartDrawMode,
@@ -19,8 +20,12 @@ import KairosChart, {
   type ChartTraderDelivery,
 } from '../chart/KairosChart';
 import { syncChartGroup, type SyncChartHandle } from '../chart/syncCharts';
+import { ModalShell } from '../components/ModalShell';
+import { PaginationBar } from '../components/PaginationBar';
 import { CandlestickLoader } from '../components/Skeleton';
+import { ToolbarDropdown } from '../components/ToolbarDropdown';
 import { TraderOverlayPanel } from '../components/TraderOverlayPanel';
+import { TrainQuickOrderDock } from '../components/TrainQuickOrderDock';
 import { useI18n } from '../i18n';
 import type {
   Bar,
@@ -46,6 +51,7 @@ import {
   calcTranchePlan,
   calcTrancheUsage,
   formatTrancheCount,
+  isMajorPerpSymbol,
   mergeSameSidePosition,
   validatePaperOrderSizing,
   type TranchePreset,
@@ -398,7 +404,7 @@ function loadPersistedPaperAccount(): PersistedPaperAccount {
 }
 
 const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap }) => {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
 
   const catalogBySymbol = useMemo(() => {
     const map = new Map<string, string>();
@@ -525,6 +531,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   });
   const traderOverlay = useTraderOverlay(client);
   const [traderPanelOpen, setTraderPanelOpen] = useState<boolean>(false);
+  const [blotterOpen, setBlotterOpen] = useState<boolean>(false);
+  const [tradeLogPage, setTradeLogPage] = useState<number>(1);
+  const [dockToggleSignal, setDockToggleSignal] = useState<number>(0);
+  const resumeBlotterAfterPickRef = useRef<boolean>(false);
+  const handleSelectTrancheRef = useRef<(preset: TranchePreset) => void>(() => {});
 
   useEffect(() => {
     try {
@@ -864,6 +875,79 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       setTradeErr(null);
     },
     [position],
+  );
+
+  const closePartialPosition = useCallback(
+    (ratio: number) => {
+      if (!position || markPrice <= 0 || cursorTs <= 0) return;
+      if (ratio <= 0 || ratio >= 1) {
+        const barTime = visible5mBars[visible5mBars.length - 1]?.time ?? cursorTs - 300;
+        settleActivePosition(markPrice, barTime, 'manual', position);
+        return;
+      }
+      const barTime = visible5mBars[visible5mBars.length - 1]?.time ?? cursorTs - 300;
+      const closedPart: PaperPosition = {
+        ...position,
+        margin: position.margin * ratio,
+        qty: position.qty * ratio,
+        entryFee: position.entryFee * ratio,
+        tranches: position.tranches * ratio,
+      };
+      const remainPart: PaperPosition = {
+        ...position,
+        margin: position.margin - closedPart.margin,
+        qty: position.qty - closedPart.qty,
+        entryFee: position.entryFee - closedPart.entryFee,
+        tranches: Math.max(0, position.tranches - closedPart.tranches),
+      };
+      const { grossPnl, feeUsd, netPnl, roePct } = calcPositionPnl(closedPart, markPrice);
+      const exitFee = closedPart.qty * markPrice * closedPart.feeRate;
+      const exitSide = closedPart.side === 'long' ? 'SELL' : 'BUY';
+      const fillId = `${closedPart.id}-trim-${Date.now()}`;
+      setBalance((prev) => Math.max(0, prev + netPnl));
+      setCumulativeFees((prev) => prev + feeUsd);
+      setFills((prev) => [
+        ...prev,
+        {
+          fill_id: fillId,
+          order_id: fillId,
+          symbol: closedPart.symbol,
+          side: exitSide,
+          position_side: closedPart.side === 'long' ? 'LONG' : 'SHORT',
+          price: markPrice,
+          qty: closedPart.qty,
+          quote_qty: closedPart.qty * markPrice,
+          commission: exitFee,
+          commission_asset: 'USDT',
+          realized_pnl: netPnl,
+          time_ms: barTime * 1000,
+          trade_id: fillId,
+        },
+      ]);
+      setTrades((prev) => [
+        {
+          id: fillId,
+          symbol: closedPart.symbol,
+          side: closedPart.side,
+          entryPrice: closedPart.entryPrice,
+          exitPrice: markPrice,
+          entryTime: closedPart.entryTime,
+          exitTime: barTime,
+          margin: closedPart.margin,
+          leverage: closedPart.leverage,
+          tranches: closedPart.tranches,
+          grossPnl,
+          feeUsd,
+          netPnl,
+          roePct: closedPart.margin > 0 ? (netPnl / closedPart.margin) * 100 : roePct,
+          reason: 'manual',
+        },
+        ...prev,
+      ]);
+      setPosition(remainPart);
+      setTradeErr(null);
+    },
+    [cursorTs, markPrice, position, settleActivePosition, visible5mBars],
   );
 
   const loadReplayAt = useCallback(
@@ -1505,6 +1589,13 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     [position],
   );
 
+  const handleSetBreakevenSl = useCallback(() => {
+    if (!position || position.entryPrice <= 0) return;
+    const dec = inferPriceDecimals(markPrice || position.entryPrice);
+    updateOpenSl(position.entryPrice.toFixed(dec));
+    setTradeErr(null);
+  }, [markPrice, position, updateOpenSl]);
+
   const handleSharedDrawModeChange = useCallback((mode: ChartDrawMode) => {
     setSharedDrawMode(mode);
     if (mode !== 'none') {
@@ -1519,6 +1610,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     } else {
       setPickTarget('sl');
     }
+    setBlotterOpen((prev) => {
+      if (prev) resumeBlotterAfterPickRef.current = true;
+      return false;
+    });
   }, []);
 
   const handleChartPricePick = useCallback(
@@ -1533,6 +1628,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       } else {
         if (position) updateOpenSl(formatted);
         else setSlInput(formatted);
+      }
+      if (resumeBlotterAfterPickRef.current) {
+        resumeBlotterAfterPickRef.current = false;
+        setBlotterOpen(true);
       }
     },
     [markPrice, pickTarget, position, sharedDrawMode, updateOpenSl, updateOpenTp],
@@ -1586,6 +1685,12 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   // Keyboard shortcuts: Space / Right (+1), L (Long), S (Short), C (Close), R (Random), Escape (close popover)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && blotterOpen) {
+        e.preventDefault();
+        resumeBlotterAfterPickRef.current = false;
+        setBlotterOpen(false);
+        return;
+      }
       if (e.key === 'Escape' && traderPanelOpen) {
         e.preventDefault();
         setTraderPanelOpen(false);
@@ -1593,18 +1698,50 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       }
       if (e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(e.target)) return;
       const key = e.key.toLowerCase();
+      if (e.shiftKey && key === 'b') {
+        e.preventDefault();
+        resumeBlotterAfterPickRef.current = false;
+        setBlotterOpen((v) => !v);
+        return;
+      }
+      if (e.shiftKey || blotterOpen || traderPanelOpen) return;
       if (key === ' ') {
         e.preventDefault();
         void stepForward(1);
       } else if (key === 'arrowright') {
         e.preventDefault();
         void stepForward(stepBars);
+      } else if (key === 'p') {
+        e.preventDefault();
+        if (!loading) {
+          ++playbackRevisionRef.current;
+          setPlaying((v) => !v);
+        }
+      } else if (key === 'b') {
+        e.preventDefault();
+        setDockToggleSignal((v) => v + 1);
+      } else if (key === 't') {
+        e.preventDefault();
+        setSharedDrawMode('none');
+        setPickTarget((prev) => (prev === 'tp' ? 'sl' : 'tp'));
+      } else if ((key === '1' || key === '2' || key === '3') && !position) {
+        e.preventDefault();
+        handleSelectTrancheRef.current(Number(key) as TranchePreset);
       } else if (key === 'l' && !position) {
         e.preventDefault();
         openPaperPosition('long');
       } else if (key === 's' && !position) {
         e.preventDefault();
         openPaperPosition('short');
+      } else if (key === 'h' && position && markPrice > 0 && cursorTs > 0) {
+        e.preventDefault();
+        closePartialPosition(0.5);
+      } else if (key === 'e' && position) {
+        e.preventDefault();
+        handleSetBreakevenSl();
+      } else if (key === 'f' && position && (position.sl > 0 || position.tp > 0)) {
+        e.preventDefault();
+        void stepForward(0, true);
       } else if (key === 'c' && position && markPrice > 0 && cursorTs > 0) {
         e.preventDefault();
         const barTime = visible5mBars[visible5mBars.length - 1]?.time ?? cursorTs - 300;
@@ -1617,8 +1754,12 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    blotterOpen,
+    closePartialPosition,
     cursorTs,
     handleRandomSession,
+    handleSetBreakevenSl,
+    loading,
     markPrice,
     openPaperPosition,
     position,
@@ -1690,10 +1831,13 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     }
     const sl = parsePositiveFloat(slInput);
     if (Number.isFinite(sl)) {
+      const slPct = markPrice > 0 ? ((sl - markPrice) / markPrice) * 100 : null;
       lines.push({
         id: 'paper-sl',
         price: sl,
-        title: 'SL',
+        title: slPct != null ? `SL ${fmtPctPoints(slPct)}` : 'SL',
+        dragTitle: 'SL',
+        referencePrice: markPrice > 0 ? markPrice : undefined,
         color: 'var(--candle-bear)',
         dashed: true,
         draggable: true,
@@ -1701,17 +1845,20 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     }
     const tp = parsePositiveFloat(tpInput);
     if (Number.isFinite(tp)) {
+      const tpPct = markPrice > 0 ? ((tp - markPrice) / markPrice) * 100 : null;
       lines.push({
         id: 'paper-tp',
         price: tp,
-        title: 'TP',
+        title: tpPct != null ? `TP ${fmtPctPoints(tpPct)}` : 'TP',
+        dragTitle: 'TP',
+        referencePrice: markPrice > 0 ? markPrice : undefined,
         color: 'var(--candle-bull)',
         dashed: true,
         draggable: true,
       });
     }
     return lines;
-  }, [position, slInput, tpInput]);
+  }, [markPrice, position, slInput, tpInput]);
 
   const visibleFills5m = useMemo<TradeFillItem[]>(() => {
     if (!dataset) return [];
@@ -1786,6 +1933,38 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     return slVal < markPrice ? slVal <= longLiq : slVal >= shortLiq;
   }, [activePosLiqPrice, leverage, markPrice, position, slInput]);
 
+  const slTpDistance = useMemo(() => {
+    const sl = parsePositiveFloat(slInput);
+    const tp = parsePositiveFloat(tpInput);
+    const hasSl = Number.isFinite(sl) && sl > 0 && markPrice > 0;
+    const hasTp = Number.isFinite(tp) && tp > 0 && markPrice > 0;
+    const slDistPct = hasSl ? ((sl - markPrice) / markPrice) * 100 : null;
+    const slEntryDistPct =
+      hasSl && position && position.entryPrice > 0
+        ? ((sl - position.entryPrice) / position.entryPrice) * 100
+        : null;
+    const slWideThreshold = isMajorPerpSymbol(activeSym) ? 1.5 : 3.0;
+    const slIsWide = slDistPct != null && Math.abs(slDistPct) >= slWideThreshold;
+    const slEstPnlUsd = hasSl
+      ? position
+        ? position.side === 'long'
+          ? (sl - position.entryPrice) * position.qty
+          : (position.entryPrice - sl) * position.qty
+        : orderValidation.notional > 0
+          ? -orderValidation.notional * (Math.abs(sl - markPrice) / markPrice)
+          : null
+      : null;
+    const tpDistPct = hasTp ? ((tp - markPrice) / markPrice) * 100 : null;
+    const tpRMultiple =
+      slDistPct != null &&
+      tpDistPct != null &&
+      Math.abs(slDistPct) > 0.001 &&
+      slDistPct * tpDistPct < 0
+        ? Math.abs(tpDistPct) / Math.abs(slDistPct)
+        : null;
+    return { slDistPct, slEntryDistPct, slIsWide, slEstPnlUsd, tpDistPct, tpRMultiple };
+  }, [activeSym, markPrice, orderValidation.notional, position, slInput, tpInput]);
+
   const handleSelectTranche = useCallback(
     (preset: TranchePreset) => {
       const nextMargin = calcTrancheMargin(balance, preset);
@@ -1796,6 +1975,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     },
     [balance],
   );
+  handleSelectTrancheRef.current = handleSelectTranche;
 
   const handleManualMarginChange = useCallback((raw: string) => {
     setMarginText(raw);
@@ -1908,82 +2088,68 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       className="flex h-full w-full flex-col overflow-hidden"
       style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
     >
-      {/* Quiet Editorial Replay Toolbar */}
+      {/* Single-Row TradingView-Style Training Toolbar */}
       <div
-        className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2 text-[11px]"
+        className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b px-3 py-1.5 text-[11.5px]"
         style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
       >
-        {/* Left: Symbol + Time Picker + Random */}
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-1.5">
-            <span className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
-              {t('train.symbolLabel')}
-            </span>
-            <select
-              aria-label={t('train.symbolLabel')}
-              value={selectedSymbol}
-              onChange={(e) => handleSymbolChange(e.target.value)}
-              className="rounded border px-2 py-0.5 font-mono text-[11px] font-semibold"
-              style={{
-                backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              {symbolOptions.map((sym) => (
-                <option key={sym} value={sym}>
-                  {stripQuoteSuffix(sym)}
-                </option>
-              ))}
-            </select>
-          </label>
+        {/* Left: Symbol + Time Jump + Random Drill */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <select
+            aria-label={t('train.symbolLabel')}
+            value={selectedSymbol}
+            onChange={(e) => handleSymbolChange(e.target.value)}
+            className="cursor-pointer rounded-[5px] bg-transparent px-2 py-1 font-mono text-[12px] font-semibold outline-none transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-primary)' }}
+          >
+            {symbolOptions.map((sym) => (
+              <option
+                key={sym}
+                value={sym}
+                style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
+              >
+                {stripQuoteSuffix(sym)}
+              </option>
+            ))}
+          </select>
 
-          <label className="flex items-center gap-1">
-            <span className="text-[10px]" style={{ color: 'var(--text-secondary)' }}>
-              {t('train.timeLabel')}
-            </span>
-            <input
-              aria-label={t('train.timeLabel')}
-              type="datetime-local"
-              value={timeInput}
-              onChange={(e) => setTimeInput(e.target.value)}
-              className="rounded border px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
-              style={{
-                backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--text-primary)',
-              }}
-            />
-          </label>
+          <span aria-hidden="true" className="mx-0.5 h-3.5 w-[1px]" style={{ backgroundColor: 'var(--border-hairline)' }} />
+
+          <input
+            aria-label={t('train.timeLabel')}
+            type="datetime-local"
+            value={timeInput}
+            onChange={(e) => setTimeInput(e.target.value)}
+            className="rounded-[5px] bg-transparent px-1.5 py-0.5 font-mono text-[11px] tabular-nums outline-none transition-colors hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-elevated)]"
+            style={{ color: 'var(--text-secondary)' }}
+          />
           <button
             type="button"
             disabled={loading}
             onClick={handleJumpTime}
-            className="kairos-btn rounded-[6px] border px-2 py-0.5 text-[10px] font-medium disabled:cursor-not-allowed disabled:opacity-45"
-            style={{
-              backgroundColor: 'var(--bg-elevated)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-primary)',
-            }}
+            className="rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+            style={{ color: 'var(--text-secondary)' }}
           >
             {t('train.jumpTime')}
           </button>
+
+          <span aria-hidden="true" className="mx-0.5 h-3.5 w-[1px]" style={{ backgroundColor: 'var(--border-hairline)' }} />
 
           <button
             type="button"
             disabled={loading}
             onClick={handleRandomSession}
-            className="kairos-press flex items-center gap-1 rounded-[6px] border px-2 py-0.5 text-[10px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
+            className="kairos-press flex items-center gap-1.5 rounded-[5px] border px-2.5 py-1 text-[11.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45"
             style={{
-              backgroundColor: loading && loadingMeta?.mode === 'random' ? 'var(--accent-brand-soft)' : 'var(--bg-elevated)',
+              backgroundColor: 'var(--accent-brand-soft)',
               borderColor: 'var(--accent-brand)',
               color: 'var(--accent-brand-text)',
             }}
           >
             {loading && loadingMeta?.mode === 'random' ? (
-              <Loader2 className="h-3 w-3 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
-              <Shuffle className="h-3 w-3" />
+              <Shuffle className="h-3.5 w-3.5" />
             )}
             <span>{t('train.randomDrill')}</span>
           </button>
@@ -1992,15 +2158,15 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
             aria-label={t('train.randomScope')}
             value={randomSymbolMode}
             onChange={(e) => setRandomSymbolMode(e.target.value === 'all' ? 'all' : 'current')}
-            className="rounded-[6px] border px-1.5 py-0.5 text-[10px]"
-            style={{
-              backgroundColor: 'var(--bg-canvas)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-secondary)',
-            }}
+            className="cursor-pointer rounded-[5px] bg-transparent px-1.5 py-1 text-[11px] outline-none transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
           >
-            <option value="current">{t('train.randomScopeCurrent')}</option>
-            <option value="all">{t('train.randomScopeAll')}</option>
+            <option value="current" style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>
+              {t('train.randomScopeCurrent')}
+            </option>
+            <option value="all" style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>
+              {t('train.randomScopeAll')}
+            </option>
           </select>
 
           <select
@@ -2011,241 +2177,117 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                 Number(e.target.value) as 30 | 180 | 365 | 730 | 1095 | 1825 | 2555,
               )
             }
-            className="rounded-[6px] border px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
-            style={{
-              backgroundColor: 'var(--bg-canvas)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-secondary)',
-            }}
+            className="cursor-pointer rounded-[5px] bg-transparent px-1.5 py-1 font-mono text-[11px] tabular-nums outline-none transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
           >
-            <option value={30}>{t('train.range30d')}</option>
-            <option value={180}>{t('train.range180d')}</option>
-            <option value={365}>{t('train.range365d')}</option>
-            <option value={730}>{t('train.range730d')}</option>
-            <option value={1095}>{t('train.range1095d')}</option>
-            <option value={1825}>{t('train.range1825d')}</option>
-            <option value={2555}>{t('train.range2555d')}</option>
+            <option value={30} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>{t('train.range30d')}</option>
+            <option value={180} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>{t('train.range180d')}</option>
+            <option value={365} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>{t('train.range365d')}</option>
+            <option value={730} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>{t('train.range730d')}</option>
+            <option value={1095} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>{t('train.range1095d')}</option>
+            <option value={1825} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>{t('train.range1825d')}</option>
+            <option value={2555} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>{t('train.range2555d')}</option>
           </select>
+        </div>
+
+        {/* Right: Multi-TF Switcher + Zoom/Overlay Dropdowns + Paper Account */}
+        <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setFocusedTf(null)}
+              className="rounded-[5px] px-2 py-1 font-medium transition-colors hover:bg-[var(--bg-hover)]"
+              style={{
+                backgroundColor: focusedTf === null ? 'var(--bg-active)' : 'transparent',
+                color: focusedTf === null ? 'var(--text-primary)' : 'var(--text-muted)',
+              }}
+            >
+              {t('train.viewAll3')}
+            </button>
+            {DEFAULT_REPLAY_TFS.map((tf) => {
+              const active = focusedTf === tf;
+              return (
+                <button
+                  key={tf}
+                  type="button"
+                  onClick={() => setFocusedTf(active ? null : tf)}
+                  className="rounded-[5px] px-2 py-1 font-mono transition-colors hover:bg-[var(--bg-hover)]"
+                  style={{
+                    backgroundColor: active ? 'var(--bg-active)' : 'transparent',
+                    color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  }}
+                >
+                  {tf}
+                </button>
+              );
+            })}
+          </div>
+
+          <span aria-hidden="true" className="mx-0.5 h-3.5 w-[1px]" style={{ backgroundColor: 'var(--border-hairline)' }} />
+
+          <ToolbarDropdown
+            label={locale === 'zh' ? '视图' : 'View'}
+            icon={<Layers className="h-3.5 w-3.5" />}
+            activeDot={traderOverlay.enabled || syncZoom}
+            align="right"
+            items={[
+              {
+                id: 'zoom-free',
+                label: t('train.zoomFree'),
+                active: !syncZoom,
+                onSelect: () => setSyncZoom(false),
+              },
+              {
+                id: 'zoom-sync',
+                label: t('train.zoomSync'),
+                active: syncZoom,
+                onSelect: () => setSyncZoom(true),
+              },
+              {
+                id: 'traders',
+                label: t('train.tradersBtn'),
+                icon: <Users className="h-3.5 w-3.5" />,
+                active: traderOverlay.enabled,
+                meta: traderOverlay.selected.length > 0 ? traderOverlay.selected.length : undefined,
+                title: t('train.tradersTitle'),
+                onSelect: () => {
+                  traderOverlay.setEnabled(!traderOverlay.enabled);
+                  setTraderPanelOpen(true);
+                },
+              },
+            ]}
+          />
+
+          <span aria-hidden="true" className="mx-0.5 h-3.5 w-[1px]" style={{ backgroundColor: 'var(--border-hairline)' }} />
 
           <button
             type="button"
             onClick={() => {
-              // One click shows/hides the overlay; the panel stays available for re-picking.
-              traderOverlay.setEnabled(!traderOverlay.enabled);
-              setTraderPanelOpen(true);
+              resumeBlotterAfterPickRef.current = false;
+              setBlotterOpen((v) => !v);
             }}
-            title={t('train.tradersTitle')}
-            aria-pressed={traderOverlay.enabled}
-            className="kairos-btn flex items-center gap-1 rounded-[6px] border px-2 py-0.5 text-[10px] font-medium"
+            aria-pressed={blotterOpen}
+            className="flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             style={{
-              backgroundColor: traderOverlay.enabled
-                ? 'var(--accent-brand-soft)'
-                : 'var(--bg-elevated)',
-              borderColor: traderOverlay.enabled ? 'var(--accent-brand)' : 'var(--border-hairline)',
-              color: traderOverlay.enabled ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
+              backgroundColor: blotterOpen ? 'var(--bg-active)' : 'transparent',
+              color: blotterOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
             }}
           >
-            <Users className="h-3 w-3" />
-            <span>{t('train.tradersBtn')}</span>
-            {traderOverlay.selected.length > 0 ? (
-              <span className="font-mono text-[9px] tabular-nums opacity-85">
-                ({traderOverlay.selected.length})
-              </span>
+            <Wallet className="h-3.5 w-3.5" style={{ color: blotterOpen ? 'var(--accent-brand)' : undefined }} />
+            <span>{t('train.panelBtn')}</span>
+            <span className="font-mono text-[11px] tabular-nums" style={{ color: 'var(--text-primary)' }}>
+              {fmtUsd(equity)}
+            </span>
+            {position ? (
+              <span
+                className="inline-block h-1.5 w-1.5 rounded-full"
+                style={{
+                  backgroundColor:
+                    activeUnrealized.netPnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                }}
+              />
             ) : null}
           </button>
-        </div>
-
-        {/* Center: 3-Pane / Single-TF switcher */}
-        <div className="flex items-center gap-1 text-[10px]">
-          <Layers className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
-          <button
-            type="button"
-            onClick={() => setFocusedTf(null)}
-            className="rounded px-2 py-0.5 font-mono transition-colors duration-150"
-            style={{
-              backgroundColor: focusedTf === null ? 'var(--bg-elevated)' : 'transparent',
-              color: focusedTf === null ? 'var(--accent-brand-text)' : 'var(--text-muted)',
-            }}
-          >
-            {t('train.viewAll3')}
-          </button>
-          {DEFAULT_REPLAY_TFS.map((tf) => {
-            const active = focusedTf === tf;
-            return (
-              <button
-                key={tf}
-                type="button"
-                onClick={() => setFocusedTf(active ? null : tf)}
-                className="rounded px-1.5 py-0.5 font-mono transition-colors duration-150"
-                style={{
-                  backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
-                  color: active ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
-                }}
-              >
-                {tf}
-              </button>
-            );
-          })}
-
-          {/* Free Zoom / Sync Zoom Mode Toggle */}
-          <div
-            className="ml-1.5 inline-flex items-center rounded border p-0.5"
-            style={{
-              backgroundColor: 'var(--bg-canvas)',
-              borderColor: 'var(--border-hairline)',
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => setSyncZoom(false)}
-              className="rounded px-1.5 py-0.5 text-[10px] transition-colors duration-150"
-              style={{
-                backgroundColor: !syncZoom ? 'var(--bg-elevated)' : 'transparent',
-                color: !syncZoom ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
-              }}
-            >
-              {t('train.zoomFree')}
-            </button>
-            <button
-              type="button"
-              onClick={() => setSyncZoom(true)}
-              className="rounded px-1.5 py-0.5 text-[10px] transition-colors duration-150"
-              style={{
-                backgroundColor: syncZoom ? 'var(--bg-elevated)' : 'transparent',
-                color: syncZoom ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
-              }}
-            >
-              {t('train.zoomSync')}
-            </button>
-          </div>
-        </div>
-
-        {/* Right: Replay Stepping & Cursor Time */}
-        <div className="flex items-center gap-1.5">
-          {forwardLoading ? (
-            <span
-              className="flex shrink-0 items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[10px]"
-              style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--accent-info)' }}
-              role="status"
-              aria-live="polite"
-            >
-              <Loader2 className="h-3 w-3 animate-spin" />
-              <span>{t('train.loadingForward')}</span>
-            </span>
-          ) : replayNotice ? (
-            <span
-              className="flex shrink-0 items-center gap-1 rounded-[5px] px-1.5 py-0.5 text-[10px]"
-              style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-muted)' }}
-              role="status"
-              aria-live="polite"
-            >
-              {replayNotice}
-            </span>
-          ) : null}
-          <button
-            type="button"
-            disabled={loading || !canStep}
-            onClick={() => {
-              void stepForward(1);
-            }}
-            className="kairos-btn flex items-center gap-0.5 rounded-[6px] border px-2 py-0.5 font-mono text-[10px] font-medium disabled:cursor-not-allowed disabled:opacity-45"
-            style={{
-              backgroundColor: 'var(--bg-elevated)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-primary)',
-            }}
-          >
-            <span>{t('train.step1')}</span>
-            <ChevronRight className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
-            disabled={loading || !canStep}
-            onClick={() => {
-              void stepForward(3);
-            }}
-            className="kairos-btn rounded-[6px] border px-2 py-0.5 font-mono text-[10px] disabled:cursor-not-allowed disabled:opacity-45"
-            style={{
-              backgroundColor: 'var(--bg-elevated)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-secondary)',
-            }}
-          >
-            {t('train.step3')}
-          </button>
-          <button
-            type="button"
-            disabled={loading || !canStep}
-            onClick={() => {
-              void stepForward(12);
-            }}
-            className="kairos-btn rounded-[6px] border px-2 py-0.5 font-mono text-[10px] disabled:cursor-not-allowed disabled:opacity-45"
-            style={{
-              backgroundColor: 'var(--bg-elevated)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-secondary)',
-            }}
-          >
-            {t('train.step12')}
-          </button>
-
-          <button
-            type="button"
-            disabled={loading || (!playing && !canStep)}
-            onClick={() => {
-              ++playbackRevisionRef.current;
-              setPlaying((p) => !p);
-            }}
-            className="kairos-press flex items-center gap-1 rounded-[6px] px-2.5 py-0.5 text-[10px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
-            style={{
-              backgroundColor: playing ? 'var(--state-warn)' : 'var(--accent-brand)',
-              color: 'var(--bg-canvas)',
-            }}
-          >
-            {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-            <span>{playing ? t('train.pause') : t('train.play')}</span>
-          </button>
-
-          <select
-            aria-label={t('chart.stepSizeAria')}
-            value={stepBars}
-            onChange={(e) => handleChangeStepBars(Number(e.target.value))}
-            className="rounded border px-1.5 py-0.5 font-mono text-[10px] tabular-nums outline-none"
-            style={{
-              backgroundColor: 'var(--bg-canvas)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-secondary)',
-            }}
-          >
-            {STEP_BAR_OPTIONS.map((n) => (
-              <option key={n} value={n}>
-                {t('chart.stepBarsOption', { count: n })}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Speed"
-            value={playSpeed}
-            onChange={(e) => setPlaySpeed(Number(e.target.value) as 1 | 2 | 5)}
-            className="rounded border px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
-            style={{
-              backgroundColor: 'var(--bg-canvas)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-secondary)',
-            }}
-          >
-            <option value={1}>1x</option>
-            <option value={2}>2x</option>
-            <option value={5}>5x</option>
-          </select>
-
-          <span
-            className="ml-1 rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
-            style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--accent-info)' }}
-          >
-            {fmtCursorClock(cursorTs)}
-          </span>
         </div>
       </div>
 
@@ -2328,6 +2370,13 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     headerBadge={tf.toUpperCase()}
                     onLoadMoreHistory={loadMoreHandlers[tf]}
                     onChartPriceClick={sharedDrawMode === 'none' ? handleChartPricePick : undefined}
+                    pricePickPreview={
+                      sharedDrawMode === 'none' && markPrice > 0
+                        ? isTpPickActive
+                          ? { label: 'TP', color: 'var(--candle-bull)', referencePrice: markPrice }
+                          : { label: 'SL', color: 'var(--candle-bear)', referencePrice: markPrice }
+                        : null
+                    }
                     onDragPriceLine={handleDragPriceLine}
                     drawMode={sharedDrawMode}
                     onDrawModeChange={handleSharedDrawModeChange}
@@ -2341,6 +2390,75 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
               );
             })}
           </div>
+
+          <TrainQuickOrderDock
+            markPrice={markPrice}
+            selectedTranches={selectedTranches}
+            marginText={marginText}
+            leverage={leverage}
+            notional={orderValidation.notional}
+            slInput={slInput}
+            tpInput={tpInput}
+            slDistPct={slTpDistance.slDistPct}
+            slIsWide={slTpDistance.slIsWide}
+            slEstPnlUsd={slTpDistance.slEstPnlUsd}
+            tpDistPct={slTpDistance.tpDistPct}
+            tpRMultiple={slTpDistance.tpRMultiple}
+            pickTarget={pickTarget}
+            drawModeActive={sharedDrawMode !== 'none'}
+            tradeErr={tradeErr}
+            canStep={canStep}
+            collapsedSignal={dockToggleSignal}
+            position={
+              position
+                ? {
+                    side: position.side,
+                    entryPrice: position.entryPrice,
+                    leverage: position.leverage,
+                    tranches: position.tranches,
+                    margin: position.margin,
+                    netPnl: activeUnrealized.netPnl,
+                    roePct: activeUnrealized.roePct,
+                    liqPrice: activePosLiqPrice,
+                    hasSl: position.sl > 0,
+                    hasTp: position.tp > 0,
+                    canAddOneTranche:
+                      trancheUsage.remainingTranches >= 0.01 && trancheUsage.freeMargin > 0.005,
+                  }
+                : null
+            }
+            onSelectTranche={handleSelectTranche}
+            onMarginChange={handleManualMarginChange}
+            onLeverageChange={handleManualLeverageChange}
+            onOpenPosition={openPaperPosition}
+            onCloseAll={() => {
+              if (!position || markPrice <= 0 || cursorTs <= 0) return;
+              const barTime = visible5mBars[visible5mBars.length - 1]?.time ?? cursorTs - 300;
+              settleActivePosition(markPrice, barTime, 'manual', position);
+            }}
+            onCloseHalf={() => closePartialPosition(0.5)}
+            onAddOneTranche={() => {
+              if (!position) return;
+              const addUsd = calcAddOnMarginForUnits(
+                balance,
+                trancheUsage.freeMargin,
+                1,
+              );
+              if (addUsd > 0) addToPaperPosition(addUsd);
+            }}
+            onFastForward={() => {
+              if (!position || (position.sl <= 0 && position.tp <= 0)) return;
+              void stepForward(0, true);
+            }}
+            onTogglePickTarget={togglePickMode}
+            onClearSl={() => updateOpenSl('')}
+            onClearTp={() => updateOpenTp('')}
+            onSetBreakevenSl={handleSetBreakevenSl}
+            onOpenBlotter={() => {
+              resumeBlotterAfterPickRef.current = false;
+              setBlotterOpen(true);
+            }}
+          />
 
           {loading ? (
             <div
@@ -2356,14 +2474,28 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
           ) : null}
         </div>
 
-        {/* Right Paper Blotter Sidebar */}
-        <aside
-          className="kairos-contain-panel flex w-[296px] shrink-0 flex-col overflow-y-auto border-l px-4 py-3.5 space-y-4"
-          style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-        >
+        {/* Paper Trading Blotter Modal — Wide 2-Column Split (No Scrollbar) */}
+        {blotterOpen ? (
+          <ModalShell
+            onClose={() => {
+              resumeBlotterAfterPickRef.current = false;
+              setBlotterOpen(false);
+            }}
+            title={t('train.panelTitle')}
+            icon={<Wallet className="h-3.5 w-3.5" />}
+            size="xl"
+            closeAriaLabel={t('train.panelCloseAria')}
+            bodyClassName="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-[1.08fr_1fr]"
+            bodyStyle={{ backgroundColor: 'var(--bg-canvas)' }}
+          >
+          {/* Left Column: Account KPI + Order / Position Ticket */}
+          <div
+            className="flex min-h-0 flex-col space-y-2 overflow-hidden px-5 py-2.5 md:border-r"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
           {/* Account & 3-Tranche Position Management HUD */}
           <div
-            className="space-y-3 border-b pb-3.5"
+            className="space-y-2 border-b pb-2.5"
             style={{ borderColor: 'var(--border-hairline)' }}
           >
             <div className="flex items-center justify-between text-[10.5px]">
@@ -2530,7 +2662,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
 
           {/* Current Mark Price */}
           <div
-            className="flex items-baseline justify-between border-b pb-2.5 text-[11px]"
+            className="flex items-baseline justify-between border-b pb-1.5 text-[11px]"
             style={{ borderColor: 'var(--border-hairline)' }}
           >
             <span className="font-medium tracking-[0.02em]" style={{ color: 'var(--text-secondary)' }}>
@@ -2805,6 +2937,25 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                       color: 'var(--text-primary)',
                     }}
                   />
+                  {slTpDistance.slDistPct != null ? (
+                    <div
+                      className="flex flex-wrap items-center gap-x-1 font-mono text-[10px] tabular-nums"
+                      style={{ color: slTpDistance.slIsWide ? 'var(--state-warn)' : 'var(--text-muted)' }}
+                      title={
+                        slTpDistance.slEntryDistPct != null
+                          ? t('train.distFromEntry', { pct: fmtPctPoints(slTpDistance.slEntryDistPct) })
+                          : undefined
+                      }
+                    >
+                      <span>{t('train.distFromMark', { pct: fmtPctPoints(slTpDistance.slDistPct) })}</span>
+                      {slTpDistance.slEstPnlUsd != null ? (
+                        <span>· {t('train.slEstLoss', { pnl: fmtUsd(slTpDistance.slEstPnlUsd, true) })}</span>
+                      ) : null}
+                      {slTpDistance.slIsWide ? (
+                        <span className="font-sans font-medium">{t('train.slWideHint')}</span>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-[10px]">
@@ -2836,6 +2987,19 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                       color: 'var(--text-primary)',
                     }}
                   />
+                  {slTpDistance.tpDistPct != null ? (
+                    <div
+                      className="flex flex-wrap items-center gap-x-1 font-mono text-[10px] tabular-nums"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      <span>{t('train.distFromMark', { pct: fmtPctPoints(slTpDistance.tpDistPct) })}</span>
+                      {slTpDistance.tpRMultiple != null ? (
+                        <span style={{ color: 'var(--pnl-pos)' }}>
+                          · {t('train.tpRMultiple', { r: slTpDistance.tpRMultiple.toFixed(2) })}
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
               </div>
 
@@ -3114,6 +3278,20 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                       color: 'var(--text-primary)',
                     }}
                   />
+                  {slTpDistance.slDistPct != null ? (
+                    <div
+                      className="flex flex-wrap items-center gap-x-1 font-mono text-[10px] tabular-nums"
+                      style={{ color: slTpDistance.slIsWide ? 'var(--state-warn)' : 'var(--text-muted)' }}
+                    >
+                      <span>{t('train.distFromMark', { pct: fmtPctPoints(slTpDistance.slDistPct) })}</span>
+                      {slTpDistance.slEstPnlUsd != null ? (
+                        <span>· {t('train.slEstLoss', { pnl: fmtUsd(slTpDistance.slEstPnlUsd, true) })}</span>
+                      ) : null}
+                      {slTpDistance.slIsWide ? (
+                        <span className="font-sans font-medium">{t('train.slWideHint')}</span>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-[10px]">
@@ -3146,6 +3324,19 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                       color: 'var(--text-primary)',
                     }}
                   />
+                  {slTpDistance.tpDistPct != null ? (
+                    <div
+                      className="flex flex-wrap items-center gap-x-1 font-mono text-[10px] tabular-nums"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      <span>{t('train.distFromMark', { pct: fmtPctPoints(slTpDistance.tpDistPct) })}</span>
+                      {slTpDistance.tpRMultiple != null ? (
+                        <span style={{ color: 'var(--pnl-pos)' }}>
+                          · {t('train.tpRMultiple', { r: slTpDistance.tpRMultiple.toFixed(2) })}
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
               </div>
 
@@ -3200,9 +3391,14 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
             </div>
           )}
 
-          {/* Compact Trade History Ledger */}
-          <div className="flex min-h-0 flex-1 flex-col space-y-2">
-            <div className="flex items-center justify-between text-[10.5px]">
+          </div>
+
+          {/* Right Column: Paginated Trade History Ledger */}
+          <div className="flex min-h-0 flex-col overflow-hidden">
+            <div
+              className="flex shrink-0 items-center justify-between border-b px-5 py-3 text-[11px]"
+              style={{ borderColor: 'var(--border-hairline)' }}
+            >
               <span className="font-medium tracking-[0.02em]" style={{ color: 'var(--text-secondary)' }}>
                 {t('train.tradeLog')} ({trades.length})
               </span>
@@ -3212,6 +3408,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                   onClick={() => {
                     setTrades([]);
                     setFills([]);
+                    setTradeLogPage(1);
                   }}
                   className="kairos-btn rounded-[4px] border border-transparent px-1.5 py-0.5 text-[10px]"
                   style={{ color: 'var(--text-muted)' }}
@@ -3223,73 +3420,210 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
 
             {trades.length === 0 ? (
               <div
-                className="border-t border-dashed py-4 text-[10.5px] leading-relaxed"
-                style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }}
+                className="flex flex-1 items-center justify-center px-6 py-10 text-center text-[11px] leading-relaxed"
+                style={{ color: 'var(--text-muted)' }}
               >
                 {t('train.noTrades')}
               </div>
             ) : (
-              <div className="min-h-0 flex-1 divide-y divide-[var(--border-hairline)] overflow-y-auto pr-0.5">
-                {trades.map((tr) => {
-                  const trUnits =
-                    tr.tranches && tr.tranches > 0
-                      ? tr.tranches
-                      : calcEquivalentTranches(INITIAL_BALANCE_USD, tr.margin);
-                  return (
-                    <div
-                      key={tr.id}
-                      className="kairos-list-item py-2.5 font-mono text-[10px] tabular-nums"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5">
-                          <strong
-                            style={{
-                              color: tr.side === 'long' ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
-                            }}
+              (() => {
+                const pageSize = 7;
+                const totalPages = Math.max(1, Math.ceil(trades.length / pageSize));
+                const safePage = Math.min(Math.max(1, tradeLogPage), totalPages);
+                const visibleTrades = trades.slice((safePage - 1) * pageSize, safePage * pageSize);
+                return (
+                  <>
+                    <div className="min-h-0 flex-1 overflow-hidden">
+                      {visibleTrades.map((tr) => {
+                        const trUnits =
+                          tr.tranches && tr.tranches > 0
+                            ? tr.tranches
+                            : calcEquivalentTranches(INITIAL_BALANCE_USD, tr.margin);
+                        return (
+                          <div
+                            key={tr.id}
+                            className="kairos-list-item border-b px-5 py-2.5 font-mono text-[10.5px] tabular-nums last:border-b-0"
+                            style={{ borderColor: 'var(--border-hairline)' }}
                           >
-                            {tr.side === 'long' ? 'L' : 'S'} {tr.leverage}x
-                          </strong>
-                          {trUnits != null ? (
-                            <span style={{ color: 'var(--accent-brand-text)' }}>
-                              {t('train.trancheBadge', { count: formatTrancheCount(trUnits) })}
-                            </span>
-                          ) : null}
-                          <span style={{ color: 'var(--text-secondary)' }}>
-                            {stripQuoteSuffix(tr.symbol)}
-                          </span>
-                        </span>
-                        <span
-                          className="font-semibold whitespace-nowrap"
-                          style={{
-                            color:
-                              tr.netPnl > 0
-                                ? 'var(--pnl-pos)'
-                                : tr.netPnl < 0
-                                  ? 'var(--pnl-neg)'
-                                  : 'var(--text-secondary)',
-                          }}
-                        >
-                          {fmtUsd(tr.netPnl, true)} ({fmtPctPoints(tr.roePct, 1)})
-                        </span>
-                      </div>
-                      <div className="mt-0.5 flex items-center justify-between gap-2" style={{ color: 'var(--text-muted)' }}>
-                        <span className="whitespace-nowrap">
-                          {fmtPrice(tr.entryPrice)} → {fmtPrice(tr.exitPrice)}
-                        </span>
-                        <span className="inline-flex items-center gap-2 whitespace-nowrap">
-                          <span>
-                            {t('train.feePaid')} {fmtUsd(-tr.feeUsd, true)}
-                          </span>
-                          <span>{t(`train.reason.${tr.reason}` as Parameters<typeof t>[0])}</span>
-                        </span>
-                      </div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1.5">
+                                <strong
+                                  style={{
+                                    color: tr.side === 'long' ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                                  }}
+                                >
+                                  {tr.side === 'long' ? 'L' : 'S'} {tr.leverage}x
+                                </strong>
+                                {trUnits != null ? (
+                                  <span style={{ color: 'var(--accent-brand-text)' }}>
+                                    {t('train.trancheBadge', { count: formatTrancheCount(trUnits) })}
+                                  </span>
+                                ) : null}
+                                <span style={{ color: 'var(--text-secondary)' }}>
+                                  {stripQuoteSuffix(tr.symbol)}
+                                </span>
+                              </span>
+                              <span
+                                className="font-semibold whitespace-nowrap"
+                                style={{
+                                  color:
+                                    tr.netPnl > 0
+                                      ? 'var(--pnl-pos)'
+                                      : tr.netPnl < 0
+                                        ? 'var(--pnl-neg)'
+                                        : 'var(--text-secondary)',
+                                }}
+                              >
+                                {fmtUsd(tr.netPnl, true)} ({fmtPctPoints(tr.roePct, 1)})
+                              </span>
+                            </div>
+                            <div className="mt-0.5 flex items-center justify-between gap-2 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                              <span className="whitespace-nowrap">
+                                {fmtPrice(tr.entryPrice)} → {fmtPrice(tr.exitPrice)}
+                              </span>
+                              <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                                <span>
+                                  {t('train.feePaid')} {fmtUsd(-tr.feeUsd, true)}
+                                </span>
+                                <span>{t(`train.reason.${tr.reason}` as Parameters<typeof t>[0])}</span>
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
-                  );
-                })}
-              </div>
+                    <PaginationBar
+                      page={safePage}
+                      pageSize={pageSize}
+                      totalItems={trades.length}
+                      onChangePage={setTradeLogPage}
+                    />
+                  </>
+                );
+              })()
             )}
           </div>
-        </aside>
+          </ModalShell>
+        ) : null}
+      </div>
+
+      {/* Bottom TradingView-Style Bar Replay Dock */}
+      <div
+        className="flex h-[38px] shrink-0 items-center justify-between gap-2 border-t px-3 text-[11px]"
+        style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+      >
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            disabled={loading || (!playing && !canStep)}
+            onClick={() => {
+              ++playbackRevisionRef.current;
+              setPlaying((p) => !p);
+            }}
+            className="kairos-press flex items-center gap-1 rounded-[5px] px-2.5 py-1 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
+            style={{
+              backgroundColor: playing ? 'var(--state-warn)' : 'var(--accent-brand)',
+              color: 'var(--bg-canvas)',
+            }}
+          >
+            {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+            <span>{playing ? t('train.pause') : t('train.play')}</span>
+          </button>
+
+          <span aria-hidden="true" className="mx-1 h-3.5 w-[1px]" style={{ backgroundColor: 'var(--border-hairline)' }} />
+
+          <button
+            type="button"
+            disabled={loading || !canStep}
+            onClick={() => {
+              void stepForward(1);
+            }}
+            className="flex items-center gap-0.5 rounded-[5px] px-2 py-1 font-mono text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+            style={{ color: 'var(--text-primary)' }}
+          >
+            <span>{t('train.step1')}</span>
+            <ChevronRight className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            disabled={loading || !canStep}
+            onClick={() => {
+              void stepForward(3);
+            }}
+            className="rounded-[5px] px-2 py-1 font-mono text-[11px] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            {t('train.step3')}
+          </button>
+          <button
+            type="button"
+            disabled={loading || !canStep}
+            onClick={() => {
+              void stepForward(12);
+            }}
+            className="rounded-[5px] px-2 py-1 font-mono text-[11px] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            {t('train.step12')}
+          </button>
+
+          <span aria-hidden="true" className="mx-1 h-3.5 w-[1px]" style={{ backgroundColor: 'var(--border-hairline)' }} />
+
+          <select
+            aria-label={t('chart.stepSizeAria')}
+            value={stepBars}
+            onChange={(e) => handleChangeStepBars(Number(e.target.value))}
+            className="cursor-pointer rounded-[5px] bg-transparent px-1.5 py-0.5 font-mono text-[11px] tabular-nums outline-none transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            {STEP_BAR_OPTIONS.map((n) => (
+              <option key={n} value={n} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>
+                {t('chart.stepBarsOption', { count: n })}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Speed"
+            value={playSpeed}
+            onChange={(e) => setPlaySpeed(Number(e.target.value) as 1 | 2 | 5)}
+            className="cursor-pointer rounded-[5px] bg-transparent px-1.5 py-0.5 font-mono text-[11px] tabular-nums outline-none transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <option value={1} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>1x</option>
+            <option value={2} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>2x</option>
+            <option value={5} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>5x</option>
+          </select>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {forwardLoading ? (
+            <span
+              className="flex shrink-0 items-center gap-1 text-[10.5px]"
+              style={{ color: 'var(--accent-info)' }}
+              role="status"
+              aria-live="polite"
+            >
+              <Loader2 className="h-3 w-3 animate-spin" />
+              <span>{t('train.loadingForward')}</span>
+            </span>
+          ) : replayNotice ? (
+            <span
+              className="flex shrink-0 items-center gap-1 text-[10.5px]"
+              style={{ color: 'var(--text-muted)' }}
+              role="status"
+              aria-live="polite"
+            >
+              {replayNotice}
+            </span>
+          ) : null}
+          <span
+            className="font-mono text-[11px] tabular-nums"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            {fmtCursorClock(cursorTs)}
+          </span>
+        </div>
       </div>
     </div>
   );

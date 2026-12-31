@@ -289,3 +289,26 @@ notice:
   # Suppress notices when price sits inside a 4h consolidation box (default true)
   suppressInsideBox: true
 
+# ──────────────────────────────────────────────
+# Independent In-Play Closed-Bar Scanner (Scheme B — desktop-only, zero CoinGlass)
+# ──────────────────────────────────────────────
+# Runs on a separate USDT perpetual turnover Top-N universe from MarketPulse.
+# Enabled by default in desktop mode (--desk-listen); never posts to Telegram.
+inPlay:
+  enabled: false
+  universeTopN: 150
+  scanIntervalMinutes: 5
+  prefilterLimit: 20
+  concurrency: 4
+  minQuoteVol24h: 15000000
+  minOIUSD: 5000000
+  rvolMin: 2.8
+  rs15mMinPct: 2.2
+  rs1hMinPct: 3.5
+  oiDeltaMinPct: 3.0
+  maxTier1PerScan: 2
+  maxTier2PerScan: 4
+  tier1CooldownMinutes: 120
+  tier2CooldownMinutes: 60
+  tier1MaxPerDay: 12
+

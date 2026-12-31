@@ -84,6 +84,12 @@ type Pipeline struct {
 	detMu          sync.RWMutex
 	marketPulseDet *detector.MarketPulseDetector
 
+	// Independent closed-bar altcoin scanner (Scheme B; desktop-only).
+	inPlayScanner *detector.InPlayScanner
+
+	watchlistMu sync.RWMutex
+	watchlistFn func(symbol string) bool
+
 	// Delivery channels (optional, independent).
 	tg       *notify.TelegramClient
 	dingTalk *notify.DingTalkClient
@@ -561,6 +567,27 @@ func (p *Pipeline) Start(ctx context.Context) error {
 	}
 
 	// 5k. Desktop catch-up (kline gap backfill + <6h TrackOutcomes) & notice journal observer.
+	if p.cfg.InPlay.Enabled {
+		var blocked func(string) bool
+		if p.blacklist != nil {
+			blocked = p.blacklist.IsBlocked
+		}
+		scanner := detector.NewInPlayScanner(p.cfg.InPlay, blocked)
+		scanner.SetWatchlistFunc(p.isWatchlisted)
+		scanner.SetPulseActiveFunc(p.isMarketPulseActive)
+		p.watchlistMu.Lock()
+		p.inPlayScanner = scanner
+		p.watchlistMu.Unlock()
+		g.Go(func() error {
+			p.inPlayLoop(gCtx, deliveryCh)
+			return nil
+		})
+		p.log.Info("in_play scanner started",
+			"universe_top_n", p.cfg.InPlay.UniverseTopN,
+			"scan_interval_min", p.cfg.InPlay.ScanIntervalMinutes,
+			"prefilter_limit", p.cfg.InPlay.PrefilterLimit,
+		)
+	}
 	if p.cacheStore != nil || p.opportunity != nil {
 		g.Go(func() error {
 			select {
@@ -1418,10 +1445,84 @@ func isResonanceInput(eventType string) bool {
 	if eventType == "resonance" || eventType == "market_outcome" {
 		return false
 	}
-	if isOperationalEvent(eventType) {
+	if isOperationalEvent(eventType) || isInPlayEvent(eventType) {
 		return false
 	}
 	return !isMarketPulseEvent(eventType)
+}
+
+func isInPlayEvent(eventType string) bool {
+	return eventType == detector.EventTypeInPlayBreakout || eventType == detector.EventTypeInPlayWatch
+}
+
+func (p *Pipeline) inPlayLoop(ctx context.Context, deliveryCh chan<- types.AnomalyEvent) {
+	if p == nil || p.inPlayScanner == nil {
+		return
+	}
+	// Short initial delay so startup discovery/season feed settle before REST bursts.
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(10 * time.Second):
+	}
+
+	runScan := func() {
+		ex := p.PrimaryExchangeClient()
+		if ex == nil {
+			return
+		}
+		res, err := p.inPlayScanner.ScanOnce(ctx, ex, time.Now().UTC())
+		if err != nil {
+			if ctx.Err() == nil {
+				p.log.Warn("in_play scan failed", "error", err)
+			}
+			return
+		}
+		p.log.Info("in_play scan complete",
+			"universe", res.UniverseSize,
+			"prefiltered", res.Prefiltered,
+			"oi_ready", res.OIReadyCount,
+			"tier1_all", res.Tier1All,
+			"tier2_all", res.Tier2All,
+			"emitted", len(res.Emitted),
+		)
+		for _, evt := range res.Emitted {
+			if p.blacklist != nil && p.blacklist.IsBlocked(evt.Symbol) {
+				continue
+			}
+			evt = annotateEvent(evt, ex.Name())
+			select {
+			case deliveryCh <- evt:
+			case <-ctx.Done():
+				return
+			}
+		}
+	}
+
+	runScan()
+
+	interval := p.inPlayScanner.Interval()
+	if interval <= 0 {
+		interval = 5 * time.Minute
+	}
+	intervalSec := int64(interval / time.Second)
+	for {
+		now := time.Now().UTC()
+		nextUnix := ((now.Unix() / intervalSec) + 1) * intervalSec
+		// Wait 4s past bar close so exchange REST candles are finalized.
+		wait := time.Until(time.Unix(nextUnix, 0).Add(4 * time.Second))
+		if wait < time.Second {
+			wait = interval
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+			runScan()
+		}
+	}
 }
 
 // mergeChannels merges multiple tagged AnomalyEvent channels into one,
@@ -1585,6 +1686,15 @@ func (p *Pipeline) telegramDeliverer(ctx context.Context, deliveryCh <-chan type
 }
 
 func (p *Pipeline) deliverEvent(ctx context.Context, evt types.AnomalyEvent) {
+	if isInPlayEvent(evt.EventType) {
+		// Scheme B in_play signals are strictly desktop-only (never Telegram/DingTalk).
+		p.maybeRecordDesktopAnomaly(evt)
+		if evt.EventType == detector.EventTypeInPlayBreakout && p.notice != nil && p.shouldDeliverNotice(evt) {
+			p.deliverNotice(ctx, evt)
+			p.emitNewNotices()
+		}
+		return
+	}
 	p.maybeRecordDesktopAnomaly(evt)
 	if p.notice != nil && p.shouldDeliverNotice(evt) {
 		p.deliverNotice(ctx, evt)
@@ -1895,6 +2005,12 @@ func (p *Pipeline) shouldDeliverNotice(evt types.AnomalyEvent) bool {
 	if p == nil || p.notice == nil {
 		return false
 	}
+	if evt.EventType == detector.EventTypeInPlayWatch {
+		return false
+	}
+	if evt.EventType == detector.EventTypeInPlayBreakout {
+		return p.blacklist == nil || !p.blacklist.IsBlocked(evt.Symbol)
+	}
 	if !notice.IsSupportedTriggerEvent(evt.EventType) {
 		return false
 	}
@@ -1911,7 +2027,10 @@ func (p *Pipeline) shouldDeliverNotice(evt types.AnomalyEvent) bool {
 		if p.shouldGateIndividualAlert(evt) || !p.passesAlertPolicy(evt) {
 			return false
 		}
-		if !p.isMarketPulseActive() && !p.isTop20ExtremeBreakout(evt) {
+		// Respect shouldGateIndividualAlert's !DataOK fail-open instead of canceling it.
+		det := p.marketPulseDetector()
+		snapOK := det != nil && det.LastSnapshot().DataOK
+		if snapOK && !p.isMarketPulseActive() && !p.isTop20ExtremeBreakout(evt) {
 			return false
 		}
 	}
@@ -1930,6 +2049,14 @@ func (p *Pipeline) maybeRecordDesktopAnomaly(evt types.AnomalyEvent) {
 	}
 
 	now := float64(time.Now().Unix())
+	if isInPlayEvent(evt.EventType) {
+		dedupKey := evt.Symbol + "__" + evt.EventType
+		if !p.desktopDedupAllow(dedupKey, now, p.dedupWindowSeconds) {
+			return
+		}
+		p.recordAndEmitAnomaly(evt)
+		return
+	}
 	if isMarketPulseEvent(evt.EventType) {
 		if det := p.marketPulseDetector(); det != nil && det.ShadowMode() {
 			return
@@ -1963,7 +2090,7 @@ func (p *Pipeline) maybeRecordDesktopAnomaly(evt types.AnomalyEvent) {
 	p.cfgMu.RLock()
 	gateQuiet := p.cfg.MarketPulse.GateIndividualAlertsWhenQuiet && !p.cfg.MarketPulse.ShadowMode
 	p.cfgMu.RUnlock()
-	if gateQuiet && !p.isTop20ExtremeBreakout(evt) {
+	if gateQuiet && !p.isMarketPulseActive() && !p.isTop20ExtremeBreakout(evt) {
 		return
 	}
 	dedupKey := evt.Symbol + "__" + evt.EventType
@@ -2349,6 +2476,47 @@ func (p *Pipeline) PrimaryExchangeClient() exchange.Exchange {
 	return nil
 }
 
+// Exchange returns the primary live Exchange adapter.
+func (p *Pipeline) Exchange() exchange.Exchange {
+	return p.PrimaryExchangeClient()
+}
+
+// SetWatchlistFunc registers a thread-safe watchlist membership callback wired into InPlayScanner.
+func (p *Pipeline) SetWatchlistFunc(fn func(symbol string) bool) {
+	if p == nil {
+		return
+	}
+	p.watchlistMu.Lock()
+	p.watchlistFn = fn
+	scanner := p.inPlayScanner
+	p.watchlistMu.Unlock()
+	if scanner != nil {
+		scanner.SetWatchlistFunc(fn)
+	}
+}
+
+func (p *Pipeline) isWatchlisted(symbol string) bool {
+	if p == nil {
+		return false
+	}
+	p.watchlistMu.RLock()
+	fn := p.watchlistFn
+	p.watchlistMu.RUnlock()
+	return fn != nil && fn(symbol)
+}
+
+// MarketPulseState returns the current MarketPulse state-machine state.
+func (p *Pipeline) MarketPulseState() types.MarketState {
+	if p == nil {
+		return types.MarketStateQuiet
+	}
+	det := p.marketPulseDetector()
+	if det == nil {
+		return types.MarketStateQuiet
+	}
+	return det.State()
+}
+
 // TrackedSymbols returns a snapshot of tracked symbols on the primary exchange.
 func (p *Pipeline) TrackedSymbols() []string {
 	if p == nil {
@@ -2703,7 +2871,7 @@ func (p *Pipeline) CatchUpAndBackfill(ctx context.Context) error {
 }
 
 func (p *Pipeline) backfillSymbolTF(ctx context.Context, ex exchange.Exchange, sym, tf string, nowSec int64) {
-	latestTS, err := p.cacheStore.LatestKlineTime(ctx, sym, tf)
+	latestTS, err := p.cacheStore.LatestKlineTimeForSource(ctx, sym, tf, ex.Name())
 	if err != nil {
 		return
 	}
