@@ -249,7 +249,7 @@ func makeSyntheticBars(startTS, stepSec int64, count int, base, stepDelta, range
 	for i := 0; i < count; i++ {
 		c := base + float64(i)*stepDelta
 		out[i] = types.Candle{
-			Timestamp: (startTS + int64(i)*stepSec) * 1000,
+			Timestamp: startTS + int64(i)*stepSec,
 			Open:      c - rangeWidth*0.2,
 			High:      c + rangeWidth,
 			Low:       c - rangeWidth,
@@ -410,7 +410,7 @@ func TestInPlayScanner_EndToEndAndHelpers(t *testing.T) {
 	if len(closed) == 0 {
 		t.Fatal("expected closed bars")
 	}
-	if _, ok := alignedBarReturn(closed, closed[len(closed)-1].Timestamp/1000); !ok {
+	if _, ok := alignedBarReturn(closed, closed[len(closed)-1].Timestamp); !ok {
 		t.Fatal("expected aligned bar return")
 	}
 	if med := medianCandleQuoteVol(closed); med <= 0 {
