@@ -405,11 +405,16 @@ function buildChartMarkers(
           : rank === 1
             ? theme.accentInfo
             : theme.accentBrand;
+    const shape: SeriesMarker<Time>['shape'] =
+      rank >= 3 ? 'arrowDown' : rank === 2 ? 'square' : 'circle';
+    const text =
+      rank >= 3 ? 'H' : rank === 2 ? 'M' : rank === 1 ? 'L' : 'N';
     markers.push({
       time: barTime as Time,
       position: 'aboveBar',
       color,
-      shape: 'circle',
+      shape,
+      text,
     });
   }
 

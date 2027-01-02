@@ -1,5 +1,6 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Bookmark,
   ChevronLeft,
   ChevronRight,
@@ -2834,12 +2835,28 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             </span>
             {position ? (
               <span
-                className="inline-block h-1.5 w-1.5 rounded-full"
+                className="inline-flex items-center gap-0.5 rounded px-1 font-mono text-[10px] font-semibold leading-[15px] tabular-nums"
                 style={{
                   backgroundColor:
+                    activeUnrealized.netPnl >= 0 ? 'var(--candle-bull-soft)' : 'var(--candle-bear-soft)',
+                  color:
                     activeUnrealized.netPnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
                 }}
-              />
+                aria-label={t(
+                  activeUnrealized.netPnl >= 0
+                    ? 'train.blotterPnlPosAria'
+                    : 'train.blotterPnlNegAria',
+                  { pnl: fmtUsd(activeUnrealized.netPnl, true) },
+                )}
+                title={fmtUsd(activeUnrealized.netPnl, true)}
+              >
+                {activeUnrealized.netPnl >= 0 ? (
+                  <TrendingUp className="h-3 w-3 shrink-0" aria-hidden="true" />
+                ) : (
+                  <TrendingDown className="h-3 w-3 shrink-0" aria-hidden="true" />
+                )}
+                <span>{activeUnrealized.netPnl >= 0 ? '+' : '-'}</span>
+              </span>
             ) : null}
           </button>
         </div>
@@ -3467,42 +3484,61 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                     </div>
 
                     {/* Manual Fine-Tune Scale-In Input */}
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="number"
-                        aria-label={t('train.addOnCustomPlaceholder')}
-                        min={0}
-                        step="50"
-                        value={addMarginText}
-                        onChange={(e) => {
-                          setAddMarginText(e.target.value);
-                          setTradeErr(null);
-                        }}
-                        placeholder={t('train.addOnCustomPlaceholder')}
-                        className="min-w-0 flex-1 rounded-[4px] border px-2 py-1 font-mono text-[10.5px] tabular-nums outline-none focus:border-[var(--accent-brand)]"
-                        style={{
-                          backgroundColor: 'var(--bg-surface)',
-                          borderColor:
-                            addMarginText.trim() !== '' && !customAddValid
-                              ? 'var(--candle-bear)'
-                              : 'var(--border-hairline)',
-                          color: 'var(--text-primary)',
-                        }}
-                      />
-                      <button
-                        type="button"
-                        disabled={loading || markPrice <= 0 || !customAddValid}
-                        onClick={() => addToPaperPosition(parsedCustomAddMargin)}
-                        className="kairos-press shrink-0 rounded-[4px] border px-2.5 py-1 text-[10px] font-medium whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-45"
-                        style={{
-                          backgroundColor: 'var(--accent-brand-soft)',
-                          borderColor: 'var(--accent-brand)',
-                          color: 'var(--accent-brand-text)',
-                        }}
-                      >
-                        {t('train.addOnBtn')}
-                      </button>
-                    </div>
+                    {(() => {
+                      const customAddInvalid = addMarginText.trim() !== '' && !customAddValid;
+                      return (
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              aria-label={t('train.addOnCustomPlaceholder')}
+                              aria-invalid={customAddInvalid}
+                              aria-describedby={customAddInvalid ? 'train-add-margin-error' : undefined}
+                              min={0}
+                              step="50"
+                              value={addMarginText}
+                              onChange={(e) => {
+                                setAddMarginText(e.target.value);
+                                setTradeErr(null);
+                              }}
+                              placeholder={t('train.addOnCustomPlaceholder')}
+                              className="min-w-0 flex-1 rounded-[4px] border px-2 py-1 font-mono text-[10.5px] tabular-nums outline-none focus:border-[var(--accent-brand)]"
+                              style={{
+                                backgroundColor: 'var(--bg-surface)',
+                                borderColor: customAddInvalid
+                                  ? 'var(--candle-bear)'
+                                  : 'var(--border-hairline)',
+                                color: 'var(--text-primary)',
+                              }}
+                            />
+                            <button
+                              type="button"
+                              disabled={loading || markPrice <= 0 || !customAddValid}
+                              onClick={() => addToPaperPosition(parsedCustomAddMargin)}
+                              className="kairos-press shrink-0 rounded-[4px] border px-2.5 py-1 text-[10px] font-medium whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-45"
+                              style={{
+                                backgroundColor: 'var(--accent-brand-soft)',
+                                borderColor: 'var(--accent-brand)',
+                                color: 'var(--accent-brand-text)',
+                              }}
+                            >
+                              {t('train.addOnBtn')}
+                            </button>
+                          </div>
+                          {customAddInvalid ? (
+                            <div
+                              id="train-add-margin-error"
+                              role="alert"
+                              className="flex items-center gap-1 text-[10px]"
+                              style={{ color: 'var(--pnl-neg)' }}
+                            >
+                              <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                              <span>{t('train.err.badAddMargin')}</span>
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })()}
                   </>
                 )}
               </div>

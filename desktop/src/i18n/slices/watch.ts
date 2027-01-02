@@ -83,6 +83,7 @@ export const watchZh = {
   'watch.multi.roleTrigger': 'Trigger',
 
   'watch.queue.toggleLabel': '异动',
+  'watch.queue.countAria': '{count} 条待处理异动',
   'watch.queue.modalTitle': '异动队列',
   'watch.queue.toggleTooltip': '展开/收起异动队列',
   'watch.queue.tabAll': '全部',
@@ -107,6 +108,10 @@ export const watchZh = {
 
   'watch.events.btn': '事件节点',
   'watch.events.btnTitle': '查看与标注宏观/市场关键时间节点',
+  'watch.event.toneBear': '利空',
+  'watch.event.toneBull': '利多',
+  'watch.event.toneWarn': '预警',
+  'watch.event.toneInfo': '事件',
   'watch.traders.btn': '实盘交割',
   'watch.traders.btnTitle': '开启/关闭优秀实盘交易员交割单叠加与榜单选择',
 
@@ -140,6 +145,7 @@ export const watchZh = {
   'watch.screener.putWall': 'Put墙',
   'watch.screener.maxPain': 'MaxPain',
   'watch.screener.pcRatio': 'P/C',
+  'watch.screener.nearWall': '近墙',
 
   'watch.screener.watchlistTitle': '我的自选（Tier-1）',
   'watch.screener.watchlistEmpty': '点下方雷达星标或图表旁星标加入自选',
@@ -161,8 +167,14 @@ export const watchZh = {
   'watch.screener.leaderTrue': '真龙头',
   'watch.screener.leaderEmerging': '潜龙',
   'watch.screener.leaderShort': '龙',
+  'watch.screener.emergingShort': '潜',
+  'watch.screener.squeezeTight': '紧',
+  'watch.screener.crowdedShort': '拥挤',
   'watch.screener.leaderSectorFirst': '{sector}#1',
   'watch.screener.newListing': '次新',
+  'watch.screener.tierTop': '重点',
+  'watch.screener.tierWatch': '观察',
+  'watch.screener.tierAvoid': '暂避',
   'watch.screener.biasLong': '偏多',
   'watch.screener.biasShort': '偏空',
   'watch.screener.reasonTrendLong': '顺势偏多',
@@ -286,6 +298,7 @@ export const watchEn: Record<keyof typeof watchZh, string> = {
   'watch.multi.roleTrigger': 'Trigger',
 
   'watch.queue.toggleLabel': 'Alerts',
+  'watch.queue.countAria': '{count} queued alerts',
   'watch.queue.modalTitle': 'Anomaly Queue',
   'watch.queue.toggleTooltip': 'Toggle Anomaly Queue',
   'watch.queue.tabAll': 'All',
@@ -310,6 +323,10 @@ export const watchEn: Record<keyof typeof watchZh, string> = {
 
   'watch.events.btn': 'Events',
   'watch.events.btnTitle': 'View and pin market key events & regime timestamps',
+  'watch.event.toneBear': 'Bear',
+  'watch.event.toneBull': 'Bull',
+  'watch.event.toneWarn': 'Warn',
+  'watch.event.toneInfo': 'Info',
   'watch.traders.btn': 'Pro Fills',
   'watch.traders.btnTitle': 'Toggle live pro trader delivery orders & position overlays',
 
@@ -343,6 +360,7 @@ export const watchEn: Record<keyof typeof watchZh, string> = {
   'watch.screener.putWall': 'Put Wall',
   'watch.screener.maxPain': 'MaxPain',
   'watch.screener.pcRatio': 'P/C',
+  'watch.screener.nearWall': 'Near',
 
   'watch.screener.watchlistTitle': 'My Watchlist (Tier-1)',
   'watch.screener.watchlistEmpty': 'Click the star in the radar below or next to the chart toolbar to pin',
@@ -364,8 +382,14 @@ export const watchEn: Record<keyof typeof watchZh, string> = {
   'watch.screener.leaderTrue': 'Leader',
   'watch.screener.leaderEmerging': 'Emerging',
   'watch.screener.leaderShort': 'L',
+  'watch.screener.emergingShort': 'E',
+  'watch.screener.squeezeTight': 'Tight',
+  'watch.screener.crowdedShort': 'Crowded',
   'watch.screener.leaderSectorFirst': '{sector}#1',
   'watch.screener.newListing': 'New',
+  'watch.screener.tierTop': 'Focus',
+  'watch.screener.tierWatch': 'Watch',
+  'watch.screener.tierAvoid': 'Avoid',
   'watch.screener.biasLong': 'Long',
   'watch.screener.biasShort': 'Short',
   'watch.screener.reasonTrendLong': '4h Uptrend',
