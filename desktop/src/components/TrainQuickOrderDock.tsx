@@ -8,6 +8,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { StatusBanner } from './StatusBanner';
 import { useI18n } from '../i18n';
 import { fmtPctPoints, fmtPrice, fmtUsd } from '../utils/format';
 import {
@@ -530,7 +531,11 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
               >
                 <span>{fmtPctPoints(slDistPct)}</span>
                 {slEstPnlUsd != null ? <span>· {fmtUsd(slEstPnlUsd, true)}</span> : null}
-                {slIsWide ? <span className="font-sans font-medium">{t('train.slWideHint')}</span> : null}
+                {slIsWide ? (
+                  <StatusBanner as="span" variant="status" className="font-sans font-medium">
+                    {t('train.slWideHint')}
+                  </StatusBanner>
+                ) : null}
               </div>
             ) : null}
 
@@ -578,7 +583,8 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
           </div>
 
           {tradeErr ? (
-            <div
+            <StatusBanner
+              variant="alert"
               className="rounded-[5px] px-2 py-1 text-[10px]"
               style={{
                 backgroundColor: 'var(--candle-bear-soft)',
@@ -586,7 +592,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
               }}
             >
               {tradeErr}
-            </div>
+            </StatusBanner>
           ) : null}
 
           {/* Primary Actions */}

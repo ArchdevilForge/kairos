@@ -14,6 +14,7 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { ModalShell } from './ModalShell';
+import { StatusBanner } from './StatusBanner';
 import {
   CHART_FONT_SIZE_OPTIONS,
   UI_SCALE_OPTIONS,
@@ -733,9 +734,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </p>
 
             {acctSyncError && !errorMsg ? (
-              <p className="text-[12px]" style={{ color: 'var(--pnl-neg)' }}>
+              <StatusBanner
+                as="p"
+                variant="alert"
+                className="text-[12px]"
+                style={{ color: 'var(--pnl-neg)' }}
+              >
                 {t('settings.lastSyncError', { error: acctSyncError })}
-              </p>
+              </StatusBanner>
             ) : null}
           </div>
 
@@ -930,7 +936,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       ) : null}
 
       {successMsg ? (
-        <div
+        <StatusBanner
+          variant="status"
           className="kairos-animate-view tabular-nums mt-4 rounded-[7px] px-3 py-2 text-[12px]"
           style={{
             backgroundColor: 'var(--candle-bull-soft)',
@@ -938,11 +945,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           }}
         >
           {successMsg}
-        </div>
+        </StatusBanner>
       ) : null}
 
       {errorMsg ? (
-        <div
+        <StatusBanner
+          variant="alert"
           className="kairos-animate-view mt-4 rounded-[7px] px-3 py-2 text-[12px]"
           style={{
             backgroundColor: 'var(--candle-bear-soft)',
@@ -950,7 +958,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           }}
         >
           {errorMsg}
-        </div>
+        </StatusBanner>
       ) : null}
     </ModalShell>
   );

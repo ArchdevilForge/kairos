@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { StatusBanner } from '../components/StatusBanner';
 import { useDisplayPrefs, type DisplayPrefs } from '../utils/displayPrefs';
 import {
   CandlestickSeries,
@@ -3170,7 +3171,9 @@ const KairosChart = memo(function KairosChart({
           )}
 
           {loading ? (
-            <span
+            <StatusBanner
+              as="span"
+              variant="status"
               className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px]"
               style={{ color: 'var(--text-muted)' }}
             >
@@ -3179,9 +3182,11 @@ const KairosChart = memo(function KairosChart({
                 style={{ backgroundColor: 'var(--accent-brand)' }}
               />
               {t('chart.loading')}
-            </span>
+            </StatusBanner>
           ) : loadingMore ? (
-            <span
+            <StatusBanner
+              as="span"
+              variant="status"
               className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px]"
               style={{ color: 'var(--text-muted)' }}
             >
@@ -3190,7 +3195,7 @@ const KairosChart = memo(function KairosChart({
                 style={{ backgroundColor: 'var(--accent-info)' }}
               />
               {t('chart.loadingMore')}
-            </span>
+            </StatusBanner>
           ) : null}
           {error ? (
             <span
@@ -3528,7 +3533,8 @@ const KairosChart = memo(function KairosChart({
           </div>
         ) : null}
         {activeToolHint ? (
-          <div
+          <StatusBanner
+            variant="status"
             className="kairos-floating kairos-animate-popover pointer-events-none absolute top-2.5 left-3 z-10 flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[11px] whitespace-nowrap"
             style={{
               backgroundColor: withAlpha(theme.bgSurface, 0.92),
@@ -3540,7 +3546,7 @@ const KairosChart = memo(function KairosChart({
               style={{ backgroundColor: 'var(--accent-brand)' }}
             />
             {activeToolHint}
-          </div>
+          </StatusBanner>
         ) : viewportOverlayBadge ? (
           <div
             className="pointer-events-none absolute top-2 left-2.5 z-[6] rounded-[5px] border px-2 py-0.5 font-mono text-[10px] tabular-nums"

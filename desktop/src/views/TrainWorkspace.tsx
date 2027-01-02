@@ -28,6 +28,7 @@ import { KeyEventsPopover } from '../components/KeyEventsPopover';
 import { ModalShell } from '../components/ModalShell';
 import { PaginationBar } from '../components/PaginationBar';
 import { CandlestickLoader } from '../components/Skeleton';
+import { StatusBanner } from '../components/StatusBanner';
 import { ToolbarDropdown } from '../components/ToolbarDropdown';
 import { TraderOverlayPanel } from '../components/TraderOverlayPanel';
 import { TrainQuickOrderDock } from '../components/TrainQuickOrderDock';
@@ -2892,7 +2893,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             </div>
           ) : null}
           {errorMsg ? (
-            <div
+            <StatusBanner
+              variant="alert"
               className="flex shrink-0 items-center justify-between border-b px-3 py-1.5 text-[11px]"
               style={{
                 backgroundColor: 'var(--candle-bear-soft)',
@@ -2901,7 +2903,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
               }}
             >
               <span>{errorMsg}</span>
-            </div>
+            </StatusBanner>
           ) : null}
           {isSlPickActive || isTpPickActive ? (
             <div
@@ -3252,7 +3254,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
           </div>
 
           {tradeErr ? (
-            <div
+            <StatusBanner
+              variant="alert"
               className="rounded-[4px] border px-2.5 py-1.5 text-[10.5px]"
               style={{
                 backgroundColor: 'var(--candle-bear-soft)',
@@ -3261,7 +3264,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
               }}
             >
               {tradeErr}
-            </div>
+            </StatusBanner>
           ) : null}
 
           {/* Current Mark Price */}
@@ -3610,7 +3613,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
               </div>
 
               {slBeyondLiqWarn ? (
-                <div
+                <StatusBanner
+                  variant="alert"
                   className="rounded-[4px] border px-2 py-1 text-[10px]"
                   style={{
                     backgroundColor: 'var(--state-warn-soft)',
@@ -3619,7 +3623,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                   }}
                 >
                   {t('train.slBeyondLiq')}
-                </div>
+                </StatusBanner>
               ) : null}
 
               <div className="grid grid-cols-2 gap-2 pt-0.5">
@@ -3750,9 +3754,9 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                   }}
                 />
                 {orderValidation.errorKey === 'train.err.badMargin' ? (
-                  <div className="text-[10px]" style={{ color: 'var(--pnl-neg)' }}>
+                  <StatusBanner variant="alert" className="text-[10px]" style={{ color: 'var(--pnl-neg)' }}>
                     {t('train.err.badMargin')}
-                  </div>
+                  </StatusBanner>
                 ) : null}
               </div>
 
@@ -3803,9 +3807,9 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                   </div>
                 </div>
                 {orderValidation.exceedsRecommendedLev ? (
-                  <div className="text-right text-[10px]" style={{ color: 'var(--state-warn)' }}>
+                  <StatusBanner variant="status" className="text-right text-[10px]" style={{ color: 'var(--state-warn)' }}>
                     {t('train.levWarn', { max: orderValidation.recommendedMaxLev })}
-                  </div>
+                  </StatusBanner>
                 ) : null}
               </div>
 
@@ -3949,7 +3953,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
               </div>
 
               {slBeyondLiqWarn ? (
-                <div
+                <StatusBanner
+                  variant="alert"
                   className="rounded-[4px] border px-2 py-1 text-[10px]"
                   style={{
                     backgroundColor: 'var(--state-warn-soft)',
@@ -3958,7 +3963,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                   }}
                 >
                   {t('train.slBeyondLiq')}
-                </div>
+                </StatusBanner>
               ) : null}
 
               <div className="text-[10px] leading-snug" style={{ color: 'var(--text-muted)' }}>

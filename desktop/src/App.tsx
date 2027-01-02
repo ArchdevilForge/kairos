@@ -1,6 +1,8 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { LiveAnnouncerProvider } from './components/LiveAnnouncer';
 import { AppShellSkeleton, WorkspaceFallback } from './components/Skeleton';
+import { StatusBanner } from './components/StatusBanner';
 import { ToastProvider, useToast } from './components/ToastViewport';
 import { TopStatusBar, type WorkspaceTab } from './components/TopStatusBar';
 import { t as i18nT, useI18n } from './i18n';
@@ -155,9 +157,11 @@ function playSoftChime(audioCtxRef: React.MutableRefObject<AudioContext | null>)
 
 export function App() {
   return (
-    <ToastProvider>
-      <AppShell />
-    </ToastProvider>
+    <LiveAnnouncerProvider>
+      <ToastProvider>
+        <AppShell />
+      </ToastProvider>
+    </LiveAnnouncerProvider>
   );
 }
 
@@ -168,6 +172,13 @@ function AppShell() {
   const [bootstrap, setBootstrap] = useState<BootstrapPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [connError, setConnError] = useState<string | null>(null);
+  const [connErrorSeq, setConnErrorSeq] = useState(0);
+  const reportConnError = useCallback((message: string | null) => {
+    setConnError(message);
+    if (message) {
+      setConnErrorSeq((prev) => prev + 1);
+    }
+  }, []);
   const [wsConnected, setWsConnected] = useState(false);
 
   const [activeView, setActiveView] = useState<WorkspaceTab>('watch');
@@ -300,7 +311,7 @@ function AppShell() {
           lastSyncAtRef.current = data.status.account.last_sync_at;
         }
         setBootstrap({ ...data, notices: visibleNotices });
-        setConnError(null);
+        reportConnError(null);
         setActiveSymbol((prev) => {
           const clean = sanitizeSymbol(prev, '');
           if (clean) return clean;
@@ -308,7 +319,7 @@ function AppShell() {
         });
       } catch (err) {
         if (!mountedRef.current) return;
-        setConnError(
+        reportConnError(
           err instanceof Error ? err.message : tRef.current('app.err.unreachable'),
         );
       }
@@ -519,7 +530,7 @@ function AppShell() {
         c.connectWs();
       } catch (err) {
         if (!cancelled) {
-          setConnError(
+          reportConnError(
             err instanceof Error ? err.message : i18nT('app.err.initFailed'),
           );
         }
@@ -569,7 +580,7 @@ function AppShell() {
           throw err;
         }
         const message = err instanceof Error ? err.message : t('app.err.syncFailed');
-        setConnError(message);
+        reportConnError(message);
         pushToast({
           tone: 'error',
           title: t('toast.syncFailedTitle'),
@@ -879,12 +890,18 @@ function AppShell() {
               {t('app.daemonUnavailable')}
             </h1>
           </div>
-          <p
+          <StatusBanner
+            as="p"
+            variant="alert"
+            announce={connError ? 'live' : 'none'}
+            announceText={connError ?? undefined}
+            announceVersion={connErrorSeq}
+            announceKey="app-daemon-error"
             className="mb-4 text-[12px] leading-relaxed"
             style={{ color: 'var(--text-secondary)' }}
           >
             {connError || t('app.daemonUnavailableDesc')}
-          </p>
+          </StatusBanner>
           <form onSubmit={(e) => void handleManualConnect(e)} className="space-y-2.5">
             <input
               type="text"
@@ -955,7 +972,12 @@ function AppShell() {
         />
 
         {connError ? (
-          <div
+          <StatusBanner
+            variant="alert"
+            announce="live"
+            announceText={t('app.daemonWarning', { message: connError })}
+            announceVersion={connErrorSeq}
+            announceKey="app-daemon-error"
             className="kairos-animate-view flex shrink-0 items-center justify-between border-b px-3 py-1.5 text-[11px]"
             style={{
               backgroundColor: 'var(--state-warn-soft)',
@@ -971,7 +993,7 @@ function AppShell() {
             >
               {t('app.retry')}
             </button>
-          </div>
+          </StatusBanner>
         ) : null}
 
         <main className="min-h-0 flex-1 overflow-hidden">

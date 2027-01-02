@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowUpRight, RefreshCw } from 'lucide-react';
 import EquityCurve from '../chart/EquityCurve';
 import { PaginationBar } from '../components/PaginationBar';
+import { useLiveAnnouncer } from '../components/LiveAnnouncer';
 import { StatsSkeleton } from '../components/Skeleton';
+import { StatusBanner } from '../components/StatusBanner';
 import { useI18n } from '../i18n';
 import type {
   PositionSnapshot,
@@ -82,11 +84,13 @@ export function StatsWorkspace({
   onSyncAccount,
 }: StatsWorkspaceProps) {
   const { t, locale } = useI18n();
+  const { announce } = useLiveAnnouncer();
   const activeExchange = resolveAccountExchange(bootstrap.status);
   const exchangeLabel = formatExchangeLabel(activeExchange, locale);
   const [stats, setStats] = useState<StatsPayload | null>(null);
   const [loading, setLoading] = useState(true);
-  const [errorState, setErrorState] = useState<{ raw: string | null } | null>(null);
+  const [errorState, setErrorState] = useState<{ raw: string | null; seq: number } | null>(null);
+  const errorSeqRef = useRef(0);
   const [hoveredBucket, setHoveredBucket] = useState<string | null>(null);
   const [statsTab, setStatsTab] = useState<'overview' | 'breakdown' | 'rdist'>('overview');
   const [symbolPage, setSymbolPage] = useState(1);
@@ -109,7 +113,11 @@ export function StatsWorkspace({
     } catch (err) {
       if (!token.isCurrent()) return;
       if (err instanceof Error && err.name === 'AbortError') return;
-      setErrorState({ raw: err instanceof Error ? err.message : null });
+      errorSeqRef.current += 1;
+      setErrorState({
+        raw: err instanceof Error ? err.message : null,
+        seq: errorSeqRef.current,
+      });
     } finally {
       if (token.isCurrent()) {
         setLoading(false);
@@ -148,6 +156,20 @@ export function StatsWorkspace({
     if (!stats?.r_distribution?.buckets?.length) return 0;
     return stats.r_distribution.buckets.reduce((sum, b) => sum + b.count, 0);
   }, [stats?.r_distribution?.buckets]);
+
+  useEffect(() => {
+    if (!hoveredBucket || totalBucketTrades <= 0) {
+      announce('', 'polite', { key: 'stats-hovered-bucket' });
+      return;
+    }
+    const hit = stats?.r_distribution?.buckets?.find((b) => b.label === hoveredBucket);
+    if (!hit) return;
+    const share = ((hit.count / totalBucketTrades) * 100).toFixed(1);
+    announce(`${hit.label}: ${t('stats.rDist.share', { pct: share })}`, 'polite', {
+      debounceMs: 250,
+      key: 'stats-hovered-bucket',
+    });
+  }, [announce, hoveredBucket, stats?.r_distribution?.buckets, t, totalBucketTrades]);
 
   const openPositions = useMemo(
     () => bootstrap.open_positions ?? [],
@@ -282,12 +304,17 @@ export function StatsWorkspace({
   );
 
   if (loading && !stats) {
-    return <StatsSkeleton />;
+    return <StatsSkeleton label={t('stats.loading')} />;
   }
 
   if (error && !stats) {
     return (
-      <div
+      <StatusBanner
+        variant="alert"
+        announce="live"
+        announceText={error}
+        announceVersion={errorState?.seq}
+        announceKey="stats-load-error"
         className="flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-xs"
         style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-secondary)' }}
       >
@@ -305,7 +332,7 @@ export function StatsWorkspace({
         >
           {t('stats.retry')}
         </button>
-      </div>
+      </StatusBanner>
     );
   }
 

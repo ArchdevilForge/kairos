@@ -1,3 +1,5 @@
+import { useI18n } from '../i18n';
+
 export function SkeletonBlock({ className = '' }: { className?: string }) {
   return <div aria-hidden="true" className={`kairos-shimmer rounded-[6px] ${className}`} />;
 }
@@ -130,13 +132,18 @@ export function AppShellSkeleton({ label }: { label: string }) {
   );
 }
 
-export function StatsSkeleton() {
+export function StatsSkeleton({ label }: { label?: string } = {}) {
+  const { t } = useI18n();
+  const loadingLabel = label ?? t('stats.loading');
   return (
     <div
       className="h-full w-full overflow-y-auto"
       style={{ backgroundColor: 'var(--bg-canvas)' }}
       aria-busy="true"
     >
+      <span className="sr-only" role="status" aria-live="polite">
+        {loadingLabel}
+      </span>
       <div className="mx-auto max-w-5xl space-y-5 p-3 sm:p-6">
         <div className="flex items-center justify-between">
           <div className="space-y-1.5">
@@ -178,9 +185,14 @@ export function StatsSkeleton() {
   );
 }
 
-export function OptionsPairSkeleton() {
+export function OptionsPairSkeleton({ label }: { label?: string } = {}) {
+  const { t } = useI18n();
+  const loadingLabel = label ?? t('chart.loading');
   return (
     <div className="grid grid-cols-2" aria-busy="true">
+      <span className="sr-only" role="status" aria-live="polite">
+        {loadingLabel}
+      </span>
       {[0, 1].map((idx) => (
         <div
           key={idx}
@@ -203,9 +215,20 @@ export function OptionsPairSkeleton() {
   );
 }
 
-export function ListRowSkeleton({ count = 5 }: { count?: number }) {
+export function ListRowSkeleton({
+  count = 5,
+  label,
+}: {
+  count?: number;
+  label?: string;
+}) {
+  const { t } = useI18n();
+  const loadingLabel = label ?? t('chart.loading');
   return (
     <div aria-busy="true">
+      <span className="sr-only" role="status" aria-live="polite">
+        {loadingLabel}
+      </span>
       {Array.from({ length: count }).map((_, idx) => (
         <div
           key={idx}
@@ -230,9 +253,20 @@ export function ListRowSkeleton({ count = 5 }: { count?: number }) {
   );
 }
 
-export function TraderRowSkeleton({ count = 6 }: { count?: number }) {
+export function TraderRowSkeleton({
+  count = 6,
+  label,
+}: {
+  count?: number;
+  label?: string;
+}) {
+  const { t } = useI18n();
+  const loadingLabel = label ?? t('chart.loading');
   return (
     <div aria-busy="true">
+      <span className="sr-only" role="status" aria-live="polite">
+        {loadingLabel}
+      </span>
       {Array.from({ length: count }).map((_, idx) => (
         <div
           key={idx}
