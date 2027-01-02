@@ -19,6 +19,11 @@ import (
 	"github.com/ArchdevilForge/kairos/internal/types"
 )
 
+const (
+	defaultStatsTradesLimit = 500
+	maxStatsTradesLimit     = 5000
+)
+
 type statsFilters struct {
 	source    string // live | paper | imported | all
 	fromMs    int64
@@ -466,6 +471,20 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	loc := decision.ResolveLocation(gcfg.Timezone)
 	filters := parseStatsFilters(r, loc)
 
+	q := r.URL.Query()
+	limitRaw := q.Get("limit")
+	if limitRaw == "" {
+		limitRaw = q.Get("trades_limit")
+	}
+	tradesLimit := parseLimit(limitRaw, defaultStatsTradesLimit, maxStatsTradesLimit)
+	cursorRaw := q.Get("cursor")
+	if cursorRaw == "" {
+		cursorRaw = q.Get("trades_cursor")
+	}
+	beforeMs, beforeID := parseHistoryCursor(cursorRaw)
+	sinceMs := parsePositiveInt64(q.Get("since_ms"))
+	untilMs := parsePositiveInt64(q.Get("until_ms"))
+
 	bankroll := gcfg.TradingBankrollUSD
 	if bankroll <= 0 {
 		bankroll = 40.0
@@ -518,6 +537,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	exName := s.activeAccountExchange()
 	var sourceTrades []cache.SyncedTrade
 	var sourceOpenPositions []cache.OpenPosition
+	var tradesPage *HistoryPageMeta
 	seenTradeID := make(map[string]struct{})
 	appendTrades := func(list []cache.SyncedTrade) {
 		for _, tr := range list {
@@ -532,8 +552,30 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 
 	if filters.source == "live" || filters.source == "all" {
 		if s.cache != nil {
-			liveTrades, _ := s.cache.ListSyncedTradesForExchange(ctx, exName, "")
-			appendTrades(liveTrades)
+			if st, err := s.cache.ListSyncedTradesForExchange(ctx, exName, "", cache.SyncedTradeQuery{
+				MinEntryTimeMs: sinceMs,
+				MaxEntryTimeMs: untilMs,
+				BeforeTimeMs:   beforeMs,
+				BeforeID:       beforeID,
+				Limit:          tradesLimit + 1,
+			}); err == nil {
+				hasMore := len(st) > tradesLimit
+				if hasMore {
+					st = st[:tradesLimit]
+				}
+				nextCur := ""
+				if hasMore && len(st) > 0 {
+					last := st[len(st)-1]
+					nextCur = formatHistoryCursor(last.EntryTimeMs, last.ID)
+				}
+				tradesPage = &HistoryPageMeta{
+					Limit:      tradesLimit,
+					Returned:   len(st),
+					HasMore:    hasMore,
+					NextCursor: nextCur,
+				}
+				appendTrades(st)
+			}
 			sourceOpenPositions, _ = s.cache.ListOpenPositionsForExchange(ctx, exName)
 		}
 	}
@@ -1322,6 +1364,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		HourlyUTC8:           hourly,
 		TagBreakdown:         tagBreakdown,
 		BySymbol:             bySymbol,
+		TradesPage:           tradesPage,
 	})
 }
 
