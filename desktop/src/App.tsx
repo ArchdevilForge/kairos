@@ -171,9 +171,16 @@ function AppShell() {
   const [wsConnected, setWsConnected] = useState(false);
 
   const [activeView, setActiveView] = useState<WorkspaceTab>('watch');
-  const [trainMounted, setTrainMounted] = useState<boolean>(false);
+  const [visitedViews, setVisitedViews] = useState<ReadonlySet<WorkspaceTab>>(
+    () => new Set<WorkspaceTab>(['watch']),
+  );
   useEffect(() => {
-    if (activeView === 'train') setTrainMounted(true);
+    setVisitedViews((prev) => {
+      if (prev.has(activeView)) return prev;
+      const next = new Set(prev);
+      next.add(activeView);
+      return next;
+    });
   }, [activeView]);
   const [activeSymbol, setActiveSymbol] = useState<string>(() => {
     try {
@@ -198,7 +205,8 @@ function AppShell() {
     ticketId?: string;
     subjectKind?: ReviewSubjectType;
     subjectId?: string;
-  }>({ symbol: 'BTC/USDT:USDT' });
+    nonce: number;
+  }>({ symbol: 'BTC/USDT:USDT', nonce: 0 });
   const [reviewDisplaySymbol, setReviewDisplaySymbol] = useState<string | null>(null);
 
   const [theme, setTheme] = useState<ThemeId>(readInitialTheme);
@@ -749,13 +757,14 @@ function AppShell() {
     ) => {
       const clean = sanitizeSymbol(symbol);
       setActiveSymbol(clean);
-      setReviewTarget({
+      setReviewTarget((prev) => ({
         symbol: clean,
         cursorTs,
         ticketId,
         subjectKind,
         subjectId,
-      });
+        nonce: prev.nonce + 1,
+      }));
       setActiveView('review');
     },
     [],
@@ -975,12 +984,21 @@ function AppShell() {
         ) : null}
 
         <main className="min-h-0 flex-1 overflow-hidden">
-          {activeView === 'watch' ? (
-            <div key="view-watch" className="kairos-animate-view h-full w-full">
+          {visitedViews.has('watch') || activeView === 'watch' ? (
+            <div
+              key="view-watch"
+              hidden={activeView !== 'watch'}
+              inert={activeView !== 'watch' ? true : undefined}
+              aria-hidden={activeView !== 'watch'}
+              className={
+                activeView === 'watch' ? 'kairos-animate-view h-full w-full' : 'hidden h-full w-full'
+              }
+            >
               <WatchWorkspace
                 key={`watch-${bootstrap.status.exchange}`}
                 client={client}
                 bootstrap={bootstrap}
+                isActive={activeView === 'watch'}
                 activeSymbol={activeSymbol}
                 onSelectSymbol={selectTradeableSymbol}
                 splitMode={splitMode}
@@ -993,13 +1011,25 @@ function AppShell() {
             </div>
           ) : null}
 
-          {activeView === 'review' ? (
-            <div key="view-review" className="kairos-animate-view h-full w-full">
+          {visitedViews.has('review') || activeView === 'review' ? (
+            <div
+              key="view-review"
+              hidden={activeView !== 'review'}
+              inert={activeView !== 'review' ? true : undefined}
+              aria-hidden={activeView !== 'review'}
+              className={
+                activeView === 'review'
+                  ? 'kairos-animate-view h-full w-full'
+                  : 'hidden h-full w-full'
+              }
+            >
               <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
                 <ReviewWorkspace
                   key={`review-${bootstrap.status.exchange}`}
                   client={client}
                   bootstrap={bootstrap}
+                  isActive={activeView === 'review'}
+                  navigationNonce={reviewTarget.nonce}
                   initialSymbol={reviewTarget.symbol || activeSymbol}
                   initialCursorTs={reviewTarget.cursorTs}
                   initialTicketId={reviewTarget.ticketId}
@@ -1015,12 +1045,21 @@ function AppShell() {
             </div>
           ) : null}
 
-          {activeView === 'stats' ? (
-            <div key="view-stats" className="kairos-animate-view h-full w-full">
+          {visitedViews.has('stats') || activeView === 'stats' ? (
+            <div
+              key="view-stats"
+              hidden={activeView !== 'stats'}
+              inert={activeView !== 'stats' ? true : undefined}
+              aria-hidden={activeView !== 'stats'}
+              className={
+                activeView === 'stats' ? 'kairos-animate-view h-full w-full' : 'hidden h-full w-full'
+              }
+            >
               <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
                 <StatsWorkspace
                   client={client}
                   bootstrap={bootstrap}
+                  isActive={activeView === 'stats'}
                   onDrillDownReview={handleOpenInReview}
                   syncingAccount={syncingAccount}
                   onSyncAccount={handleSyncAccount}
@@ -1029,19 +1068,22 @@ function AppShell() {
             </div>
           ) : null}
 
-          {trainMounted || activeView === 'train' ? (
+          {visitedViews.has('train') || activeView === 'train' ? (
             <div
               key="view-train"
               hidden={activeView !== 'train'}
+              inert={activeView !== 'train' ? true : undefined}
               aria-hidden={activeView !== 'train'}
-              className={activeView === 'train' ? 'kairos-animate-view h-full w-full' : 'hidden h-full w-full'}
+              className={
+                activeView === 'train' ? 'kairos-animate-view h-full w-full' : 'hidden h-full w-full'
+              }
             >
               <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
                 <TrainWorkspace
                   key={`train-${bootstrap.status.exchange}`}
                   client={client}
                   bootstrap={bootstrap}
-                  active={activeView === 'train'}
+                  isActive={activeView === 'train'}
                   onDrillDownReview={handleOpenInReview}
                 />
               </Suspense>

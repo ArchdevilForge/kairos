@@ -619,9 +619,11 @@ function loadPersistedPaperAccount(): PersistedPaperAccount {
 const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
   client,
   bootstrap,
-  active = true,
+  isActive,
+  active,
   onDrillDownReview,
 }) => {
+  const effectiveActive = isActive ?? active ?? true;
   const { t, locale } = useI18n();
 
   const catalogBySymbol = useMemo(() => {
@@ -790,11 +792,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
 
   // Pause automatic playback whenever the Train tab becomes hidden.
   useEffect(() => {
-    if (!active) {
+    if (!effectiveActive) {
       ++playbackRevisionRef.current;
       setPlaying(false);
     }
-  }, [active]);
+  }, [effectiveActive]);
 
   useEffect(() => {
     try {
@@ -1831,13 +1833,13 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
 
   // Playback timer
   useEffect(() => {
-    if (!playing) return;
+    if (!playing || !effectiveActive) return;
     const revision = playbackRevisionRef.current;
     const id = window.setInterval(() => {
       void stepForward(1, false, revision);
     }, SPEED_MS[playSpeed]);
     return () => window.clearInterval(id);
-  }, [playSpeed, playing, stepForward]);
+  }, [effectiveActive, playSpeed, playing, stepForward]);
 
   const openPaperPosition = useCallback(
     (side: 'long' | 'short') => {
@@ -2154,7 +2156,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
 
   // Keyboard shortcuts: Space / Right (+step), Left (-step), L (Long), S (Short), C (Close), R (Random), Escape (close popover)
   useEffect(() => {
-    if (!active) return;
+    if (!effectiveActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && pickTarget !== 'none') {
         e.preventDefault();
@@ -2239,7 +2241,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    active,
+    effectiveActive,
     blotterOpen,
     closePartialPosition,
     cursorTs,
@@ -2952,6 +2954,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                 >
                   <KairosChart
                     chartId={`naked-train-${tf}`}
+                    isActive={effectiveActive}
                     symbol={dataset?.symbol ?? selectedSymbol}
                     sessionKey={dataset?.sessionKey ?? 0}
                     timeframe={tf as Timeframe}
@@ -4307,9 +4310,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
 };
 
 function areTrainPropsEqual(prev: TrainWorkspaceProps, next: TrainWorkspaceProps): boolean {
+  const prevActive = prev.isActive ?? prev.active ?? true;
+  const nextActive = next.isActive ?? next.active ?? true;
   return (
     prev.client === next.client &&
-    prev.active === next.active &&
+    prevActive === nextActive &&
     prev.onDrillDownReview === next.onDrillDownReview &&
     prev.bootstrap.status.available_symbols === next.bootstrap.status.available_symbols &&
     prev.bootstrap.status.symbols === next.bootstrap.status.symbols &&

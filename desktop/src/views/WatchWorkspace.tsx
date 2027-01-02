@@ -71,6 +71,7 @@ const ALL_WATCH_TFS: readonly Timeframe[] = TIMEFRAMES;
 const EMPTY_ANOMALIES: AnomalyItem[] = [];
 const EMPTY_NOTICES: Notice[] = [];
 const FRESH_CACHE_MS = 90_000;
+const WS_INACTIVE_GRACE_MS = 60_000;
 const FAST_PAINT_LIMIT = 240;
 const BACKFILL_LIMIT = 560;
 const MULTI_BACKFILL_LIMIT = 260;
@@ -533,6 +534,8 @@ function shortNodeHint(
 export function WatchWorkspace({
   client,
   bootstrap,
+  isActive = true,
+  wsGracePeriodMs = WS_INACTIVE_GRACE_MS,
   activeSymbol,
   onSelectSymbol,
   splitMode,
@@ -544,6 +547,13 @@ export function WatchWorkspace({
 }: WatchWorkspaceProps) {
   const { t, locale } = useI18n();
   const { pushToast } = useToast();
+  const isActiveRef = useRef<boolean>(isActive);
+  isActiveRef.current = isActive;
+  const prevActiveRef = useRef<boolean>(isActive);
+  const desiredSubsRef = useRef<Array<{ symbol: string; tfs: Timeframe[] }>>([]);
+  const wsUnsubscribedRef = useRef<boolean>(!isActive);
+  const wsGraceTimerRef = useRef<number | null>(null);
+  const runStalenessCheckRef = useRef<() => void>(() => {});
 
   // Queue drawer closed by default for 100% chart breathing room
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -2165,7 +2175,10 @@ export function WatchWorkspace({
         subs.push({ symbol: compareSymbol, tfs: [compareTf] });
       }
     }
-    client.subscribeMany(subs);
+    desiredSubsRef.current = subs;
+    if (!wsUnsubscribedRef.current) {
+      client.subscribeMany(subs);
+    }
 
     const primaryTfSec = TIMEFRAME_SECONDS[activeTf] ?? 300;
     const compareTfSec = TIMEFRAME_SECONDS[compareTf] ?? 300;
@@ -2323,6 +2336,7 @@ export function WatchWorkspace({
       }
       if (!wasDisconnected) return;
       wasDisconnected = false;
+      if (wsUnsubscribedRef.current) return;
       if (multiTfMode) {
         for (const tf of uniqueMultiTfs) {
           gapFallbackAnchorRef.current.delete(`${activeSymbol}|${tf}`);
@@ -2338,8 +2352,7 @@ export function WatchWorkspace({
       }
     });
 
-    const onVisibilityChange = () => {
-      if (document.visibilityState !== 'visible') return;
+    const runStalenessCheck = () => {
       const nowSec = Math.floor(Date.now() / 1000);
       if (multiTfMode) {
         for (const tf of uniqueMultiTfs) {
@@ -2365,6 +2378,12 @@ export function WatchWorkspace({
         gapFallbackAnchorRef.current.delete(`${compareSymbol}|${compareTf}`);
         refreshLatestFor(compareSymbol, compareTf, updateCompareSlice, isCompareCurrent);
       }
+    };
+    runStalenessCheckRef.current = runStalenessCheck;
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'visible' || !isActiveRef.current) return;
+      runStalenessCheck();
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
 
@@ -2404,7 +2423,7 @@ export function WatchWorkspace({
     const timer = window.setTimeout(() => {
       void (async () => {
         for (const tf of queue) {
-          if (cancelled || ac.signal.aborted) break;
+          if (cancelled || ac.signal.aborted || !isActiveRef.current) break;
           const cached = getCachedSlice(activeSymbol, tf);
           if (
             cached &&
@@ -2452,9 +2471,47 @@ export function WatchWorkspace({
     };
   }, [client, activeSymbol, activeTf, multiTfMode, uniqueMultiTfsKey, getCachedSlice, setCachedSlice]);
 
-  // Clear WS kline subscriptions when WatchWorkspace unmounts (switching to Review/Stats/Train).
+  // Retain WS kline subscriptions during the grace period after leaving Watch;
+  // unsubscribe once the grace period expires, and run a staleness gap check on return.
+  useEffect(() => {
+    const wasActive = prevActiveRef.current;
+    prevActiveRef.current = isActive;
+
+    if (!isActive) {
+      if (wsGraceTimerRef.current !== null) {
+        window.clearTimeout(wsGraceTimerRef.current);
+      }
+      wsGraceTimerRef.current = window.setTimeout(() => {
+        wsGraceTimerRef.current = null;
+        if (!isActiveRef.current) {
+          wsUnsubscribedRef.current = true;
+          client.subscribeMany([]);
+        }
+      }, wsGracePeriodMs);
+      return;
+    }
+
+    if (wsGraceTimerRef.current !== null) {
+      window.clearTimeout(wsGraceTimerRef.current);
+      wsGraceTimerRef.current = null;
+    }
+
+    if (!wasActive) {
+      if (wsUnsubscribedRef.current) {
+        wsUnsubscribedRef.current = false;
+        client.subscribeMany(desiredSubsRef.current);
+      }
+      runStalenessCheckRef.current();
+    }
+  }, [isActive, client, wsGracePeriodMs]);
+
+  // Clear WS kline subscriptions when WatchWorkspace unmounts (e.g. exchange switch).
   useEffect(() => {
     return () => {
+      if (wsGraceTimerRef.current !== null) {
+        window.clearTimeout(wsGraceTimerRef.current);
+        wsGraceTimerRef.current = null;
+      }
       client.subscribeMany([]);
     };
   }, [client]);
@@ -2715,6 +2772,7 @@ export function WatchWorkspace({
 
   // Keyboard shortcuts (1-5 TFs, s split, m multi-TF, j/k nav, Esc close drawers)
   useEffect(() => {
+    if (!isActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 'Escape' && hotkeyRef.current.screenerOpen) {
@@ -2770,7 +2828,7 @@ export function WatchWorkspace({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [isActive]);
 
   // Filtered overlays for activeSymbol (only drawn when 异动 drawer is open)
   const symbolAnomalies = useMemo(
@@ -3690,6 +3748,7 @@ export function WatchWorkspace({
       {/* Main 100% Full-Bleed Chart Stage */}
       <section className="relative flex min-w-0 flex-1 flex-col">
         <WatchSymbolTabs
+          isActive={isActive}
           tabs={symbolTabs}
           pinnedKeys={pinnedTabKeys}
           recentlyClosed={recentlyClosedTabs}
@@ -3809,6 +3868,7 @@ export function WatchWorkspace({
               <div className="flex shrink-0 items-center gap-1.5">{chartControls}</div>
             </div>
             <WatchMultiSymbolGrid
+              isActive={isActive}
               client={client}
               symbols={multiSymbols}
               tfs={multiSymbolTfs}
@@ -3912,6 +3972,7 @@ export function WatchWorkspace({
                   >
                     <KairosChart
                       chartId={`watch-multi-${slotIdx}`}
+                      isActive={isActive}
                       symbol={activeSymbol}
                       timeframe={tf}
                       availableTimeframes={ALL_WATCH_TFS}
@@ -3953,6 +4014,7 @@ export function WatchWorkspace({
             >
               <KairosChart
                 chartId="watch-primary"
+                isActive={isActive}
                 symbol={activeSymbol}
                 timeframe={activeTf}
                 availableTimeframes={ALL_WATCH_TFS}
@@ -4037,6 +4099,7 @@ export function WatchWorkspace({
             >
               <KairosChart
                 chartId="watch-compare"
+                isActive={isActive}
                 symbol={compareSymbol}
                 timeframe={compareTf}
                 availableTimeframes={ALL_WATCH_TFS}
@@ -4074,6 +4137,7 @@ export function WatchWorkspace({
         ) : (
           <KairosChart
             chartId="watch-single"
+            isActive={isActive}
             symbol={activeSymbol}
             timeframe={activeTf}
             availableTimeframes={ALL_WATCH_TFS}

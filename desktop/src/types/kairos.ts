@@ -865,6 +865,8 @@ export type WsEvent =
 export interface WatchWorkspaceProps {
   client: DeskClient;
   bootstrap: BootstrapPayload;
+  isActive?: boolean;
+  wsGracePeriodMs?: number;
   activeSymbol: string;
   onSelectSymbol: (sym: string) => void;
   splitMode: boolean;
@@ -878,6 +880,8 @@ export interface WatchWorkspaceProps {
 export interface ReviewWorkspaceProps {
   client: DeskClient;
   bootstrap: BootstrapPayload;
+  isActive?: boolean;
+  navigationNonce?: number;
   initialSymbol: string;
   initialCursorTs?: number;
   initialTicketId?: string;
@@ -893,6 +897,7 @@ export interface ReviewWorkspaceProps {
 export interface StatsWorkspaceProps {
   client: DeskClient;
   bootstrap: BootstrapPayload;
+  isActive?: boolean;
   onDrillDownReview: (
     symbol: string,
     cursorTs?: number,
@@ -1265,6 +1270,7 @@ export interface TraderRecordsResponse {
 export interface TrainWorkspaceProps {
   client: DeskClient;
   bootstrap: BootstrapPayload;
+  isActive?: boolean;
   active?: boolean;
   onDrillDownReview?: (
     symbol: string,

@@ -457,6 +457,8 @@ function sourceShort(src: TraderSource, importedLabel: string, snapshotLabel: st
 export function ReviewWorkspace({
   client,
   bootstrap,
+  isActive = true,
+  navigationNonce = 0,
   initialSymbol,
   initialCursorTs,
   initialTicketId,
@@ -957,12 +959,14 @@ export function ReviewWorkspace({
   const isDeliverySubject = selectedSubject?.kind === 'delivery';
   const activeDelivery = selectedSubject?.kind === 'delivery' ? selectedSubject.delivery : null;
 
-  // Handle drilldown from StatsWorkspace
-  const prevDrilldownRef = useRef<string>('');
+  // Handle drilldown from StatsWorkspace or CommandPalette into an already-mounted ReviewWorkspace
+  const prevNavNonceRef = useRef<number>(navigationNonce);
   useEffect(() => {
-    const sig = `${initialSubjectKind ?? ''}|${initialSubjectId ?? ''}|${initialTicketId ?? ''}|${initialCursorTs ?? ''}|${initialSymbol ?? ''}`;
-    if (sig === prevDrilldownRef.current) return;
-    prevDrilldownRef.current = sig;
+    if (navigationNonce <= prevNavNonceRef.current) return;
+    prevNavNonceRef.current = navigationNonce;
+
+    stopLifecyclePlayback();
+    setPlaying(false);
 
     if (initialSubjectKind && initialSubjectId) {
       setSourceMode('mine');
@@ -977,7 +981,11 @@ export function ReviewWorkspace({
           initialCursorTs && Number.isFinite(initialCursorTs) && initialCursorTs > 0
             ? initialCursorTs
             : bounds.entrySec;
-        if (anchor > 0) setCursorTs(anchor);
+        if (anchor > 0) {
+          setCursorTs(anchor);
+          setFrameAnchorTs(anchor);
+        }
+        setResetRangeNonce((n) => n + 1);
         return;
       }
       if (initialSubjectKind === 'trade') {
@@ -990,7 +998,11 @@ export function ReviewWorkspace({
             (initialCursorTs && Number.isFinite(initialCursorTs) && initialCursorTs > 0
               ? initialCursorTs
               : 0) || Math.floor(rawTrade.entry_time_ms / 1000);
-          if (anchor > 0) setCursorTs(anchor);
+          if (anchor > 0) {
+            setCursorTs(anchor);
+            setFrameAnchorTs(anchor);
+          }
+          setResetRangeNonce((n) => n + 1);
           return;
         }
       }
@@ -1009,15 +1021,44 @@ export function ReviewWorkspace({
           match.ticket.entry_triggered_at ||
           match.ticket.signal_at ||
           match.ticket.created_at;
-        if (anchor > 0) setCursorTs(anchor);
+        if (anchor > 0) {
+          setCursorTs(anchor);
+          setFrameAnchorTs(anchor);
+        }
       } else if (initialCursorTs && Number.isFinite(initialCursorTs) && initialCursorTs > 0) {
+        if (initialSymbol) setSymbol(initialSymbol);
         setCursorTs(initialCursorTs);
+        setFrameAnchorTs(initialCursorTs);
+      } else if (initialSymbol) {
+        setSymbol(initialSymbol);
       }
-    } else if (initialCursorTs && Number.isFinite(initialCursorTs) && initialCursorTs > 0) {
-      if (initialSymbol) setSymbol(initialSymbol);
-      setCursorTs(initialCursorTs);
+      setResetRangeNonce((n) => n + 1);
+      return;
     }
+
+    const resolved = resolveInitialReviewTarget(
+      bootstrap,
+      initialSymbol,
+      initialTicketId,
+      initialSubjectKind,
+      initialSubjectId,
+    );
+    if (resolved.selectedKey) {
+      setSourceMode('mine');
+      setSelectedKey(resolved.selectedKey);
+    }
+    setSymbol(initialSymbol || resolved.symbol);
+    const anchor =
+      initialCursorTs && Number.isFinite(initialCursorTs) && initialCursorTs > 0
+        ? initialCursorTs
+        : resolved.anchorSec;
+    if (anchor && anchor > 0) {
+      setCursorTs(anchor);
+      setFrameAnchorTs(anchor);
+    }
+    setResetRangeNonce((n) => n + 1);
   }, [
+    navigationNonce,
     initialSymbol,
     initialCursorTs,
     initialTicketId,
@@ -1025,6 +1066,7 @@ export function ReviewWorkspace({
     initialSubjectId,
     bootstrap,
     allMySubjects,
+    stopLifecyclePlayback,
   ]);
 
   // Auto-bind to first synced record if Review opened before auto-sync finished
@@ -1691,9 +1733,17 @@ export function ReviewWorkspace({
     [hideFuture, stepBars, tfStepSec, minCursorTs, maxCursorTs, stopLifecyclePlayback],
   );
 
+  // Pause replay playback whenever the Review tab becomes inactive
+  useEffect(() => {
+    if (!isActive) {
+      stopLifecyclePlayback();
+      setPlaying(false);
+    }
+  }, [isActive, stopLifecyclePlayback]);
+
   // Playback timer (supports smooth 0.5-10x speed and guided lifecycle micro-pauses)
   useEffect(() => {
-    if (!playing) {
+    if (!playing || !isActive) {
       if (lifecyclePauseTimerRef.current != null) {
         window.clearTimeout(lifecyclePauseTimerRef.current);
         lifecyclePauseTimerRef.current = null;
@@ -1745,7 +1795,7 @@ export function ReviewWorkspace({
       });
     }, intervalMs);
     return () => window.clearInterval(id);
-  }, [playing, playSpeed, stepBars, tfStepSec, maxCursorTs]);
+  }, [isActive, playing, playSpeed, stepBars, tfStepSec, maxCursorTs]);
 
   // Anomaly jump timestamps (`a` prev / `n` next)
   const symbolAnomalyTimes = useMemo(() => {
@@ -1933,6 +1983,7 @@ export function ReviewWorkspace({
   };
 
   useEffect(() => {
+    if (!isActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 'Escape') {
@@ -2034,7 +2085,7 @@ export function ReviewWorkspace({
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, []);
+  }, [isActive]);
 
   // Zero-lookahead visible data passed to KairosChart (strictly closed bars: b.time + tfStepSec <= cursorTs)
   const chartBars = useMemo<Bar[]>(() => {
@@ -3741,6 +3792,7 @@ export function ReviewWorkspace({
         <div className="flex min-h-0 flex-1 flex-col">
           <KairosChart
             chartId="review-replay"
+            isActive={isActive}
             symbol={symbol}
             timeframe={activeTf}
             availableTimeframes={REVIEW_TIMEFRAMES}
