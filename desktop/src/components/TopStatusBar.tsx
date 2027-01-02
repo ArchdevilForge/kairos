@@ -379,7 +379,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
                   key={chip.symbol}
                   type="button"
                   onClick={() => onSelectSymbol?.(chip.symbol)}
-                  className="kairos-btn tabular-nums flex shrink-0 items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-[11px]"
+                  className="kairos-btn tabular-nums flex min-h-6 shrink-0 items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-[11px]"
                   style={{
                     backgroundColor: isSelected ? 'var(--bg-elevated)' : 'var(--bg-canvas)',
                     borderColor: isSelected ? 'var(--accent-brand)' : 'var(--border-hairline)',

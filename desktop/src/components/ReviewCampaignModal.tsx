@@ -156,7 +156,7 @@ export function ReviewCampaignModal({
                 type="button"
                 aria-pressed={phase === p.id}
                 onClick={() => onChangePhase(p.id)}
-                className="rounded-[4px] px-2 py-0.5 font-medium"
+                className="min-h-6 min-w-6 rounded-[4px] px-2 py-0.5 font-medium"
                 style={{
                   backgroundColor: phase === p.id ? 'var(--accent-brand-soft)' : 'transparent',
                   color: phase === p.id ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
@@ -177,7 +177,7 @@ export function ReviewCampaignModal({
                 const v = Number(e.target.value);
                 if (Number.isFinite(v) && v >= 10) onChangeStartCapital(v);
               }}
-              className="w-[68px] rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] tabular-nums outline-none"
+              className="min-h-6 w-[68px] rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] tabular-nums outline-none"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
@@ -237,7 +237,7 @@ export function ReviewCampaignModal({
                   key={opt.id}
                   type="button"
                   onClick={() => setDensitySort(opt.id)}
-                  className="kairos-btn rounded-[4px] border px-1.5 py-0.5"
+                  className="kairos-btn min-h-6 rounded-[4px] border px-1.5 py-0.5"
                   style={{
                     backgroundColor: densitySort === opt.id ? 'var(--bg-elevated)' : 'transparent',
                     borderColor: densitySort === opt.id ? 'var(--accent-brand)' : 'var(--border-hairline)',
@@ -262,7 +262,7 @@ export function ReviewCampaignModal({
                   key={opt.id}
                   type="button"
                   onClick={() => setSort(opt.id)}
-                  className="kairos-btn rounded-[4px] border px-1.5 py-0.5"
+                  className="kairos-btn min-h-6 rounded-[4px] border px-1.5 py-0.5"
                   style={{
                     backgroundColor: sort === opt.id ? 'var(--bg-elevated)' : 'transparent',
                     borderColor: sort === opt.id ? 'var(--accent-brand)' : 'var(--border-hairline)',
@@ -304,7 +304,7 @@ export function ReviewCampaignModal({
                             onClose();
                           }}
                           title={`${b.label} · ${b.tradeCount}${t('review.camp.tradesUnit')} · ${shortPair(b.topSymbol)} · ${fmtUsd(b.netPnl, true)}${cycleLabel ? ` · ${cycleLabel}` : ''}`}
-                          className="h-full min-w-[4px] flex-1 flex items-end transition-opacity hover:opacity-100"
+                          className="h-full min-w-6 flex-1 flex items-end transition-opacity hover:opacity-100"
                           style={{ opacity: b.tradeCount >= maxWeeklyCount * 0.5 ? 1 : 0.72 }}
                         >
                           <span

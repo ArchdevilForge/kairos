@@ -95,7 +95,7 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
       bodyClassName=""
       headerActions={
         <label
-          className="flex cursor-pointer items-center gap-1.5 rounded-[6px] border px-2 py-1 text-[11px]"
+          className="flex min-h-6 cursor-pointer items-center gap-1.5 rounded-[6px] border px-2 py-1 text-[11px]"
           style={{
             backgroundColor: 'var(--bg-canvas)',
             borderColor: 'var(--border-hairline)',
@@ -126,7 +126,7 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
             aria-label={t('train.timeLabel')}
             value={newTime}
             onChange={(e) => setNewTime(e.target.value)}
-            className="rounded border px-1.5 py-1 font-mono text-[10px] tabular-nums"
+            className="min-h-6 rounded border px-1.5 py-1 font-mono text-[10px] tabular-nums"
             style={{
               backgroundColor: 'var(--bg-surface)',
               borderColor: 'var(--border-hairline)',
@@ -137,7 +137,7 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
             aria-label="Scope"
             value={newScope}
             onChange={(e) => setNewScope(e.target.value === 'symbol' ? 'symbol' : 'all')}
-            className="rounded border px-1.5 py-1 text-[10px]"
+            className="min-h-6 rounded border px-1.5 py-1 text-[10px]"
             style={{
               backgroundColor: 'var(--bg-surface)',
               borderColor: 'var(--border-hairline)',
@@ -153,7 +153,7 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
             aria-label="Tone"
             value={newTone}
             onChange={(e) => setNewTone(e.target.value as TrainEventTone)}
-            className="rounded border px-1.5 py-1 text-[10px]"
+            className="min-h-6 rounded border px-1.5 py-1 text-[10px]"
             style={{
               backgroundColor: 'var(--bg-surface)',
               borderColor: 'var(--border-hairline)',
@@ -172,7 +172,7 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
             value={newTitle}
             onChange={(e) => setNewTitle(e.target.value)}
             placeholder={t('train.eventsTitlePlaceholder')}
-            className="min-w-0 flex-1 rounded border px-2 py-1 text-[11px]"
+            className="min-h-6 min-w-0 flex-1 rounded border px-2 py-1 text-[11px]"
             style={{
               backgroundColor: 'var(--bg-surface)',
               borderColor: 'var(--border-hairline)',
@@ -183,7 +183,7 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
             type="button"
             disabled={!newTitle.trim()}
             onClick={submitEvent}
-            className="kairos-press flex shrink-0 items-center gap-1 rounded px-2.5 py-1 text-[10px] font-semibold disabled:opacity-45"
+            className="kairos-press flex min-h-6 shrink-0 items-center gap-1 rounded px-2.5 py-1 text-[10px] font-semibold disabled:opacity-45"
             style={{
               backgroundColor: 'var(--accent-brand)',
               color: 'var(--bg-canvas)',
@@ -198,7 +198,7 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
           value={newNote}
           onChange={(e) => setNewNote(e.target.value)}
           placeholder={t('train.eventsNotePlaceholder')}
-          className="w-full rounded border px-2 py-1 text-[10px]"
+          className="min-h-6 w-full rounded border px-2 py-1 text-[10px]"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-hairline)',
@@ -264,7 +264,7 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
                 <button
                   type="button"
                   onClick={() => onJumpEvent(ev)}
-                  className="kairos-press rounded border px-2 py-0.5 text-[10px] font-medium"
+                  className="kairos-press min-h-6 min-w-6 rounded border px-2 py-0.5 text-[10px] font-medium"
                   style={{
                     backgroundColor: 'var(--bg-elevated)',
                     borderColor: 'var(--border-hairline)',
@@ -278,7 +278,7 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
                     type="button"
                     aria-label="Delete"
                     onClick={() => onDeleteEvent(ev.id)}
-                    className="rounded p-1"
+                    className="kairos-btn grid h-6 w-6 place-items-center rounded border border-transparent"
                     style={{ color: 'var(--text-muted)' }}
                   >
                     <Trash2 className="h-3 w-3" />

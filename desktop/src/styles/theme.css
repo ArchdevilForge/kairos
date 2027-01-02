@@ -577,6 +577,8 @@
 
 /* Interactive button feedback */
 .kairos-btn {
+  min-width: 24px;
+  min-height: 24px;
   transition:
     background-color var(--dur-instant) ease,
     border-color var(--dur-instant) ease,
@@ -595,6 +597,8 @@
 }
 
 .kairos-press {
+  min-width: 24px;
+  min-height: 24px;
   transition:
     background-color var(--dur-instant) ease,
     border-color var(--dur-instant) ease,
@@ -680,6 +684,7 @@
 .kairos-range {
   -webkit-appearance: none;
   appearance: none;
+  min-height: 24px;
   background: transparent;
   cursor: pointer;
 }
@@ -693,23 +698,34 @@
 .kairos-range::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 12px;
-  height: 12px;
-  margin-top: -4px;
+  width: 24px;
+  height: 24px;
+  margin-top: -10px;
   border-radius: 999px;
-  background: var(--accent-brand);
-  border: 2px solid var(--bg-surface);
-  box-shadow: 0 0 0 1px var(--accent-brand-glow);
-  transition: transform var(--dur-instant) var(--ease-out-expo), box-shadow var(--dur-instant) ease;
+  border: 0;
+  background: radial-gradient(
+    circle,
+    var(--accent-brand) 0 4.5px,
+    var(--bg-surface) 4.5px 6.5px,
+    var(--accent-brand-glow) 6.5px 7.5px,
+    transparent 7.5px
+  );
+  transition: transform var(--dur-instant) var(--ease-out-expo), background var(--dur-instant) ease;
 }
 
 .kairos-range:hover::-webkit-slider-thumb {
-  transform: scale(1.16);
-  box-shadow: 0 0 0 3px var(--accent-brand-soft);
+  transform: scale(1.08);
+  background: radial-gradient(
+    circle,
+    var(--accent-brand) 0 5px,
+    var(--bg-surface) 5px 7px,
+    var(--accent-brand-soft) 7px 10.5px,
+    transparent 10.5px
+  );
 }
 
 .kairos-range:active::-webkit-slider-thumb {
-  transform: scale(1.04);
+  transform: scale(1.02);
 }
 
 .kairos-range::-moz-range-track {
@@ -719,12 +735,17 @@
 }
 
 .kairos-range::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
+  width: 24px;
+  height: 24px;
   border-radius: 999px;
-  background: var(--accent-brand);
-  border: 2px solid var(--bg-surface);
-  box-shadow: 0 0 0 1px var(--accent-brand-glow);
+  border: 0;
+  background: radial-gradient(
+    circle,
+    var(--accent-brand) 0 4.5px,
+    var(--bg-surface) 4.5px 6.5px,
+    var(--accent-brand-glow) 6.5px 7.5px,
+    transparent 7.5px
+  );
 }
 
 /* Hide scrollbars cleanly where horizontal scrolling is used for narrow toolbars */

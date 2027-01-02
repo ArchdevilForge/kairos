@@ -766,7 +766,7 @@ export function ReviewTapeRail({
                       key={src}
                       type="button"
                       onClick={() => onTraderSourceFilterChange(src)}
-                      className="flex-1 rounded-[4px] px-1 py-0.5 font-medium whitespace-nowrap transition-colors"
+                      className="min-h-6 min-w-6 flex-1 rounded-[4px] px-1 py-0.5 font-medium whitespace-nowrap transition-colors"
                       style={{
                         backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
                         color: active ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
@@ -965,7 +965,7 @@ export function ReviewTapeRail({
                                 onSelectTrader(tr);
                                 setDropdownOpen(false);
                               }}
-                              className="flex min-w-0 flex-1 items-center justify-between gap-2 px-1 py-1 text-left text-[11px]"
+                              className="flex min-h-6 min-w-0 flex-1 items-center justify-between gap-2 px-1 py-1 text-left text-[11px]"
                             >
                               <div className="flex min-w-0 items-center gap-1.5">
                                 <span
@@ -1043,7 +1043,7 @@ export function ReviewTapeRail({
                                     ? t('review.tape.deleteConfirm')
                                     : t('review.tape.deleteImported')
                                 }
-                                className="kairos-btn shrink-0 rounded-[4px] border px-1 py-0.5 text-[9px] font-medium"
+                                className="kairos-btn grid min-h-6 min-w-6 shrink-0 place-items-center rounded-[4px] border px-1 text-[9px] font-medium"
                                 style={{
                                   backgroundColor: isConfirmingDelete
                                     ? 'var(--candle-bear-soft)'
@@ -1147,7 +1147,7 @@ export function ReviewTapeRail({
                       onChange={(e) => setDeliveryQuery(e.target.value)}
                       placeholder={t('review.tape.deliverySearchPlaceholder')}
                       aria-label={t('review.tape.deliverySearchPlaceholder')}
-                      className="w-full rounded-[5px] border py-1 pr-2 pl-6 font-mono text-[10px] outline-none"
+                      className="min-h-6 w-full rounded-[5px] border py-1 pr-2 pl-6 font-mono text-[10px] outline-none"
                       style={{
                         backgroundColor: 'var(--bg-surface)',
                         borderColor: 'var(--border-hairline)',
@@ -1207,7 +1207,7 @@ export function ReviewTapeRail({
                           type="button"
                           aria-pressed={active}
                           onClick={() => setDeliverySort(mode)}
-                          className="rounded-[4px] px-1.5 py-0.5 font-medium whitespace-nowrap transition-colors"
+                          className="min-h-6 min-w-6 rounded-[4px] px-1.5 py-0.5 font-medium whitespace-nowrap transition-colors"
                           style={{
                             backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
                             color: active ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
@@ -1245,7 +1245,7 @@ export function ReviewTapeRail({
                           type="button"
                           aria-pressed={active}
                           onClick={() => setDeliveryFilter(mode)}
-                          className="rounded-[4px] px-1.5 py-0.5 font-semibold whitespace-nowrap transition-colors"
+                          className="min-h-6 min-w-6 rounded-[4px] px-1.5 py-0.5 font-semibold whitespace-nowrap transition-colors"
                           style={{
                             backgroundColor: active
                               ? mode === 'win'
@@ -1268,7 +1268,7 @@ export function ReviewTapeRail({
                     aria-label={t('review.tape.filterDurationAll')}
                     value={durationFilter}
                     onChange={(e) => setDurationFilter(e.target.value as DeliveryDurationFilter)}
-                    className="min-w-0 flex-1 rounded-[4px] border px-1 py-0.5 font-mono text-[9.5px] outline-none"
+                    className="min-h-6 min-w-0 flex-1 rounded-[4px] border px-1 py-0.5 font-mono text-[9.5px] outline-none"
                     style={{
                       backgroundColor: durationFilter !== 'all' ? 'var(--accent-brand-soft)' : 'var(--bg-surface)',
                       borderColor: durationFilter !== 'all' ? 'var(--accent-brand)' : 'var(--border-hairline)',
@@ -1285,7 +1285,7 @@ export function ReviewTapeRail({
                     aria-label={t('review.tape.filterSideAll')}
                     value={sideFilter}
                     onChange={(e) => setSideFilter(e.target.value as DeliverySideFilter)}
-                    className="min-w-0 flex-1 rounded-[4px] border px-1 py-0.5 text-[9.5px] outline-none"
+                    className="min-h-6 min-w-0 flex-1 rounded-[4px] border px-1 py-0.5 text-[9.5px] outline-none"
                     style={{
                       backgroundColor: sideFilter !== 'all' ? 'var(--accent-brand-soft)' : 'var(--bg-surface)',
                       borderColor: sideFilter !== 'all' ? 'var(--accent-brand)' : 'var(--border-hairline)',
@@ -1301,7 +1301,7 @@ export function ReviewTapeRail({
                       aria-label={t('review.tape.filterYearAll')}
                       value={yearFilter}
                       onChange={(e) => setYearFilter(e.target.value)}
-                      className="min-w-0 flex-1 rounded-[4px] border px-1 py-0.5 font-mono text-[9.5px] outline-none"
+                      className="min-h-6 min-w-0 flex-1 rounded-[4px] border px-1 py-0.5 font-mono text-[9.5px] outline-none"
                       style={{
                         backgroundColor: yearFilter !== 'all' ? 'var(--accent-brand-soft)' : 'var(--bg-surface)',
                         borderColor: yearFilter !== 'all' ? 'var(--accent-brand)' : 'var(--border-hairline)',

@@ -86,6 +86,8 @@ jobs:
 
       - run: pnpm --dir desktop run verify:tokens
 
+      - run: pnpm --dir desktop run verify:targets
+
   check:
     needs: changes
     if: >-

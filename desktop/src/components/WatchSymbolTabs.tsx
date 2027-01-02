@@ -523,7 +523,7 @@ export function WatchSymbolTabs({
                     e.stopPropagation();
                     onCloseTab(sym);
                   }}
-                  className="ml-0.5 grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[5px] transition-colors duration-150 hover:bg-[var(--candle-bear-soft)] hover:text-[var(--pnl-neg)]"
+                  className="ml-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-[5px] transition-colors duration-150 hover:bg-[var(--candle-bear-soft)] hover:text-[var(--pnl-neg)]"
                   style={{
                     color: active ? 'var(--text-secondary)' : 'var(--text-muted)',
                   }}

@@ -310,7 +310,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
             <button
               type="button"
               onClick={onCloseAll}
-              className="rounded-[4px] px-1.5 py-0.5 text-[10px] font-semibold transition-colors"
+              className="min-h-6 min-w-6 rounded-[4px] px-2 py-0.5 text-[10px] font-semibold transition-colors"
               style={{
                 backgroundColor: 'var(--accent-brand)',
                 color: 'var(--bg-canvas)',
@@ -324,7 +324,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenPosition('long')}
-                className="rounded-[4px] px-1.5 py-0.5 text-[10px] font-semibold"
+                className="min-h-6 min-w-6 rounded-[4px] px-2 py-0.5 text-[10px] font-semibold"
                 style={{
                   backgroundColor: 'var(--candle-bull-soft)',
                   color: 'var(--pnl-pos)',
@@ -335,7 +335,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenPosition('short')}
-                className="rounded-[4px] px-1.5 py-0.5 text-[10px] font-semibold"
+                className="min-h-6 min-w-6 rounded-[4px] px-2 py-0.5 text-[10px] font-semibold"
                 style={{
                   backgroundColor: 'var(--candle-bear-soft)',
                   color: 'var(--pnl-neg)',
@@ -350,7 +350,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
             onClick={onOpenBlotter}
             title={t('train.dock.openLedgerTitle')}
             aria-label={t('train.dock.openLedgerTitle')}
-            className="grid h-5 w-5 place-items-center rounded-[4px] transition-colors hover:bg-[var(--bg-hover)]"
+            className="grid h-6 w-6 place-items-center rounded-[4px] transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-muted)' }}
           >
             <Wallet className="h-3 w-3" />
@@ -360,7 +360,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
             onClick={toggleCollapsed}
             title={collapsed ? t('train.dock.expand') : t('train.dock.collapse')}
             aria-label={collapsed ? t('train.dock.expand') : t('train.dock.collapse')}
-            className="grid h-5 w-5 place-items-center rounded-[4px] transition-colors hover:bg-[var(--bg-hover)]"
+            className="grid h-6 w-6 place-items-center rounded-[4px] transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-muted)' }}
           >
             {collapsed ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
@@ -425,7 +425,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                       type="button"
                       aria-pressed={active}
                       onClick={() => onSelectTranche(preset)}
-                      className="kairos-press flex-1 rounded-[5px] py-1 font-mono text-[10.5px] font-semibold tabular-nums transition-colors"
+                      className="kairos-press min-h-6 flex-1 rounded-[5px] py-1 font-mono text-[10.5px] font-semibold tabular-nums transition-colors"
                       style={{
                         backgroundColor: active ? 'var(--accent-brand-soft)' : 'var(--bg-canvas)',
                         color: active ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
@@ -439,7 +439,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
 
               {/* Margin & Leverage Inputs */}
               <div className="grid grid-cols-[1fr_70px] gap-1.5">
-                <label className="flex items-center gap-1 rounded-[5px] border px-2 py-1" style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}>
+                <label className="flex min-h-6 items-center gap-1 rounded-[5px] border px-2 py-0.5" style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}>
                   <span className="shrink-0 text-[9.5px]" style={{ color: 'var(--text-muted)' }}>$</span>
                   <input
                     type="number"
@@ -448,11 +448,11 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                     aria-label={t('train.margin')}
                     value={marginText}
                     onChange={(e) => onMarginChange(e.target.value)}
-                    className="w-full bg-transparent font-mono text-[11px] tabular-nums outline-none"
+                    className="min-h-6 w-full bg-transparent font-mono text-[11px] tabular-nums outline-none"
                     style={{ color: 'var(--text-primary)' }}
                   />
                 </label>
-                <label className="flex items-center gap-0.5 rounded-[5px] border px-2 py-1" style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}>
+                <label className="flex min-h-6 items-center gap-0.5 rounded-[5px] border px-2 py-0.5" style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}>
                   <input
                     type="number"
                     min={1}
@@ -461,7 +461,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                     aria-label={t('train.leverage')}
                     value={leverage}
                     onChange={(e) => onLeverageChange(e.target.value)}
-                    className="w-full bg-transparent text-right font-mono text-[11px] tabular-nums outline-none"
+                    className="min-h-6 w-full bg-transparent text-right font-mono text-[11px] tabular-nums outline-none"
                     style={{ color: 'var(--text-primary)' }}
                   />
                   <span className="shrink-0 font-mono text-[9.5px]" style={{ color: 'var(--text-muted)' }}>x</span>
@@ -487,7 +487,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                 type="button"
                 aria-pressed={isSlActive}
                 onClick={() => onTogglePickTarget('sl')}
-                className="flex min-w-0 flex-1 items-center gap-1 rounded-[4px] px-1.5 py-0.5 font-mono tabular-nums transition-colors"
+                className="flex min-h-6 min-w-0 flex-1 items-center gap-1 rounded-[4px] px-1.5 py-0.5 font-mono tabular-nums transition-colors"
                 style={{
                   backgroundColor: isSlActive ? 'var(--candle-bear-soft)' : 'transparent',
                   color: isSlActive ? 'var(--pnl-neg)' : 'var(--text-secondary)',
@@ -505,10 +505,10 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                   type="button"
                   onClick={onClearSl}
                   aria-label="Clear SL"
-                  className="grid h-4 w-4 shrink-0 place-items-center rounded hover:bg-[var(--bg-hover)]"
+                  className="grid h-6 w-6 shrink-0 place-items-center rounded hover:bg-[var(--bg-hover)]"
                   style={{ color: 'var(--text-muted)' }}
                 >
-                  <X className="h-2.5 w-2.5" />
+                  <X className="h-3 w-3" />
                 </button>
               ) : null}
               {position ? (
@@ -516,7 +516,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                   type="button"
                   onClick={onSetBreakevenSl}
                   title={t('train.dock.breakevenTitle')}
-                  className="shrink-0 rounded-[4px] px-1.5 py-0.5 text-[9.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                  className="min-h-6 min-w-6 shrink-0 rounded-[4px] px-1.5 py-0.5 text-[9.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   {t('train.dock.breakeven')}
@@ -539,7 +539,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                 type="button"
                 aria-pressed={isTpActive}
                 onClick={() => onTogglePickTarget('tp')}
-                className="flex min-w-0 flex-1 items-center gap-1 rounded-[4px] px-1.5 py-0.5 font-mono tabular-nums transition-colors"
+                className="flex min-h-6 min-w-0 flex-1 items-center gap-1 rounded-[4px] px-1.5 py-0.5 font-mono tabular-nums transition-colors"
                 style={{
                   backgroundColor: isTpActive ? 'var(--candle-bull-soft)' : 'transparent',
                   color: isTpActive ? 'var(--pnl-pos)' : 'var(--text-secondary)',
@@ -557,10 +557,10 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                   type="button"
                   onClick={onClearTp}
                   aria-label="Clear TP"
-                  className="grid h-4 w-4 shrink-0 place-items-center rounded hover:bg-[var(--bg-hover)]"
+                  className="grid h-6 w-6 shrink-0 place-items-center rounded hover:bg-[var(--bg-hover)]"
                   style={{ color: 'var(--text-muted)' }}
                 >
-                  <X className="h-2.5 w-2.5" />
+                  <X className="h-3 w-3" />
                 </button>
               ) : null}
             </div>
@@ -621,7 +621,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                   <button
                     type="button"
                     onClick={onAddOneTranche}
-                    className="kairos-press flex-1 rounded-[5px] py-1 text-[10px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                    className="kairos-press min-h-6 flex-1 rounded-[5px] py-1 text-[10px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
                     style={{
                       backgroundColor: 'var(--bg-canvas)',
                       color: 'var(--text-secondary)',
@@ -634,7 +634,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                   type="button"
                   disabled={!canStep || (!position.hasSl && !position.hasTp)}
                   onClick={onFastForward}
-                  className="kairos-press flex flex-1 items-center justify-center gap-1 rounded-[5px] py-1 text-[10px] font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                  className="kairos-press flex min-h-6 flex-1 items-center justify-center gap-1 rounded-[5px] py-1 text-[10px] font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
                   style={{
                     backgroundColor: 'var(--bg-canvas)',
                     color: 'var(--text-secondary)',

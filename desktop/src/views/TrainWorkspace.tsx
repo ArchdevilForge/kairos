@@ -2633,7 +2633,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             aria-label={t('train.symbolLabel')}
             value={selectedSymbol}
             onChange={(e) => handleSymbolChange(e.target.value)}
-            className="cursor-pointer rounded-[5px] bg-transparent px-2 py-1 font-mono text-[12px] font-semibold outline-none transition-colors hover:bg-[var(--bg-hover)]"
+            className="min-h-6 cursor-pointer rounded-[5px] bg-transparent px-2 py-1 font-mono text-[12px] font-semibold outline-none transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-primary)' }}
           >
             {symbolOptions.map((sym) => (
@@ -2654,14 +2654,14 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             type="datetime-local"
             value={timeInput}
             onChange={(e) => setTimeInput(e.target.value)}
-            className="rounded-[5px] bg-transparent px-1.5 py-0.5 font-mono text-[11px] tabular-nums outline-none transition-colors hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-elevated)]"
+            className="min-h-6 rounded-[5px] bg-transparent px-1.5 py-0.5 font-mono text-[11px] tabular-nums outline-none transition-colors hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-elevated)]"
             style={{ color: 'var(--text-secondary)' }}
           />
           <button
             type="button"
             disabled={loading}
             onClick={handleJumpTime}
-            className="rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+            className="min-h-6 rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
             style={{ color: 'var(--text-secondary)' }}
           >
             {t('train.jumpTime')}
@@ -2692,7 +2692,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             aria-label={t('train.randomScope')}
             value={randomSymbolMode}
             onChange={(e) => setRandomSymbolMode(e.target.value === 'all' ? 'all' : 'current')}
-            className="cursor-pointer rounded-[5px] bg-transparent px-1.5 py-1 text-[11px] outline-none transition-colors hover:bg-[var(--bg-hover)]"
+            className="min-h-6 cursor-pointer rounded-[5px] bg-transparent px-1.5 py-1 text-[11px] outline-none transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-secondary)' }}
           >
             <option value="current" style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>
@@ -2711,7 +2711,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                 Number(e.target.value) as 30 | 180 | 365 | 730 | 1095 | 1825 | 2555,
               )
             }
-            className="cursor-pointer rounded-[5px] bg-transparent px-1.5 py-1 font-mono text-[11px] tabular-nums outline-none transition-colors hover:bg-[var(--bg-hover)]"
+            className="min-h-6 cursor-pointer rounded-[5px] bg-transparent px-1.5 py-1 font-mono text-[11px] tabular-nums outline-none transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-secondary)' }}
           >
             <option value={30} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>{t('train.range30d')}</option>
@@ -2730,7 +2730,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             <button
               type="button"
               onClick={() => setFocusedTf(null)}
-              className="rounded-[5px] px-2 py-1 font-medium transition-colors hover:bg-[var(--bg-hover)]"
+              className="min-h-6 min-w-6 rounded-[5px] px-2 py-1 font-medium transition-colors hover:bg-[var(--bg-hover)]"
               style={{
                 backgroundColor: focusedTf === null ? 'var(--bg-active)' : 'transparent',
                 color: focusedTf === null ? 'var(--text-primary)' : 'var(--text-muted)',
@@ -2745,7 +2745,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                   key={tf}
                   type="button"
                   onClick={() => setFocusedTf(active ? null : tf)}
-                  className="rounded-[5px] px-2 py-1 font-mono transition-colors hover:bg-[var(--bg-hover)]"
+                  className="min-h-6 min-w-6 rounded-[5px] px-2 py-1 font-mono transition-colors hover:bg-[var(--bg-hover)]"
                   style={{
                     backgroundColor: active ? 'var(--bg-active)' : 'transparent',
                     color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -2764,7 +2764,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             disabled={loading}
             onClick={() => setEventsPanelOpen((v) => !v)}
             aria-pressed={eventsPanelOpen}
-            className="flex items-center gap-1 rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+            className="flex min-h-6 items-center gap-1 rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
             style={{
               backgroundColor: eventsPanelOpen ? 'var(--bg-active)' : 'transparent',
               color: eventsPanelOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -2821,7 +2821,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
               setBlotterOpen((v) => !v);
             }}
             aria-pressed={blotterOpen}
-            className="flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            className="flex min-h-6 items-center gap-1.5 rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
             style={{
               backgroundColor: blotterOpen ? 'var(--bg-active)' : 'transparent',
               color: blotterOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -2927,7 +2927,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                   resumeBlotterAfterPickRef.current = false;
                   setPickTarget('none');
                 }}
-                className="rounded-[4px] px-1.5 py-0.5 text-[10px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                className="min-h-6 min-w-6 rounded-[4px] px-2 py-0.5 text-[10px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
                 style={{ color: 'inherit' }}
               >
                 {t('train.pickCancel')}
@@ -3479,7 +3479,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                           setTradeErr(null);
                         }}
                         placeholder={t('train.addOnCustomPlaceholder')}
-                        className="min-w-0 flex-1 rounded-[4px] border px-2 py-1 font-mono text-[10.5px] tabular-nums outline-none focus:border-[var(--accent-brand)]"
+                        className="min-h-6 min-w-0 flex-1 rounded-[4px] border px-2 py-1 font-mono text-[10.5px] tabular-nums outline-none focus:border-[var(--accent-brand)]"
                         style={{
                           backgroundColor: 'var(--bg-surface)',
                           borderColor:
@@ -3493,7 +3493,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                         type="button"
                         disabled={loading || markPrice <= 0 || !customAddValid}
                         onClick={() => addToPaperPosition(parsedCustomAddMargin)}
-                        className="kairos-press shrink-0 rounded-[4px] border px-2.5 py-1 text-[10px] font-medium whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-45"
+                        className="kairos-press min-h-6 shrink-0 rounded-[4px] border px-2.5 py-1 text-[10px] font-medium whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-45"
                         style={{
                           backgroundColor: 'var(--accent-brand-soft)',
                           borderColor: 'var(--accent-brand)',
@@ -3518,7 +3518,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                       type="button"
                       aria-pressed={isSlPickActive}
                       onClick={() => togglePickMode('sl')}
-                      className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
+                      className="flex min-h-6 min-w-6 items-center gap-0.5 rounded px-1.5 py-0.5 text-[9.5px]"
                       style={{
                         backgroundColor:
                           isSlPickActive ? 'var(--candle-bear-soft)' : 'transparent',
@@ -3534,7 +3534,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                     value={slInput}
                     onChange={(e) => updateOpenSl(e.target.value)}
                     placeholder={isSlPickActive ? t('train.pickingPrice') : '--'}
-                    className="w-full rounded-[4px] border px-2 py-1 font-mono text-[11px] tabular-nums"
+                    className="min-h-6 w-full rounded-[4px] border px-2 py-1 font-mono text-[11px] tabular-nums"
                     style={{
                       backgroundColor: 'var(--bg-surface)',
                       borderColor:
@@ -3569,7 +3569,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                       type="button"
                       aria-pressed={isTpPickActive}
                       onClick={() => togglePickMode('tp')}
-                      className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
+                      className="flex min-h-6 min-w-6 items-center gap-0.5 rounded px-1.5 py-0.5 text-[9.5px]"
                       style={{
                         backgroundColor:
                           isTpPickActive ? 'var(--candle-bull-soft)' : 'transparent',
@@ -3585,7 +3585,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                     value={tpInput}
                     onChange={(e) => updateOpenTp(e.target.value)}
                     placeholder={isTpPickActive ? t('train.pickingPrice') : '--'}
-                    className="w-full rounded-[4px] border px-2 py-1 font-mono text-[11px] tabular-nums"
+                    className="min-h-6 w-full rounded-[4px] border px-2 py-1 font-mono text-[11px] tabular-nums"
                     style={{
                       backgroundColor: 'var(--bg-surface)',
                       borderColor:
@@ -3772,7 +3772,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                           setLeverage(lv);
                           setTradeErr(null);
                         }}
-                        className="rounded-[4px] border px-1.5 py-0.5 font-mono tabular-nums transition-colors duration-150"
+                        className="min-h-6 min-w-6 rounded-[4px] border px-1.5 py-0.5 font-mono tabular-nums transition-colors duration-150"
                         style={{
                           backgroundColor:
                             leverage === lv ? 'var(--accent-brand-soft)' : 'transparent',
@@ -3793,7 +3793,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                       step={1}
                       value={leverage}
                       onChange={(e) => handleManualLeverageChange(e.target.value)}
-                      className="w-11 rounded-[4px] border px-1 py-0.5 text-center font-mono text-[10px] tabular-nums transition-colors duration-150 focus-visible:border-[var(--accent-brand)]"
+                      className="min-h-6 w-11 rounded-[4px] border px-1 py-0.5 text-center font-mono text-[10px] tabular-nums transition-colors duration-150 focus-visible:border-[var(--accent-brand)]"
                       style={{
                         backgroundColor: 'var(--bg-surface)',
                         borderColor: 'var(--border-hairline)',
@@ -3822,7 +3822,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                         type="button"
                         aria-pressed={feeRatePct === rate}
                         onClick={() => setFeeRatePct(rate)}
-                        className="rounded-[4px] border px-1.5 py-0.5 font-mono tabular-nums transition-colors duration-150"
+                        className="min-h-6 min-w-6 rounded-[4px] border px-1.5 py-0.5 font-mono tabular-nums transition-colors duration-150"
                         style={{
                           backgroundColor:
                             feeRatePct === rate ? 'var(--accent-brand-soft)' : 'transparent',
@@ -3860,7 +3860,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                       type="button"
                       aria-pressed={isSlPickActive}
                       onClick={() => togglePickMode('sl')}
-                      className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
+                      className="flex min-h-6 min-w-6 items-center gap-0.5 rounded px-1.5 py-0.5 text-[9.5px]"
                       style={{
                         backgroundColor:
                           isSlPickActive ? 'var(--candle-bear-soft)' : 'transparent',
@@ -3877,7 +3877,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                     value={slInput}
                     onChange={(e) => setSlInput(e.target.value)}
                     placeholder={isSlPickActive ? t('train.pickingPrice') : '--'}
-                    className="w-full rounded-[4px] border px-2 py-1 font-mono text-[11px] tabular-nums"
+                    className="min-h-6 w-full rounded-[4px] border px-2 py-1 font-mono text-[11px] tabular-nums"
                     style={{
                       backgroundColor: 'var(--bg-surface)',
                       borderColor:
@@ -3907,7 +3907,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                       type="button"
                       aria-pressed={isTpPickActive}
                       onClick={() => togglePickMode('tp')}
-                      className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
+                      className="flex min-h-6 min-w-6 items-center gap-0.5 rounded px-1.5 py-0.5 text-[9.5px]"
                       style={{
                         backgroundColor:
                           isTpPickActive ? 'var(--candle-bull-soft)' : 'transparent',
@@ -3924,7 +3924,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                     value={tpInput}
                     onChange={(e) => setTpInput(e.target.value)}
                     placeholder={isTpPickActive ? t('train.pickingPrice') : '--'}
-                    className="w-full rounded-[4px] border px-2 py-1 font-mono text-[11px] tabular-nums"
+                    className="min-h-6 w-full rounded-[4px] border px-2 py-1 font-mono text-[11px] tabular-nums"
                     style={{
                       backgroundColor: 'var(--bg-surface)',
                       borderColor:
@@ -4178,7 +4178,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             onClick={() => {
               void stepBackward(12);
             }}
-            className="rounded-[5px] px-2 py-1 font-mono text-[11px] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+            className="min-h-6 min-w-6 rounded-[5px] px-2 py-1 font-mono text-[11px] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
             style={{ color: 'var(--text-secondary)' }}
           >
             {t('train.stepBack12')}
@@ -4189,7 +4189,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             onClick={() => {
               void stepBackward(3);
             }}
-            className="rounded-[5px] px-2 py-1 font-mono text-[11px] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+            className="min-h-6 min-w-6 rounded-[5px] px-2 py-1 font-mono text-[11px] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
             style={{ color: 'var(--text-secondary)' }}
           >
             {t('train.stepBack3')}
@@ -4200,7 +4200,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             onClick={() => {
               void stepBackward(1);
             }}
-            className="flex items-center gap-0.5 rounded-[5px] px-2 py-1 font-mono text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+            className="flex min-h-6 min-w-6 items-center gap-0.5 rounded-[5px] px-2 py-1 font-mono text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45"
             style={{ color: 'var(--text-primary)' }}
           >
             <ChevronLeft className="h-3 w-3" />
@@ -4215,7 +4215,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             onClick={() => {
               void stepForward(1);
             }}
-            className="flex items-center gap-0.5 rounded-[5px] px-2 py-1 font-mono text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+            className="flex min-h-6 min-w-6 items-center gap-0.5 rounded-[5px] px-2 py-1 font-mono text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-45"
             style={{ color: 'var(--text-primary)' }}
           >
             <span>{t('train.step1')}</span>
@@ -4227,7 +4227,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             onClick={() => {
               void stepForward(3);
             }}
-            className="rounded-[5px] px-2 py-1 font-mono text-[11px] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+            className="min-h-6 min-w-6 rounded-[5px] px-2 py-1 font-mono text-[11px] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
             style={{ color: 'var(--text-secondary)' }}
           >
             {t('train.step3')}
@@ -4238,7 +4238,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             onClick={() => {
               void stepForward(12);
             }}
-            className="rounded-[5px] px-2 py-1 font-mono text-[11px] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
+            className="min-h-6 min-w-6 rounded-[5px] px-2 py-1 font-mono text-[11px] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-45"
             style={{ color: 'var(--text-secondary)' }}
           >
             {t('train.step12')}
@@ -4250,7 +4250,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             aria-label={t('chart.stepSizeAria')}
             value={stepBars}
             onChange={(e) => handleChangeStepBars(Number(e.target.value))}
-            className="cursor-pointer rounded-[5px] bg-transparent px-1.5 py-0.5 font-mono text-[11px] tabular-nums outline-none transition-colors hover:bg-[var(--bg-hover)]"
+            className="min-h-6 cursor-pointer rounded-[5px] bg-transparent px-1.5 py-0.5 font-mono text-[11px] tabular-nums outline-none transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-secondary)' }}
           >
             {STEP_BAR_OPTIONS.map((n) => (
@@ -4264,7 +4264,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             aria-label="Speed"
             value={playSpeed}
             onChange={(e) => setPlaySpeed(Number(e.target.value) as 1 | 2 | 5)}
-            className="cursor-pointer rounded-[5px] bg-transparent px-1.5 py-0.5 font-mono text-[11px] tabular-nums outline-none transition-colors hover:bg-[var(--bg-hover)]"
+            className="min-h-6 cursor-pointer rounded-[5px] bg-transparent px-1.5 py-0.5 font-mono text-[11px] tabular-nums outline-none transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-secondary)' }}
           >
             <option value={1} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>1x</option>

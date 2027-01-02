@@ -169,7 +169,7 @@ function ToastCard({
       <button
         type="button"
         onClick={() => onDismiss(toast.id)}
-        className="kairos-press rounded p-0.5 transition-colors hover:opacity-80"
+        className="kairos-press grid h-6 w-6 shrink-0 place-items-center rounded transition-colors hover:opacity-80"
         style={{ color: 'var(--text-muted)' }}
         aria-label="Dismiss notification"
       >
