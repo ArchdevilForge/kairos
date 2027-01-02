@@ -188,7 +188,7 @@ function SlotSymbolPicker({
               style={{ top: pos.top, left: pos.left }}
             >
               <div
-                className="flex items-center gap-1.5 border-b px-2 py-1.5"
+                className="flex items-center gap-1.5 border-b px-2 py-1.5 focus-within:outline focus-within:outline-2 focus-within:outline-[var(--accent-brand)] focus-within:-outline-offset-2"
                 style={{ borderColor: 'var(--border-hairline)' }}
               >
                 <Search className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
@@ -198,7 +198,7 @@ function SlotSymbolPicker({
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder={t('watch.tabs.searchPlaceholder')}
-                  className="w-full bg-transparent font-mono text-[11px] outline-none"
+                  className="focus-ring-delegated w-full bg-transparent font-mono text-[11px]"
                   style={{ color: 'var(--text-primary)' }}
                 />
               </div>

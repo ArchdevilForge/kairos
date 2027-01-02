@@ -364,10 +364,9 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={t('traders.searchPlaceholder')}
-                className="w-full rounded-[6px] border py-1.5 pr-2.5 pl-8 text-[12px] outline-none focus:border-[var(--accent-brand)]"
+                className="w-full rounded-[6px] border border-[var(--border-hairline)] py-1.5 pr-2.5 pl-8 text-[12px] focus:border-[var(--accent-brand)]"
                 style={{
                   backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-hairline)',
                   color: 'var(--text-primary)',
                 }}
               />
@@ -547,10 +546,9 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
               value={customId}
               onChange={(e) => setCustomId(e.target.value)}
               placeholder={t('traders.customPlaceholder')}
-              className="min-w-0 flex-1 rounded-[6px] border px-2.5 py-1.5 font-mono text-[11.5px] outline-none focus:border-[var(--accent-brand)]"
+              className="min-w-0 flex-1 rounded-[6px] border border-[var(--border-hairline)] px-2.5 py-1.5 font-mono text-[11.5px] focus:border-[var(--accent-brand)]"
               style={{
                 backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-hairline)',
                 color: 'var(--text-primary)',
               }}
             />

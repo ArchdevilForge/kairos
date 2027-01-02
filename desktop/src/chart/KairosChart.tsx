@@ -3275,7 +3275,7 @@ const KairosChart = memo(function KairosChart({
                   aria-label={t('chart.stepSizeAria')}
                   value={stepBars}
                   onChange={(e) => onStepBarsChange(Number(e.target.value))}
-                  className="rounded border px-1.5 py-0.5 font-mono text-[11px] tabular-nums outline-none transition-colors hover:border-[var(--border-hover)]"
+                  className="rounded border px-1.5 py-0.5 font-mono text-[11px] tabular-nums transition-colors hover:border-[var(--border-hover)]"
                   style={{
                     backgroundColor: 'var(--bg-canvas)',
                     borderColor: 'var(--border-hairline)',
@@ -3295,7 +3295,7 @@ const KairosChart = memo(function KairosChart({
                   aria-label={t('chart.playSpeedAria')}
                   value={playSpeed}
                   onChange={(e) => onPlaySpeedChange(Number(e.target.value))}
-                  className="rounded border px-1.5 py-0.5 font-mono text-[11px] tabular-nums outline-none transition-colors hover:border-[var(--border-hover)]"
+                  className="rounded border px-1.5 py-0.5 font-mono text-[11px] tabular-nums transition-colors hover:border-[var(--border-hover)]"
                   style={{
                     backgroundColor: 'var(--bg-canvas)',
                     borderColor: 'var(--border-hairline)',

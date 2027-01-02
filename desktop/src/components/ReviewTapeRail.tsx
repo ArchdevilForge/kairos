@@ -914,7 +914,7 @@ export function ReviewTapeRail({
                       value={traderSearch}
                       onChange={(e) => onTraderSearchChange(e.target.value)}
                       placeholder={t('review.tape.traderSearch')}
-                      className="w-full rounded-[5px] border py-1 pr-2 pl-7 text-[11px] outline-none"
+                      className="w-full rounded-[5px] border py-1 pr-2 pl-7 text-[11px]"
                       style={{
                         backgroundColor: 'var(--bg-canvas)',
                         borderColor: 'var(--border-hairline)',
@@ -1147,7 +1147,7 @@ export function ReviewTapeRail({
                       onChange={(e) => setDeliveryQuery(e.target.value)}
                       placeholder={t('review.tape.deliverySearchPlaceholder')}
                       aria-label={t('review.tape.deliverySearchPlaceholder')}
-                      className="w-full rounded-[5px] border py-1 pr-2 pl-6 font-mono text-[10px] outline-none"
+                      className="w-full rounded-[5px] border py-1 pr-2 pl-6 font-mono text-[10px]"
                       style={{
                         backgroundColor: 'var(--bg-surface)',
                         borderColor: 'var(--border-hairline)',
@@ -1268,7 +1268,7 @@ export function ReviewTapeRail({
                     aria-label={t('review.tape.filterDurationAll')}
                     value={durationFilter}
                     onChange={(e) => setDurationFilter(e.target.value as DeliveryDurationFilter)}
-                    className="min-w-0 flex-1 rounded-[4px] border px-1 py-0.5 font-mono text-[9.5px] outline-none"
+                    className="min-w-0 flex-1 rounded-[4px] border px-1 py-0.5 font-mono text-[9.5px]"
                     style={{
                       backgroundColor: durationFilter !== 'all' ? 'var(--accent-brand-soft)' : 'var(--bg-surface)',
                       borderColor: durationFilter !== 'all' ? 'var(--accent-brand)' : 'var(--border-hairline)',
@@ -1285,7 +1285,7 @@ export function ReviewTapeRail({
                     aria-label={t('review.tape.filterSideAll')}
                     value={sideFilter}
                     onChange={(e) => setSideFilter(e.target.value as DeliverySideFilter)}
-                    className="min-w-0 flex-1 rounded-[4px] border px-1 py-0.5 text-[9.5px] outline-none"
+                    className="min-w-0 flex-1 rounded-[4px] border px-1 py-0.5 text-[9.5px]"
                     style={{
                       backgroundColor: sideFilter !== 'all' ? 'var(--accent-brand-soft)' : 'var(--bg-surface)',
                       borderColor: sideFilter !== 'all' ? 'var(--accent-brand)' : 'var(--border-hairline)',
@@ -1301,7 +1301,7 @@ export function ReviewTapeRail({
                       aria-label={t('review.tape.filterYearAll')}
                       value={yearFilter}
                       onChange={(e) => setYearFilter(e.target.value)}
-                      className="min-w-0 flex-1 rounded-[4px] border px-1 py-0.5 font-mono text-[9.5px] outline-none"
+                      className="min-w-0 flex-1 rounded-[4px] border px-1 py-0.5 font-mono text-[9.5px]"
                       style={{
                         backgroundColor: yearFilter !== 'all' ? 'var(--accent-brand-soft)' : 'var(--bg-surface)',
                         borderColor: yearFilter !== 'all' ? 'var(--accent-brand)' : 'var(--border-hairline)',

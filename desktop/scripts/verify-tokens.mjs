@@ -14,6 +14,10 @@ const BANNED_ORDER_CTA_RE =
   /(?:\b(?:place[_\s-]?order|submit[_\s-]?order|auto[_\s-]?(?:order|trade)|execute[_\s-]?(?:order|trade)|market[_\s-]?(?:buy|sell)|buy[_\s-]?now|sell[_\s-]?now|one[_\s-]?click[_\s-]?(?:buy|sell|order))\b|自动下单|一键下单|市价买入|市价卖出|立即买入|立即卖出)/gi;
 const BANNED_BUTTON_BUY_SELL_RE =
   /<(?:button|a)\b[^>]*>\s*(?:buy|sell|place\s+order|submit\s+order|下单|买入|卖出)\s*<\/(?:button|a)>/gi;
+const BANNED_OUTLINE_NONE_RE =
+  /\boutline-none\b|\boutline\s*:\s*(?:['"]?(?:none|0)['"]?)(?![\d.a-zA-Z-])/gi;
+const REPLACEMENT_FOCUS_RING_RE =
+  /\bfocus(?:-visible|-within)?:(?:outline-(?!none\b)|ring-)/i;
 
 const REQUIRED_TOKENS = [
   '--bg-canvas',
@@ -30,6 +34,7 @@ const REQUIRED_TOKENS = [
   '--state-warn',
   '[data-theme="light"]',
   '.tabular-nums',
+  ':focus-visible:not(.focus-ring-delegated)',
 ];
 
 function walkFiles(dir) {
@@ -54,6 +59,22 @@ function collectMatches(filePath, content, re) {
     const match = re.exec(line);
     if (match) {
       hits.push(`${path.relative(SRC_DIR, filePath)}:${idx + 1} -> ${match[0]}`);
+    }
+  }
+  return hits;
+}
+
+function collectOutlineNoneViolations(filePath, content) {
+  const hits = [];
+  const lines = content.split('\n');
+  for (let idx = 0; idx < lines.length; idx += 1) {
+    const line = lines[idx];
+    BANNED_OUTLINE_NONE_RE.lastIndex = 0;
+    const match = BANNED_OUTLINE_NONE_RE.exec(line);
+    if (match && !REPLACEMENT_FOCUS_RING_RE.test(line)) {
+      hits.push(
+        `${path.relative(SRC_DIR, filePath)}:${idx + 1} -> ${match[0]} (missing replacement focus ring; remove outline-none or use .focus-ring-delegated with a focus-within wrapper)`,
+      );
     }
   }
   return hits;
@@ -87,6 +108,9 @@ function main() {
     violations.push(...collectMatches(file, content, BANNED_MASTER_RE));
     violations.push(...collectMatches(file, content, BANNED_ORDER_CTA_RE));
     violations.push(...collectMatches(file, content, BANNED_BUTTON_BUY_SELL_RE));
+    if (file.endsWith('.tsx')) {
+      violations.push(...collectOutlineNoneViolations(file, content));
+    }
 
     if (!file.endsWith('theme.css') && /\btabular-nums\b/.test(content)) {
       tabularUsageCount += 1;

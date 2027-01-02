@@ -177,7 +177,7 @@ export function ReviewCampaignModal({
                 const v = Number(e.target.value);
                 if (Number.isFinite(v) && v >= 10) onChangeStartCapital(v);
               }}
-              className="w-[68px] rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] tabular-nums outline-none"
+              className="w-[68px] rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',

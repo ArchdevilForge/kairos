@@ -584,7 +584,7 @@ export function WatchSymbolTabs({
               style={{ top: pickerPos.top, left: pickerPos.left }}
             >
               <div
-                className="flex items-center gap-2 border-b px-3 py-2"
+                className="flex items-center gap-2 border-b px-3 py-2 focus-within:outline focus-within:outline-2 focus-within:outline-[var(--accent-brand)] focus-within:-outline-offset-2"
                 style={{ borderColor: 'var(--border-hairline)' }}
               >
                 <Search className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
@@ -607,7 +607,7 @@ export function WatchSymbolTabs({
                     }
                   }}
                   placeholder={t('watch.tabs.searchPlaceholder')}
-                  className="w-full bg-transparent font-mono text-[12px] outline-none"
+                  className="focus-ring-delegated w-full bg-transparent font-mono text-[12px]"
                   style={{ color: 'var(--text-primary)' }}
                 />
               </div>

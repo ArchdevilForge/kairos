@@ -362,7 +362,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
               value={nickname}
               onChange={(e) => setNickname(e.target.value)}
               placeholder={t('review.import.nicknamePlaceholder')}
-              className="w-full rounded-[6px] border px-2.5 py-1.5 text-[12px] outline-none"
+              className="w-full rounded-[6px] border px-2.5 py-1.5 text-[12px]"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
