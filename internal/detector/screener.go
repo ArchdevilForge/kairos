@@ -1075,7 +1075,8 @@ func computeOIDeltaPct(pts []ScreenerOIPoint, minAgeSec, maxAgeSec int64) *float
 		return nil
 	}
 	targetAge := (minAgeSec + maxAgeSec) / 2
-	bestIdx := -1
+	var bestOI float64
+	found := false
 	bestDiff := int64(math.MaxInt64)
 	for i := len(pts) - 2; i >= 0; i-- {
 		age := latest.TimestampSec - pts[i].TimestampSec
@@ -1094,13 +1095,14 @@ func computeOIDeltaPct(pts []ScreenerOIPoint, minAgeSec, maxAgeSec int64) *float
 		}
 		if diff < bestDiff {
 			bestDiff = diff
-			bestIdx = i
+			bestOI = pts[i].OI
+			found = true
 		}
 	}
-	if bestIdx < 0 {
+	if !found {
 		return nil
 	}
-	val := (latest.OI - pts[bestIdx].OI) / pts[bestIdx].OI * 100.0
+	val := (latest.OI - bestOI) / bestOI * 100.0
 	return &val
 }
 
@@ -1442,11 +1444,12 @@ func computeStrategyFit(
 		if bbwPctile <= 25 || atrSqueeze <= 0.8 {
 			addReason("tight_range")
 		}
-		if oiSignal == "quiet_build" {
+		switch {
+		case oiSignal == "quiet_build":
 			addReason("oi_quiet")
-		} else if shortFuel {
+		case shortFuel:
 			addReason("short_fuel")
-		} else if oiSignal == "trend_build" {
+		case oiSignal == "trend_build":
 			addReason("oi_trend")
 		}
 		if len(c4h) >= 24 && absDist <= 2.5 {

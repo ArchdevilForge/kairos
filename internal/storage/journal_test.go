@@ -10,6 +10,7 @@ import (
 )
 
 func TestJournal_SessionTicketDecisionRoundTrip(t *testing.T) {
+	t.Parallel()
 	j, err := NewJournal(types.StorageConfig{DatabasePath: filepath.Join(t.TempDir(), "k.db")})
 	if err != nil {
 		t.Fatal(err)
@@ -59,6 +60,7 @@ func TestJournal_SessionTicketDecisionRoundTrip(t *testing.T) {
 }
 
 func TestJournalMetadataAttached(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	j, err := NewJournal(types.StorageConfig{DatabasePath: filepath.Join(dir, "k.db")})
 	if err != nil {
@@ -83,6 +85,7 @@ func TestJournalMetadataAttached(t *testing.T) {
 }
 
 func TestConfigHashOfStable(t *testing.T) {
+	t.Parallel()
 	h1 := ConfigHashOf(map[string]any{"a": 1, "b": "x"})
 	h2 := ConfigHashOf(map[string]any{"a": 1, "b": "x"})
 	h3 := ConfigHashOf(map[string]any{"a": 1, "b": "y"})
@@ -92,6 +95,7 @@ func TestConfigHashOfStable(t *testing.T) {
 }
 
 func TestJournal_SeasonRegimeAndWinterDefenseHint(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	j, err := NewJournal(types.StorageConfig{DatabasePath: filepath.Join(dir, "k.db")})
 	if err != nil {
@@ -192,6 +196,7 @@ func TestJournal_SeasonRegimeAndWinterDefenseHint(t *testing.T) {
 }
 
 func TestJournal_TrialBudgetAndRelapseHistoryStats(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	j, err := NewJournal(types.StorageConfig{DatabasePath: filepath.Join(dir, "k.db")})
 	if err != nil {

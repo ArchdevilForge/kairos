@@ -10,6 +10,7 @@ import (
 )
 
 func TestEvalSummaryFromJournal(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	j, err := storage.NewJournal(types.StorageConfig{DatabasePath: filepath.Join(dir, "kairos.db")})
 	if err != nil {
@@ -41,6 +42,7 @@ func TestEvalSummaryFromJournal(t *testing.T) {
 }
 
 func TestEvalGateReauditZeroMisclassificationOnProtectiveStop(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	j, err := storage.NewJournal(types.StorageConfig{DatabasePath: filepath.Join(dir, "kairos.db")})
 	if err != nil {

@@ -57,6 +57,7 @@ func cycleUp() types.CycleMap {
 }
 
 func TestHandlePulseEvent_OneSessionPerEvent(t *testing.T) {
+	t.Parallel()
 	s := NewService(testJournal(t), DefaultConfig())
 	evt := types.AnomalyEvent{
 		EventType: "market_impulse",
@@ -79,6 +80,7 @@ func TestHandlePulseEvent_OneSessionPerEvent(t *testing.T) {
 }
 
 func TestEvaluate_MaxThreeTickets(t *testing.T) {
+	t.Parallel()
 	j := testJournal(t)
 	s := NewService(j, DefaultConfig())
 	mkt := cycleUp()
@@ -122,6 +124,7 @@ func TestEvaluate_MaxThreeTickets(t *testing.T) {
 }
 
 func TestApplyHumanDecision_Reject(t *testing.T) {
+	t.Parallel()
 	j := testJournal(t)
 	s := NewService(j, DefaultConfig())
 	mkt := cycleUp()
@@ -155,6 +158,7 @@ func TestApplyHumanDecision_Reject(t *testing.T) {
 }
 
 func TestEvaluate_WinterNoTickets(t *testing.T) {
+	t.Parallel()
 	s := NewService(testJournal(t), DefaultConfig())
 	mkt := cycleUp()
 	mkt.PrimaryDirection = types.CycleDirectionNeutral
@@ -186,6 +190,7 @@ func TestEvaluate_WinterNoTickets(t *testing.T) {
 }
 
 func TestApplyHumanDecision_RequiresReasonCode(t *testing.T) {
+	t.Parallel()
 	j := testJournal(t)
 	s := NewService(j, DefaultConfig())
 	mkt := cycleUp()
@@ -225,6 +230,7 @@ func TestApplyHumanDecision_RequiresReasonCode(t *testing.T) {
 }
 
 func TestConfigFromTypes_RiskBudgets(t *testing.T) {
+	t.Parallel()
 	cfg := ConfigFromTypes(types.OpportunityConfig{
 		MaxTicketsPerSession: 2,
 		RiskBudgets: map[string]float64{
@@ -253,6 +259,7 @@ func TestConfigFromTypes_RiskBudgets(t *testing.T) {
 }
 
 func TestEvaluate_SeasonTimelineShadowAdvisory(t *testing.T) {
+	t.Parallel()
 	j := testJournal(t)
 	s := NewService(j, DefaultConfig())
 	mkt := cycleUp()

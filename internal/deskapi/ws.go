@@ -51,7 +51,7 @@ type wsHub struct {
 	server             *Server
 	ctx                context.Context
 	cancel             context.CancelFunc
-	clientCount        atomic.Int32
+	clientCount        atomic.Int64
 	mu                 sync.Mutex
 	closed             bool
 	clients            map[*wsClient]struct{}
@@ -437,7 +437,7 @@ func (h *wsHub) onUpstreamKline(subEx, sym, tf string, candle types.Candle, clos
 func (h *wsHub) addClient(c *wsClient) {
 	h.mu.Lock()
 	h.clients[c] = struct{}{}
-	h.clientCount.Store(int32(len(h.clients)))
+	h.clientCount.Store(int64(len(h.clients)))
 	h.mu.Unlock()
 }
 
@@ -450,7 +450,7 @@ func (h *wsHub) removeClient(c *wsClient) {
 
 	h.mu.Lock()
 	delete(h.clients, c)
-	h.clientCount.Store(int32(len(h.clients)))
+	h.clientCount.Store(int64(len(h.clients)))
 	for key := range oldKlines {
 		h.releaseKlineLocked(key)
 	}

@@ -138,7 +138,7 @@ func TestJournal_ExternalTruncateReplaceAndPartialLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	tmpPath := j.Path() + ".replace"
-	if err := os.WriteFile(tmpPath, append(raw, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(tmpPath, append(raw, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(tmpPath, j.Path()); err != nil {
@@ -165,7 +165,7 @@ func TestJournal_ExternalTruncateReplaceAndPartialLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	half := len(raw2) / 2
-	f, err := os.OpenFile(j.Path(), os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(j.Path(), os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,7 +184,7 @@ func TestJournal_ExternalTruncateReplaceAndPartialLine(t *testing.T) {
 	}
 
 	// Finish writing the rest of the line + newline.
-	f, err = os.OpenFile(j.Path(), os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err = os.OpenFile(j.Path(), os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,6 +17,9 @@ import (
 
 func pkcs7Pad(b []byte, blockSize int) []byte {
 	n := blockSize - len(b)%blockSize
+	if n <= 0 || n > 255 {
+		panic("invalid pkcs7 block size")
+	}
 	pad := bytes.Repeat([]byte{byte(n)}, n)
 	return append(b, pad...)
 }
@@ -38,8 +41,8 @@ func aesEncryptECB(plaintext, key []byte) ([]byte, error) {
 func gzipCompress(data []byte) []byte {
 	var buf bytes.Buffer
 	w := gzip.NewWriter(&buf)
-	w.Write(data)
-	w.Close()
+	_, _ = w.Write(data)
+	_ = w.Close()
 	return buf.Bytes()
 }
 
@@ -76,6 +79,7 @@ func buildCoinGlassResponse(finalJSON, actualKey string, key0Seed, v string) ([]
 // ---------------------------------------------------------------------------
 
 func TestAESDecryptRoundTrip(t *testing.T) {
+	t.Parallel()
 	key := []byte("MTcwYjA3MGRhOTAx") // 16 bytes, valid AES-128
 	plaintext := []byte("hello-aes-ecb-12345678")
 
@@ -94,6 +98,7 @@ func TestAESDecryptRoundTrip(t *testing.T) {
 }
 
 func TestDecryptCoinGlassResponse_Version55(t *testing.T) {
+	t.Parallel()
 	expectedJSON := `{"symbol":"BTC","price":65432.10,"openInterest":123456789}`
 	actualKey := "0123456789abcdef0123456789abcdef" // 32 bytes, AES-256
 	key0Seed := keyTable["55"]
@@ -121,6 +126,7 @@ func TestDecryptCoinGlassResponse_Version55(t *testing.T) {
 }
 
 func TestDecryptCoinGlassResponse_Version66(t *testing.T) {
+	t.Parallel()
 	expectedJSON := `{"data":[{"symbol":"ETH","longRate":75.5,"shortRate":24.5}]}`
 	actualKey := "0123456789abcdef0123456789abcdef"
 	key0Seed := keyTable["66"]
@@ -153,6 +159,7 @@ func TestDecryptCoinGlassResponse_Version66(t *testing.T) {
 }
 
 func TestDecryptCoinGlassResponse_Version77(t *testing.T) {
+	t.Parallel()
 	expectedJSON := `{"result":"ok","total":42}`
 	actualKey := "0123456789abcdef0123456789abcdef"
 	key0Seed := keyTable["77"]
@@ -177,6 +184,7 @@ func TestDecryptCoinGlassResponse_Version77(t *testing.T) {
 }
 
 func TestDecryptCoinGlassResponse_Version1_URLPath(t *testing.T) {
+	t.Parallel()
 	expectedJSON := `{"status":"success"}`
 	actualKey := "0123456789abcdef0123456789abcdef"
 	urlPath := "/api/v2/longShortRatio"
@@ -203,6 +211,7 @@ func TestDecryptCoinGlassResponse_Version1_URLPath(t *testing.T) {
 }
 
 func TestDecryptCoinGlassResponse_Version0_CacheTs(t *testing.T) {
+	t.Parallel()
 	expectedJSON := `{"rank":1}`
 	actualKey := "0123456789abcdef0123456789abcdef"
 	cacheTs := "1752000000123"
@@ -223,6 +232,7 @@ func TestDecryptCoinGlassResponse_Version0_CacheTs(t *testing.T) {
 }
 
 func TestDecryptCoinGlassResponse_Version2_TimeHeader(t *testing.T) {
+	t.Parallel()
 	expectedJSON := `{"ok":true}`
 	actualKey := "0123456789abcdef0123456789abcdef"
 	timeHeader := "1752000000456"
@@ -243,34 +253,40 @@ func TestDecryptCoinGlassResponse_Version2_TimeHeader(t *testing.T) {
 }
 
 func TestDecryptCoinGlassResponse_InvalidVersion(t *testing.T) {
+	t.Parallel()
 	body := []byte(`{"data":"dGVzdA=="}`)
 	_, err := DecryptCoinGlassResponse(body, "dXNlcg==", "99", "", "", "")
 	if err == nil {
 		t.Fatal("expected error for unknown version, got nil")
 	}
-	if _, ok := err.(*CoinGlassDecodeError); !ok {
+	var decodeErr *CoinGlassDecodeError
+	if !errors.As(err, &decodeErr) {
 		t.Errorf("expected *CoinGlassDecodeError, got %T", err)
 	}
 }
 
 func TestDecryptCoinGlassResponse_MissingData(t *testing.T) {
+	t.Parallel()
 	body := []byte(`{"foo":"bar"}`)
 	_, err := DecryptCoinGlassResponse(body, "dXNlcg==", "55", "", "", "")
 	if err == nil {
 		t.Fatal("expected error for missing data, got nil")
 	}
-	if _, ok := err.(*CoinGlassDecodeError); !ok {
+	var decodeErr *CoinGlassDecodeError
+	if !errors.As(err, &decodeErr) {
 		t.Errorf("expected *CoinGlassDecodeError, got %T", err)
 	}
 }
 
 func TestDecryptCoinGlassResponse_InvalidBase64(t *testing.T) {
+	t.Parallel()
 	body := []byte(`{"data":"!!!invalid-base64!!!"}`)
 	_, err := DecryptCoinGlassResponse(body, "dXNlcg==", "55", "", "", "")
 	if err == nil {
 		t.Fatal("expected error for invalid base64, got nil")
 	}
-	if _, ok := err.(*CoinGlassDecodeError); !ok {
+	var decodeErr *CoinGlassDecodeError
+	if !errors.As(err, &decodeErr) {
 		t.Errorf("expected *CoinGlassDecodeError, got %T", err)
 	}
 }
@@ -359,6 +375,7 @@ func TestDecryptCoinGlassResponse_OversizedGzipPayload(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 func TestNormalizeCoinSymbol(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		input string
 		want  string
@@ -386,6 +403,7 @@ func TestNormalizeCoinSymbol(t *testing.T) {
 }
 
 func TestNormalizeCoinSymbol_Empty(t *testing.T) {
+	t.Parallel()
 	_, err := NormalizeCoinSymbol("")
 	if err == nil {
 		t.Fatal("expected error for empty symbol")
@@ -397,6 +415,7 @@ func TestNormalizeCoinSymbol_Empty(t *testing.T) {
 }
 
 func TestNormalizeCoinSymbol_NoSuffix(t *testing.T) {
+	t.Parallel()
 	// Symbol with no recognized suffix returns the stripped value as-is.
 	got, err := NormalizeCoinSymbol("SUSHI")
 	if err != nil {

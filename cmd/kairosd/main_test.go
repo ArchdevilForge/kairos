@@ -6,6 +6,7 @@ import (
 )
 
 func TestParseChatID(t *testing.T) {
+	t.Parallel()
 	id, err := parseChatID("-1001234567890")
 	if err != nil || id != -1001234567890 {
 		t.Fatalf("got (%d, %v)", id, err)

@@ -23,7 +23,7 @@ const virtualMondayEpoch int64 = 946857600
 //   - Mirror is hard-coded false (crypto perp microstructure asymmetry).
 func NewBlindProfile(rng *rand.Rand, refPrice float64, cursorTS int64, assetNum int) BlindProfile {
 	if rng == nil {
-		rng = rand.New(rand.NewSource(time.Now().UnixNano()))
+		rng = rand.New(rand.NewSource(time.Now().UnixNano())) //nolint:gosec // G404: non-cryptographic blind-chart randomization
 	}
 	if refPrice <= 0 {
 		refPrice = 100.0

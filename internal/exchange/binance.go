@@ -156,7 +156,10 @@ func (b *binanceExchange) SubscribeTickers(ctx context.Context, symbols []string
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		conn, _, err := websocket.Dial(ctx, uri, newWSDialOptions())
+		conn, resp, err := websocket.Dial(ctx, uri, newWSDialOptions())
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
 		if err != nil {
 			flog.Warn("dial", "ws dial failed, retrying",
 				"endpoint", binanceWSEndpoint, "symbols", len(streams), "error", err, "backoff", backoff)
@@ -223,9 +226,7 @@ func (b *binanceExchange) FetchTickers(ctx context.Context) (map[string]*types.T
 		result[sym] = t
 	}
 
-	if err := b.mergePremiumIndex(ctx, result); err != nil {
-		return result, nil // funding optional
-	}
+	_ = b.mergePremiumIndex(ctx, result) // funding optional
 	return result, nil
 }
 

@@ -282,7 +282,7 @@ func TestBybitConcurrentChunks_CancelsSiblingsOnFatalError(t *testing.T) {
 	if elapsed > time.Second {
 		t.Fatalf("expected prompt sibling cancellation (<1s), took %v", elapsed)
 	}
-	if calls.Load() >= int32(len(chunks)) {
+	if int(calls.Load()) >= len(chunks) {
 		t.Fatalf("expected remaining chunks to be skipped after fatal error, got %d calls for %d chunks", calls.Load(), len(chunks))
 	}
 }
@@ -552,7 +552,7 @@ func TestBybitSyncToCache_MissingSymsBoundedWorkerPool(t *testing.T) {
 		t.Fatalf("SyncToCache failed: %v", err)
 	}
 
-	if symCalls.Load() != int32(len(symbols)) {
+	if int(symCalls.Load()) != len(symbols) {
 		t.Fatalf("expected %d missingSym position calls, got %d", len(symbols), symCalls.Load())
 	}
 	if p := posPeak.Load(); p <= 1 || p > bybitMissingSymWorkers {

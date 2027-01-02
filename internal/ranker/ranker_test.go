@@ -31,6 +31,7 @@ func measured(sym string, change, market float64) Input {
 }
 
 func TestRank_LeaderLongAndLaggardShort(t *testing.T) {
+	t.Parallel()
 	inputs := []Input{
 		measured("LEADER/USDT:USDT", 8, 2),
 		measured("MID/USDT:USDT", 2.5, 2),
@@ -48,6 +49,7 @@ func TestRank_LeaderLongAndLaggardShort(t *testing.T) {
 }
 
 func TestRank_FailClosedUnmeasured(t *testing.T) {
+	t.Parallel()
 	in := measured("X/USDT:USDT", 5, 1)
 	in.LiquidityMeasured = false
 	out := Rank([]Input{in}, DefaultConfig())
@@ -63,6 +65,7 @@ func TestRank_FailClosedUnmeasured(t *testing.T) {
 }
 
 func TestRank_SoftAllowsUnmeasured(t *testing.T) {
+	t.Parallel()
 	in := Input{
 		Symbol: "Y/USDT:USDT", ChangePct: 3, MarketMedianChange: 1, DataOK: true,
 	}
@@ -76,6 +79,7 @@ func TestRank_SoftAllowsUnmeasured(t *testing.T) {
 }
 
 func TestRank_NoLongOnlyBias(t *testing.T) {
+	t.Parallel()
 	a, ok1 := scoreOne(measured("UP/USDT:USDT", 5, 0), DefaultConfig())
 	b, ok2 := scoreOne(measured("DOWN/USDT:USDT", -5, 0), DefaultConfig())
 	if !ok1 || !ok2 {

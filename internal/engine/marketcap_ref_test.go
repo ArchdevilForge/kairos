@@ -3,6 +3,7 @@ package engine
 import "testing"
 
 func TestMarketCapReference(t *testing.T) {
+	t.Parallel()
 	caps := map[string]float64{
 		"BTC":  1_700_000_000_000,
 		"ETH":  400_000_000_000,

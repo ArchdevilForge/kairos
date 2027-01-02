@@ -7,6 +7,7 @@ import (
 )
 
 func TestLiquidityWeight_MarketCapTiers(t *testing.T) {
+	t.Parallel()
 	p := NewPipeline(&types.Config{
 		AlertPolicy: types.AlertPolicyConfig{
 			LiquidityWeight: types.LiquidityWeightConfig{
@@ -35,6 +36,7 @@ func TestLiquidityWeight_MarketCapTiers(t *testing.T) {
 }
 
 func TestPassesAlertPolicy_LiquidityDownweight(t *testing.T) {
+	t.Parallel()
 	p := NewPipeline(&types.Config{
 		AlertPolicy: types.AlertPolicyConfig{
 			Enabled:           true,
@@ -82,6 +84,7 @@ func TestPassesAlertPolicy_LiquidityDownweight(t *testing.T) {
 }
 
 func TestLiquidityStrictness(t *testing.T) {
+	t.Parallel()
 	if liquidityStrictness(1) != 1 {
 		t.Fatal("full weight")
 	}

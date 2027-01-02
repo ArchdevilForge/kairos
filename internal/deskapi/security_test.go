@@ -245,10 +245,18 @@ func TestSecurity_WebSocketAuthAndOriginEnforcement(t *testing.T) {
 
 	// 1. ?token= query param fails before upgrade completion.
 	if conn, resp, err := websocket.Dial(ctx, wsBase+"?token="+tok, nil); err == nil {
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
 		_ = conn.Close(websocket.StatusNormalClosure, "")
 		t.Fatal("expected WS dial with ?token= to fail")
-	} else if resp == nil || resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("WS ?token= status = %v, want 401 (err=%v)", resp, err)
+	} else {
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		if resp == nil || resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("WS ?token= status = %v, want 401 (err=%v)", resp, err)
+		}
 	}
 
 	// 2. Untrusted Origin and Origin: null fail with 403 before upgrade.
@@ -259,6 +267,9 @@ func TestSecurity_WebSocketAuthAndOriginEnforcement(t *testing.T) {
 				"Origin":        []string{badOrigin},
 			},
 		})
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
 		if err == nil {
 			_ = conn.Close(websocket.StatusNormalClosure, "")
 			t.Fatalf("expected WS dial from %q to fail", badOrigin)
@@ -269,9 +280,12 @@ func TestSecurity_WebSocketAuthAndOriginEnforcement(t *testing.T) {
 	}
 
 	// 3. Non-browser client with Authorization: Bearer and no Origin succeeds.
-	conn, _, err := websocket.Dial(ctx, wsBase, &websocket.DialOptions{
+	conn, wsResp, err := websocket.Dial(ctx, wsBase, &websocket.DialOptions{
 		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + tok}},
 	})
+	if wsResp != nil && wsResp.Body != nil {
+		_ = wsResp.Body.Close()
+	}
 	if err != nil {
 		t.Fatalf("WS dial with Bearer header failed: %v", err)
 	}
@@ -306,6 +320,9 @@ func TestSecurity_WebSocketAuthAndOriginEnforcement(t *testing.T) {
 			HTTPHeader:   http.Header{"Origin": []string{origin}},
 			Subprotocols: []string{"kairos-desk.v1", "kairos-ticket." + ticket},
 		})
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
 		if err != nil {
 			t.Fatalf("WS dial with ticket from %q failed: %v (resp=%v)", origin, err, resp)
 		}
@@ -319,6 +336,9 @@ func TestSecurity_WebSocketAuthAndOriginEnforcement(t *testing.T) {
 			HTTPHeader:   http.Header{"Origin": []string{origin}},
 			Subprotocols: []string{"kairos-desk.v1", "kairos-ticket." + ticket},
 		})
+		if reuseResp != nil && reuseResp.Body != nil {
+			_ = reuseResp.Body.Close()
+		}
 		if reuseErr == nil {
 			_ = reuseConn.Close(websocket.StatusNormalClosure, "")
 			t.Fatalf("expected reused ticket from %q to fail", origin)

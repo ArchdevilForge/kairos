@@ -93,22 +93,28 @@ func main() {
 	deskAllowOrigin := flag.String("desk-allow-origin", "", "comma-separated extra loopback origins allowed to access Desk API (or set KAIROS_DESK_ALLOWED_ORIGINS)")
 	flag.Parse()
 
-	listenAddr := strings.TrimSpace(*deskListen)
+	if err := runMain(*cfgPath, *deskListen, *deskTokenStdin, *deskAllowOrigin); err != nil {
+		log.Fatalf("%v", err)
+	}
+}
+
+func runMain(cfgPath, deskListen string, deskTokenStdin bool, deskAllowOrigin string) error {
+	listenAddr := strings.TrimSpace(deskListen)
 	var allowedOrigins []string
 	if listenAddr != "" {
 		if err := validateDeskListenAddr(listenAddr); err != nil {
-			log.Fatalf("invalid --desk-listen %q: %v", listenAddr, err)
+			return fmt.Errorf("invalid --desk-listen %q: %w", listenAddr, err)
 		}
 		var err error
-		allowedOrigins, err = parseAllowedOrigins(*deskAllowOrigin, os.Getenv("KAIROS_DESK_ALLOWED_ORIGINS"))
+		allowedOrigins, err = parseAllowedOrigins(deskAllowOrigin, os.Getenv("KAIROS_DESK_ALLOWED_ORIGINS"))
 		if err != nil {
-			log.Fatalf("invalid desk allowed origins: %v", err)
+			return fmt.Errorf("invalid desk allowed origins: %w", err)
 		}
 	}
 
-	cfg, err := loadDaemonConfig(*cfgPath, listenAddr != "")
+	cfg, err := loadDaemonConfig(cfgPath, listenAddr != "")
 	if err != nil {
-		log.Fatalf("config load: %v", err)
+		return fmt.Errorf("config load: %w", err)
 	}
 
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
@@ -156,30 +162,30 @@ func main() {
 	)
 	if listenAddr != "" {
 		if err := pipeline.EnsureDeskStorage(); err != nil {
-			log.Fatalf("desk storage init: %v", err)
+			return fmt.Errorf("desk storage init: %w", err)
 		}
 		cacheStore, err = cache.OpenFromStorageConfig(cfg.Storage)
 		if err != nil {
-			log.Fatalf("desk cache init: %v", err)
+			return fmt.Errorf("desk cache init: %w", err)
 		}
 		defer func() { _ = cacheStore.Close() }()
 		pipeline.SetCacheStore(cacheStore)
 
-		token, err := resolveDeskToken(*deskTokenStdin, os.Stdin, os.Getenv("KAIROS_DESK_TOKEN"))
+		token, err := resolveDeskToken(deskTokenStdin, os.Stdin, os.Getenv("KAIROS_DESK_TOKEN"))
 		if err != nil {
-			log.Fatalf("desk token: %v", err)
+			return fmt.Errorf("desk token: %w", err)
 		}
 
 		deskSrv = deskapi.NewServer(pipeline, cacheStore, token)
 		if err := deskSrv.SetAllowedOrigins(allowedOrigins); err != nil {
-			log.Fatalf("desk allowed origins: %v", err)
+			return fmt.Errorf("desk allowed origins: %w", err)
 		}
 		pipeline.SetDesktopObserver(deskSrv.Observer())
 		deskSrv.StartBackgroundLoops()
 
 		ln, err := net.Listen("tcp", listenAddr)
 		if err != nil {
-			log.Fatalf("desk listen %s: %v", listenAddr, err)
+			return fmt.Errorf("desk listen %s: %w", listenAddr, err)
 		}
 		if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok && tcpAddr.Port > 0 {
 			deskSrv.SetBoundPort(tcpAddr.Port)
@@ -201,7 +207,7 @@ func main() {
 			"token":  token,
 		})
 		if err != nil {
-			log.Fatalf("marshal KAIROSD_DESK_READY: %v", err)
+			return fmt.Errorf("marshal KAIROSD_DESK_READY: %w", err)
 		}
 		fmt.Printf("KAIROSD_DESK_READY %s\n", readyJSON)
 		_ = os.Stdout.Sync()
@@ -243,9 +249,10 @@ func main() {
 
 	if runErr != nil {
 		slog.Error("kairosd exit", "error", runErr)
-		os.Exit(1)
+		return runErr
 	}
 	slog.Info("shutdown complete")
+	return nil
 }
 
 func parseChatID(s string) (int64, error) {
@@ -281,7 +288,7 @@ func applyDesktopDaemonProfileWithExplicit(cfg *types.Config, explicitGateQuiet,
 }
 
 func detectExplicitDesktopKeys(cfgPath string) (explicitGateQuiet, explicitInPlay bool) {
-	raw, err := os.ReadFile(cfgPath)
+	raw, err := os.ReadFile(cfgPath) //nolint:gosec // G304: explicit CLI config file path
 	if err != nil {
 		return false, false
 	}

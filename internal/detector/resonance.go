@@ -210,15 +210,17 @@ func signalQualityScore(dims map[string]types.AnomalyEvent) float64 {
 	}
 
 	var directionScore float64
-	if len(nonNeutral) >= 2 && allPositive(nonNeutral) {
+	switch {
+	case len(nonNeutral) >= 2 && allPositive(nonNeutral):
 		directionScore = 20
-	} else if len(nonNeutral) >= 2 && allNegative(nonNeutral) {
+	case len(nonNeutral) >= 2 && allNegative(nonNeutral):
 		directionScore = 20
-	} else if len(nonNeutral) >= 2 {
+	case len(nonNeutral) >= 2:
 		_, hasFunding := dims["funding_rate_anomaly"]
 		_, hasLS := dims["long_short_ratio"]
 		_, hasLiq := dims["liquidation"]
-		if hasFunding && hasLS {
+		switch {
+		case hasFunding && hasLS:
 			fDir := directionBias("funding_rate_anomaly", dims["funding_rate_anomaly"].Data)
 			lsDir := directionBias("long_short_ratio", dims["long_short_ratio"].Data)
 			if fDir != 0 && lsDir != 0 && fDir == lsDir {
@@ -226,12 +228,12 @@ func signalQualityScore(dims map[string]types.AnomalyEvent) float64 {
 			} else {
 				directionScore = 0
 			}
-		} else if hasLiq {
+		case hasLiq:
 			directionScore = 10
-		} else {
+		default:
 			directionScore = 0
 		}
-	} else {
+	default:
 		directionScore = 10
 	}
 

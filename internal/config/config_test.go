@@ -11,6 +11,7 @@ import (
 )
 
 func TestLoadString_Defaults(t *testing.T) {
+	t.Parallel()
 	cfg, err := LoadString("")
 	if err != nil {
 		t.Fatalf("LoadString empty: %v", err)
@@ -30,6 +31,7 @@ func TestLoadString_Defaults(t *testing.T) {
 }
 
 func TestLoadString_Override(t *testing.T) {
+	t.Parallel()
 	yaml := `
 exchange: binance
 dataManager:
@@ -55,9 +57,10 @@ dataManager:
 }
 
 func TestLoad_FromFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
-	if err := os.WriteFile(path, []byte("exchange: bybit\n"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte("exchange: bybit\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := Load(path)
@@ -91,6 +94,7 @@ func TestLoadEnvOverrides(t *testing.T) {
 }
 
 func TestSecretsNeverSerialized(t *testing.T) {
+	t.Parallel()
 	cfg, err := LoadString("")
 	if err != nil {
 		t.Fatal(err)
@@ -119,6 +123,7 @@ func TestSecretsNeverSerialized(t *testing.T) {
 }
 
 func TestValidate_RejectsBrokenConfigs(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		yaml string
@@ -211,6 +216,7 @@ func TestValidate_RejectsBrokenConfigs(t *testing.T) {
 // The OKX WS endpoint is config-owned so a future retire notice is a config
 // change; unset must fall through to the port-443 adapter default.
 func TestLoadString_OKXWSEndpointOverride(t *testing.T) {
+	t.Parallel()
 	cfg, err := LoadString("")
 	if err != nil {
 		t.Fatalf("LoadString empty: %v", err)
@@ -230,6 +236,7 @@ func TestLoadString_OKXWSEndpointOverride(t *testing.T) {
 }
 
 func TestLoadString_BybitWSEndpointOverride(t *testing.T) {
+	t.Parallel()
 	cfg, err := LoadString("")
 	if err != nil {
 		t.Fatalf("LoadString empty: %v", err)
@@ -249,6 +256,7 @@ func TestLoadString_BybitWSEndpointOverride(t *testing.T) {
 }
 
 func TestValidate_AggregatesAllProblems(t *testing.T) {
+	t.Parallel()
 	_, err := LoadString("exchange: kraken\ndataManager:\n  topSymbols: -1\n  dedupWindowSeconds: -1\n")
 	if err == nil {
 		t.Fatal("expected error")
@@ -261,6 +269,7 @@ func TestValidate_AggregatesAllProblems(t *testing.T) {
 }
 
 func TestLoad_MissingFile(t *testing.T) {
+	t.Parallel()
 	_, err := Load("/nonexistent/kairos/config.yaml")
 	if err == nil {
 		t.Fatal("expected error for missing file")
@@ -268,6 +277,7 @@ func TestLoad_MissingFile(t *testing.T) {
 }
 
 func TestLoadString_DefaultsLiquidityWeight(t *testing.T) {
+	t.Parallel()
 	cfg, err := LoadString("")
 	if err != nil {
 		t.Fatal(err)
@@ -282,6 +292,7 @@ func TestLoadString_DefaultsLiquidityWeight(t *testing.T) {
 }
 
 func TestLoadString_DefaultsMarketPulse(t *testing.T) {
+	t.Parallel()
 	cfg, err := LoadString("")
 	if err != nil {
 		t.Fatal(err)
@@ -317,6 +328,7 @@ func TestLoadString_DefaultsMarketPulse(t *testing.T) {
 }
 
 func TestLoadString_DefaultsRiskGate(t *testing.T) {
+	t.Parallel()
 	cfg, err := LoadString("")
 	if err != nil {
 		t.Fatal(err)
@@ -337,6 +349,7 @@ func TestLoadString_DefaultsRiskGate(t *testing.T) {
 }
 
 func TestLoadString_MarketPulseOverride(t *testing.T) {
+	t.Parallel()
 	yaml := `
 marketPulse:
   enabled: true
@@ -361,6 +374,7 @@ marketPulse:
 }
 
 func TestLoad_ExampleConfigAlignsWithTypes(t *testing.T) {
+	t.Parallel()
 	cfg, err := Load(filepath.Join("..", "..", "config", "config.yaml.example"))
 	if err != nil {
 		t.Fatal(err)
@@ -408,6 +422,7 @@ func TestLoad_ExampleConfigAlignsWithTypes(t *testing.T) {
 }
 
 func TestOpportunity_RiskBudgetDefaults(t *testing.T) {
+	t.Parallel()
 	cfg, err := LoadString("")
 	if err != nil {
 		t.Fatal(err)
@@ -431,6 +446,7 @@ func TestOpportunity_RiskBudgetDefaults(t *testing.T) {
 }
 
 func TestOpportunity_RiskBudgetOverride(t *testing.T) {
+	t.Parallel()
 	yaml := `
 opportunity:
   riskBudgets:
@@ -458,6 +474,7 @@ opportunity:
 }
 
 func TestValidate_RejectsNegativeRiskBudget(t *testing.T) {
+	t.Parallel()
 	_, err := LoadString("opportunity:\n  riskBudgets:\n    counterTrend: -0.1\n")
 	if err == nil {
 		t.Fatal("negative risk budget must fail validation")

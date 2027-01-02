@@ -229,7 +229,7 @@ func TestAccountClientsTruncateOversizedErrorInSQLiteSyncError(t *testing.T) {
 			}
 			defer func() { _ = store.Close() }()
 
-			cli := &OKXAccountClient{
+			cli := &OKXAccountClient{ //nolint:gosec // G101: dummy test credentials
 				apiKey:     "OKX_SENSITIVE_KEY",
 				apiSecret:  "OKX_SENSITIVE_SECRET",
 				passphrase: "OKX_SENSITIVE_PASSPHRASE",
@@ -295,7 +295,7 @@ func TestAccountClientsTruncateOversizedErrorInSQLiteSyncError(t *testing.T) {
 			}
 			defer func() { _ = store.Close() }()
 
-			cli := &BinanceAccountClient{
+			cli := &BinanceAccountClient{ //nolint:gosec // G101: dummy test credentials
 				apiKey:    "BINANCE_SENSITIVE_KEY",
 				apiSecret: "BINANCE_SENSITIVE_SECRET",
 				baseURL:   srv.URL,

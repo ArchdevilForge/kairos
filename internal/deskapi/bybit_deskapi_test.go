@@ -205,9 +205,12 @@ func TestBybitStockPerpBarsBootstrapAndStatsBySymbol(t *testing.T) {
 	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/ws"
 	wsCtx, wsCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer wsCancel()
-	wsConn, _, err := websocket.Dial(wsCtx, wsURL, &websocket.DialOptions{
+	wsConn, wsResp, err := websocket.Dial(wsCtx, wsURL, &websocket.DialOptions{
 		HTTPHeader: http.Header{"Authorization": []string{"Bearer tok"}},
 	})
+	if wsResp != nil && wsResp.Body != nil {
+		_ = wsResp.Body.Close()
+	}
 	if err != nil {
 		t.Fatalf("ws dial: %v", err)
 	}
@@ -370,7 +373,20 @@ func TestAccountSyncStaleAwareCoalescingAndBackgroundAutoSync(t *testing.T) {
 		}(i)
 	}
 	<-started
-	time.Sleep(25 * time.Millisecond)
+	pollTick := time.NewTicker(2 * time.Millisecond)
+	pollTimeout := time.NewTimer(5 * time.Second)
+	for srv.InFlightSyncCallers("bybit") < 2 {
+		select {
+		case <-pollTick.C:
+		case <-pollTimeout.C:
+			pollTick.Stop()
+			close(gate)
+			wg.Wait()
+			t.Fatalf("timed out waiting for second sync caller to coalesce (in-flight=%d)", srv.InFlightSyncCallers("bybit"))
+		}
+	}
+	pollTick.Stop()
+	pollTimeout.Stop()
 	close(gate)
 	wg.Wait()
 
@@ -399,18 +415,27 @@ func TestAccountSyncStaleAwareCoalescingAndBackgroundAutoSync(t *testing.T) {
 	}
 
 	// 4. StartBackgroundLoops triggers automatic periodic sync without manual HTTP calls.
-	autoClient := &fakeAccountClient{exName: "bybit", hasKeys: true}
+	twoSyncs := make(chan struct{})
+	var twoSyncsOnce sync.Once
+	autoClient := &fakeAccountClient{
+		exName:  "bybit",
+		hasKeys: true,
+	}
+	autoClient.syncFn = func(ctx context.Context, st *cache.Store) (*exchange.AccountSyncOutcome, error) {
+		if autoClient.syncCall.Load() >= 2 {
+			twoSyncsOnce.Do(func() { close(twoSyncs) })
+		}
+		return &exchange.AccountSyncOutcome{LastSyncAt: time.Now().Unix()}, nil
+	}
 	srv2 := deskapi.NewServer(nil, store, "tok")
 	srv2.SetAccountClient("bybit", autoClient)
 	srv2.SetAutoSyncInterval(50*time.Millisecond, 5*time.Millisecond)
 	srv2.StartBackgroundLoops()
 	defer srv2.Close()
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && autoClient.syncCall.Load() < 2 {
-		time.Sleep(15 * time.Millisecond)
-	}
-	if autoClient.syncCall.Load() < 2 {
+	select {
+	case <-twoSyncs:
+	case <-time.After(2 * time.Second):
 		t.Fatalf("expected StartBackgroundLoops to run automatic syncs (>=2), got %d", autoClient.syncCall.Load())
 	}
 }
@@ -513,6 +538,7 @@ func TestHistoricalGapRefetchCooldown(t *testing.T) {
 }
 
 func TestBitlanglangSnapshotAPI_DefaultFirstAndImmutable(t *testing.T) {
+	t.Parallel()
 	store, err := cache.Open(filepath.Join(t.TempDir(), "traders-snap.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -551,7 +577,7 @@ func TestBitlanglangSnapshotAPI_DefaultFirstAndImmutable(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	doReq := func(method, path string) (*http.Response, []byte) {
+	doReq := func(method, path string) (int, []byte) {
 		req, _ := http.NewRequest(method, ts.URL+path, nil)
 		req.Header.Set("Authorization", "Bearer tok")
 		resp, err := ts.Client().Do(req)
@@ -560,13 +586,13 @@ func TestBitlanglangSnapshotAPI_DefaultFirstAndImmutable(t *testing.T) {
 		}
 		defer func() { _ = resp.Body.Close() }()
 		body, _ := io.ReadAll(resp.Body)
-		return resp, body
+		return resp.StatusCode, body
 	}
 
 	// 1. Default trader list keeps Bitlanglang pinned at index 0 even when live SWR cache exists.
-	resp, body := doReq(http.MethodGet, "/api/v1/traders?source=all&sort=roi&limit=60")
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /api/v1/traders status=%d body=%s", resp.StatusCode, string(body))
+	status, body := doReq(http.MethodGet, "/api/v1/traders?source=all&sort=roi&limit=60")
+	if status != http.StatusOK {
+		t.Fatalf("GET /api/v1/traders status=%d body=%s", status, string(body))
 	}
 	var listRes exchange.TraderListResult
 	if err := json.Unmarshal(body, &listRes); err != nil {
@@ -580,9 +606,9 @@ func TestBitlanglangSnapshotAPI_DefaultFirstAndImmutable(t *testing.T) {
 	}
 
 	// 2. Imported-only query never exposes static snapshot.
-	respImp, bodyImp := doReq(http.MethodGet, "/api/v1/traders?source=imported")
-	if respImp.StatusCode != http.StatusOK {
-		t.Fatalf("GET imported status=%d", respImp.StatusCode)
+	statusImp, bodyImp := doReq(http.MethodGet, "/api/v1/traders?source=imported")
+	if statusImp != http.StatusOK {
+		t.Fatalf("GET imported status=%d", statusImp)
 	}
 	var impList exchange.TraderListResult
 	_ = json.Unmarshal(bodyImp, &impList)
@@ -591,9 +617,9 @@ func TestBitlanglangSnapshotAPI_DefaultFirstAndImmutable(t *testing.T) {
 	}
 
 	// 3. Records endpoint serves all 4,807 deliveries directly even with force=1 (no live OKX overwrite).
-	respRec, bodyRec := doReq(http.MethodGet, "/api/v1/traders/records?source=snapshot&id=bitlanglang-okx&force=1")
-	if respRec.StatusCode != http.StatusOK {
-		t.Fatalf("GET records status=%d body=%s", respRec.StatusCode, string(bodyRec))
+	statusRec, bodyRec := doReq(http.MethodGet, "/api/v1/traders/records?source=snapshot&id=bitlanglang-okx&force=1")
+	if statusRec != http.StatusOK {
+		t.Fatalf("GET records status=%d body=%s", statusRec, string(bodyRec))
 	}
 	var recRes exchange.TraderRecordsResult
 	if err := json.Unmarshal(bodyRec, &recRes); err != nil {
@@ -604,9 +630,9 @@ func TestBitlanglangSnapshotAPI_DefaultFirstAndImmutable(t *testing.T) {
 	}
 
 	// 4. Delete imported endpoint rejects static snapshot ID.
-	respDel, _ := doReq(http.MethodDelete, "/api/v1/traders/import/snapshot:bitlanglang-okx")
-	if respDel.StatusCode != http.StatusBadRequest {
-		t.Fatalf("expected 400 when attempting to delete bundled snapshot, got %d", respDel.StatusCode)
+	statusDel, _ := doReq(http.MethodDelete, "/api/v1/traders/import/snapshot:bitlanglang-okx")
+	if statusDel != http.StatusBadRequest {
+		t.Fatalf("expected 400 when attempting to delete bundled snapshot, got %d", statusDel)
 	}
 }
 

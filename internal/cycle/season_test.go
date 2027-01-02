@@ -7,6 +7,7 @@ import (
 )
 
 func TestClassifySeasonFromAggregates_RulesAndBoundaries(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name        string
 		breadthFast float64
@@ -70,6 +71,7 @@ func TestClassifySeasonFromAggregates_RulesAndBoundaries(t *testing.T) {
 }
 
 func TestHysteresisTimeline(t *testing.T) {
+	t.Parallel()
 	syms := []string{
 		"BTC/USDT:USDT",
 		"ETH/USDT:USDT",
@@ -162,6 +164,7 @@ func TestHysteresisTimeline(t *testing.T) {
 }
 
 func TestSeasonBar5mFromCandle_CloseTSAndQuoteVol(t *testing.T) {
+	t.Parallel()
 	openTS := int64(1_762_646_400) // aligned 5m open timestamp
 	want := SeasonBar5m{
 		CloseTS:  openTS + 300,
@@ -198,6 +201,7 @@ func TestSeasonBar5mFromCandle_CloseTSAndQuoteVol(t *testing.T) {
 }
 
 func TestBuildCausalSeasonTimeline_FundingDoesNotAffectSeasonRegime(t *testing.T) {
+	t.Parallel()
 	syms := []string{
 		"BTC/USDT:USDT",
 		"ETH/USDT:USDT",

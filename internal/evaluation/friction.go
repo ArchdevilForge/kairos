@@ -233,14 +233,15 @@ func ComputeFullFrictionNetR(in FullFrictionInput) FullFrictionBreakdown {
 	}
 
 	var fClose, sClose float64
-	if in.IsStopExit {
+	switch {
+	case in.IsStopExit:
 		// Protective & breakeven stop exits are ALWAYS charged taker fee + dynamic slippage.
 		fClose = p.TakerFeeFrac
 		sClose = DynamicSlippageFrac(in.Symbol, atrClose, in.ExitPrice, notional, advClose, p)
-	} else if in.CloseIsMaker {
+	case in.CloseIsMaker:
 		fClose = p.MakerFeeFrac
 		sClose = 0
-	} else {
+	default:
 		fClose = p.TakerFeeFrac
 		sClose = DynamicSlippageFrac(in.Symbol, atrClose, in.ExitPrice, notional, advClose, p)
 	}

@@ -155,9 +155,10 @@ func (s *Server) isAllowedHost(r *http.Request) bool {
 
 	var host string
 	var port int
-	if strings.HasPrefix(rawHost, "[") && strings.HasSuffix(rawHost, "]") {
+	switch {
+	case strings.HasPrefix(rawHost, "[") && strings.HasSuffix(rawHost, "]"):
 		host = rawHost[1 : len(rawHost)-1]
-	} else if strings.Contains(rawHost, ":") {
+	case strings.Contains(rawHost, ":"):
 		h, pStr, err := net.SplitHostPort(rawHost)
 		if err != nil {
 			return false
@@ -168,7 +169,7 @@ func (s *Server) isAllowedHost(r *http.Request) bool {
 		}
 		host = h
 		port = p
-	} else {
+	default:
 		host = rawHost
 	}
 

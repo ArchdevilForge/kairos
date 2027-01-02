@@ -214,7 +214,7 @@ func openRegularFileNoFollow(path string) (*os.File, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("pack file must be a regular file")
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|openNoFollowFlag, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|openNoFollowFlag, 0) //nolint:gosec // G304: callers validate path via ps.packDir and openRegularFileNoFollow rejects symlinks
 	if err != nil {
 		return nil, err
 	}
@@ -274,7 +274,7 @@ func writeFileAtomic(dir, targetPath, tmpPattern string, writeFn func(*os.File) 
 	if err := tmpFile.Close(); err != nil {
 		return err
 	}
-	if err := os.Chmod(tmpPath, 0o644); err != nil {
+	if err := os.Chmod(tmpPath, 0o600); err != nil {
 		return err
 	}
 	if err := ensureNotSymlinkOrNonRegular(targetPath); err != nil {
@@ -357,7 +357,7 @@ func (ps *PackStore) SavePack(manifest PackManifest, scenarios []Scenario) (Pack
 	if err != nil {
 		return PackManifest{}, err
 	}
-	if err := os.MkdirAll(packDir, 0o755); err != nil {
+	if err := os.MkdirAll(packDir, 0o750); err != nil {
 		return PackManifest{}, err
 	}
 
@@ -530,7 +530,7 @@ func ParseBinanceVisionZip(rawZip []byte) ([]types.Candle, error) {
 		if !strings.HasSuffix(strings.ToLower(f.Name), ".csv") {
 			continue
 		}
-		if f.UncompressedSize64 > uint64(maxZipEntryUncompressedBytes) {
+		if entryCap := maxZipEntryUncompressedBytes; entryCap >= 0 && f.UncompressedSize64 > uint64(entryCap) {
 			return nil, fmt.Errorf("zip entry %q exceeds maximum uncompressed size of %d bytes", f.Name, maxZipEntryUncompressedBytes)
 		}
 		remainingTotal := maxZipTotalUncompressedBytes - totalUncompressed
@@ -553,7 +553,7 @@ func ParseBinanceVisionZip(rawZip []byte) ([]types.Candle, error) {
 		r.FieldsPerRecord = -1
 		for {
 			rec, err := r.Read()
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				break
 			}
 			if err != nil {
@@ -829,13 +829,14 @@ func buildScenarioSlice(
 
 	// Compute legacy climate label from market cycle (strictly display-only at reveal).
 	var season string
-	if bench.UpBreadth >= 0.65 {
+	switch {
+	case bench.UpBreadth >= 0.65:
 		season = "SPRING"
-	} else if bench.DownBreadth >= 0.65 {
+	case bench.DownBreadth >= 0.65:
 		season = "WINTER"
-	} else if math.Abs(bench.MedianReturn1h) < 0.35 {
+	case math.Abs(bench.MedianReturn1h) < 0.35:
 		season = "WINTER"
-	} else {
+	default:
 		season = "AUTUMN"
 	}
 

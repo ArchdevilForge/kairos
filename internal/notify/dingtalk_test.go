@@ -18,6 +18,7 @@ import (
 )
 
 func TestDingTalkSign(t *testing.T) {
+	t.Parallel()
 	// dingTalkSign must return RAW base64: signedURL percent-encodes it once
 	// via url.Values.Encode, so pre-escaping here would double-encode and the
 	// server would reject the signature.
@@ -39,6 +40,7 @@ func TestDingTalkSign(t *testing.T) {
 // base64 HMAC. This is the regression test for the double-encoding bug that
 // made every 加签 robot reject requests.
 func TestDingTalkSignedURL_ServerSideDecodeMatchesHMAC(t *testing.T) {
+	t.Parallel()
 	c, err := NewDingTalkClient("https://oapi.dingtalk.com/robot/send?access_token=tok", "SECtest")
 	if err != nil {
 		t.Fatal(err)
@@ -66,6 +68,7 @@ func TestDingTalkSignedURL_ServerSideDecodeMatchesHMAC(t *testing.T) {
 }
 
 func TestDingTalkClient_SendMarkdown(t *testing.T) {
+	t.Parallel()
 	var gotPath string
 	var gotBody string
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -95,6 +98,7 @@ func TestDingTalkClient_SendMarkdown(t *testing.T) {
 }
 
 func TestFormatDingTalkMarketPulse(t *testing.T) {
+	t.Parallel()
 	title, body := formatDingTalkEvent(types.AlertEvent{
 		Event:     "market_impulse",
 		Symbol:    "MARKET",
@@ -127,6 +131,7 @@ func TestFormatDingTalkMarketPulse(t *testing.T) {
 }
 
 func TestFormatDingTalkAllEventTypes(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		event     types.AlertEvent
@@ -221,6 +226,7 @@ func TestFormatDingTalkAllEventTypes(t *testing.T) {
 }
 
 func TestNewDingTalkClient_RequiresURL(t *testing.T) {
+	t.Parallel()
 	if _, err := NewDingTalkClient("", ""); err == nil {
 		t.Fatal("expected error")
 	}
@@ -247,7 +253,7 @@ func TestNewDingTalkClient_URLValidationAndRedaction(t *testing.T) {
 			webhookURL: "https://:443/robot/send?access_token=secret-port-tok",
 			forbid:     []string{"secret-port-tok", "access_token"},
 		},
-		{
+		{ //nolint:gosec // G101: test fixture URL with dummy userinfo
 			name:       "rejects_embedded_userinfo",
 			webhookURL: "https://alice:superpass@oapi.dingtalk.com/robot/send?access_token=secret-user-tok",
 			forbid:     []string{"alice", "superpass", "secret-user-tok", "access_token"},
@@ -398,7 +404,7 @@ func TestDingTalkClient_SanitizesTransportAndContextErrors(t *testing.T) {
 	})
 
 	t.Run("sanitizes_signedURL_and_request_parse_errors", func(t *testing.T) {
-		c := &DingTalkClient{
+		c := &DingTalkClient{ //nolint:gosec // G101: test fixture URL with dummy userinfo
 			webhookURL: "https://user:pass@oapi.dingtalk.com/robot/send?access_token=secret-bad-tok\n",
 			secret:     "SECsecret",
 			httpClient: &http.Client{CheckRedirect: noRedirect},
@@ -413,7 +419,7 @@ func TestDingTalkClient_SanitizesTransportAndContextErrors(t *testing.T) {
 			}
 		}
 
-		cNoSecret := &DingTalkClient{
+		cNoSecret := &DingTalkClient{ //nolint:gosec // G101: test fixture URL with dummy userinfo
 			webhookURL: "https://user:pass@oapi.dingtalk.com/robot/send?access_token=secret-req-tok\n",
 			httpClient: &http.Client{CheckRedirect: noRedirect},
 		}

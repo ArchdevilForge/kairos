@@ -174,7 +174,7 @@ done:
 }
 
 func loadTicks(path string) ([]tick, error) {
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G304: explicit CLI input file path
 	if err != nil {
 		return nil, err
 	}

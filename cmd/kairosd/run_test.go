@@ -3,20 +3,29 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/ArchdevilForge/kairos/internal/types"
 )
 
 // fakePipeline drives run() without a real engine.
 type fakePipeline struct {
-	startCh  chan error // Start blocks until it can read a result or ctx ends
-	stopped  atomic.Int32
-	closed   atomic.Int32
-	stopFunc func(*fakePipeline)
+	startedCh chan struct{} // closed when Start begins blocking
+	startCh   chan error    // Start blocks until it can read a result or ctx ends
+	stopped   atomic.Int32
+	closed    atomic.Int32
+	stopFunc  func(*fakePipeline)
 }
 
 func (f *fakePipeline) Start(ctx context.Context) error {
+	if f.startedCh != nil {
+		close(f.startedCh)
+	}
 	select {
 	case err := <-f.startCh:
 		return err
@@ -35,6 +44,7 @@ func (f *fakePipeline) Stop() {
 func (f *fakePipeline) Close() { f.closed.Add(1) }
 
 func TestRun_PipelineEarlyErrorExitsNonNil(t *testing.T) {
+	t.Parallel()
 	f := &fakePipeline{startCh: make(chan error, 1)}
 	wantErr := errors.New("ws feed dead")
 	f.startCh <- wantErr
@@ -49,6 +59,7 @@ func TestRun_PipelineEarlyErrorExitsNonNil(t *testing.T) {
 }
 
 func TestRun_PipelineNilReturnIsStillFatal(t *testing.T) {
+	t.Parallel()
 	f := &fakePipeline{startCh: make(chan error, 1)}
 	f.startCh <- nil // pipeline "finished" cleanly while daemon should run forever
 
@@ -59,14 +70,18 @@ func TestRun_PipelineNilReturnIsStillFatal(t *testing.T) {
 }
 
 func TestRun_SignalShutdownIsClean(t *testing.T) {
-	f := &fakePipeline{startCh: make(chan error)}
+	t.Parallel()
+	f := &fakePipeline{
+		startedCh: make(chan struct{}),
+		startCh:   make(chan error),
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, f) }()
 
-	time.Sleep(10 * time.Millisecond) // let Start block
-	cancel()                          // simulated SIGTERM
+	<-f.startedCh // deterministic: Start is now blocked
+	cancel()      // simulated SIGTERM
 
 	select {
 	case err := <-done:
@@ -82,22 +97,30 @@ func TestRun_SignalShutdownIsClean(t *testing.T) {
 }
 
 func TestRun_StopOrderIsStopWaitClose(t *testing.T) {
+	t.Parallel()
 	// Close must not run before Start has returned (exchanges are still in
 	// use until then).
-	f := &fakePipeline{startCh: make(chan error)}
+	stopCalled := make(chan struct{})
+	f := &fakePipeline{
+		startedCh: make(chan struct{}),
+		startCh:   make(chan error, 1),
+	}
 	f.stopFunc = func(fp *fakePipeline) {
-		// Simulate the pipeline unwinding after Stop.
-		go func() {
-			time.Sleep(20 * time.Millisecond)
-			fp.startCh <- context.Canceled
-		}()
+		close(stopCalled)
+		// Verify Close has not run yet when Stop is called.
+		if fp.closed.Load() != 0 {
+			t.Errorf("Close called before Start returned")
+		}
+		fp.startCh <- context.Canceled
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, f) }()
-	time.Sleep(10 * time.Millisecond)
+
+	<-f.startedCh
 	cancel()
+	<-stopCalled
 
 	select {
 	case err := <-done:
@@ -109,5 +132,96 @@ func TestRun_StopOrderIsStopWaitClose(t *testing.T) {
 	}
 	if f.closed.Load() != 1 {
 		t.Fatalf("close count: %d", f.closed.Load())
+	}
+}
+
+func TestDaemonConfigAndHelpers(t *testing.T) {
+	t.Parallel()
+
+	// parseChatID
+	id, err := parseChatID("123456789")
+	if err != nil || id != 123456789 {
+		t.Fatalf("parseChatID(123456789) = %d err=%v", id, err)
+	}
+	if _, err := parseChatID("not-a-number"); err == nil {
+		t.Fatal("expected error for non-numeric chat ID")
+	}
+
+	// randomHexToken
+	tok, err := randomHexToken(16)
+	if err != nil || len(tok) != 32 {
+		t.Fatalf("randomHexToken(16) = %q (len %d) err=%v", tok, len(tok), err)
+	}
+
+	// normalizeBoundAddr
+	if got := normalizeBoundAddr("127.0.0.1:8080"); got != "127.0.0.1:8080" {
+		t.Fatalf("normalizeBoundAddr(127.0.0.1:8080) = %q", got)
+	}
+	if got := normalizeBoundAddr("[::]:9090"); !strings.HasSuffix(got, ":9090") {
+		t.Fatalf("normalizeBoundAddr([::]:9090) = %q", got)
+	}
+	if got := normalizeBoundAddr("invalid-addr"); got != "invalid-addr" {
+		t.Fatalf("normalizeBoundAddr(invalid-addr) = %q", got)
+	}
+
+	// applyDesktopDaemonProfile & nil guard
+	applyDesktopDaemonProfile(nil)
+	cfg := &types.Config{}
+	applyDesktopDaemonProfile(cfg)
+	if !cfg.MarketPulse.Enabled || cfg.MarketPulse.ShadowMode || !cfg.MarketPulse.GateIndividualAlertsWhenQuiet ||
+		cfg.MarketPulse.Stress.MinMedianReturnPct < 0.85 || cfg.MarketPulse.Leaders.Limit != 3 ||
+		!cfg.InPlay.Enabled || !cfg.Opportunity.Enabled || !cfg.Notice.Enabled {
+		t.Fatalf("unexpected desktop daemon profile: %+v", cfg)
+	}
+
+	// detectExplicitDesktopKeys + loadDaemonConfig
+	dir := t.TempDir()
+	missingPath := filepath.Join(dir, "missing.yaml")
+	if gq, ip := detectExplicitDesktopKeys(missingPath); gq || ip {
+		t.Fatalf("missing config should return false, false; got %v, %v", gq, ip)
+	}
+
+	// deskFallback=true loads defaults even when file does not exist.
+	fallbackCfg, err := loadDaemonConfig(missingPath, true)
+	if err != nil || !fallbackCfg.MarketPulse.Enabled || !fallbackCfg.InPlay.Enabled {
+		t.Fatalf("loadDaemonConfig(fallback=true) = %+v err=%v", fallbackCfg, err)
+	}
+
+	// deskFallback=false fails on missing config file.
+	if _, err := loadDaemonConfig(missingPath, false); err == nil {
+		t.Fatal("expected error when deskFallback=false and config missing")
+	}
+
+	// Explicit false keys are preserved by applyDesktopDaemonProfileWithExplicit.
+	yamlPath := filepath.Join(dir, "config.yaml")
+	yamlBody := "marketPulse:\n  gateIndividualAlertsWhenQuiet: false\ninPlay:\n  enabled: false\n"
+	if err := os.WriteFile(yamlPath, []byte(yamlBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gq, ip := detectExplicitDesktopKeys(yamlPath)
+	if !gq || !ip {
+		t.Fatalf("expected explicit keys true, true; got %v, %v", gq, ip)
+	}
+	loadedCfg, err := loadDaemonConfig(yamlPath, true)
+	if err != nil {
+		t.Fatalf("loadDaemonConfig(existing): %v", err)
+	}
+	if loadedCfg.MarketPulse.GateIndividualAlertsWhenQuiet || loadedCfg.InPlay.Enabled {
+		t.Fatalf("explicit false keys should be preserved: gateQuiet=%v inPlay=%v",
+			loadedCfg.MarketPulse.GateIndividualAlertsWhenQuiet, loadedCfg.InPlay.Enabled)
+	}
+
+	// Invalid YAML returns false, false from detectExplicitDesktopKeys.
+	badPath := filepath.Join(dir, "bad.yaml")
+	if err := os.WriteFile(badPath, []byte(":::bad"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if gq2, ip2 := detectExplicitDesktopKeys(badPath); gq2 || ip2 {
+		t.Fatalf("bad yaml should return false, false; got %v, %v", gq2, ip2)
+	}
+
+	// runMain returns error when config file is missing and deskListen is empty.
+	if err := runMain(missingPath, "", false, ""); err == nil {
+		t.Fatal("expected runMain error on missing config")
 	}
 }

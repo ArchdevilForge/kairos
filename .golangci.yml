@@ -6,9 +6,14 @@ run:
 linters:
   default: none
   enable:
+    - bodyclose
     - errcheck
+    - errorlint
+    - gocritic
+    - gosec
     - govet
     - ineffassign
+    - nilerr
     - staticcheck
     - unused
   exclusions:
@@ -28,5 +33,8 @@ linters:
       - zz_generated_
 
 formatters:
+  enable:
+    - gofmt
+    - goimports
   exclusions:
     generated: lax

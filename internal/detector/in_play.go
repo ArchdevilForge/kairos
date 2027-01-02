@@ -406,7 +406,8 @@ func (s *InPlayScanner) selectUniverse(tickers map[string]*types.Ticker, now tim
 		if oiForDelta <= 0 {
 			continue
 		}
-		hist := append(s.oiHistory[sym], oiSample{at: now, value: oiForDelta})
+		hist := s.oiHistory[sym]
+		hist = append(hist, oiSample{at: now, value: oiForDelta})
 		keepIdx := 0
 		for keepIdx < len(hist) && hist[keepIdx].at.Before(cutoff) {
 			keepIdx++

@@ -8,6 +8,7 @@ import (
 )
 
 func TestRankInputsFromPulse_Detail(t *testing.T) {
+	t.Parallel()
 	evt := types.AnomalyEvent{
 		Data: map[string]any{
 			"median_return_60s_pct": 1.0,
@@ -35,6 +36,7 @@ func TestRankInputsFromPulse_Detail(t *testing.T) {
 }
 
 func TestRankInputsFromPulse_NameFallback(t *testing.T) {
+	t.Parallel()
 	evt := types.AnomalyEvent{
 		Data: map[string]any{
 			"leaders":  []string{"A/USDT:USDT", "B/USDT:USDT"},
@@ -48,6 +50,7 @@ func TestRankInputsFromPulse_NameFallback(t *testing.T) {
 }
 
 func TestHandlePulseEvent_SavesCandidates(t *testing.T) {
+	t.Parallel()
 	j := testJournal(t)
 	s := NewService(j, DefaultConfig())
 	evt := types.AnomalyEvent{

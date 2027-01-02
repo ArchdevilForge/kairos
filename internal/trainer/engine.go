@@ -39,7 +39,7 @@ func NewService(packs *PackStore, store *cache.Store) *Service {
 	return &Service{
 		packs:       packs,
 		store:       store,
-		rng:         rand.New(rand.NewSource(time.Now().UnixNano())),
+		rng:         rand.New(rand.NewSource(time.Now().UnixNano())), //nolint:gosec // G404: non-cryptographic scenario sampling
 		packCache:   make(map[string][]Scenario),
 		scenIndex:   make(map[string]map[string]Scenario),
 		memSessions: make(map[string]*cache.TrainerSessionRow),
@@ -52,7 +52,7 @@ func NewService(packs *PackStore, store *cache.Store) *Service {
 func (s *Service) SetSeed(seed int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.rng = rand.New(rand.NewSource(seed))
+	s.rng = rand.New(rand.NewSource(seed)) //nolint:gosec // G404: deterministic test seed
 }
 
 // ListPacks lists available offline training packs on disk.

@@ -8,6 +8,7 @@ import (
 )
 
 func TestResonanceScorer_CallbackAndPrune(t *testing.T) {
+	t.Parallel()
 	rs := NewResonanceScorer(types.ResonanceScorerConfig{
 		Enabled: true, MinScore: 30, MinDimensions: 2, CooldownSeconds: 0, WindowSeconds: 300,
 	})
@@ -38,6 +39,7 @@ func TestResonanceScorer_CallbackAndPrune(t *testing.T) {
 }
 
 func TestResonanceScorer_DisabledIgnores(t *testing.T) {
+	t.Parallel()
 	rs := NewResonanceScorer(types.ResonanceScorerConfig{Enabled: false})
 	rs.OnEvent(types.AnomalyEvent{Symbol: "BTC/USDT:USDT", EventType: "price_velocity"})
 	select {
@@ -48,6 +50,7 @@ func TestResonanceScorer_DisabledIgnores(t *testing.T) {
 }
 
 func TestResonanceScorer_KeepsHigherExtremity(t *testing.T) {
+	t.Parallel()
 	rs := NewResonanceScorer(types.ResonanceScorerConfig{Enabled: true, MinDimensions: 1, MinScore: 0, CooldownSeconds: 0})
 	now := float64(time.Now().UnixMilli()) / 1000
 	rs.OnEvent(types.AnomalyEvent{
@@ -61,6 +64,7 @@ func TestResonanceScorer_KeepsHigherExtremity(t *testing.T) {
 }
 
 func TestDirectionBiasAndHelpers(t *testing.T) {
+	t.Parallel()
 	if directionBias("price_velocity", map[string]any{"change_pct": 2.0}) <= 0 {
 		t.Fatal("long bias")
 	}

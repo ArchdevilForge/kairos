@@ -9,13 +9,14 @@ import (
 func writeTicks(t *testing.T, content string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "ticks.jsonl")
-	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path
 }
 
 func TestLoadTicks_SortsByTimestampThenSymbol(t *testing.T) {
+	t.Parallel()
 	path := writeTicks(t, `
 {"ts": 1060, "symbol": "ETH/USDT:USDT", "price": 3000}
 {"ts": 1000, "symbol": "BTC/USDT:USDT", "price": 60000}
@@ -34,6 +35,7 @@ func TestLoadTicks_SortsByTimestampThenSymbol(t *testing.T) {
 }
 
 func TestLoadTicks_SkipsInvalidRowsKeepsValid(t *testing.T) {
+	t.Parallel()
 	path := writeTicks(t, `
 {"ts": 1000, "symbol": "", "price": 100}
 {"ts": 1000, "symbol": "AAA/USDT:USDT", "price": 0}
@@ -49,6 +51,7 @@ func TestLoadTicks_SkipsInvalidRowsKeepsValid(t *testing.T) {
 }
 
 func TestLoadTicks_BadJSONFailsLoudly(t *testing.T) {
+	t.Parallel()
 	path := writeTicks(t, `{"ts": 1000, "symbol": "AAA/USDT:USDT", "price": 5}
 {not-json}`)
 	if _, err := loadTicks(path); err == nil {
@@ -57,12 +60,14 @@ func TestLoadTicks_BadJSONFailsLoudly(t *testing.T) {
 }
 
 func TestLoadTicks_MissingFile(t *testing.T) {
+	t.Parallel()
 	if _, err := loadTicks("/nonexistent/ticks.jsonl"); err == nil {
 		t.Fatal("expected error for missing file")
 	}
 }
 
 func TestLoadTicks_EmptyFileYieldsNoTicks(t *testing.T) {
+	t.Parallel()
 	path := writeTicks(t, "\n\n")
 	ticks, err := loadTicks(path)
 	if err != nil {
@@ -74,6 +79,7 @@ func TestLoadTicks_EmptyFileYieldsNoTicks(t *testing.T) {
 }
 
 func TestUniqueSymbols(t *testing.T) {
+	t.Parallel()
 	ticks := []tick{
 		{TS: 1, Symbol: "A", Price: 1},
 		{TS: 2, Symbol: "B", Price: 1},
@@ -86,6 +92,7 @@ func TestUniqueSymbols(t *testing.T) {
 }
 
 func TestReplayExpansionAndContractionFixtures_ZeroCrashesAndLatencyUnder200ms(t *testing.T) {
+	t.Parallel()
 	fixtures := []struct {
 		path      string
 		wantState string

@@ -20,6 +20,7 @@ import (
 )
 
 func TestNewPipeline_Defaults(t *testing.T) {
+	t.Parallel()
 	cfg, err := config.LoadString("")
 	if err != nil {
 		t.Fatal(err)
@@ -43,6 +44,7 @@ func TestNewPipeline_Defaults(t *testing.T) {
 }
 
 func TestSeverityRank(t *testing.T) {
+	t.Parallel()
 	if severityRank("HIGH") <= severityRank("MEDIUM") {
 		t.Fatal("HIGH should outrank MEDIUM")
 	}
@@ -52,6 +54,7 @@ func TestSeverityRank(t *testing.T) {
 }
 
 func TestDiffSymbols(t *testing.T) {
+	t.Parallel()
 	added := diffSymbols([]string{"A", "B", "C"}, []string{"A", "B"})
 	if len(added) != 1 || added[0] != "C" {
 		t.Fatalf("added: %v", added)
@@ -59,6 +62,7 @@ func TestDiffSymbols(t *testing.T) {
 }
 
 func TestFloatFromMap(t *testing.T) {
+	t.Parallel()
 	m := map[string]any{"x": 1.5, "y": 2.5}
 	v, ok := floatFromMap(m, "x")
 	if !ok || v != 1.5 {
@@ -74,6 +78,7 @@ func TestFloatFromMap(t *testing.T) {
 }
 
 func TestBuildCondition_OpenInterest(t *testing.T) {
+	t.Parallel()
 	evt := types.AnomalyEvent{
 		EventType: "open_interest_change",
 		Data: map[string]any{
@@ -89,6 +94,7 @@ func TestBuildCondition_OpenInterest(t *testing.T) {
 }
 
 func TestPassesMarketEventPolicy_NoLiquidityWeight(t *testing.T) {
+	t.Parallel()
 	cfg, err := config.LoadString(`
 alertPolicy:
   enabled: true
@@ -111,6 +117,7 @@ alertPolicy:
 }
 
 func TestShouldGateIndividualAlert_Quiet(t *testing.T) {
+	t.Parallel()
 	cfg, err := config.LoadString(`
 marketPulse:
   enabled: true
@@ -167,6 +174,7 @@ marketPulse:
 }
 
 func TestBuildCondition_MarketImpulse(t *testing.T) {
+	t.Parallel()
 	cond := buildCondition(types.AnomalyEvent{
 		EventType: "market_impulse",
 		Data: map[string]any{
@@ -181,12 +189,14 @@ func TestBuildCondition_MarketImpulse(t *testing.T) {
 }
 
 func TestIsMarketPulseEvent(t *testing.T) {
+	t.Parallel()
 	if !isMarketPulseEvent("market_impulse") || isMarketPulseEvent("price_velocity") {
 		t.Fatal("isMarketPulseEvent")
 	}
 }
 
 func TestRecordMarketPulseSnapshot(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	store, err := storage.NewMarketPulseStore(types.StorageConfig{
 		DatabasePath: filepath.Join(dir, "kairos.db"),
@@ -265,14 +275,23 @@ func quietHealthyDetector(t *testing.T, cfg types.MarketPulseConfig) *detector.M
 
 // syncTestLogBuffer captures pipeline slog output for watchdog assertions.
 type syncTestLogBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
+	mu     sync.Mutex
+	buf    bytes.Buffer
+	notify chan struct{}
 }
 
 func (b *syncTestLogBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
+	n, err := b.buf.Write(p)
+	notify := b.notify
+	b.mu.Unlock()
+	if notify != nil {
+		select {
+		case notify <- struct{}{}:
+		default:
+		}
+	}
+	return n, err
 }
 
 func (b *syncTestLogBuffer) String() string {
@@ -285,32 +304,88 @@ func (b *syncTestLogBuffer) count(substr string) int { return strings.Count(b.St
 
 func (b *syncTestLogBuffer) waitFor(t *testing.T, substr string, want int, timeout time.Duration) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for {
 		if b.count(substr) >= want {
 			return
 		}
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case <-b.notify:
+		case <-timer.C:
+			t.Fatalf("timed out waiting for %d occurrence(s) of %q:\n%s", want, substr, b.String())
+		}
 	}
-	t.Fatalf("timed out waiting for %d occurrence(s) of %q:\n%s", want, substr, b.String())
+}
+
+func waitUntil(t *testing.T, timeout, interval time.Duration, cond func() bool) {
+	t.Helper()
+	if cond() {
+		return
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			if cond() {
+				return
+			}
+		case <-timer.C:
+			return
+		}
+	}
 }
 
 // watchdogFeed is a mock adapter reporting feed liveness like a real adapter, so
 // the watchdog can be tested without sockets or real time.
 type watchdogFeed struct {
 	*startMockExchange
-	mu sync.Mutex
-	st exchange.FeedStats
+	mu     sync.Mutex
+	st     exchange.FeedStats
+	polled chan struct{}
 }
 
 func newWatchdogFeed() *watchdogFeed {
-	return &watchdogFeed{startMockExchange: &startMockExchange{}}
+	return &watchdogFeed{
+		startMockExchange: &startMockExchange{},
+		polled:            make(chan struct{}, 64),
+	}
 }
 
 func (w *watchdogFeed) FeedStats() exchange.FeedStats {
 	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.st
+	st := w.st
+	w.mu.Unlock()
+	select {
+	case w.polled <- struct{}{}:
+	default:
+	}
+	return st
+}
+
+func (w *watchdogFeed) waitPolls(t *testing.T, n int) {
+	t.Helper()
+	// Drain any queued poll signals first so we observe n fresh ticks.
+	for {
+		select {
+		case <-w.polled:
+		default:
+			goto wait
+		}
+	}
+wait:
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	for i := 0; i < n; i++ {
+		select {
+		case <-w.polled:
+		case <-timer.C:
+			t.Fatalf("timed out waiting for %d watchdog polls (got %d)", n, i)
+		}
+	}
 }
 
 func (w *watchdogFeed) set(st exchange.FeedStats) {
@@ -324,12 +399,13 @@ func (w *watchdogFeed) set(st exchange.FeedStats) {
 // exactly like a calm market. A feed that never subscribed is not silent — the
 // dial/subscribe WARNs own that state.
 func TestFeedWatchdog_SilentWarnRepeatAndResume(t *testing.T) {
+	t.Parallel()
 	cfg, err := config.LoadString("")
 	if err != nil {
 		t.Fatal(err)
 	}
 	p := NewPipeline(cfg, nil)
-	buf := &syncTestLogBuffer{}
+	buf := &syncTestLogBuffer{notify: make(chan struct{}, 1)}
 	p.log = slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 	feed := newWatchdogFeed()
@@ -338,8 +414,8 @@ func TestFeedWatchdog_SilentWarnRepeatAndResume(t *testing.T) {
 	defer cancel()
 	go p.feedWatchdog(ctx, es, 60*time.Millisecond, 60*time.Millisecond)
 
-	// Never subscribed: quiet (dial failures are logged by the adapter instead).
-	time.Sleep(120 * time.Millisecond)
+	// Never subscribed: quiet across multiple watchdog polls (dial failures are logged by the adapter instead).
+	feed.waitPolls(t, 4)
 	if got := buf.count("feed silent"); got != 0 {
 		t.Fatalf("watchdog must stay quiet before the feed subscribes, got %d WARN(s):\n%s", got, buf.String())
 	}
@@ -355,9 +431,9 @@ func TestFeedWatchdog_SilentWarnRepeatAndResume(t *testing.T) {
 	// While messages keep arriving there must be no new WARN (a feed that goes
 	// quiet again is a new silence and warns again, which the previous step proved).
 	before := buf.count("feed silent")
-	for i := 0; i < 15; i++ {
+	for i := 0; i < 6; i++ {
 		feed.set(exchange.FeedStats{Subscribed: true, SubscribedAt: subscribedAt, LastMessageAt: time.Now()})
-		time.Sleep(10 * time.Millisecond)
+		feed.waitPolls(t, 1)
 	}
 	if after := buf.count("feed silent"); after != before {
 		t.Fatalf("watchdog kept warning while data was flowing (%d -> %d):\n%s", before, after, buf.String())
@@ -367,12 +443,13 @@ func TestFeedWatchdog_SilentWarnRepeatAndResume(t *testing.T) {
 // Without FeedStatus the watchdog falls back to the consumer-observed ticker and
 // stays quiet until that adapter has actually delivered something.
 func TestFeedWatchdog_NoFeedStatusFallsBackToConsumedTicks(t *testing.T) {
+	t.Parallel()
 	cfg, err := config.LoadString("")
 	if err != nil {
 		t.Fatal(err)
 	}
 	p := NewPipeline(cfg, nil)
-	buf := &syncTestLogBuffer{}
+	buf := &syncTestLogBuffer{notify: make(chan struct{}, 1)}
 	p.log = slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 	// A plain mock (no FeedStats method) exercises the fallback path.
@@ -381,7 +458,8 @@ func TestFeedWatchdog_NoFeedStatusFallsBackToConsumedTicks(t *testing.T) {
 	defer cancel()
 	go p.feedWatchdog(ctx, es, 60*time.Millisecond, 60*time.Millisecond)
 
-	time.Sleep(120 * time.Millisecond)
+	// Let several watchdog cycles elapse before any tick is recorded.
+	<-time.After(100 * time.Millisecond)
 	if got := buf.count("feed silent"); got != 0 {
 		t.Fatalf("fallback must stay quiet before any tick, got:\n%s", buf.String())
 	}
@@ -390,12 +468,13 @@ func TestFeedWatchdog_NoFeedStatusFallsBackToConsumedTicks(t *testing.T) {
 }
 
 func TestFeedWatchdog_DisabledWithoutThreshold(t *testing.T) {
+	t.Parallel()
 	cfg, err := config.LoadString("")
 	if err != nil {
 		t.Fatal(err)
 	}
 	p := NewPipeline(cfg, nil)
-	buf := &syncTestLogBuffer{}
+	buf := &syncTestLogBuffer{notify: make(chan struct{}, 1)}
 	p.log = slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	feed := newWatchdogFeed()
 	feed.set(exchange.FeedStats{Subscribed: true, SubscribedAt: time.Now()})
@@ -403,8 +482,16 @@ func TestFeedWatchdog_DisabledWithoutThreshold(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	go p.feedWatchdog(ctx, es, 0, 0) // 0 disables
-	time.Sleep(100 * time.Millisecond)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.feedWatchdog(ctx, es, 0, 0) // 0 disables and returns immediately
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("disabled watchdog did not return immediately")
+	}
 	if buf.count("feed silent") != 0 {
 		t.Fatalf("disabled watchdog must stay quiet, got:\n%s", buf.String())
 	}
@@ -429,12 +516,13 @@ func (m *mockTickerSource) Close() error { return nil }
 // actual message, and must stay quiet while the feed is disconnected (the adapter's
 // dial/read WARNs own that state).
 func TestFeedWatchdog_ResubscribeWithoutDataIsNotRecovery(t *testing.T) {
+	t.Parallel()
 	cfg, err := config.LoadString("")
 	if err != nil {
 		t.Fatal(err)
 	}
 	p := NewPipeline(cfg, nil)
-	buf := &syncTestLogBuffer{}
+	buf := &syncTestLogBuffer{notify: make(chan struct{}, 1)}
 	p.log = slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 	feed := newWatchdogFeed()
@@ -448,7 +536,7 @@ func TestFeedWatchdog_ResubscribeWithoutDataIsNotRecovery(t *testing.T) {
 
 	// Reconnect: new subscription timestamp, still no message.
 	feed.set(exchange.FeedStats{Subscribed: true, SubscribedAt: time.Now()})
-	time.Sleep(150 * time.Millisecond)
+	feed.waitPolls(t, 4)
 	if got := buf.count("feed resumed"); got != 0 {
 		t.Fatalf("resubscription without data must not be reported as recovery:\n%s", buf.String())
 	}
@@ -456,7 +544,7 @@ func TestFeedWatchdog_ResubscribeWithoutDataIsNotRecovery(t *testing.T) {
 	// Disconnected (the adapter cleared the subscription): watchdog goes quiet.
 	feed.set(exchange.FeedStats{})
 	before := buf.count("feed silent")
-	time.Sleep(200 * time.Millisecond)
+	feed.waitPolls(t, 6)
 	if after := buf.count("feed silent"); after != before {
 		t.Fatalf("watchdog must stay quiet while disconnected (%d -> %d):\n%s", before, after, buf.String())
 	}

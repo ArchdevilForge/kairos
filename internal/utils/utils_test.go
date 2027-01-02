@@ -6,6 +6,7 @@ import (
 )
 
 func TestRollingZScore_InsufficientSamples(t *testing.T) {
+	t.Parallel()
 	z := NewRollingZScore(5)
 	if got := z.Add(1.0); got != 0 {
 		t.Fatalf("first sample z-score: got %v want 0", got)
@@ -13,6 +14,7 @@ func TestRollingZScore_InsufficientSamples(t *testing.T) {
 }
 
 func TestRollingZScore_KnownWindow(t *testing.T) {
+	t.Parallel()
 	z := NewRollingZScore(4)
 	for _, v := range []float64{10, 11, 9, 10} {
 		z.Add(v)
@@ -24,6 +26,7 @@ func TestRollingZScore_KnownWindow(t *testing.T) {
 }
 
 func TestNormalizeCoinSymbol(t *testing.T) {
+	t.Parallel()
 	if got := NormalizeCoinSymbol("ETH/USDT:USDT"); got != "ETH" {
 		t.Fatalf("got %q", got)
 	}
@@ -33,6 +36,7 @@ func TestNormalizeCoinSymbol(t *testing.T) {
 }
 
 func TestFirstFloat(t *testing.T) {
+	t.Parallel()
 	m := map[string]any{"quoteVolume": "123.45", "x": 1}
 	v := FirstFloat(m, []string{"missing", "quoteVolume"})
 	if v == nil || math.Abs(*v-123.45) > 1e-9 {
@@ -41,6 +45,7 @@ func TestFirstFloat(t *testing.T) {
 }
 
 func TestExtractQuoteVolume(t *testing.T) {
+	t.Parallel()
 	ticker := map[string]any{"quoteVolume": 1_000_000.0}
 	if got := ExtractQuoteVolume(ticker); got != 1_000_000 {
 		t.Fatalf("got %v", got)
@@ -48,6 +53,7 @@ func TestExtractQuoteVolume(t *testing.T) {
 }
 
 func TestBlacklist_IsBlocked(t *testing.T) {
+	t.Parallel()
 	b := &Blacklist{blocked: map[string]struct{}{"BTC/USDT:USDT": {}}}
 	if !b.IsBlocked("btc/usdt:usdt") {
 		t.Fatal("expected blocked")

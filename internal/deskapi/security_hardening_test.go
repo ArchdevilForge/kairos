@@ -44,7 +44,7 @@ func TestSettings_RejectsControlCharsInCredentials(t *testing.T) {
 	if err := exchange.SaveBybitReadonlyKeys("seed_key_1234", "seed_sec_5678"); err != nil {
 		t.Fatal(err)
 	}
-	beforeBytes, err := os.ReadFile(secretsPath)
+	beforeBytes, err := os.ReadFile(secretsPath) //nolint:gosec // G304: reads temp test secrets.env path
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestSettings_RejectsControlCharsInCredentials(t *testing.T) {
 		})
 	}
 
-	afterBytes, err := os.ReadFile(secretsPath)
+	afterBytes, err := os.ReadFile(secretsPath) //nolint:gosec // G304: reads temp test secrets.env path
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,8 +133,8 @@ func TestProxyMigration_RedactedBootstrap_AndPreserveUnchanged(t *testing.T) {
 	defer func() { _ = store.Close() }()
 
 	// Seed legacy plaintext proxy credential in desktop-cache.db.
-	const legacyProxy = "http://alice:supersecret99@127.0.0.1:8888"
-	const redactedLegacy = "http://alice:xxxxx@127.0.0.1:8888"
+	const legacyProxy = "http://alice:supersecret99@127.0.0.1:8888" //nolint:gosec // G101: dummy test fixture
+	const redactedLegacy = "http://alice:xxxxx@127.0.0.1:8888"      //nolint:gosec // G101: dummy test fixture
 	if err := store.SetAccountMeta(context.Background(), "setting_proxy_url", legacyProxy); err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +328,7 @@ func TestErrorSanitization_SQLiteSecretsAndTrainer(t *testing.T) {
 		if strings.Contains(msg, home) || strings.Contains(msg, victim) || strings.Contains(msg, "symlink") {
 			t.Fatalf("secrets save error leaked internal details: %q", msg)
 		}
-		if got, _ := os.ReadFile(victim); string(got) != "SAFE" {
+		if got, _ := os.ReadFile(victim); string(got) != "SAFE" { //nolint:gosec // G304: reads temp test symlink target
 			t.Fatalf("symlink target was modified: %q", string(got))
 		}
 	}

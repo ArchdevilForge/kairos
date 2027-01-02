@@ -226,11 +226,12 @@ func TestLookupPriceAndVasicekBetaParity(t *testing.T) {
 				p := tk.price
 				d.OnTicker(context.Background(), types.Ticker{Symbol: "ALT/USDT:USDT", LastPrice: &p})
 
-				if len(refPts) > 0 && tk.ts < refPts[len(refPts)-1].ts {
+				switch {
+				case len(refPts) > 0 && tk.ts < refPts[len(refPts)-1].ts:
 					refPts = refUpsertPricePoint(refPts, tk.ts, tk.price)
-				} else if len(refPts) > 0 && int64(refPts[len(refPts)-1].ts) == int64(tk.ts) {
+				case len(refPts) > 0 && int64(refPts[len(refPts)-1].ts) == int64(tk.ts):
 					refPts[len(refPts)-1] = mpPricePoint(tk)
-				} else {
+				default:
 					refPts = append(refPts, mpPricePoint(tk))
 				}
 				refPts = refPrune(refPts, tk.ts-float64(cfg.HistoryRetentionSeconds))

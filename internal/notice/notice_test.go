@@ -171,6 +171,7 @@ func makeInsideBoxCandles() []types.Candle {
 }
 
 func TestDetectScenes_Table(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		input    SceneInput
@@ -257,6 +258,7 @@ func TestDetectScenes_Table(t *testing.T) {
 }
 
 func TestExtractTriggerFacts_AndCopyRedLines_Table(t *testing.T) {
+	t.Parallel()
 	events := []types.AnomalyEvent{
 		{
 			Symbol:    "SOL/USDT:USDT",
@@ -326,6 +328,7 @@ func TestExtractTriggerFacts_AndCopyRedLines_Table(t *testing.T) {
 }
 
 func TestEnvTags_SeasonOmittedWhenUncomputable_AndComputedFromCausal5m(t *testing.T) {
+	t.Parallel()
 	// Case 1: Empty 5m universe -> SeasonRegime MUST be empty and absent from rendered HTML.
 	envEmpty := EvaluateEnvTags(EnvInput{
 		EventUnixSec: 1_760_100_000,
@@ -377,6 +380,7 @@ func TestEnvTags_SeasonOmittedWhenUncomputable_AndComputedFromCausal5m(t *testin
 }
 
 func TestService_SuppressionCooldownAndDailyCap(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	nj, err := storage.NewNoticeJournal(types.StorageConfig{DatabasePath: dir + "/kairos.db"})
 	if err != nil {
@@ -507,6 +511,7 @@ func TestService_SuppressionCooldownAndDailyCap(t *testing.T) {
 //   - AAVE's single -2.12% move shipped twice in the same minute because the 60s
 //     and 120s velocity windows both triggered.
 func TestService_AcceptedBudgetAndEventDedup_Table(t *testing.T) {
+	t.Parallel()
 	type step struct {
 		symbol     string
 		at         time.Time
@@ -696,6 +701,7 @@ func TestService_AcceptedBudgetAndEventDedup_Table(t *testing.T) {
 
 // The 120s record must name the accepted window so the comparison is auditable.
 func TestService_DuplicateEventDetailNamesRepresentative(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	nj, err := storage.NewNoticeJournal(types.StorageConfig{DatabasePath: filepath.Join(dir, "kairos.db")})
 	if err != nil {
@@ -738,6 +744,7 @@ func TestService_DuplicateEventDetailNamesRepresentative(t *testing.T) {
 }
 
 func TestService_ConfigAllowInsideBox_BTCStateAndPlainFormat(t *testing.T) {
+	t.Parallel()
 	allowInside := false
 	sender := &fakeSender{}
 	svc := NewService(types.NoticeConfig{
@@ -778,6 +785,7 @@ func TestService_ConfigAllowInsideBox_BTCStateAndPlainFormat(t *testing.T) {
 // fires first. Coalescing holds the candidate briefly, then ships the winner and
 // journals the displaced windows as suppressed.
 func TestService_Coalescing_PicksMostInformativeWindow_Table(t *testing.T) {
+	t.Parallel()
 	type window struct {
 		changePct float64
 		secs      int
@@ -890,6 +898,7 @@ func TestService_Coalescing_PicksMostInformativeWindow_Table(t *testing.T) {
 
 // Shutdown must flush the open bucket exactly once, never drop it, and be idempotent.
 func TestService_Coalescing_CloseFlushesOnce(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	nj, err := storage.NewNoticeJournal(types.StorageConfig{DatabasePath: filepath.Join(dir, "kairos.db")})
 	if err != nil {
@@ -937,6 +946,7 @@ func TestService_Coalescing_CloseFlushesOnce(t *testing.T) {
 // Shutdown must flush pending buckets oldest-event-first; Go map order could let a
 // later bucket consume the daily cap and then push the earlier one past it too.
 func TestService_Coalescing_CloseFlushesOldestFirst(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	nj, err := storage.NewNoticeJournal(types.StorageConfig{DatabasePath: filepath.Join(dir, "kairos.db")})
 	if err != nil {
@@ -997,6 +1007,7 @@ func TestService_Coalescing_CloseFlushesOldestFirst(t *testing.T) {
 // A chain of replacements must name the final representative, never a window that
 // is itself suppressed.
 func TestService_Coalescing_DisplacedRecordsNameFinalRepresentative(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	nj, err := storage.NewNoticeJournal(types.StorageConfig{DatabasePath: filepath.Join(dir, "kairos.db")})
 	if err != nil {
@@ -1069,6 +1080,7 @@ func TestService_Coalescing_DisplacedRecordsNameFinalRepresentative(t *testing.T
 // A failed journal write must surface through Close instead of being swallowed by
 // the asynchronous flush, and the unsettled records must stay queued for a retry.
 func TestService_Coalescing_FlushReportsJournalFailure(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	nj, err := storage.NewNoticeJournal(types.StorageConfig{DatabasePath: filepath.Join(dir, "kairos.db")})
 	if err != nil {
@@ -1164,6 +1176,7 @@ func TestService_Coalescing_FlushReportsJournalFailure(t *testing.T) {
 // A dry-run write failure must keep the candidate queued (no channel involved) so a
 // later flush journals it instead of dropping it.
 func TestService_Coalescing_DryRunWriteFailureIsRetried(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	nj, err := storage.NewNoticeJournal(types.StorageConfig{DatabasePath: filepath.Join(dir, "kairos.db")})
 	if err != nil {
@@ -1231,6 +1244,7 @@ func TestService_Coalescing_DryRunWriteFailureIsRetried(t *testing.T) {
 // attempted representative: the representative is frozen, the newcomer is
 // journaled as a suppressed duplicate, and no record is lost or double-written.
 func TestService_Coalescing_FrozenRepresentativeAfterFailedFlush(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	nj, err := storage.NewNoticeJournal(types.StorageConfig{DatabasePath: filepath.Join(dir, "kairos.db")})
 	if err != nil {
@@ -1356,6 +1370,7 @@ func (b *blockingOverlapSender) SendText(ctx context.Context, _ string) error {
 }
 
 func TestService_ConcurrentProcessAnomaly_ReleasesLockAndEnforcesCaps(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	nj, err := storage.NewNoticeJournal(types.StorageConfig{DatabasePath: filepath.Join(dir, "kairos.db")})
 	if err != nil {
@@ -1428,7 +1443,7 @@ func TestService_ConcurrentProcessAnomaly_ReleasesLockAndEnforcesCaps(t *testing
 	if sender.maxActive.Load() < 2 {
 		t.Fatalf("expected concurrent SendText calls (Service.mu released), maxActive=%d", sender.maxActive.Load())
 	}
-	if savedCount.Load() != int32(len(inputs)) {
+	if int(savedCount.Load()) != len(inputs) {
 		t.Fatalf("expected onSaved called for all %d journaled notices, got %d", len(inputs), savedCount.Load())
 	}
 	notices, err := nj.ListNotices()

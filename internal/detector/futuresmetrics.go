@@ -179,11 +179,12 @@ func (d *FuturesMetricsDetector) checkFundingRate(symbol string, now, price floa
 	d.cdMu.Unlock()
 
 	reason := ""
-	if isExtreme && isShift {
+	switch {
+	case isExtreme && isShift:
 		reason = "extreme+shift"
-	} else if isExtreme {
+	case isExtreme:
 		reason = "extreme"
-	} else {
+	default:
 		reason = "shift"
 	}
 

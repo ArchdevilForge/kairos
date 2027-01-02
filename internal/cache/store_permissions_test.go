@@ -31,10 +31,10 @@ func TestOpen_Enforces0700DirPermissions(t *testing.T) {
 
 	// Case 2: Existing permissive 0o755 directory is tightened to 0o700.
 	existingDir := filepath.Join(t.TempDir(), "existing-cache-dir")
-	if err := os.MkdirAll(existingDir, 0o755); err != nil {
+	if err := os.MkdirAll(existingDir, 0o755); err != nil { //nolint:gosec // G301: intentionally creates permissive 0o755 dir to verify tightening to 0o700
 		t.Fatal(err)
 	}
-	if err := os.Chmod(existingDir, 0o755); err != nil {
+	if err := os.Chmod(existingDir, 0o755); err != nil { //nolint:gosec // G302: intentionally sets permissive 0o755 dir to verify tightening to 0o700
 		t.Fatal(err)
 	}
 	store2, err := Open(filepath.Join(existingDir, "desktop-cache.db"))

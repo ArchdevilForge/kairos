@@ -19,6 +19,7 @@ import (
 )
 
 func TestBinanceSubscribeTickers_ClosedAndCancelled(t *testing.T) {
+	t.Parallel()
 	b := newBinance()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -35,6 +36,7 @@ func TestBinanceSubscribeTickers_ClosedAndCancelled(t *testing.T) {
 }
 
 func TestOKXSubscribeTickers_ClosedAndCancelled(t *testing.T) {
+	t.Parallel()
 	o := newOKX()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -48,6 +50,7 @@ func TestOKXSubscribeTickers_ClosedAndCancelled(t *testing.T) {
 }
 
 func TestBybitSubscribeTickers_ClosedAndCancelled(t *testing.T) {
+	t.Parallel()
 	b := newBybit()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -63,6 +66,7 @@ func TestBybitSubscribeTickers_ClosedAndCancelled(t *testing.T) {
 // OKX retired WS port 8443 (notice code 64010); the default must be 443 and
 // the endpoint must be overridable from config.
 func TestOKXWSEndpointDefaultAndOverride(t *testing.T) {
+	t.Parallel()
 	const wantDefault = "wss://ws.okx.com:443/ws/v5/public"
 	if got := DefaultOKXWSEndpoint; got != wantDefault {
 		t.Fatalf("DefaultOKXWSEndpoint = %q, want %q", got, wantDefault)
@@ -127,14 +131,23 @@ func TestBybitWSEndpointDefaultAndOverride(t *testing.T) {
 
 // syncLogBuffer captures slog output for feed-logging assertions.
 type syncLogBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
+	mu     sync.Mutex
+	buf    bytes.Buffer
+	notify chan struct{}
 }
 
 func (b *syncLogBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
+	n, err := b.buf.Write(p)
+	notify := b.notify
+	b.mu.Unlock()
+	if notify != nil {
+		select {
+		case notify <- struct{}{}:
+		default:
+		}
+	}
+	return n, err
 }
 
 func (b *syncLogBuffer) String() string {
@@ -149,7 +162,7 @@ func (b *syncLogBuffer) count(substr string) int {
 
 func captureSlog(t *testing.T) *syncLogBuffer {
 	t.Helper()
-	buf := &syncLogBuffer{}
+	buf := &syncLogBuffer{notify: make(chan struct{}, 1)}
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(prev) })
@@ -158,14 +171,18 @@ func captureSlog(t *testing.T) *syncLogBuffer {
 
 func waitForLog(t *testing.T, buf *syncLogBuffer, want string, count int, timeout time.Duration) {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for {
 		if buf.count(want) >= count {
 			return
 		}
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case <-buf.notify:
+		case <-timer.C:
+			t.Fatalf("timed out waiting for %d occurrence(s) of %q in log:\n%s", count, want, buf.String())
+		}
 	}
-	t.Fatalf("timed out waiting for %d occurrence(s) of %q in log:\n%s", count, want, buf.String())
 }
 
 // A flapping feed must not flood the log, but the swallowed repeats still surface.
@@ -215,8 +232,9 @@ func TestOKXSubscribeTickers_LogsConnectAndSubscribe(t *testing.T) {
 	o := newOKXWithEndpoint("ws" + strings.TrimPrefix(srv.URL, "http"))
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+	tickerCh := make(chan types.Ticker, 8)
 	go func() {
-		_ = o.SubscribeTickers(ctx, []string{"BTC/USDT:USDT", "ETH/USDT:USDT"}, make(chan types.Ticker, 8))
+		_ = o.SubscribeTickers(ctx, []string{"BTC/USDT:USDT", "ETH/USDT:USDT"}, tickerCh)
 	}()
 
 	waitForLog(t, buf, "ws connected", 1, 2*time.Second)
@@ -226,15 +244,15 @@ func TestOKXSubscribeTickers_LogsConnectAndSubscribe(t *testing.T) {
 	}
 
 	// The watchdog needs adapter-reported liveness, not consumer guesswork.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		st := o.FeedStats()
-		if st.Subscribed && !st.LastMessageAt.IsZero() {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
+	select {
+	case <-tickerCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for ticker message")
 	}
-	t.Fatalf("FeedStats must report subscribed + last message, got %+v", o.FeedStats())
+	st := o.FeedStats()
+	if !st.Subscribed || st.LastMessageAt.IsZero() {
+		t.Fatalf("FeedStats must report subscribed + last message, got %+v", st)
+	}
 }
 
 // A dial failure must be WARN-logged with the error and the backoff, not swallowed.
@@ -260,6 +278,7 @@ func TestOKXSubscribeTickers_LogsDialFailure(t *testing.T) {
 }
 
 func TestOKXEnrichFunding(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "funding-rate") {
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -282,6 +301,7 @@ func TestOKXEnrichFunding(t *testing.T) {
 }
 
 func TestMapTimeframeAndDenormalize(t *testing.T) {
+	t.Parallel()
 	if mapTimeframe("2h") != "2H" {
 		t.Fatal("mapTimeframe")
 	}
@@ -294,6 +314,7 @@ func TestMapTimeframeAndDenormalize(t *testing.T) {
 }
 
 func TestFeedState_DisconnectClearsSubscription(t *testing.T) {
+	t.Parallel()
 	var f feedState
 	if st := f.stats(); st.Subscribed {
 		t.Fatalf("zero feedState must not report subscribed: %+v", st)
@@ -425,12 +446,15 @@ func TestBinanceSubscribeTickers_MockWS(t *testing.T) {
 }
 
 func TestBybitSubscribeTickers_ChunkingHeartbeatAndDeltaMerge(t *testing.T) {
+	t.Parallel()
 	var (
-		mu          sync.Mutex
-		subChunks   [][]string
-		clientPings int
-		pongReplies int
+		mu            sync.Mutex
+		subChunks     [][]string
+		clientPings   int
+		pongReplies   int
+		heartbeatOnce sync.Once
 	)
+	heartbeatDone := make(chan struct{})
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
@@ -503,13 +527,21 @@ func TestBybitSubscribeTickers_ChunkingHeartbeatAndDeltaMerge(t *testing.T) {
 			case "ping":
 				mu.Lock()
 				clientPings++
+				doneNow := clientPings >= 1 && pongReplies == 1
 				mu.Unlock()
+				if doneNow {
+					heartbeatOnce.Do(func() { close(heartbeatDone) })
+				}
 				// Reply with Bybit's ping+ret_msg=pong shape; client must NOT echo pong back.
 				_ = conn.Write(ctx, websocket.MessageText, []byte(`{"success":true,"ret_msg":"pong","op":"ping"}`))
 			case "pong":
 				mu.Lock()
 				pongReplies++
+				doneNow := clientPings >= 1 && pongReplies == 1
 				mu.Unlock()
+				if doneNow {
+					heartbeatOnce.Do(func() { close(heartbeatDone) })
+				}
 			}
 		}
 	}))
@@ -544,16 +576,10 @@ func TestBybitSubscribeTickers_ChunkingHeartbeatAndDeltaMerge(t *testing.T) {
 		}
 	}
 
-	// Wait briefly for at least one client heartbeat ping and one pong reply to server ping.
-	waitDeadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(waitDeadline) {
-		mu.Lock()
-		pings, pongs := clientPings, pongReplies
-		mu.Unlock()
-		if pings >= 1 && pongs == 1 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	// Wait for at least one client heartbeat ping and one pong reply to server ping.
+	select {
+	case <-heartbeatDone:
+	case <-time.After(2 * time.Second):
 	}
 
 	cancel()
@@ -599,6 +625,7 @@ func TestBybitSubscribeTickers_ChunkingHeartbeatAndDeltaMerge(t *testing.T) {
 }
 
 func TestBybitSubscribeTickers_SubscribeRejectedReconnects(t *testing.T) {
+	t.Parallel()
 	var attempts atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)

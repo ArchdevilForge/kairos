@@ -31,6 +31,7 @@ func passInput() GateInput {
 }
 
 func TestEvaluateBehaviorGate_Table(t *testing.T) {
+	t.Parallel()
 	cfg := DefaultBehaviorGateConfig()
 
 	cases := []struct {
@@ -134,6 +135,7 @@ func TestEvaluateBehaviorGate_Table(t *testing.T) {
 }
 
 func TestEvaluateBehaviorGate_Disabled(t *testing.T) {
+	t.Parallel()
 	cfg := DefaultBehaviorGateConfig()
 	cfg.Enabled = false
 	in := passInput()
@@ -149,6 +151,7 @@ func TestEvaluateBehaviorGate_Disabled(t *testing.T) {
 // GATE_COOLDOWN 拦截。fixture 时间取画像中 ZEC 高频时段(晚间窗口内,
 // 排除窗口规则干扰,单独验证 cooldown)。
 func TestZECRevengeReplay(t *testing.T) {
+	t.Parallel()
 	cfg := DefaultBehaviorGateConfig()
 	lossAt := eveningTime(20, 0) // 亏损平仓
 	reentries := []time.Time{
@@ -175,6 +178,7 @@ func TestZECRevengeReplay(t *testing.T) {
 // TestAfternoonWindowReplay 回放画像结论 5: 12:00–18:00 PF 0.21 时段
 // 的 ticket 必须 live_eligible=false。
 func TestAfternoonWindowReplay(t *testing.T) {
+	t.Parallel()
 	cfg := DefaultBehaviorGateConfig()
 	for _, hour := range []int{12, 14, 16, 17} {
 		in := passInput()
@@ -190,6 +194,7 @@ func TestAfternoonWindowReplay(t *testing.T) {
 }
 
 func TestPhase1LeverageHardCaps(t *testing.T) {
+	t.Parallel()
 	cfg := DefaultBehaviorGateConfig()
 
 	// BTC 10x passes, 12x rejected
@@ -218,6 +223,7 @@ func TestPhase1LeverageHardCaps(t *testing.T) {
 }
 
 func TestPhase1DualTrackCooldown(t *testing.T) {
+	t.Parallel()
 	cfg := DefaultBehaviorGateConfig()
 
 	// Track A: early unlock via NewStructuralConfirm15m1h or SECOND_WAVE
@@ -254,6 +260,7 @@ func TestPhase1DualTrackCooldown(t *testing.T) {
 }
 
 func TestPhase1AuditExitMatrix(t *testing.T) {
+	t.Parallel()
 	open := eveningTime(20, 0)
 
 	// 1. Protective stop <5m => compliant, 0% violation misclassification, scores +1.0
@@ -361,6 +368,7 @@ func TestPhase1AuditExitMatrix(t *testing.T) {
 //   - A1 unlabeled ticket (>=4th on same symbol without SetupPoint) downgrades to warning only, never blocks.
 //   - A4 STRATEGY §12 relapse patterns (上头反手 / 连错刷单 / 亏后加码) emit factual warnings and NEVER block.
 func TestPhase3b_A1UnlabeledDowngradeAndA4RelapseWarnings(t *testing.T) {
+	t.Parallel()
 	cfg := DefaultBehaviorGateConfig()
 
 	cases := []struct {

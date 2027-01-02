@@ -8,6 +8,7 @@ import (
 )
 
 func TestEnrichOKXFunding_EmptySymbols(t *testing.T) {
+	t.Parallel()
 	tickers := map[string]*types.Ticker{
 		"BTC/USDT:USDT": {Symbol: "BTC/USDT:USDT"},
 	}
@@ -18,6 +19,7 @@ func TestEnrichOKXFunding_EmptySymbols(t *testing.T) {
 }
 
 func TestOKXEnrichFunding_Direct(t *testing.T) {
+	t.Parallel()
 	tickers := map[string]*types.Ticker{
 		"BTC/USDT:USDT": {Symbol: "BTC/USDT:USDT"},
 	}

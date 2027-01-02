@@ -17,6 +17,7 @@ import (
 )
 
 func TestParseFloat(t *testing.T) {
+	t.Parallel()
 	if parseFloat("1.5") != 1.5 {
 		t.Fatal("parseFloat 1.5")
 	}
@@ -29,12 +30,14 @@ func TestParseFloat(t *testing.T) {
 }
 
 func TestBinanceSymbol(t *testing.T) {
+	t.Parallel()
 	if got := binanceSymbol("BTC/USDT:USDT"); got != "BTCUSDT" {
 		t.Fatalf("got %q", got)
 	}
 }
 
 func TestToCanonicalBinance(t *testing.T) {
+	t.Parallel()
 	if got := toCanonicalBinance("ETHUSDT"); got != "ETH/USDT:USDT" {
 		t.Fatalf("got %q", got)
 	}
@@ -44,6 +47,7 @@ func TestToCanonicalBinance(t *testing.T) {
 }
 
 func TestExchangeNew_Unknown(t *testing.T) {
+	t.Parallel()
 	_, err := New("unknown")
 	if err == nil {
 		t.Fatal("expected error")
@@ -51,6 +55,7 @@ func TestExchangeNew_Unknown(t *testing.T) {
 }
 
 func TestExchangeNew_Known(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"okx", "binance", "bybit"} {
 		ex, err := New(name)
 		if err != nil {
@@ -64,6 +69,7 @@ func TestExchangeNew_Known(t *testing.T) {
 }
 
 func TestToCanonicalBybit(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		in   string
 		want string
@@ -86,6 +92,7 @@ func TestToCanonicalBybit(t *testing.T) {
 }
 
 func TestChunkBybitSubscribeArgs(t *testing.T) {
+	t.Parallel()
 	args := make([]string, 25)
 	for i := range args {
 		args[i] = fmt.Sprintf("tickers.SYM%02dUSDT", i)
@@ -102,6 +109,7 @@ func TestChunkBybitSubscribeArgs(t *testing.T) {
 }
 
 func TestBybitFetchOHLCV_LimitClamp(t *testing.T) {
+	t.Parallel()
 	var limits []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		limits = append(limits, r.URL.Query().Get("limit"))
@@ -136,6 +144,7 @@ func TestBybitFetchOHLCV_LimitClamp(t *testing.T) {
 }
 
 func TestBybitFetchTickers_AllowlistAndFallback(t *testing.T) {
+	t.Parallel()
 	var failInst atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -416,6 +425,7 @@ func TestFilterBybitTop100Universe(t *testing.T) {
 }
 
 func TestBundledBitlanglangSnapshotIntegrity(t *testing.T) {
+	t.Parallel()
 	// Original 30 public bundled traders remain intact.
 	orig := BundledTraderList("all")
 	if len(orig.Traders) != 30 {

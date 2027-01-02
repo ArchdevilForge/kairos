@@ -21,16 +21,16 @@ func TestCoinGlassUsePython_DefaultOffWithSiblingDecrypt(t *testing.T) {
 	workspace := t.TempDir()
 	kairosDir := filepath.Join(workspace, "kairos")
 	siblingDir := filepath.Join(workspace, "coinglass-decrypt")
-	if err := os.MkdirAll(kairosDir, 0o755); err != nil {
+	if err := os.MkdirAll(kairosDir, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(siblingDir, 0o755); err != nil {
+	if err := os.MkdirAll(siblingDir, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(kairosDir, "go.mod"), []byte("module example.com/kairos\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(kairosDir, "go.mod"), []byte("module example.com/kairos\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(siblingDir, "decrypt.py"), []byte("# stub\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(siblingDir, "decrypt.py"), []byte("# stub\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -93,12 +93,12 @@ func TestFetchCoinGlassViaPython_StripsSecretEnvInSubprocess(t *testing.T) {
 	}
 
 	decryptRoot := t.TempDir()
-	if err := os.WriteFile(filepath.Join(decryptRoot, "decrypt.py"), []byte("# stub\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(decryptRoot, "decrypt.py"), []byte("# stub\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	scriptPath := filepath.Join(t.TempDir(), "dump_env.py")
 	scriptBody := "import json, os\nprint(json.dumps({'data': dict(os.environ)}))\n"
-	if err := os.WriteFile(scriptPath, []byte(scriptBody), 0o755); err != nil {
+	if err := os.WriteFile(scriptPath, []byte(scriptBody), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -134,7 +134,7 @@ func TestFetchCoinGlassViaPython_StripsSecretEnvInSubprocess(t *testing.T) {
 
 func TestResolveCoinGlassDecryptRoot_FromEnv(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "decrypt.py"), []byte("# stub\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "decrypt.py"), []byte("# stub\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv(envCoinGlassDecrypt, root)
@@ -152,7 +152,7 @@ func TestFetchMarketCapMap_LivePython(t *testing.T) {
 	if decrypt == "" {
 		decrypt = filepath.Clean(filepath.Join(findKairosRoot(), "..", "coinglass-decrypt"))
 	}
-	if _, err := os.Stat(filepath.Join(decrypt, "decrypt.py")); err != nil {
+	if _, err := os.Stat(filepath.Join(filepath.Clean(decrypt), "decrypt.py")); err != nil { //nolint:gosec // G703: test checks local decrypt helper path
 		t.Skip("coinglass-decrypt not available; set KAIROS_COINGLASS_DECRYPT")
 	}
 	t.Setenv(envCoinGlassDecrypt, decrypt)

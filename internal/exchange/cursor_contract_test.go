@@ -13,6 +13,7 @@ import (
 // Each adapter must translate it to its native query parameter.
 
 func TestBinanceOHLCVCursor_UsesExclusiveEndTime(t *testing.T) {
+	t.Parallel()
 	var gotQuery map[string][]string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "klines") {
@@ -38,6 +39,7 @@ func TestBinanceOHLCVCursor_UsesExclusiveEndTime(t *testing.T) {
 }
 
 func TestBybitOHLCVCursor_UsesExclusiveEnd(t *testing.T) {
+	t.Parallel()
 	var gotQuery map[string][]string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "kline") {
@@ -66,6 +68,7 @@ func TestBybitOHLCVCursor_UsesExclusiveEnd(t *testing.T) {
 }
 
 func TestOKXOHLCVCursor_UsesAfterOnHistoryPath(t *testing.T) {
+	t.Parallel()
 	var gotPath string
 	var gotQuery map[string][]string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -98,6 +101,7 @@ func TestOKXOHLCVCursor_UsesAfterOnHistoryPath(t *testing.T) {
 // Real zero values must survive as present optional metrics.
 
 func TestBinanceTickers_PreserveZeroChangeAndFunding(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.Contains(r.URL.Path, "ticker/24hr"):
@@ -133,6 +137,7 @@ func TestBinanceTickers_PreserveZeroChangeAndFunding(t *testing.T) {
 }
 
 func TestBybitTickers_PreserveZeroOptionalMetrics(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"retCode": 0,
@@ -163,6 +168,7 @@ func TestBybitTickers_PreserveZeroOptionalMetrics(t *testing.T) {
 }
 
 func TestTickers_AbsentOptionalMetricsStayNil(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"retCode": 0,

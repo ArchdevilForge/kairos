@@ -168,12 +168,13 @@ func unpadPKCS7(b []byte) ([]byte, error) {
 	if len(b) == 0 {
 		return nil, fmt.Errorf("empty data")
 	}
-	n := int(b[len(b)-1])
+	padByte := b[len(b)-1]
+	n := int(padByte)
 	if n == 0 || n > len(b) {
 		return nil, fmt.Errorf("invalid PKCS7 padding length %d", n)
 	}
 	for _, v := range b[len(b)-n:] {
-		if v != byte(n) {
+		if v != padByte {
 			return nil, fmt.Errorf("invalid PKCS7 padding")
 		}
 	}
@@ -276,7 +277,7 @@ func deriveKey0(v, reqURL, cacheTs, timeHeader string) (string, error) {
 	case "1":
 		parsed, err := url.Parse(reqURL)
 		if err != nil {
-			return "", fmt.Errorf("v=1 invalid url: %v", err)
+			return "", fmt.Errorf("v=1 invalid url: %w", err)
 		}
 		constant = parsed.Path
 		if constant == "" {

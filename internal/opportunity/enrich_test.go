@@ -47,6 +47,7 @@ func (m mockOHLCV) FetchOHLCV(_ context.Context, symbol, timeframe string, limit
 }
 
 func TestEnrichAndEvaluate_ProducesTickets(t *testing.T) {
+	t.Parallel()
 	j := testJournal(t)
 	s := NewService(j, DefaultConfig())
 	evt := types.AnomalyEvent{
@@ -88,6 +89,7 @@ func TestEnrichAndEvaluate_ProducesTickets(t *testing.T) {
 }
 
 func TestEnrichAndEvaluate_SpreadFailClosed(t *testing.T) {
+	t.Parallel()
 	s := NewService(testJournal(t), DefaultConfig())
 	evt := types.AnomalyEvent{
 		EventType: "market_impulse", EventID: "sp-1", Timestamp: 1,
@@ -113,6 +115,7 @@ func TestEnrichAndEvaluate_SpreadFailClosed(t *testing.T) {
 }
 
 func TestEnrichAndEvaluate_FetchFailClosed(t *testing.T) {
+	t.Parallel()
 	s := NewService(testJournal(t), DefaultConfig())
 	fail := ohlcvFunc(func(ctx context.Context, symbol, timeframe string, limit int, beforeMs int64) ([]types.Candle, error) {
 		return nil, fmt.Errorf("boom")
@@ -135,6 +138,7 @@ func TestEnrichAndEvaluate_FetchFailClosed(t *testing.T) {
 }
 
 func TestWatchAndEnrich_RefreshesUniverseBars5mSnapshot(t *testing.T) {
+	t.Parallel()
 	j := testJournal(t)
 	cfgSvc := DefaultConfig()
 	cfgSvc.SessionTTLSeconds = 60

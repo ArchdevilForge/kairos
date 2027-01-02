@@ -37,7 +37,7 @@ func fetchCoinGlassViaPython(ctx context.Context, path string, params map[string
 
 	python := resolveCoinGlassPython(decryptRoot)
 	paramStr := encodeCoinGlassParams(params)
-	cmd := exec.CommandContext(ctx, python, script, "--path", path, "--params", paramStr, "--timeout", fmt.Sprintf("%d", int(timeout.Seconds())))
+	cmd := exec.CommandContext(ctx, python, script, "--path", path, "--params", paramStr, "--timeout", fmt.Sprintf("%d", int(timeout.Seconds()))) //nolint:gosec // G204: invokes local coinglass decrypt helper script
 	cmd.Env = buildCoinGlassPythonEnv(decryptRoot)
 
 	var stderr bytes.Buffer
@@ -94,7 +94,7 @@ func coinGlassUsePython() bool {
 
 func resolveCoinGlassDecryptRoot() string {
 	if p := strings.TrimSpace(os.Getenv(envCoinGlassDecrypt)); p != "" {
-		if st, err := os.Stat(filepath.Join(p, "decrypt.py")); err == nil && !st.IsDir() {
+		if st, err := os.Stat(filepath.Join(filepath.Clean(p), "decrypt.py")); err == nil && !st.IsDir() { //nolint:gosec // G703: explicit KAIROS_COINGLASS_DECRYPT env dir
 			return p
 		}
 		return ""

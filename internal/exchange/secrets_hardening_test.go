@@ -26,7 +26,7 @@ func TestSaveReadonlyKeys_RejectsControlCharacters(t *testing.T) {
 	if err := SaveBybitReadonlyKeys("valid_key_1234", "valid_sec_5678"); err != nil {
 		t.Fatalf("seed SaveBybitReadonlyKeys: %v", err)
 	}
-	origBytes, err := os.ReadFile(secretsPath)
+	origBytes, err := os.ReadFile(secretsPath) //nolint:gosec // G304: reads temp test secrets.env path
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestSaveReadonlyKeys_RejectsControlCharacters(t *testing.T) {
 		}
 	}
 
-	afterBytes, err := os.ReadFile(secretsPath)
+	afterBytes, err := os.ReadFile(secretsPath) //nolint:gosec // G304: reads temp test secrets.env path
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestSaveReadonlyKeys_RejectsSymlink(t *testing.T) {
 		t.Fatalf("SaveProxyURL on symlink = %v, want ErrSecretsSymlink", err)
 	}
 
-	got, err := os.ReadFile(target)
+	got, err := os.ReadFile(target) //nolint:gosec // G304: reads temp test symlink target
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,11 +137,11 @@ func TestSaveReadonlyKeys_ConcurrentAtomicWritesAndPermissions(t *testing.T) {
 	}
 	secretsDir := filepath.Dir(secretsPath)
 	// Pre-create with permissive mode to verify 0o700 enforcement.
-	if err := os.MkdirAll(secretsDir, 0o755); err != nil {
+	if err := os.MkdirAll(secretsDir, 0o755); err != nil { //nolint:gosec // G301: intentionally creates permissive 0o755 dir to verify 0o700 enforcement
 		t.Fatal(err)
 	}
 	if runtime.GOOS != "windows" {
-		if err := os.Chmod(secretsDir, 0o755); err != nil {
+		if err := os.Chmod(secretsDir, 0o755); err != nil { //nolint:gosec // G302: intentionally sets permissive 0o755 dir to verify 0o700 enforcement
 			t.Fatal(err)
 		}
 	}
@@ -244,7 +244,7 @@ func TestGetRedactedProxyURL_AndEnvPrecedence(t *testing.T) {
 	if err := SetProxyURL("http://alice:supersecret@proxy.example.com:8080"); err != nil {
 		t.Fatal(err)
 	}
-	if got := GetRedactedProxyURL(); got != "http://alice:xxxxx@proxy.example.com:8080" {
+	if got := GetRedactedProxyURL(); got != "http://alice:xxxxx@proxy.example.com:8080" { //nolint:gosec // G101: dummy redacted proxy URL fixture
 		t.Fatalf("GetRedactedProxyURL() = %q, want redacted URL", got)
 	}
 	if strings.Contains(GetRedactedProxyURL(), "supersecret") {

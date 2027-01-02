@@ -9,6 +9,7 @@ import (
 )
 
 func TestNewPriceVelocityDetector_Defaults(t *testing.T) {
+	t.Parallel()
 	d := NewPriceVelocityDetector(types.PriceVelocityConfig{Enabled: true})
 	if !d.enabled {
 		t.Fatal("expected enabled")
@@ -22,6 +23,7 @@ func TestNewPriceVelocityDetector_Defaults(t *testing.T) {
 }
 
 func TestPriceVelocityDetector_OnTickerNilPrice(t *testing.T) {
+	t.Parallel()
 	d := NewPriceVelocityDetector(types.PriceVelocityConfig{Enabled: true})
 	d.OnTicker(context.Background(), types.Ticker{Symbol: "BTC/USDT:USDT"})
 	select {
@@ -32,6 +34,7 @@ func TestPriceVelocityDetector_OnTickerNilPrice(t *testing.T) {
 }
 
 func TestFuturesMetricsDetector_OpenInterestChange(t *testing.T) {
+	t.Parallel()
 	d := NewFuturesMetricsDetector(types.FuturesMetricsConfig{
 		Enabled: true,
 		OpenInterest: types.OIConfig{
@@ -55,6 +58,7 @@ func TestFuturesMetricsDetector_OpenInterestChange(t *testing.T) {
 }
 
 func TestFuturesMetricsDetector_FundingRateAnomaly(t *testing.T) {
+	t.Parallel()
 	d := NewFuturesMetricsDetector(types.FuturesMetricsConfig{
 		Enabled: true,
 		FundingRate: types.FundingRateConfig{
@@ -79,6 +83,7 @@ func TestFuturesMetricsDetector_FundingRateAnomaly(t *testing.T) {
 }
 
 func TestLongShortRatioDetector_EmitsOnExtreme(t *testing.T) {
+	t.Parallel()
 	d := NewLongShortRatioDetector(types.LongShortRatioConfig{
 		Enabled:           true,
 		AbsThreshold:      80,
@@ -96,6 +101,7 @@ func TestLongShortRatioDetector_EmitsOnExtreme(t *testing.T) {
 }
 
 func TestLiquidationDetector_EmitsOnThreshold(t *testing.T) {
+	t.Parallel()
 	d := NewLiquidationDetector(types.LiquidationConfig{
 		Enabled:           true,
 		AbsThresholdUsd:   500_000,
@@ -113,6 +119,7 @@ func TestLiquidationDetector_EmitsOnThreshold(t *testing.T) {
 }
 
 func TestResonanceScorer_MultiDimension(t *testing.T) {
+	t.Parallel()
 	rs := NewResonanceScorer(types.ResonanceScorerConfig{
 		Enabled:         true,
 		MinScore:        55,
@@ -145,6 +152,7 @@ func TestResonanceScorer_MultiDimension(t *testing.T) {
 }
 
 func TestNewEvent(t *testing.T) {
+	t.Parallel()
 	evt := NewEvent("BTC/USDT:USDT", "price_velocity", "HIGH", map[string]any{"x": 1})
 	if evt.Symbol != "BTC/USDT:USDT" || evt.EventType != "price_velocity" {
 		t.Fatalf("unexpected event: %+v", evt)
@@ -159,6 +167,7 @@ func fptr(v float64) *float64 { return &v }
 // The spike ratio must be push-frequency invariant: the same underlying
 // volume flow sampled at 2s vs 10s intervals should produce ~the same ratio.
 func TestVolumeSpike_RatioIndependentOfPushFrequency(t *testing.T) {
+	t.Parallel()
 	ratioFor := func(tickInterval float64) float64 {
 		d := NewVolumeSpikeDetector(types.VolumeSpikeConfig{
 			Enabled: true, Multiplier: 3.0, WindowMinutes: 10, MinHistorySeconds: 60,
@@ -205,6 +214,7 @@ func TestVolumeSpike_RatioIndependentOfPushFrequency(t *testing.T) {
 
 // Absent optional metrics must not fabricate detector input.
 func TestFuturesMetrics_NilMetricsProduceNoEvents(t *testing.T) {
+	t.Parallel()
 	d := NewFuturesMetricsDetector(types.FuturesMetricsConfig{
 		Enabled:      true,
 		OpenInterest: types.OIConfig{Enabled: true, MinChangePct: 5},
@@ -262,6 +272,7 @@ func makeSyntheticBars(startTS, stepSec int64, count int, base, stepDelta, range
 }
 
 func TestSymbolSector(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"BTC/USDT:USDT": "Major",
 		"SOL/USDT:USDT": "L1",
@@ -281,6 +292,7 @@ func TestSymbolSector(t *testing.T) {
 }
 
 func TestScreenerEngine_EndToEndAndHelpers(t *testing.T) {
+	t.Parallel()
 	now := time.Now().UTC().Truncate(time.Hour)
 	evalTS := now.Unix()
 	bars4hBTC := makeSyntheticBars(evalTS-60*screener4hSec, screener4hSec, 60, 90000, 100, 400, 50_000_000)
@@ -356,6 +368,7 @@ func TestScreenerEngine_EndToEndAndHelpers(t *testing.T) {
 }
 
 func TestInPlayScanner_EndToEndAndHelpers(t *testing.T) {
+	t.Parallel()
 	baseTime := time.Unix(1750000200, 0).UTC()
 	evalTS := (baseTime.Unix() / 300) * 300
 	btc15m := makeSyntheticBars(evalTS-100*inPlay15mSec, inPlay15mSec, 100, 90000, 5, 100, 20_000_000)

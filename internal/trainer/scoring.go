@@ -436,17 +436,18 @@ func EvaluateReveal(
 			longR, shortR = computeLongShortMechR(sc.Symbol, entryReal, sc.ATR15mPct/100.0, revealFuture)
 		}
 		bestSideR := math.Max(longR, shortR)
-		if mechOut.NetR <= -0.5 || mechOut.StopHitFirst || bestSideR < 0.3 {
+		switch {
+		case mechOut.NetR <= -0.5 || mechOut.StopHitFirst || bestSideR < 0.3:
 			postScore.PassVerdict = PassVerdictCorrectDodge
 			postScore.SubScores.Patience = 1.0
 			postScore.PassNote = "精准管住手：该切面反事实无正期望或先打止损，防守满分"
 			nextConsecAMiss = 0
-		} else if mechOut.NetR < 0.3 && bestSideR < 1.2 {
+		case mechOut.NetR < 0.3 && bestSideR < 1.2:
 			postScore.PassVerdict = PassVerdictCorrectFlat
 			postScore.SubScores.Patience = 0.75
 			postScore.PassNote = "合理观望：无明显结构优势"
 			nextConsecAMiss = 0
-		} else if pbHistorical.Matched && pbHistorical.Grade == "A" && mechOut.NetR >= 1.5 && mechOut.MaxRealizableR >= 2.0 {
+		case pbHistorical.Matched && pbHistorical.Grade == "A" && mechOut.NetR >= 1.5 && mechOut.MaxRealizableR >= 2.0:
 			nextConsecAMiss++
 			if nextConsecAMiss >= 3 {
 				postScore.PassVerdict = PassVerdictParalysis
@@ -457,7 +458,7 @@ func EvaluateReveal(
 				postScore.SubScores.Patience = 0.8 // single miss does NOT penalize process score
 				postScore.PassNote = fmt.Sprintf("错失 A 级行情 (+%.2fR)，单次护手免扣分，已计入 FearIndex (%d/3)", mechOut.NetR, nextConsecAMiss)
 			}
-		} else {
+		default:
 			postScore.PassVerdict = PassVerdictExempt
 			postScore.SubScores.Patience = 0.9
 			postScore.PassNote = "流程条件未完整触发，弃权免责"

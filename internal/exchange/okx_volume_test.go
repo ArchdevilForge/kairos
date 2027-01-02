@@ -3,6 +3,7 @@ package exchange
 import "testing"
 
 func TestOKXUSDTQuoteVolume(t *testing.T) {
+	t.Parallel()
 	if got := okxUSDTQuoteVolume(100, 65000); got != 6_500_000 {
 		t.Fatalf("got %v want 6500000", got)
 	}
@@ -12,6 +13,7 @@ func TestOKXUSDTQuoteVolume(t *testing.T) {
 }
 
 func TestOKXIsCryptoUSDTSwap(t *testing.T) {
+	t.Parallel()
 	if !okxIsCryptoUSDTSwap("BTC-USDT-SWAP", nil) {
 		t.Fatal("nil set should allow all")
 	}

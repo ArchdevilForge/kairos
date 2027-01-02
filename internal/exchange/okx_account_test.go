@@ -6,6 +6,7 @@ import (
 )
 
 func TestNormalizeOKXPositionSide(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		rawPosSide string
@@ -33,6 +34,7 @@ func TestNormalizeOKXPositionSide(t *testing.T) {
 }
 
 func TestBuildOKXOpenPositions(t *testing.T) {
+	t.Parallel()
 	ctVals := map[string]float64{
 		"BTC-USDT-SWAP": 0.01,
 		"ETH-USDT-SWAP": 0.1,

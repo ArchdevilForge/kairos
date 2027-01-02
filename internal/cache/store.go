@@ -53,7 +53,7 @@ func Open(path string) (*Store, error) {
 			return nil, fmt.Errorf("cache mkdir %s: %w", dir, err)
 		}
 		if dir != "." && dir != string(filepath.Separator) {
-			if err := os.Chmod(dir, 0o700); err != nil {
+			if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: directory requires owner execute bit (0o700)
 				return nil, fmt.Errorf("cache chmod %s: %w", dir, err)
 			}
 		}
@@ -650,7 +650,7 @@ func (s *Store) GetKlinesForSource(ctx context.Context, symbol, tf, source strin
 		clauses = append(clauses, "time_sec < ?")
 		args = append(args, beforeSec)
 	}
-	q := `SELECT time_sec, open, high, low, close, volume, quote_vol FROM klines WHERE ` + strings.Join(clauses, " AND ")
+	q := `SELECT time_sec, open, high, low, close, volume, quote_vol FROM klines WHERE ` + strings.Join(clauses, " AND ") //nolint:gosec // G202: static parameterized WHERE clauses
 	if source == "" {
 		q += ` GROUP BY time_sec`
 	}
@@ -680,7 +680,7 @@ func (s *Store) GetKlinesUpToForSource(ctx context.Context, symbol, tf, source s
 		clauses = append(clauses, "source = ?")
 		args = append(args, source)
 	}
-	q := `SELECT time_sec, open, high, low, close, volume, quote_vol FROM klines WHERE ` + strings.Join(clauses, " AND ")
+	q := `SELECT time_sec, open, high, low, close, volume, quote_vol FROM klines WHERE ` + strings.Join(clauses, " AND ") //nolint:gosec // G202: static parameterized WHERE clauses
 	if source == "" {
 		q += ` GROUP BY time_sec`
 	}
@@ -707,7 +707,7 @@ func (s *Store) GetKlinesRangeForSource(ctx context.Context, symbol, tf, source 
 		clauses = append(clauses, "source = ?")
 		args = append(args, source)
 	}
-	q := `SELECT time_sec, open, high, low, close, volume, quote_vol FROM klines WHERE ` + strings.Join(clauses, " AND ")
+	q := `SELECT time_sec, open, high, low, close, volume, quote_vol FROM klines WHERE ` + strings.Join(clauses, " AND ") //nolint:gosec // G202: static parameterized WHERE clauses
 	if source == "" {
 		q += ` GROUP BY time_sec`
 	}
@@ -1025,7 +1025,7 @@ func (s *Store) listTradeFills(ctx context.Context, exchange, symbol string, opt
 		commission, commission_asset, realized_pnl, time_ms, trade_id
 		FROM trade_fills`
 	if len(clauses) > 0 {
-		q += " WHERE " + strings.Join(clauses, " AND ")
+		q += " WHERE " + strings.Join(clauses, " AND ") //nolint:gosec // G202: static parameterized WHERE clauses
 	}
 	if opt.NewestFirst {
 		q += " ORDER BY time_ms DESC, fill_id DESC"
@@ -1104,6 +1104,7 @@ func (s *Store) ListTradeFillsByTradeIDsForExchange(ctx context.Context, exchang
 		for _, id := range chunk {
 			args = append(args, id)
 		}
+		//nolint:gosec // G202: placeholders contains only static "?" tokens
 		rows, err := s.readDB.QueryContext(ctx, `
 			SELECT exchange, fill_id, order_id, symbol, side, position_side, price, qty, quote_qty,
 				commission, commission_asset, realized_pnl, time_ms, trade_id
@@ -1411,7 +1412,7 @@ func (s *Store) listSyncedTrades(ctx context.Context, exchange, symbol string, o
 		status, linked_ticket_id, gate_code
 		FROM synced_trades`
 	if len(clauses) > 0 {
-		q += " WHERE " + strings.Join(clauses, " AND ")
+		q += " WHERE " + strings.Join(clauses, " AND ") //nolint:gosec // G202: static parameterized WHERE clauses
 	}
 	q += " ORDER BY entry_time_ms DESC, id DESC"
 	if opt.Limit > 0 {
@@ -1504,6 +1505,7 @@ func (s *Store) ListSyncedTradesByLinkedTicketsForExchange(ctx context.Context, 
 		for _, id := range chunk {
 			args = append(args, id)
 		}
+		//nolint:gosec // G202: placeholders contains only static "?" tokens
 		rows, err := s.readDB.QueryContext(ctx, `
 			SELECT exchange, id, symbol, direction, position_side, margin_mode, leverage,
 				entry_price, exit_price, qty, entry_time_ms, exit_time_ms,

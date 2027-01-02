@@ -66,8 +66,9 @@ func synthTrendAndChopSeries(startTS int64, count int, basePrice float64, mode s
 }
 
 func TestBlindProfileAndAntiLeakageInvariants(t *testing.T) {
-	rng := rand.New(rand.NewSource(42))
-	cursorTS := int64(1710483900) // 2024-03-15 06:25:00 UTC
+	t.Parallel()
+	rng := rand.New(rand.NewSource(42)) //nolint:gosec // G404: deterministic test RNG
+	cursorTS := int64(1710483900)       // 2024-03-15 06:25:00 UTC
 
 	seenAnchors := make(map[float64]bool)
 	for i := 0; i < 20; i++ {
@@ -111,6 +112,7 @@ func TestBlindProfileAndAntiLeakageInvariants(t *testing.T) {
 }
 
 func TestParseBinanceVisionZip(t *testing.T) {
+	t.Parallel()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	fw, err := zw.Create("FTTUSDT-5m-2022-10.csv")
@@ -235,6 +237,7 @@ func TestParseBinanceVisionZip(t *testing.T) {
 }
 
 func TestRiskPreviewInvariantsAndFeeR(t *testing.T) {
+	t.Parallel()
 	p := BlindProfile{Anchor: 100, RefPrice: 100, Scale: 1, Decimals: 2, Mirror: false}
 	// 0.3% tight stop on $100 bankroll, $3 risk -> notional $1000 -> 10x lev (exceeds 5x alt cap!) + 33% fee_R!
 	rp := ComputeRiskPreview("SOL/USDT:USDT", DecisionLong, 100.0, 99.7, 100.9, 3.0, 100.0, 0.0001, p)
@@ -259,6 +262,7 @@ func TestRiskPreviewInvariantsAndFeeR(t *testing.T) {
 }
 
 func TestFullStageGatedFlowDualLedgerAndToxicWinFreeze(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	startTS := int64(1704067200) // 2024-01-01 00:00:00 UTC
 
@@ -426,6 +430,7 @@ func TestFullStageGatedFlowDualLedgerAndToxicWinFreeze(t *testing.T) {
 }
 
 func TestWrongSideStopTargetRiskGatesAndRevealConsistency(t *testing.T) {
+	t.Parallel()
 	p := BlindProfile{Anchor: 100, RefPrice: 100, Scale: 1, Decimals: 2, Mirror: false, RevealBarsCount: 24}
 
 	// Wrong-side stop on Long & Short must flag GateNoStop + warning.
@@ -702,6 +707,7 @@ func TestOwnTradeProbeMechRSessionValidationAndMultiBlock(t *testing.T) {
 }
 
 func TestSeedFromLocalCacheMergesHTFHistoryZeroLookahead(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, err := cache.Open(filepath.Join(t.TempDir(), "cache.db"))
 	if err != nil {
@@ -815,6 +821,7 @@ func TestSeedFromLocalCacheMergesHTFHistoryZeroLookahead(t *testing.T) {
 }
 
 func TestValidatePackIDAndPackStoreContainment(t *testing.T) {
+	t.Parallel()
 	validIDs := []string{
 		"e2e-pack",
 		"unit-pack-v1",
@@ -870,14 +877,14 @@ func TestValidatePackIDAndPackStoreContainment(t *testing.T) {
 	}
 
 	// Reject symlinked pack directory under BaseDir in SavePack, ReadManifest, LoadScenarios, and ListPacks.
-	if err := os.MkdirAll(packsDir, 0o755); err != nil {
+	if err := os.MkdirAll(packsDir, 0o750); err != nil {
 		t.Fatal(err)
 	}
 	outsideDir := filepath.Join(root, "outside-pack")
-	if err := os.MkdirAll(outsideDir, 0o755); err != nil {
+	if err := os.MkdirAll(outsideDir, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(outsideDir, "manifest.json"), []byte(`{"pack_id":"sym-pack","version":"train_pack.v1"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(outsideDir, "manifest.json"), []byte(`{"pack_id":"sym-pack","version":"train_pack.v1"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outsideDir, filepath.Join(packsDir, "sym-pack")); err != nil {
@@ -904,6 +911,7 @@ func TestValidatePackIDAndPackStoreContainment(t *testing.T) {
 }
 
 func TestSeedFailFastOnInvalidPackID(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	ps := NewPackStore(filepath.Join(t.TempDir(), "packs"))
 	db, err := cache.Open(filepath.Join(t.TempDir(), "cache.db"))
@@ -981,7 +989,7 @@ func TestPackStoreSecurityHardening(t *testing.T) {
 		gz := gzip.NewWriter(&tampered)
 		_, _ = gz.Write([]byte(`{"id":"tampered","symbol":"BTC/USDT:USDT"}` + "\n"))
 		_ = gz.Close()
-		if err := os.WriteFile(filepath.Join(packsDir, "good-pack", "scenarios.jsonl.gz"), tampered.Bytes(), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(packsDir, "good-pack", "scenarios.jsonl.gz"), tampered.Bytes(), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := ps.LoadScenarios("good-pack"); err == nil || !strings.Contains(err.Error(), "sha256 mismatch") {
@@ -999,7 +1007,7 @@ func TestPackStoreSecurityHardening(t *testing.T) {
 				Version: PackFormatVersion,
 				SHA256:  badHash,
 			})
-			if err := os.WriteFile(filepath.Join(packsDir, "bad-hash-pack", "manifest.json"), raw, 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(packsDir, "bad-hash-pack", "manifest.json"), raw, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := ps.LoadScenarios("bad-hash-pack"); err == nil || !strings.Contains(err.Error(), "invalid pack manifest sha256") {
@@ -1017,11 +1025,11 @@ func TestPackStoreSecurityHardening(t *testing.T) {
 		}
 
 		packDir := filepath.Join(packsDir, "gzip-bomb")
-		if err := os.MkdirAll(packDir, 0o755); err != nil {
+		if err := os.MkdirAll(packDir, 0o750); err != nil {
 			t.Fatal(err)
 		}
 		scenPath := filepath.Join(packDir, "scenarios.jsonl.gz")
-		f, err := os.Create(scenPath)
+		f, err := os.Create(scenPath) //nolint:gosec // G304: test fixture inside t.TempDir()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1046,7 +1054,7 @@ func TestPackStoreSecurityHardening(t *testing.T) {
 			Version: PackFormatVersion,
 			SHA256:  hex.EncodeToString(hasher.Sum(nil)),
 		})
-		if err := os.WriteFile(filepath.Join(packDir, "manifest.json"), mBytes, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(packDir, "manifest.json"), mBytes, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := ps.LoadScenarios("gzip-bomb"); err == nil || !strings.Contains(err.Error(), "maximum uncompressed size") {
@@ -1056,11 +1064,11 @@ func TestPackStoreSecurityHardening(t *testing.T) {
 
 	t.Run("rejects_excess_scenario_count", func(t *testing.T) {
 		packDir := filepath.Join(packsDir, "too-many-scenarios")
-		if err := os.MkdirAll(packDir, 0o755); err != nil {
+		if err := os.MkdirAll(packDir, 0o750); err != nil {
 			t.Fatal(err)
 		}
 		scenPath := filepath.Join(packDir, "scenarios.jsonl.gz")
-		f, err := os.Create(scenPath)
+		f, err := os.Create(scenPath) //nolint:gosec // G304: test fixture inside t.TempDir()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1083,7 +1091,7 @@ func TestPackStoreSecurityHardening(t *testing.T) {
 			Version: PackFormatVersion,
 			SHA256:  hex.EncodeToString(hasher.Sum(nil)),
 		})
-		if err := os.WriteFile(filepath.Join(packDir, "manifest.json"), mBytes, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(packDir, "manifest.json"), mBytes, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := ps.LoadScenarios("too-many-scenarios"); err == nil || !strings.Contains(err.Error(), "maximum scenario count") {
@@ -1093,11 +1101,11 @@ func TestPackStoreSecurityHardening(t *testing.T) {
 
 	t.Run("rejects_oversized_manifest", func(t *testing.T) {
 		packDir := filepath.Join(packsDir, "big-manifest")
-		if err := os.MkdirAll(packDir, 0o755); err != nil {
+		if err := os.MkdirAll(packDir, 0o750); err != nil {
 			t.Fatal(err)
 		}
 		big := bytes.Repeat([]byte(" "), int(maxManifestBytes)+1)
-		if err := os.WriteFile(filepath.Join(packDir, "manifest.json"), big, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(packDir, "manifest.json"), big, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := ps.ReadManifest("big-manifest"); err == nil || !strings.Contains(err.Error(), "exceeds maximum size") {
@@ -1107,11 +1115,11 @@ func TestPackStoreSecurityHardening(t *testing.T) {
 
 	t.Run("rejects_symlinked_pack_files", func(t *testing.T) {
 		outside := filepath.Join(root, "outside-secret.json")
-		if err := os.WriteFile(outside, []byte(`{"pack_id":"file-sym","version":"train_pack.v1"}`), 0o644); err != nil {
+		if err := os.WriteFile(outside, []byte(`{"pack_id":"file-sym","version":"train_pack.v1"}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 		packDir := filepath.Join(packsDir, "file-sym-manifest")
-		if err := os.MkdirAll(packDir, 0o755); err != nil {
+		if err := os.MkdirAll(packDir, 0o750); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.Symlink(outside, filepath.Join(packDir, "manifest.json")); err != nil {

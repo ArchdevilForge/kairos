@@ -441,7 +441,10 @@ func (s *Server) handleListTraders(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if len(pinned) > 0 {
-			deduped = append(pinned, rest...)
+			combined := make([]exchange.TraderProfile, 0, len(pinned)+len(rest))
+			combined = append(combined, pinned...)
+			combined = append(combined, rest...)
+			deduped = combined
 		}
 	}
 	total := len(deduped)
@@ -757,11 +760,12 @@ func (s *Server) handleImportTrader(w http.ResponseWriter, r *http.Request) {
 
 		roiPct, hasROI := parseImportFloatOptional(item.ROIPct)
 		if !hasROI {
-			if margin > 0 {
+			switch {
+			case margin > 0:
 				roiPct = (pnl / margin) * 100.0
-			} else if side == "long" {
+			case side == "long":
 				roiPct = ((exitPx - entryPx) / entryPx) * 100.0 * lev
-			} else {
+			default:
 				roiPct = ((entryPx - exitPx) / entryPx) * 100.0 * lev
 			}
 		}

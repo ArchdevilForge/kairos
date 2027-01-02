@@ -32,9 +32,10 @@ const (
 )
 
 type accountSyncCall struct {
-	done chan struct{}
-	resp AccountSyncResponse
-	err  error
+	done    chan struct{}
+	resp    AccountSyncResponse
+	err     error
+	waiters int
 }
 
 // Server exposes the local loopback HTTP & WebSocket API for Kairos Desk.
@@ -1382,6 +1383,19 @@ func (s *Server) handleAccountSync(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// InFlightSyncCallers returns the number of callers currently awaiting an in-flight account sync for exchangeName.
+func (s *Server) InFlightSyncCallers(exchangeName string) int {
+	s.syncMu.Lock()
+	defer s.syncMu.Unlock()
+	if s.syncInFlight == nil {
+		return 0
+	}
+	if call := s.syncInFlight[exchangeName]; call != nil {
+		return call.waiters
+	}
+	return 0
+}
+
 func (s *Server) runAccountSync(
 	ctx context.Context,
 	force bool,
@@ -1431,7 +1445,7 @@ func (s *Server) runAccountSync(
 				}, 0, "", nil
 			}
 		}
-		call = &accountSyncCall{done: make(chan struct{})}
+		call = &accountSyncCall{done: make(chan struct{}), waiters: 1}
 		s.syncInFlight[exName] = call
 		s.bgWG.Add(1)
 		go func(c *accountSyncCall, exchangeName string, client exchange.AccountClient) {
@@ -1480,6 +1494,8 @@ func (s *Server) runAccountSync(
 			close(c.done)
 			s.syncMu.Unlock()
 		}(call, exName, acctClient)
+	} else {
+		call.waiters++
 	}
 	s.syncMu.Unlock()
 

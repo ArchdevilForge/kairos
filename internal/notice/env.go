@@ -105,11 +105,12 @@ func ExtractTriggerFacts(evt types.AnomalyEvent) (types.NoticeTriggerFacts, bool
 			}
 		}
 		dimText := strings.Join(facts.Dimensions, ", ")
-		if len(subFacts) > 0 {
+		switch {
+		case len(subFacts) > 0:
 			facts.FactSummary = fmt.Sprintf("%d 维异动共振（%s）", facts.DimensionCount, strings.Join(subFacts, "；"))
-		} else if dimText != "" {
+		case dimText != "":
 			facts.FactSummary = fmt.Sprintf("%d 维异动共振（%s）", facts.DimensionCount, dimText)
-		} else {
+		default:
 			facts.FactSummary = fmt.Sprintf("%d 维异动共振", facts.DimensionCount)
 		}
 

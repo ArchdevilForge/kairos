@@ -144,6 +144,7 @@ func TestBybitTradablePerpCatalogMetadataAndResolve(t *testing.T) {
 }
 
 func TestAggregateTradesComputesFIFORealizedPnLWhenExecPnLOmitted(t *testing.T) {
+	t.Parallel()
 	fills := []cache.TradeFill{
 		{
 			Exchange:        "bybit",
@@ -213,6 +214,7 @@ func TestAggregateTradesComputesFIFORealizedPnLWhenExecPnLOmitted(t *testing.T) 
 }
 
 func TestBybitIncrementalSyncPreservesLeverageAndEnrichedPositionFields(t *testing.T) {
+	t.Parallel()
 	var syncPhase atomic.Int32
 	syncPhase.Store(1)
 
