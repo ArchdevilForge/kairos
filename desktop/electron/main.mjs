@@ -25,7 +25,6 @@ import {
   isTrustedIpcEvent,
   isTrustedUiUrl,
   resolveAppAssetPath,
-  validateNotifyPayload,
 } from './security.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -650,18 +649,6 @@ ipcMain.handle('kairos:get-config', (event) => {
     throw new Error('Untrusted IPC sender');
   }
   return deskConfig;
-});
-ipcMain.handle('kairos:sync-now', async (event) => {
-  if (!isTrustedIpcSender(event)) {
-    throw new Error('Untrusted IPC sender');
-  }
-  await callDaemon('/api/v1/account/sync', 'POST');
-});
-ipcMain.on('kairos:notify', (event, payload) => {
-  if (!isTrustedIpcSender(event)) return;
-  const validated = validateNotifyPayload(payload);
-  if (!validated) return;
-  showNotification(validated.id, validated.title, validated.body, validated.symbol);
 });
 ipcMain.on('kairos:set-zoom', (event, rawFactor) => {
   if (!isTrustedIpcSender(event)) return;
