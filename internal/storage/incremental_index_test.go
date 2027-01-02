@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -356,104 +355,5 @@ func TestNoticeJournal_IncrementalTailReadAndDefensiveCopies(t *testing.T) {
 	rep, found, err := nj1.LastAcceptedEvent("SOL/USDT:USDT", "volume_spike", base.Add(-time.Hour), base)
 	if err != nil || !found || rep.NoticeID != "n1" {
 		t.Fatalf("LastAcceptedEvent: rep=%+v found=%v err=%v", rep, found, err)
-	}
-}
-
-func TestHintStore_OwnAppendTailReadAndAtomicCompaction(t *testing.T) {
-	dir := t.TempDir()
-	cfg := types.StorageConfig{
-		DatabasePath:            filepath.Join(dir, "k.db"),
-		WatchHintRetentionHours: 24,
-		WatchHintScoreBoost:     0.75,
-	}
-	h1, err := NewHintStore(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := h1.Record("BTC/USDT:USDT", "volume_spike", "bybit"); err != nil {
-		t.Fatal(err)
-	}
-	boosts := h1.ActiveBoosts()
-	if boosts["BTC/USDT:USDT"] != 0.75 {
-		t.Fatalf("expected BTC boost 0.75, got %v", boosts)
-	}
-	if h1.syncState.rebuilds != 0 || h1.syncState.tailReads != 0 {
-		t.Fatalf("expected 0 rebuilds/tailReads after own Record, got rebuilds=%d tailReads=%d", h1.syncState.rebuilds, h1.syncState.tailReads)
-	}
-
-	// Mutating returned boosts map must not affect internal store state.
-	boosts["INJECTED"] = 99
-	if _, exists := h1.ActiveBoosts()["INJECTED"]; exists {
-		t.Fatalf("ActiveBoosts returned shared map")
-	}
-
-	// External process appends to watch-hints.jsonl -> tail read picks it up.
-	h2, err := NewHintStore(cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := h2.Record("ETH/USDT:USDT", "price_velocity", "okx"); err != nil {
-		t.Fatal(err)
-	}
-	boosts = h1.ActiveBoosts()
-	if boosts["BTC/USDT:USDT"] != 0.75 || boosts["ETH/USDT:USDT"] != 0.75 {
-		t.Fatalf("expected both BTC and ETH boosts after external append, got %v", boosts)
-	}
-	if h1.syncState.rebuilds != 0 || h1.syncState.tailReads != 1 {
-		t.Fatalf("expected 0 rebuilds and 1 tailRead, got rebuilds=%d tailReads=%d", h1.syncState.rebuilds, h1.syncState.tailReads)
-	}
-
-	// Seed a file with 100 expired entries and 3 active entries -> compaction removes expired entries atomically.
-	compactPath := filepath.Join(dir, "watch-hints-compact.jsonl")
-	var sb strings.Builder
-	expiredAt := time.Now().UTC().Add(-48 * time.Hour)
-	activeAt := time.Now().UTC().Add(-10 * time.Minute)
-	for i := 0; i < 100; i++ {
-		b, _ := json.Marshal(watchHint{Symbol: "OLD/USDT:USDT", EventType: "volume_spike", Exchange: "okx", At: expiredAt})
-		sb.Write(b)
-		sb.WriteByte('\n')
-	}
-	for _, sym := range []string{"BTC/USDT:USDT", "ETH/USDT:USDT", "SOL/USDT:USDT"} {
-		b, _ := json.Marshal(watchHint{Symbol: sym, EventType: "volume_spike", Exchange: "okx", At: activeAt})
-		sb.Write(b)
-		sb.WriteByte('\n')
-	}
-	if err := os.WriteFile(compactPath, []byte(sb.String()), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	hc, err := NewHintStore(types.StorageConfig{
-		WatchHintsPath:          compactPath,
-		WatchHintRetentionHours: 24,
-		WatchHintScoreBoost:     0.5,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// ActiveBoosts loads 100 expired + 3 active and triggers automatic compaction.
-	gotBoosts := hc.ActiveBoosts()
-	if len(gotBoosts) != 3 {
-		t.Fatalf("expected 3 active boosts, got %v", gotBoosts)
-	}
-	rawAfter, err := os.ReadFile(compactPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	linesAfter := strings.Split(strings.TrimSpace(string(rawAfter)), "\n")
-	if len(linesAfter) != 3 {
-		t.Fatalf("expected compacted watch-hints.jsonl to have 3 lines, got %d", len(linesAfter))
-	}
-
-	// Verify subsequent Record + ActiveBoosts work without rebuild after compaction.
-	rebuildsAfterCompact := hc.syncState.rebuilds
-	if err := hc.Record("XRP/USDT:USDT", "oi_surge", "bybit"); err != nil {
-		t.Fatal(err)
-	}
-	gotBoosts = hc.ActiveBoosts()
-	if len(gotBoosts) != 4 || gotBoosts["XRP/USDT:USDT"] != 0.5 {
-		t.Fatalf("expected 4 active boosts after Record, got %v", gotBoosts)
-	}
-	if hc.syncState.rebuilds != rebuildsAfterCompact {
-		t.Fatalf("unexpected rebuild after post-compaction Record")
 	}
 }

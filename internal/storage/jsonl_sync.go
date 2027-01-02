@@ -163,24 +163,6 @@ func (s *jsonlSyncState) recordOwnAppend(postInfo os.FileInfo) {
 	s.loaded = true
 }
 
-// resetAfterRewrite updates tracking state after an atomic file replacement
-// (such as HintStore compaction) whose contents exactly match the in-memory index.
-func (s *jsonlSyncState) resetAfterRewrite(postInfo os.FileInfo) {
-	if postInfo == nil {
-		s.loaded = false
-		s.offset = 0
-		s.fileSize = 0
-		s.modNano = 0
-		s.fileInfo = nil
-		return
-	}
-	s.offset = postInfo.Size()
-	s.fileSize = postInfo.Size()
-	s.modNano = postInfo.ModTime().UnixNano()
-	s.fileInfo = postInfo
-	s.loaded = true
-}
-
 func appendJSONLLineWithStat(path string, v any) (int64, os.FileInfo, error) {
 	line, err := json.Marshal(v)
 	if err != nil {
