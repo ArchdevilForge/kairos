@@ -18,6 +18,7 @@ export interface SyncChartHandle {
   getBars: () => readonly Bar[];
   getTimeframeSec: () => number;
   requestHistoryBefore?: (tsSec: number) => void;
+  applyLiveBar: (bar: Bar, tfSec: number) => boolean;
 }
 
 /**

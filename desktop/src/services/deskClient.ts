@@ -344,19 +344,88 @@ export class DeskClient {
     entry: Omit<CachedBarsEntry, 'updatedAt'> & { updatedAt?: number },
   ): void {
     const key = this.barCacheKey(symbol, tf);
+    const existing = this.barCache.get(key);
+    if (existing) {
+      existing.bars = entry.bars;
+      existing.marketCycle = entry.marketCycle;
+      existing.symbolCycle = entry.symbolCycle;
+      if (entry.fullLoaded !== undefined) {
+        existing.fullLoaded = entry.fullLoaded;
+      }
+      existing.updatedAt = entry.updatedAt ?? Date.now();
+      return;
+    }
     const next: CachedBarsEntry = {
       ...entry,
       updatedAt: entry.updatedAt ?? Date.now(),
     };
-    if (this.barCache.has(key)) {
-      this.barCache.delete(key);
-    }
     this.barCache.set(key, next);
     while (this.barCache.size > 200) {
       const oldest = this.barCache.keys().next().value;
       if (oldest === undefined) break;
       this.barCache.delete(oldest);
     }
+  }
+
+  upsertCachedBar(symbol: string, tf: Timeframe, bar: Bar, tfSec: number): void {
+    if (!bar || !Number.isFinite(bar.time) || bar.close <= 0) return;
+    const key = this.barCacheKey(symbol, tf);
+    const existing = this.barCache.get(key);
+    if (!existing || existing.bars.length === 0) return;
+    const lastIdx = existing.bars.length - 1;
+    const last = existing.bars[lastIdx];
+    if (bar.time === last.time) {
+      if (
+        last.open === bar.open &&
+        last.high === bar.high &&
+        last.low === bar.low &&
+        last.close === bar.close &&
+        last.volume === bar.volume
+      ) {
+        return;
+      }
+      existing.bars[lastIdx] = bar;
+      existing.updatedAt = Date.now();
+      return;
+    }
+    if (bar.time > last.time && (tfSec <= 0 || bar.time - last.time <= tfSec * 2)) {
+      const next = [...existing.bars, bar];
+      existing.bars = next.length > 10000 ? next.slice(next.length - 10000) : next;
+      existing.updatedAt = Date.now();
+    }
+  }
+
+  mergeCachedBars(symbol: string, tf: Timeframe, incoming: Bar[], tfSec: number): void {
+    if (incoming.length === 0) return;
+    const key = this.barCacheKey(symbol, tf);
+    const existing = this.barCache.get(key);
+    if (!existing || existing.bars.length === 0) {
+      const clean = incoming.filter((b) => b && Number.isFinite(b.time) && b.close > 0);
+      if (clean.length === 0) return;
+      const capped = clean.length > 10000 ? clean.slice(clean.length - 10000) : clean;
+      this.setCachedBars(symbol, tf, {
+        bars: capped,
+        marketCycle: existing?.marketCycle ?? null,
+        symbolCycle: existing?.symbolCycle ?? null,
+        fullLoaded: existing?.fullLoaded ?? false,
+      });
+      return;
+    }
+    const prevLast = existing.bars[existing.bars.length - 1];
+    if (tfSec > 0 && incoming[0].time - prevLast.time > tfSec * 1.5) {
+      const capped = incoming.length > 10000 ? incoming.slice(incoming.length - 10000) : incoming;
+      existing.bars = capped;
+      existing.updatedAt = Date.now();
+      return;
+    }
+    const byTime = new Map<number, Bar>();
+    for (const b of existing.bars) byTime.set(b.time, b);
+    for (const b of incoming) {
+      if (b && Number.isFinite(b.time) && b.close > 0) byTime.set(b.time, b);
+    }
+    const merged = Array.from(byTime.values()).sort((a, b) => a.time - b.time);
+    existing.bars = merged.length > 10000 ? merged.slice(merged.length - 10000) : merged;
+    existing.updatedAt = Date.now();
   }
 
   clearBarCache(): void {
