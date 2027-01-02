@@ -80,6 +80,11 @@ jobs:
 
       - run: pnpm --dir desktop install --frozen-lockfile
 
+      # Fail on high/critical advisories across all dependencies (including
+      # devDependencies, since electron and electron-builder ship/package releases).
+      - name: Audit desktop dependencies
+        run: pnpm --dir desktop audit --audit-level=high
+
       - run: pnpm --dir desktop run lint
 
       - run: pnpm --dir desktop run format:check

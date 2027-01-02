@@ -1,4 +1,9 @@
 import { t } from '../i18n';
+import {
+  resolveEnvironmentEndpoints,
+  validateLoopbackHttpUrl,
+  validateLoopbackWsUrl,
+} from '../utils/deskUrl';
 import type {
   AccountSyncResponse,
   Bar,
@@ -101,6 +106,8 @@ export class DeskClient {
   private token: string;
 
   private ws: WebSocket | null = null;
+  private wsConnecting = false;
+  private wsConnectSeq = 0;
   private wsListeners = new Set<(evt: WsEvent) => void>();
   private connListeners = new Set<(connected: boolean) => void>();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -113,41 +120,59 @@ export class DeskClient {
   private inFlightBars = new Map<string, Promise<MarketBarsResponse>>();
 
   constructor(opts: DeskClientOptions = {}) {
-    this.baseUrl = (opts.baseUrl ?? '').replace(/\/+$/, '');
+    this.baseUrl = opts.baseUrl ? (validateLoopbackHttpUrl(opts.baseUrl) ?? '') : '';
     this.token = opts.token ?? '';
-    this.wsUrl = opts.wsUrl ?? '';
+    this.wsUrl = opts.wsUrl ? (validateLoopbackWsUrl(opts.wsUrl) ?? '') : '';
   }
 
   static async createFromEnvironment(): Promise<DeskClient> {
+    const envCfg =
+      typeof window !== 'undefined'
+        ? resolveEnvironmentEndpoints(window)
+        : { baseUrl: '', wsUrl: '', token: '' };
+
     if (typeof window !== 'undefined' && window.kairosDesktop) {
       const cfg = await window.kairosDesktop.getConfig();
       if (cfg && cfg.url) {
         return new DeskClient({
-          baseUrl: cfg.url,
-          wsUrl: cfg.wsUrl,
-          token: cfg.token,
+          baseUrl: validateLoopbackHttpUrl(cfg.url) ?? '',
+          wsUrl: validateLoopbackWsUrl(cfg.wsUrl) ?? '',
+          token: cfg.token ?? '',
         });
       }
     }
 
-    let token = '';
-    let baseUrl = '';
-    let wsUrl = '';
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      token = params.get('token') ?? window.localStorage.getItem('kairos.desk.token') ?? '';
-      baseUrl = params.get('api') ?? window.localStorage.getItem('kairos.desk.apiUrl') ?? '';
-      wsUrl = params.get('ws') ?? window.localStorage.getItem('kairos.desk.wsUrl') ?? '';
-    }
-    return new DeskClient({ baseUrl, wsUrl, token });
+    return new DeskClient(envCfg);
   }
 
   updateCredentials(opts: DeskClientOptions): void {
     if (opts.baseUrl !== undefined) {
-      this.baseUrl = opts.baseUrl.replace(/\/+$/, '');
+      const trimmed = opts.baseUrl.trim();
+      if (!trimmed) {
+        this.baseUrl = '';
+      } else {
+        const validated = validateLoopbackHttpUrl(trimmed);
+        if (!validated) {
+          throw new Error(
+            'Invalid daemon URL: only loopback hosts (127.0.0.1, localhost, [::1]) are allowed',
+          );
+        }
+        this.baseUrl = validated;
+      }
     }
     if (opts.wsUrl !== undefined) {
-      this.wsUrl = opts.wsUrl;
+      const trimmed = opts.wsUrl.trim();
+      if (!trimmed) {
+        this.wsUrl = '';
+      } else {
+        const validated = validateLoopbackWsUrl(trimmed);
+        if (!validated) {
+          throw new Error(
+            'Invalid WebSocket URL: only loopback hosts (127.0.0.1, localhost, [::1]) are allowed',
+          );
+        }
+        this.wsUrl = validated;
+      }
     }
     if (opts.token !== undefined) {
       this.token = opts.token;
@@ -189,10 +214,7 @@ export class DeskClient {
         target = `${proto}//${window.location.host}/api/v1/ws`;
       }
     }
-    if (!target) return '';
-    if (!this.token) return target;
-    const sep = target.includes('?') ? '&' : '?';
-    return `${target}${sep}token=${encodeURIComponent(this.token)}`;
+    return target;
   }
 
   private async request<T>(
@@ -269,9 +291,7 @@ export class DeskClient {
   }
 
   async health(): Promise<{ ok: boolean; ts: number }> {
-    return this.request<{ ok: boolean; ts: number }>('/api/v1/health', {
-      skipAuth: true,
-    });
+    return this.request<{ ok: boolean; ts: number }>('/api/v1/health');
   }
 
   async bootstrap(): Promise<BootstrapPayload> {
@@ -788,19 +808,53 @@ export class DeskClient {
   connectWs(): void {
     this.closedByCaller = false;
     if (
-      this.ws &&
-      (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
+      this.wsConnecting ||
+      (this.ws &&
+        (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING))
     ) {
       return;
     }
     const url = this.resolveWsUrl();
     if (!url || typeof WebSocket === 'undefined') return;
 
+    const seq = ++this.wsConnectSeq;
+    this.wsConnecting = true;
+    void this.openAuthenticatedWs(url, seq);
+  }
+
+  private async openAuthenticatedWs(url: string, seq: number): Promise<void> {
+    let ticket = '';
     try {
-      const socket = new WebSocket(url);
+      const res = await this.request<{ ticket: string }>('/api/v1/ws/ticket', {
+        method: 'POST',
+        timeoutMs: 10_000,
+      });
+      ticket = typeof res?.ticket === 'string' ? res.ticket.trim() : '';
+    } catch {
+      this.wsConnecting = false;
+      if (this.closedByCaller || seq !== this.wsConnectSeq) return;
+      this.setConnected(false);
+      this.scheduleReconnect();
+      return;
+    }
+
+    this.wsConnecting = false;
+    if (this.closedByCaller || seq !== this.wsConnectSeq) return;
+    if (!ticket) {
+      this.setConnected(false);
+      this.scheduleReconnect();
+      return;
+    }
+
+    try {
+      const socket = new WebSocket(url, ['kairos-desk.v1', `kairos-ticket.${ticket}`]);
       this.ws = socket;
 
       socket.onopen = () => {
+        if (this.ws !== socket) {
+          socket.close();
+          return;
+        }
         this.reconnectAttempt = 0;
         this.setConnected(true);
         if (this.activeSubs.length > 0) {
@@ -825,7 +879,7 @@ export class DeskClient {
           this.ws = null;
         }
         this.setConnected(false);
-        if (!this.closedByCaller) {
+        if (!this.closedByCaller && seq === this.wsConnectSeq) {
           this.scheduleReconnect();
         }
       };
@@ -835,7 +889,7 @@ export class DeskClient {
       };
     } catch {
       this.setConnected(false);
-      if (!this.closedByCaller) {
+      if (!this.closedByCaller && seq === this.wsConnectSeq) {
         this.scheduleReconnect();
       }
     }
@@ -843,6 +897,8 @@ export class DeskClient {
 
   disconnectWs(): void {
     this.closedByCaller = true;
+    this.wsConnecting = false;
+    this.wsConnectSeq += 1;
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
