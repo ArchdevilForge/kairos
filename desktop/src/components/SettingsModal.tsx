@@ -35,7 +35,14 @@ import {
   type AccountExchange,
 } from '../utils/doctrine';
 import { THEME_OPTIONS, type ThemeId } from '../utils/themes';
+import {
+  DEFAULT_TIMEZONE,
+  formatTimezonePreview,
+  isValidTimeZone,
+  normalizeTimeZone,
+} from '../utils/timezone';
 import { SegmentedControl, type SegmentedOption } from './SegmentedControl';
+import { TimezoneSelector } from './TimezoneSelector';
 
 export interface SettingsModalProps {
   open: boolean;
@@ -72,7 +79,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const [marketExchange, setMarketExchange] = useState<AccountExchange>(initialMarketExchange);
   const [accountExchange, setAccountExchange] = useState<AccountExchange>(initialAccountExchange);
-  const [timezone, setTimezone] = useState(status.timezone || 'Asia/Shanghai');
+  const [timezone, setTimezone] = useState(() => normalizeTimeZone(status.timezone));
+  const [previewNow, setPreviewNow] = useState<Date>(() => new Date());
   const [proxyUrl, setProxyUrl] = useState(status.proxy_url ?? '');
   const [apiKey, setApiKey] = useState('');
   const [apiSecret, setApiSecret] = useState('');
@@ -121,7 +129,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!open) return;
     setMarketExchange(initialMarketExchange);
     setAccountExchange(initialAccountExchange);
-    setTimezone(status.timezone || 'Asia/Shanghai');
+    setTimezone(normalizeTimeZone(status.timezone));
+    setPreviewNow(new Date());
     setProxyUrl(status.proxy_url ?? '');
     setApiKey('');
     setApiSecret('');
@@ -136,6 +145,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     status.timezone,
     status.proxy_url,
   ]);
+
+  useEffect(() => {
+    if (!open || section !== 'prefs') return;
+    setPreviewNow(new Date());
+    const id = window.setInterval(() => setPreviewNow(new Date()), 15_000);
+    return () => window.clearInterval(id);
+  }, [open, section]);
 
   if (!open) return null;
 
@@ -203,8 +219,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       return null;
     }
 
+    const trimmedTz = timezone.trim() || DEFAULT_TIMEZONE;
+    if (!isValidTimeZone(trimmedTz)) {
+      setErrorMsg(t('settings.err.invalidTimezone'));
+      return null;
+    }
+
     const req: UpdateSettingsRequest = {
-      timezone: timezone.trim() || 'Asia/Shanghai',
+      timezone: trimmedTz,
       proxy_url: proxyUrl.trim(),
       market_exchange: marketExchange,
       account_exchange: accountExchange,
@@ -785,23 +807,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           <div
-            className="flex flex-wrap items-center justify-between gap-4 border-b py-4"
+            className="flex flex-wrap items-start justify-between gap-4 border-b py-4"
             style={{ borderColor: 'var(--border-hairline)' }}
           >
-            <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
-              {t('settings.timezoneLabel')}
+            <div className="pt-0.5">
+              <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                {t('settings.timezoneLabel')}
+              </div>
+              <div
+                className="mt-1.5 font-mono text-[11.5px] tabular-nums tracking-tight"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                {t('settings.timezonePreview', {
+                  preview: formatTimezonePreview(timezone, previewNow),
+                })}
+              </div>
             </div>
-            <input
-              type="text"
+            <TimezoneSelector
               value={timezone}
-              onChange={(e) => setTimezone(e.target.value)}
-              placeholder="Asia/Shanghai"
-              className="w-[210px] rounded-[7px] border px-3 py-1.5 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
-              style={{
-                backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--text-primary)',
+              onChange={(nextTz) => {
+                setTimezone(nextTz);
+                setErrorMsg(null);
               }}
+              referenceDate={previewNow}
             />
           </div>
 

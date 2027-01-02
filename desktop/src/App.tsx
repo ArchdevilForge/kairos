@@ -34,6 +34,7 @@ import {
   normalizeThemeId,
   type ThemeId,
 } from './utils/themes';
+import { setTimezone } from './utils/timezone';
 import { WatchWorkspace } from './views/WatchWorkspace';
 
 const ReviewWorkspace = lazy(() =>
@@ -304,6 +305,7 @@ function AppShell() {
         if (data.status?.account?.last_sync_at) {
           lastSyncAtRef.current = data.status.account.last_sync_at;
         }
+        setTimezone(data.status?.timezone);
         setBootstrap({ ...data, notices: visibleNotices });
         setConnError(null);
         setActiveSymbol((prev) => {
@@ -698,6 +700,9 @@ function AppShell() {
       }
 
       if (e.key === 'Escape' && anyModalOpen) {
+        if (document.querySelector('[data-kairos-popover="true"]')) {
+          return;
+        }
         e.preventDefault();
         e.stopImmediatePropagation();
         if (m.paletteOpen) setPaletteOpen(false);
@@ -773,6 +778,9 @@ function AppShell() {
     ): Promise<AccountSyncResponse | undefined> => {
       if (!client) return undefined;
       await client.updateSettings(req);
+      if (req.timezone) {
+        setTimezone(req.timezone);
+      }
       let syncRes: AccountSyncResponse | undefined;
       if (syncAfter) {
         syncRes = await client.syncAccount();

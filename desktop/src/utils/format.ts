@@ -1,8 +1,15 @@
 import { TickMarkType, type Time } from 'lightweight-charts';
 import { t } from '../i18n';
 import type { Timeframe } from '../types/kairos';
-
-const UTC8_OFFSET_SEC = 8 * 3600;
+import {
+  formatChartCrosshairSec,
+  formatChartTickSec,
+  formatDateTimeSec,
+  formatDateTimeWithSec,
+  formatIsoDateTime,
+  formatTimeHm,
+  type ChartTickKind,
+} from './timezone';
 
 export const TIMEFRAME_SECONDS: Record<Timeframe, number> = {
   '1m': 60,
@@ -12,26 +19,6 @@ export const TIMEFRAME_SECONDS: Record<Timeframe, number> = {
   '4h': 14400,
   '1d': 86400,
 };
-
-const dtfDateTimeSec = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Shanghai',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-});
-
-const dtfDateTimeFull = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Shanghai',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hourCycle: 'h23',
-});
 
 /** Adaptive price precision so sub-cent coins stay readable without scientific notation. */
 export function fmtPrice(price: number | null | undefined): string {
@@ -121,37 +108,24 @@ export function fmtQty(v: number | null | undefined): string {
   return v.toFixed(5);
 }
 
-/** Format Unix timestamp (seconds) in strict Asia/Shanghai (UTC+8). */
-export function fmtDateTimeSec(sec: number | null | undefined): string {
-  if (sec == null || !Number.isFinite(sec) || sec <= 0) return '—';
-  return dtfDateTimeSec.format(sec * 1000).replace(/\//g, '-');
+/** Format Unix timestamp (seconds) in the active (or override) IANA timezone as YYYY-MM-DD HH:mm. */
+export function fmtDateTimeSec(sec: number | null | undefined, tz?: string): string {
+  return formatDateTimeSec(sec, tz);
 }
 
-/** Format Unix seconds with seconds precision (MM-DD HH:mm:ss, UTC+8). */
-export function fmtDateTimeWithSec(sec: number | null | undefined): string {
-  if (sec == null || !Number.isFinite(sec) || sec <= 0) return '—';
-  return dtfDateTimeFull.format(sec * 1000).replace(/\//g, '-');
+/** Format Unix seconds with seconds precision (MM-DD HH:mm:ss) in the active (or override) IANA timezone. */
+export function fmtDateTimeWithSec(sec: number | null | undefined, tz?: string): string {
+  return formatDateTimeWithSec(sec, tz);
 }
 
-/** Format ISO timestamp string (like Notice.ts) into UTC+8 YYYY-MM-DD HH:mm. */
-export function fmtIsoUtc8(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return iso;
-  return dtfDateTimeFull.format(ms).replace(/\//g, '-');
+/** Format ISO timestamp string (like Notice.ts) in the active (or override) IANA timezone. */
+export function fmtIsoUtc8(iso: string | null | undefined, tz?: string): string {
+  return formatIsoDateTime(iso, tz);
 }
 
-interface Utc8Parts {
-  year: number;
-  month: number;
-  day: number;
-  hour: number;
-  minute: number;
-  second: number;
-}
-
-function pad2(n: number): string {
-  return n < 10 && n >= 0 ? `0${n}` : String(n);
+/** Format Unix timestamp (seconds or milliseconds) as HH:mm in the active (or override) IANA timezone. */
+export function fmtTimeHm(epochSec: number | null | undefined, tz?: string): string {
+  return formatTimeHm(epochSec, tz);
 }
 
 /** Convert a Lightweight Charts Time value into Unix seconds. */
@@ -170,49 +144,35 @@ export function toUnixSecFromChartTime(time: Time): number | null {
   return null;
 }
 
-function toUtc8Parts(time: Time): Utc8Parts | null {
+function toChartTickKind(tickMarkType: TickMarkType): ChartTickKind {
+  switch (tickMarkType) {
+    case TickMarkType.Year:
+      return 'year';
+    case TickMarkType.Month:
+      return 'month';
+    case TickMarkType.DayOfMonth:
+      return 'day';
+    case TickMarkType.TimeWithSeconds:
+      return 'timeWithSeconds';
+    default:
+      return 'time';
+  }
+}
+
+/** Format chart X-axis tick mark in the active (or override) IANA timezone using DST-aware parts. */
+export function fmtChartTickUtc8(
+  time: Time,
+  tickMarkType: TickMarkType,
+  tz?: string,
+): string {
   const sec = toUnixSecFromChartTime(time);
-  if (sec == null) return null;
-  const shifted = new Date((sec + UTC8_OFFSET_SEC) * 1000);
-  if (!Number.isFinite(shifted.getTime())) return null;
-  return {
-    year: shifted.getUTCFullYear(),
-    month: shifted.getUTCMonth() + 1,
-    day: shifted.getUTCDate(),
-    hour: shifted.getUTCHours(),
-    minute: shifted.getUTCMinutes(),
-    second: shifted.getUTCSeconds(),
-  };
+  return formatChartTickSec(sec, toChartTickKind(tickMarkType), tz);
 }
 
-/** Format chart X-axis tick mark strictly in Asia/Shanghai (UTC+8). */
-export function fmtChartTickUtc8(time: Time, tickMarkType: TickMarkType): string {
-  const p = toUtc8Parts(time);
-  if (!p) return '';
-  if (tickMarkType === TickMarkType.Year) {
-    return String(p.year);
-  }
-  if (tickMarkType === TickMarkType.Month) {
-    return `${p.year}-${pad2(p.month)}`;
-  }
-  if (p.hour === 0 && p.minute === 0 && p.second === 0) {
-    return `${pad2(p.month)}-${pad2(p.day)}`;
-  }
-  if (tickMarkType === TickMarkType.DayOfMonth) {
-    return `${pad2(p.month)}-${pad2(p.day)} ${pad2(p.hour)}:${pad2(p.minute)}`;
-  }
-  if (tickMarkType === TickMarkType.TimeWithSeconds) {
-    return `${pad2(p.hour)}:${pad2(p.minute)}:${pad2(p.second)}`;
-  }
-  return `${pad2(p.hour)}:${pad2(p.minute)}`;
-}
-
-/** Format chart crosshair time label strictly in Asia/Shanghai (UTC+8). */
-export function fmtChartCrosshairUtc8(time: Time): string {
-  const p = toUtc8Parts(time);
-  if (!p) return '';
-  const base = `${p.year}-${pad2(p.month)}-${pad2(p.day)} ${pad2(p.hour)}:${pad2(p.minute)}`;
-  return p.second !== 0 ? `${base}:${pad2(p.second)}` : base;
+/** Format chart crosshair time label in the active (or override) IANA timezone using DST-aware parts. */
+export function fmtChartCrosshairUtc8(time: Time, tz?: string): string {
+  const sec = toUnixSecFromChartTime(time);
+  return formatChartCrosshairSec(sec, tz);
 }
 
 /** Format duration in seconds into concise localized text. */

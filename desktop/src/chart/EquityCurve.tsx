@@ -22,6 +22,7 @@ import {
   fmtR,
   fmtUsd,
 } from '../utils/format';
+import { useTimezone } from '../utils/useTimezone';
 
 export interface EquityCurveProps {
   points: EquityPoint[];
@@ -37,6 +38,7 @@ export default function EquityCurve({
   walletSummary,
 }: EquityCurveProps) {
   const { t, locale } = useI18n();
+  const timezone = useTimezone();
   const resolvedEmptyHint = emptyHint ?? t('equity.emptyHint');
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -57,6 +59,8 @@ export default function EquityCurve({
   themeRef.current = theme;
   const localeRef = useRef<Locale>(locale);
   localeRef.current = locale;
+  const timezoneRef = useRef<string>(timezone);
+  timezoneRef.current = timezone;
   const hoveredTimeRef = useRef<number | null>(null);
 
   const sortedPoints = useMemo(() => {
@@ -109,7 +113,7 @@ export default function EquityCurve({
         dEl.textContent = '';
         return;
       }
-      tEl.textContent = fmtDateTimeSec(pt.time);
+      tEl.textContent = fmtDateTimeSec(pt.time, timezone);
       bEl.textContent = t('equity.readoutBankroll', { value: fmtUsd(pt.bankroll_usd) });
       const hasWallet = pt.wallet_usd != null && Number.isFinite(pt.wallet_usd);
       wEl.textContent = t('equity.readoutWallet', {
@@ -124,7 +128,7 @@ export default function EquityCurve({
         value: fmtPctPoints(-Math.abs(pt.drawdown_pct), 2, false),
       });
     },
-    [t],
+    [t, timezone],
   );
   const updateReadoutRef = useRef(updateReadout);
   updateReadoutRef.current = updateReadout;
@@ -144,6 +148,7 @@ export default function EquityCurve({
 
     const currentTheme = themeRef.current;
     const currentLocale = localeRef.current;
+    const currentTimezone = timezoneRef.current;
 
     const chart = createChart(el, {
       width: Math.max(1, el.clientWidth),
@@ -168,12 +173,12 @@ export default function EquityCurve({
         timeVisible: true,
         secondsVisible: false,
         tickMarkFormatter: (time: Time, tickMarkType: TickMarkType) =>
-          fmtChartTickUtc8(time, tickMarkType),
+          fmtChartTickUtc8(time, tickMarkType, currentTimezone),
       },
       localization: {
         locale: currentLocale === 'en' ? 'en-US' : 'zh-CN',
         priceFormatter: (price: number) => formatAxisPriceRef.current(price),
-        timeFormatter: (time: Time) => fmtChartCrosshairUtc8(time),
+        timeFormatter: (time: Time) => fmtChartCrosshairUtc8(time, currentTimezone),
       },
     });
 
@@ -273,11 +278,15 @@ export default function EquityCurve({
         minimumWidth: 96,
         scaleMargins: { top: 0.24, bottom: 0.18 },
       },
-      timeScale: { borderColor: theme.borderHairline },
+      timeScale: {
+        borderColor: theme.borderHairline,
+        tickMarkFormatter: (time: Time, tickMarkType: TickMarkType) =>
+          fmtChartTickUtc8(time, tickMarkType, timezone),
+      },
       localization: {
         locale: locale === 'en' ? 'en-US' : 'zh-CN',
         priceFormatter: (price: number) => formatAxisPrice(price),
-        timeFormatter: (time: Time) => fmtChartCrosshairUtc8(time),
+        timeFormatter: (time: Time) => fmtChartCrosshairUtc8(time, timezone),
       },
     });
     bankrollRef.current?.applyOptions({
@@ -294,7 +303,7 @@ export default function EquityCurve({
       topColor: withAlpha(theme.candleBear, 0),
       bottomColor: withAlpha(theme.candleBear, 0.12),
     });
-  }, [theme, locale, formatAxisPrice, hasEnoughPoints]);
+  }, [theme, locale, timezone, formatAxisPrice, hasEnoughPoints]);
 
   // Populate series data
   useEffect(() => {

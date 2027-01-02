@@ -32,6 +32,7 @@ import { ToolbarDropdown } from '../components/ToolbarDropdown';
 import { TraderOverlayPanel } from '../components/TraderOverlayPanel';
 import { TrainQuickOrderDock } from '../components/TrainQuickOrderDock';
 import { useI18n } from '../i18n';
+import { useTimezone } from '../utils/useTimezone';
 import type {
   Bar,
   ChartDrawingItem,
@@ -623,6 +624,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
   onDrillDownReview,
 }) => {
   const { t, locale } = useI18n();
+  useTimezone();
 
   const catalogBySymbol = useMemo(() => {
     const map = new Map<string, string>();
