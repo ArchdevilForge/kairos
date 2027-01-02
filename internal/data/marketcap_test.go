@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -285,4 +286,79 @@ func TestFetchMarketCapMap_Live(t *testing.T) {
 		t.Fatalf("missing BTC cap: %v", m["BTC"])
 	}
 	t.Logf("BTC cap=%.0f entries=%d", m["BTC"], len(m))
+}
+
+func TestFetchMarketCapRankEntries_SingleDeadlineBudget(t *testing.T) {
+	t.Setenv(envCoinGlassUsePy, "0")
+	var cgHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/api/v3/coins/markets"):
+			// CoinGecko hangs until its half-budget expires.
+			select {
+			case <-time.After(2 * time.Second):
+				http.Error(w, "slow", http.StatusGatewayTimeout)
+			case <-r.Context().Done():
+			}
+		case strings.Contains(r.URL.Path, "/api/marketCapRank"):
+			cgHits.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": "0",
+				"data": []map[string]any{
+					{"code": "BTC", "marketCap": 1_800_000_000_000},
+					{"code": "ETH", "marketCap": 400_000_000_000},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	withMockDefaultTransport(t, srv)
+
+	start := time.Now()
+	entries, err := FetchMarketCapRankEntries(context.Background(), 300*time.Millisecond)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("expected CoinGlass fallback to succeed within remaining budget, got %v", err)
+	}
+	if entries["BTC"].Rank != 1 || entries["ETH"].Rank != 2 {
+		t.Fatalf("unexpected entries: %+v", entries)
+	}
+	if cgHits.Load() != 1 {
+		t.Fatalf("expected 1 CoinGlass hit, got %d", cgHits.Load())
+	}
+	if elapsed > 350*time.Millisecond {
+		t.Fatalf("exceeded single timeout budget: elapsed=%v", elapsed)
+	}
+}
+
+func TestFetchMarketCapRankEntries_BothHangWithinSingleBudget(t *testing.T) {
+	t.Setenv(envCoinGlassUsePy, "0")
+	var cgHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/api/marketCapRank") {
+			cgHits.Add(1)
+		}
+		select {
+		case <-time.After(2 * time.Second):
+			http.Error(w, "timeout", http.StatusGatewayTimeout)
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	withMockDefaultTransport(t, srv)
+
+	start := time.Now()
+	_, err := FetchMarketCapRankEntries(context.Background(), 240*time.Millisecond)
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("expected error when both upstreams hang")
+	}
+	if cgHits.Load() > 1 {
+		t.Fatalf("expected at most 1 /api/marketCapRank call, got %d", cgHits.Load())
+	}
+	if elapsed > 400*time.Millisecond {
+		t.Fatalf("exceeded single 240ms budget: elapsed=%v", elapsed)
+	}
 }

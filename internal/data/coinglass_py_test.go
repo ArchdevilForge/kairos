@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -33,6 +35,17 @@ func TestCoinGlassUsePython_DefaultOffWithSiblingDecrypt(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(siblingDir, "decrypt.py"), []byte("# stub\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+
+	origRootVal := kairosRootVal
+	origDecryptVal := decryptRootVal
+	t.Cleanup(func() {
+		kairosRootOnce = sync.Once{}
+		kairosRootVal = origRootVal
+		decryptRootOnce = sync.Once{}
+		decryptRootVal = origDecryptVal
+	})
+	kairosRootOnce = sync.Once{}
+	decryptRootOnce = sync.Once{}
 
 	t.Chdir(kairosDir)
 	t.Setenv(envCoinGlassDecrypt, "")
@@ -164,5 +177,57 @@ func TestFetchMarketCapMap_LivePython(t *testing.T) {
 	}
 	if m["BTC"] <= 0 {
 		t.Fatalf("BTC market cap missing: %v", m["BTC"])
+	}
+}
+
+func TestFindKairosRoot_CachedOnce(t *testing.T) {
+	origFn := findKairosRootFn
+	origRootVal := kairosRootVal
+	origDecryptVal := decryptRootVal
+	origScriptVal := fetchScriptVal
+	origScriptExists := fetchScriptExists
+	origPythonVal := pythonPathVal
+	t.Cleanup(func() {
+		findKairosRootFn = origFn
+		kairosRootOnce = sync.Once{}
+		kairosRootVal = origRootVal
+		decryptRootOnce = sync.Once{}
+		decryptRootVal = origDecryptVal
+		fetchScriptOnce = sync.Once{}
+		fetchScriptVal = origScriptVal
+		fetchScriptExists = origScriptExists
+		pythonPathOnce = sync.Once{}
+		pythonPathVal = origPythonVal
+	})
+
+	t.Setenv(envCoinGlassUsePy, "")
+	t.Setenv(envCoinGlassDecrypt, "")
+	t.Setenv(envCoinGlassFetchScript, "")
+	t.Setenv(envCoinGlassPython, "")
+
+	kairosRootOnce = sync.Once{}
+	decryptRootOnce = sync.Once{}
+	fetchScriptOnce = sync.Once{}
+	pythonPathOnce = sync.Once{}
+
+	var calls atomic.Int32
+	tmpRoot := t.TempDir()
+	findKairosRootFn = func() string {
+		calls.Add(1)
+		return tmpRoot
+	}
+
+	for i := 0; i < 10; i++ {
+		if got := findKairosRoot(); got != tmpRoot {
+			t.Fatalf("findKairosRoot = %q, want %q", got, tmpRoot)
+		}
+		_ = resolveCoinGlassDecryptRoot()
+		_ = resolveCoinGlassFetchScript()
+		_ = resolveCoinGlassPython(resolveCoinGlassDecryptRoot())
+		_ = coinGlassUsePython()
+	}
+
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("findKairosRootFn called %d times, want 1", got)
 	}
 }

@@ -202,10 +202,18 @@ type Pipeline struct {
 	symbolCooldownSeconds float64
 
 	// Cached CoinGlass/CoinGecko market caps (BTC-denominated weight reference + rank).
-	liqMu            sync.RWMutex
-	marketCapByCoin  map[string]float64
-	marketCapEntries map[string]data.MarketCapEntry
-	marketCapRefUSD  float64
+	liqMu                sync.RWMutex
+	marketCapByCoin      map[string]float64
+	marketCapEntries     map[string]data.MarketCapEntry
+	marketCapRefUSD      float64
+	marketCapSyncTimeout time.Duration
+	marketCapBgTimeout   time.Duration
+	marketCapBgRunning   atomic.Bool
+
+	// CoinGlass poller concurrency & timeout seams (zero means default).
+	coinglassPollWorkers      int
+	coinglassSweepTimeout     time.Duration
+	coinglassPerSymbolTimeout time.Duration
 
 	// symMu guards symbolsByExchange: refreshLoop writes while WS
 	// subscription, metrics and CoinGlass pollers read snapshots.
@@ -383,8 +391,9 @@ func (p *Pipeline) Start(ctx context.Context) error {
 	}
 
 	// 2. Load market-cap ranks before universe discovery so Binance Top-100
-	// filtering has rank data on initial startup.
-	p.loadMarketCaps(ctx)
+	// filtering has rank data on initial startup, bounded to a short startup
+	// budget with a non-blocking background refresh on timeout.
+	p.loadMarketCapsBounded(ctx)
 
 	// 2b. Discover top symbols per exchange.
 	for name, ex := range p.exchanges {
@@ -1221,6 +1230,47 @@ func (p *Pipeline) coinglassLSLoop(ctx context.Context) {
 	}
 }
 
+const (
+	defaultCoinGlassPollWorkers      = 5
+	defaultCoinGlassPerSymbolTimeout = 10 * time.Second
+)
+
+func (p *Pipeline) coinGlassWorkers(symbolCount int) int {
+	n := p.coinglassPollWorkers
+	if n <= 0 {
+		n = defaultCoinGlassPollWorkers
+	}
+	if symbolCount < n {
+		n = symbolCount
+	}
+	if n < 1 {
+		n = 1
+	}
+	return n
+}
+
+func (p *Pipeline) coinGlassSweepBudget(pollIntervalSeconds int) time.Duration {
+	if p.coinglassSweepTimeout > 0 {
+		return p.coinglassSweepTimeout
+	}
+	interval := time.Duration(pollIntervalSeconds) * time.Second
+	if interval <= 0 {
+		interval = 300 * time.Second
+	}
+	budget := interval * 4 / 5
+	if budget <= 0 {
+		budget = interval
+	}
+	return budget
+}
+
+func (p *Pipeline) coinGlassSymbolTimeout() time.Duration {
+	if p.coinglassPerSymbolTimeout > 0 {
+		return p.coinglassPerSymbolTimeout
+	}
+	return defaultCoinGlassPerSymbolTimeout
+}
+
 func (p *Pipeline) pollLongShort(ctx context.Context) {
 	if p.longShortDet == nil {
 		return
@@ -1231,32 +1281,66 @@ func (p *Pipeline) pollLongShort(ctx context.Context) {
 		return
 	}
 
-	now := float64(time.Now().UnixMilli()) / 1000
-	for _, rawSym := range symbols {
-		if ctx.Err() != nil {
-			return
-		}
-		base, err := data.NormalizeCoinSymbol(rawSym)
-		if err != nil || base == "" {
+	sweepCtx, cancel := context.WithTimeout(ctx, p.coinGlassSweepBudget(p.cfg.LongShortRatio.PollIntervalSeconds))
+	defer cancel()
+
+	type lsResult struct {
+		rawSym   string
+		longRate float64
+		ok       bool
+	}
+	results := make([]lsResult, len(symbols))
+	jobs := make(chan int, len(symbols))
+	for i := range symbols {
+		jobs <- i
+	}
+	close(jobs)
+
+	workers := p.coinGlassWorkers(len(symbols))
+	symTimeout := p.coinGlassSymbolTimeout()
+
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				if sweepCtx.Err() != nil {
+					return
+				}
+				rawSym := symbols[idx]
+				base, err := data.NormalizeCoinSymbol(rawSym)
+				if err != nil || base == "" {
+					continue
+				}
+
+				payload, err := data.FetchCoinGlassEndpoint(sweepCtx,
+					"/api/futures/longShortRate",
+					map[string]string{"symbol": base, "timeType": "2"},
+					symTimeout,
+				)
+				if err != nil {
+					p.log.Debug("L/S poll failed", "symbol", rawSym, "error", err)
+					continue
+				}
+
+				if longRate := extractAvgLongRate(payload); longRate != nil {
+					results[idx] = lsResult{rawSym: rawSym, longRate: *longRate, ok: true}
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	if ctx.Err() != nil {
+		return
+	}
+	for _, res := range results {
+		if !res.ok {
 			continue
 		}
-
-		payload, err := data.FetchCoinGlassEndpoint(ctx,
-			"/api/futures/longShortRate",
-			map[string]string{"symbol": base, "timeType": "2"},
-			10*time.Second,
-		)
-		if err != nil {
-			p.log.Debug("L/S poll failed", "symbol", rawSym, "error", err)
-			continue
-		}
-
-		longRate := extractAvgLongRate(payload)
-		if longRate != nil {
-			shortRate := 100.0 - *longRate
-			p.longShortDet.OnLSSnapshot(rawSym, *longRate, shortRate)
-		}
-		_ = now
+		shortRate := 100.0 - res.longRate
+		p.longShortDet.OnLSSnapshot(res.rawSym, res.longRate, shortRate)
 	}
 }
 
@@ -1331,38 +1415,81 @@ func (p *Pipeline) pollLiquidations(ctx context.Context) {
 		return
 	}
 
-	now := float64(time.Now().UnixMilli()) / 1000
-	for _, rawSym := range symbols {
-		if ctx.Err() != nil {
-			return
-		}
-		base, err := data.NormalizeCoinSymbol(rawSym)
-		if err != nil || base == "" {
-			continue
-		}
+	sweepCtx, cancel := context.WithTimeout(ctx, p.coinGlassSweepBudget(p.cfg.Liquidation.PollIntervalSeconds))
+	defer cancel()
 
-		payload, err := data.FetchCoinGlassEndpoint(ctx,
-			"/api/futures/liquidation/today",
-			map[string]string{"symbol": base},
-			10*time.Second,
-		)
-		if err != nil {
-			p.log.Debug("liquidation poll failed", "symbol", rawSym, "error", err)
-			continue
-		}
-
-		m, ok := payload.(map[string]any)
-		if !ok {
-			continue
-		}
-		total := floatFromMapDefault(m, "liquidationUsd", 0)
-		longLiq := floatFromMapDefault(m, "longLiquidationUsd", 0)
-		shortLiq := floatFromMapDefault(m, "shortLiquidationUsd", 0)
-		if total > 0 {
-			p.liqDet.OnLiquidationSnapshot(rawSym, total, longLiq, shortLiq)
-		}
+	type liqResult struct {
+		rawSym   string
+		total    float64
+		longLiq  float64
+		shortLiq float64
+		ok       bool
 	}
-	_ = now
+	results := make([]liqResult, len(symbols))
+	jobs := make(chan int, len(symbols))
+	for i := range symbols {
+		jobs <- i
+	}
+	close(jobs)
+
+	workers := p.coinGlassWorkers(len(symbols))
+	symTimeout := p.coinGlassSymbolTimeout()
+
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				if sweepCtx.Err() != nil {
+					return
+				}
+				rawSym := symbols[idx]
+				base, err := data.NormalizeCoinSymbol(rawSym)
+				if err != nil || base == "" {
+					continue
+				}
+
+				payload, err := data.FetchCoinGlassEndpoint(sweepCtx,
+					"/api/futures/liquidation/today",
+					map[string]string{"symbol": base},
+					symTimeout,
+				)
+				if err != nil {
+					p.log.Debug("liquidation poll failed", "symbol", rawSym, "error", err)
+					continue
+				}
+
+				m, ok := payload.(map[string]any)
+				if !ok {
+					continue
+				}
+				total := floatFromMapDefault(m, "liquidationUsd", 0)
+				longLiq := floatFromMapDefault(m, "longLiquidationUsd", 0)
+				shortLiq := floatFromMapDefault(m, "shortLiquidationUsd", 0)
+				if total > 0 {
+					results[idx] = liqResult{
+						rawSym:   rawSym,
+						total:    total,
+						longLiq:  longLiq,
+						shortLiq: shortLiq,
+						ok:       true,
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	if ctx.Err() != nil {
+		return
+	}
+	for _, res := range results {
+		if !res.ok {
+			continue
+		}
+		p.liqDet.OnLiquidationSnapshot(res.rawSym, res.total, res.longLiq, res.shortLiq)
+	}
 }
 
 // ── Event Aggregator ───────────────────────────────────────────
@@ -2449,7 +2576,7 @@ func (p *Pipeline) RefreshUniverse(ctx context.Context) {
 // snapshots, updates MarketPulse (primary only), and asks the affected WS
 // subscription loops to resubscribe.
 func (p *Pipeline) refreshOnce(ctx context.Context) {
-	p.loadMarketCaps(ctx)
+	p.loadMarketCapsBounded(ctx)
 	primary := p.primaryExchange()
 	for name, ex := range p.exchanges {
 		newSymbols, err := p.discoverSymbols(ctx, ex, p.cfg.DataManager.TopSymbols)

@@ -71,23 +71,36 @@ func FetchMarketCapRankEntries(ctx context.Context, timeout time.Duration) (map[
 	if timeout <= 0 {
 		timeout = 15 * time.Second
 	}
-	geckoTimeout := timeout
-	if geckoTimeout >= 8*time.Second {
-		geckoTimeout = timeout / 2
+	totalCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	deadline, _ := totalCtx.Deadline()
+	remaining := time.Until(deadline)
+	geckoTimeout := remaining / 2
+	if geckoTimeout <= 0 {
+		geckoTimeout = remaining
 	}
 
-	geckoEntries, geckoErr := fetchCoinGeckoMarketCapEntries(ctx, geckoTimeout)
+	geckoEntries, geckoErr := fetchCoinGeckoMarketCapEntries(totalCtx, geckoTimeout)
 	if geckoErr == nil && len(geckoEntries) > 0 {
 		return geckoEntries, nil
 	}
 
-	if err := ctx.Err(); err != nil {
+	if err := totalCtx.Err(); err != nil {
 		return nil, err
 	}
 
-	raw, cgErr := FetchCoinGlassEndpoint(ctx, "/api/marketCapRank", map[string]string{
+	cgRemaining := time.Until(deadline)
+	if cgRemaining <= 0 {
+		if geckoErr != nil {
+			return nil, geckoErr
+		}
+		return nil, context.DeadlineExceeded
+	}
+
+	raw, cgErr := FetchCoinGlassEndpoint(totalCtx, "/api/marketCapRank", map[string]string{
 		"pageSize": "500",
-	}, timeout)
+	}, cgRemaining)
 	if cgErr == nil {
 		if cgEntries, err := ParseMarketCapRankEntries(raw); err == nil && len(cgEntries) > 0 {
 			return cgEntries, nil
@@ -146,8 +159,7 @@ func fetchCoinGeckoMarketCapEntries(ctx context.Context, timeout time.Duration) 
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "kairos/1.0")
 
-	cli := newHardenedHTTPClient(timeout)
-	resp, err := cli.Do(req)
+	resp, err := sharedHTTPClient.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("coingecko markets: %w", err)
 	}
