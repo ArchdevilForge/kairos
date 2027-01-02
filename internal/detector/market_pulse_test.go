@@ -133,25 +133,24 @@ func TestMedian_OddEvenEmpty(t *testing.T) {
 
 func TestLookupPrice(t *testing.T) {
 	t.Parallel()
-	pts := []mpPricePoint{
-		{ts: 100, price: 10},
-		{ts: 110, price: 11},
-		{ts: 120, price: 12},
-	}
-	if p, ok := lookupPrice(pts, 110, 15); !ok || p != 11 {
+	ring := newMPPointRing(16)
+	ring.pushBack(mpPricePoint{ts: 100, price: 10})
+	ring.pushBack(mpPricePoint{ts: 110, price: 11})
+	ring.pushBack(mpPricePoint{ts: 120, price: 12})
+	if p, ok := lookupPrice(&ring, 110, 15); !ok || p != 11 {
 		t.Fatalf("exact: %v %v", p, ok)
 	}
-	if p, ok := lookupPrice(pts, 115, 15); !ok || p != 11 {
+	if p, ok := lookupPrice(&ring, 115, 15); !ok || p != 11 {
 		t.Fatalf("between: %v %v", p, ok)
 	}
-	if _, ok := lookupPrice(pts, 90, 15); ok {
+	if _, ok := lookupPrice(&ring, 90, 15); ok {
 		t.Fatal("before history should fail")
 	}
 	// gap too large: target 140, last <= target is 120, gap=20 > 15
-	if _, ok := lookupPrice(pts, 140, 15); ok {
+	if _, ok := lookupPrice(&ring, 140, 15); ok {
 		t.Fatal("gap exceeded")
 	}
-	if p, ok := lookupPrice(pts, 125, 15); !ok || p != 12 {
+	if p, ok := lookupPrice(&ring, 125, 15); !ok || p != 12 {
 		t.Fatalf("within gap: %v %v", p, ok)
 	}
 }
@@ -186,7 +185,7 @@ func TestSeriesReturnAndPrune(t *testing.T) {
 	d.pruneSeriesLocked(ser, clock)
 	d.mu.Unlock()
 	d.mu.RLock()
-	n := len(d.symbols["BTC/USDT:USDT"].points)
+	n := d.symbols["BTC/USDT:USDT"].points.len()
 	d.mu.RUnlock()
 	// retention 900: cut at clock-900=1100; points at 1000 and 1060 both pruned.
 	if n != 0 {
@@ -812,8 +811,8 @@ func TestSameSecondTickerUpdate(t *testing.T) {
 	p2 := 11.0
 	d.OnTicker(context.Background(), types.Ticker{Symbol: "X", LastPrice: &p2})
 	d.mu.RLock()
-	n := len(d.symbols["X"].points)
-	last := d.symbols["X"].points[n-1].price
+	n := d.symbols["X"].points.len()
+	last := d.symbols["X"].points.last().price
 	d.mu.RUnlock()
 	if n != 1 {
 		t.Fatalf("expected 1 point same second, got %d", n)

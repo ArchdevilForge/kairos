@@ -20,15 +20,16 @@ func TestVolumeSpikeDetector_Emits(t *testing.T) {
 	d.minHistorySeconds = 600
 
 	now := float64(time.Now().UnixMilli()) / 1000
-	var points []volPoint
+	ring := &volPointRing{}
 	baseVol := 1000.0
+	var lastVol float64
 	for i := 0; i < 620; i++ {
 		ts := now - float64(620-i)*60
-		points = append(points, volPoint{ts: ts, vol: baseVol + float64(i)*5})
+		lastVol = baseVol + float64(i)*5
+		ring.push(volPoint{ts: ts, vol: lastVol})
 	}
-	lastVol := points[len(points)-1].vol
-	points = append(points, volPoint{ts: now, vol: lastVol + 50000})
-	d.volumeHistory["BTC/USDT:USDT"] = points
+	ring.push(volPoint{ts: now, vol: lastVol + 50000})
+	d.volumeHistory["BTC/USDT:USDT"] = ring
 	d.lastPrice["BTC/USDT:USDT"] = 100
 
 	d.checkSpike("BTC/USDT:USDT", now)
@@ -53,13 +54,17 @@ func TestPriceVelocityDetector_Emits(t *testing.T) {
 
 	now := time.Now()
 	ts := float64(now.UnixMilli()) / 1000
-	d.priceHistory["BTC/USDT:USDT"] = []pricePoint{
+	ring := &pricePointRing{}
+	for _, pt := range []pricePoint{
 		{ts: ts - 90, price: 100},
 		{ts: ts - 60, price: 100},
 		{ts: ts - 45, price: 100},
 		{ts: ts - 5, price: 100},
 		{ts: ts, price: 102},
+	} {
+		ring.push(pt)
 	}
+	d.priceHistory["BTC/USDT:USDT"] = ring
 	d.checkVelocity("BTC/USDT:USDT", 102, ts, now)
 
 	select {

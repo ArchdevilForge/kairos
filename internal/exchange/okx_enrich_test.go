@@ -18,12 +18,11 @@ func TestEnrichOKXFunding_EmptySymbols(t *testing.T) {
 	}
 }
 
-func TestOKXEnrichFunding_Interface(t *testing.T) {
+func TestOKXEnrichFunding_Direct(t *testing.T) {
 	t.Parallel()
-	var fe FundingEnricher = newOKX()
 	tickers := map[string]*types.Ticker{
 		"BTC/USDT:USDT": {Symbol: "BTC/USDT:USDT"},
 	}
 	// Live call optional; ensure it does not panic on missing network.
-	fe.EnrichFunding(context.Background(), tickers, []string{"BTC/USDT:USDT"})
+	newOKX().EnrichFunding(context.Background(), tickers, []string{"BTC/USDT:USDT"})
 }

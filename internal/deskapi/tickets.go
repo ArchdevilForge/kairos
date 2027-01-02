@@ -25,53 +25,54 @@ func (s *Server) buildTicketBundlesAndGateHealth(
 		return []TicketBundle{}, health
 	}
 
-	tickets, err := j.ListTickets("")
+	snap, err := j.Snapshot()
 	if err != nil {
 		return []TicketBundle{}, health
 	}
-	decisions, _ := j.ListDecisions()
-	outcomes, _ := j.ListOutcomes()
-	annotations, _ := j.ListAnnotations()
+	tickets := snap.Tickets
+	decisions := snap.Decisions
+	outcomes := snap.Outcomes
+	annotations := snap.Annotations
 
-	outcomeByID := make(map[string]storage.CounterfactualOutcome, len(outcomes))
-	for _, o := range outcomes {
-		outcomeByID[o.TicketID] = o
+	annsByID := make(map[string][]storage.GateAnnotation, len(annotations))
+	for i := range annotations {
+		tid := annotations[i].TicketID
+		if existing, ok := annsByID[tid]; ok {
+			annsByID[tid] = append(existing, annotations[i])
+		} else {
+			annsByID[tid] = annotations[i : i+1 : i+1]
+		}
 	}
-	annsByID := make(map[string][]storage.GateAnnotation)
-	for _, a := range annotations {
-		annsByID[a.TicketID] = append(annsByID[a.TicketID], a)
-	}
-	tradeByTicket := make(map[string]cache.SyncedTrade)
-	for _, st := range syncedTrades {
-		if st.LinkedTicketID != "" {
-			tradeByTicket[st.LinkedTicketID] = st
+	tradeIdxByTicket := make(map[string]int, len(syncedTrades))
+	for i := range syncedTrades {
+		if syncedTrades[i].LinkedTicketID != "" {
+			tradeIdxByTicket[syncedTrades[i].LinkedTicketID] = i
 		}
 	}
 	fillsByTrade := groupFillsByTrade(fills)
 
-	symSet := make(map[string]struct{})
+	symSet := make(map[string]struct{}, 32)
 	bundles := make([]TicketBundle, 0, len(tickets))
-	for _, t := range tickets {
+	for i := range tickets {
+		t := &tickets[i]
 		symSet[t.Symbol] = struct{}{}
 		b := TicketBundle{
-			Ticket:      t,
+			Ticket:      *t,
 			Annotations: annsByID[t.ID],
 		}
 		if b.Annotations == nil {
 			b.Annotations = []storage.GateAnnotation{}
 		}
-		if d, ok := decisions[t.ID]; ok {
-			dCopy := d
-			b.Decision = &dCopy
+		if idx, ok := snap.DecisionIdx[t.ID]; ok {
+			b.Decision = &decisions[idx]
 		}
-		if o, ok := outcomeByID[t.ID]; ok {
-			oCopy := o
-			b.Outcome = &oCopy
+		if idx, ok := snap.OutcomeIdx[t.ID]; ok {
+			b.Outcome = &outcomes[idx]
 		}
-		if st, ok := tradeByTicket[t.ID]; ok {
-			stCopy := st
+		if idx, ok := tradeIdxByTicket[t.ID]; ok {
+			stCopy := syncedTrades[idx]
 			b.LinkedTrade = &stCopy
-			b.Fills = fillsByTrade[st.ID]
+			b.Fills = fillsByTrade[stCopy.ID]
 		}
 		bundles = append(bundles, b)
 	}
@@ -105,9 +106,8 @@ func (s *Server) buildTicketBundlesAndGateHealth(
 			}
 		}
 	}
-	if rel, err := j.RelapseHistoryStats("", "", now, time.Hour, 10); err == nil {
-		health.ConsecutiveStops24h = rel.GlobalConsecutiveStops
-	}
+	rel := storage.RelapseHistoryStatsFromSnapshot(snap, "", "", now, time.Hour, 10)
+	health.ConsecutiveStops24h = rel.GlobalConsecutiveStops
 
 	return bundles, health
 }

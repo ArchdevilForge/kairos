@@ -121,8 +121,88 @@ type mpPricePoint struct {
 	price float64
 }
 
+const defaultMPRingCap = 916
+
+// mpPointRing is a fixed-capacity circular buffer of mpPricePoint ordered by
+// ascending timestamp.
+type mpPointRing struct {
+	buf   []mpPricePoint
+	head  int
+	count int
+}
+
+func newMPPointRing(capacity int) mpPointRing {
+	if capacity < 16 {
+		capacity = 16
+	}
+	return mpPointRing{
+		buf: make([]mpPricePoint, capacity),
+	}
+}
+
+func (r *mpPointRing) len() int {
+	return r.count
+}
+
+func (r *mpPointRing) at(i int) mpPricePoint {
+	idx := r.head + i
+	if idx >= len(r.buf) {
+		idx -= len(r.buf)
+	}
+	return r.buf[idx]
+}
+
+func (r *mpPointRing) ptrAt(i int) *mpPricePoint {
+	idx := r.head + i
+	if idx >= len(r.buf) {
+		idx -= len(r.buf)
+	}
+	return &r.buf[idx]
+}
+
+func (r *mpPointRing) last() mpPricePoint {
+	return r.at(r.count - 1)
+}
+
+func (r *mpPointRing) setLast(p mpPricePoint) {
+	*r.ptrAt(r.count - 1) = p
+}
+
+func (r *mpPointRing) pushBack(p mpPricePoint) {
+	if len(r.buf) == 0 {
+		r.buf = make([]mpPricePoint, defaultMPRingCap)
+	}
+	if r.count < len(r.buf) {
+		idx := r.head + r.count
+		if idx >= len(r.buf) {
+			idx -= len(r.buf)
+		}
+		r.buf[idx] = p
+		r.count++
+		return
+	}
+	r.buf[r.head] = p
+	r.head++
+	if r.head == len(r.buf) {
+		r.head = 0
+	}
+}
+
+func (r *mpPointRing) pruneBefore(cut float64) {
+	for r.count > 0 && r.buf[r.head].ts < cut {
+		r.head++
+		if r.head == len(r.buf) {
+			r.head = 0
+		}
+		r.count--
+	}
+	if r.count == 0 {
+		r.head = 0
+	}
+}
+
 type mpSymbolSeries struct {
-	points      []mpPricePoint
+	points      mpPointRing
 	lastSeen    float64
 	warmupSince float64
 	// lastRecordedSec buckets to at most one sample per second.
@@ -306,7 +386,10 @@ func (d *MarketPulseDetector) UpdateUniverse(symbols []string) {
 			// New eligible member.
 			ser := d.symbols[s]
 			if ser == nil {
-				ser = &mpSymbolSeries{warmupSince: now}
+				ser = &mpSymbolSeries{
+					points:      newMPPointRing(d.ringCapacity()),
+					warmupSince: now,
+				}
 				d.symbols[s] = ser
 			} else if ser.warmupSince == 0 {
 				ser.warmupSince = now
@@ -338,21 +421,23 @@ func (d *MarketPulseDetector) OnTicker(_ context.Context, ticker types.Ticker) {
 	ser := d.symbols[ticker.Symbol]
 	if ser == nil {
 		// Accept ticks even before universe marks eligibility so history is ready.
-		ser = &mpSymbolSeries{warmupSince: now}
+		ser = &mpSymbolSeries{
+			points:      newMPPointRing(d.ringCapacity()),
+			warmupSince: now,
+		}
 		d.symbols[ticker.Symbol] = ser
 	}
 
 	sec := int64(now)
 	switch {
-	case len(ser.points) > 0 && now < ser.points[len(ser.points)-1].ts:
+	case ser.points.len() > 0 && now < ser.points.last().ts:
 		// Out-of-order tick (tests / rare WS reorder): upsert by timestamp order.
 		upsertPricePoint(ser, now, price)
-	case ser.lastRecordedSec == sec && len(ser.points) > 0:
+	case ser.lastRecordedSec == sec && ser.points.len() > 0:
 		// Update last point in the same second.
-		ser.points[len(ser.points)-1].price = price
-		ser.points[len(ser.points)-1].ts = now
+		ser.points.setLast(mpPricePoint{ts: now, price: price})
 	default:
-		ser.points = append(ser.points, mpPricePoint{ts: now, price: price})
+		ser.points.pushBack(mpPricePoint{ts: now, price: price})
 		ser.lastRecordedSec = sec
 	}
 	if now >= ser.lastSeen {
@@ -367,15 +452,28 @@ func (d *MarketPulseDetector) OnTicker(_ context.Context, ticker types.Ticker) {
 	// own denominator (see mpSymbolSeries.volSamples).
 	if now-ser.lastVolSample >= volSampleIntervalSeconds {
 		if ret, ok := seriesReturn(ser, now, 60, float64(d.cfg.MaxLookupGapSeconds)); ok {
-			ser.volSamples = append(ser.volSamples, ret)
-			if len(ser.volSamples) > volWindowSamples {
-				ser.volSamples = ser.volSamples[len(ser.volSamples)-volWindowSamples:]
+			if len(ser.volSamples) < volWindowSamples {
+				if ser.volSamples == nil {
+					ser.volSamples = make([]float64, 0, volWindowSamples)
+				}
+				ser.volSamples = append(ser.volSamples, ret)
+			} else {
+				copy(ser.volSamples, ser.volSamples[1:])
+				ser.volSamples[volWindowSamples-1] = ret
 			}
 			ser.lastVolSample = now
 		}
 	}
 
 	d.pruneSeriesLocked(ser, now)
+}
+
+func (d *MarketPulseDetector) ringCapacity() int {
+	capN := d.cfg.HistoryRetentionSeconds + 16
+	if capN < 16 {
+		capN = 16
+	}
+	return capN
 }
 
 // Start runs the snapshot evaluation loop until ctx is cancelled.
@@ -1604,88 +1702,115 @@ func oppositeDir(a, b string) bool {
 // ── Series helpers ─────────────────────────────────────────────
 
 func lastPrice(ser *mpSymbolSeries) float64 {
-	if ser == nil || len(ser.points) == 0 {
+	if ser == nil || ser.points.len() == 0 {
 		return 0
 	}
-	return ser.points[len(ser.points)-1].price
+	return ser.points.last().price
 }
 
 // seriesReturn returns pct return over windowSeconds ending at now.
 func seriesReturn(ser *mpSymbolSeries, now float64, windowSeconds int, maxGap float64) (float64, bool) {
-	if ser == nil || len(ser.points) == 0 {
+	if ser == nil || ser.points.len() == 0 {
 		return 0, false
 	}
 	// Current price: latest point at or before now (not necessarily last append).
-	cur, ok := lookupPrice(ser.points, now, maxGap)
+	cur, ok := lookupPrice(&ser.points, now, maxGap)
 	if !ok || cur <= 0 {
 		// Allow current point slightly ahead of now within 1s for float noise.
-		cur, ok = lookupPrice(ser.points, now+1, maxGap+1)
+		cur, ok = lookupPrice(&ser.points, now+1, maxGap+1)
 		if !ok || cur <= 0 {
 			return 0, false
 		}
 	}
 	target := now - float64(windowSeconds)
-	past, ok := lookupPrice(ser.points, target, maxGap)
+	past, ok := lookupPrice(&ser.points, target, maxGap)
 	if !ok || past <= 0 {
 		return 0, false
 	}
 	return (cur/past - 1) * 100, true
 }
 
-// lookupPrice finds the price at or before target within maxGap (full scan).
-func lookupPrice(points []mpPricePoint, target, maxGap float64) (float64, bool) {
-	var (
-		best   float64
-		bestTS float64
-		found  bool
-	)
-	for _, p := range points {
-		if p.ts <= target && (!found || p.ts >= bestTS) {
-			best = p.price
-			bestTS = p.ts
-			found = true
+// lookupPrice finds the price at or before target within maxGap using binary
+// search over the sorted ring buffer.
+func lookupPrice(points *mpPointRing, target, maxGap float64) (float64, bool) {
+	if points == nil || points.count == 0 {
+		return 0, false
+	}
+	// Find the first index with p.ts > target (upper bound).
+	lo, hi := 0, points.count
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if points.at(mid).ts <= target {
+			lo = mid + 1
+		} else {
+			hi = mid
 		}
 	}
-	if !found {
+	if lo == 0 {
 		return 0, false
 	}
-	if target-bestTS > maxGap {
+	best := points.at(lo - 1)
+	if target-best.ts > maxGap {
 		return 0, false
 	}
-	return best, true
+	return best.price, true
 }
 
-// upsertPricePoint inserts or updates a point keeping timestamps sorted.
+// upsertPricePoint inserts or updates a point in the ring buffer keeping
+// logical timestamps sorted.
 func upsertPricePoint(ser *mpSymbolSeries, ts, price float64) {
-	for i, p := range ser.points {
-		if int64(p.ts) == int64(ts) {
-			ser.points[i].price = price
-			ser.points[i].ts = ts
-			return
-		}
-		if p.ts > ts {
-			ser.points = append(ser.points, mpPricePoint{})
-			copy(ser.points[i+1:], ser.points[i:])
-			ser.points[i] = mpPricePoint{ts: ts, price: price}
-			return
+	r := &ser.points
+	if len(r.buf) == 0 {
+		r.buf = make([]mpPricePoint, defaultMPRingCap)
+	}
+	sec := int64(ts)
+	// Binary search for the first logical index where int64(p.ts) >= sec.
+	lo, hi := 0, r.count
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if int64(r.at(mid).ts) < sec {
+			lo = mid + 1
+		} else {
+			hi = mid
 		}
 	}
-	ser.points = append(ser.points, mpPricePoint{ts: ts, price: price})
-	ser.lastRecordedSec = int64(ts)
+	if lo < r.count && int64(r.at(lo).ts) == sec {
+		p := r.ptrAt(lo)
+		p.price = price
+		p.ts = ts
+		return
+	}
+	if lo == r.count {
+		r.pushBack(mpPricePoint{ts: ts, price: price})
+		ser.lastRecordedSec = sec
+		return
+	}
+	// Insert at logical index lo.
+	if r.count < len(r.buf) {
+		r.count++
+		for j := r.count - 1; j > lo; j-- {
+			*r.ptrAt(j) = r.at(j - 1)
+		}
+		*r.ptrAt(lo) = mpPricePoint{ts: ts, price: price}
+		return
+	}
+	// Ring is full: if lo == 0, the point is older than all retained points.
+	if lo == 0 {
+		return
+	}
+	// Drop logical element 0 (oldest) and shift [1..lo-1] left by one.
+	for j := 0; j < lo-1; j++ {
+		*r.ptrAt(j) = r.at(j + 1)
+	}
+	*r.ptrAt(lo - 1) = mpPricePoint{ts: ts, price: price}
 }
 
 func (d *MarketPulseDetector) pruneSeriesLocked(ser *mpSymbolSeries, now float64) {
 	cut := now - float64(d.cfg.HistoryRetentionSeconds)
-	if len(ser.points) == 0 {
+	if ser.points.len() == 0 {
 		return
 	}
-	i := 0
-	for i < len(ser.points) && ser.points[i].ts < cut {
-		i++
-	}
-	if i > 0 {
-		ser.points = append([]mpPricePoint(nil), ser.points[i:]...)
-	}
+	ser.points.pruneBefore(cut)
 }
 
 // seriesSigma estimates a symbol's 60s return volatility from completed,

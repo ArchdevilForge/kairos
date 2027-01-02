@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -287,6 +288,85 @@ func TestDecryptCoinGlassResponse_InvalidBase64(t *testing.T) {
 	var decodeErr *CoinGlassDecodeError
 	if !errors.As(err, &decodeErr) {
 		t.Errorf("expected *CoinGlassDecodeError, got %T", err)
+	}
+}
+
+func TestDecryptCoinGlassResponse_ShortKeySeed(t *testing.T) {
+	body := []byte(`{"data":"dGVzdA=="}`)
+	cases := []struct {
+		name       string
+		v          string
+		reqURL     string
+		cacheTs    string
+		timeHeader string
+	}{
+		{name: "v2 short time header", v: "2", timeHeader: "12345"},
+		{name: "v2 nine byte time header", v: "2", timeHeader: "123456789"},
+		{name: "v1 short url path", v: "1", reqURL: "https://capi.coinglass.com/a"},
+		{name: "v1 root path", v: "1", reqURL: "https://capi.coinglass.com/"},
+		{name: "v0 short cache-ts-v2", v: "0", cacheTs: "123"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := DecryptCoinGlassResponse(body, "dXNlcg==", tc.v, tc.reqURL, tc.cacheTs, tc.timeHeader)
+			if err == nil {
+				t.Fatal("expected error for short key seed, got nil")
+			}
+			var decErr *CoinGlassDecodeError
+			if !errors.As(err, &decErr) {
+				t.Fatalf("expected *CoinGlassDecodeError, got %T (%v)", err, err)
+			}
+			if !strings.Contains(err.Error(), "too short") {
+				t.Errorf("unexpected error message: %v", err)
+			}
+		})
+	}
+}
+
+func TestDecryptCoinGlassResponse_OversizedGzipKey(t *testing.T) {
+	oversizedKey := bytes.Repeat([]byte("k"), int(maxCoinGlassKeyBytes)+1)
+	key0 := base64.StdEncoding.EncodeToString([]byte(keyTable["55"]))[:16]
+
+	encryptedToken, err := aesEncryptECB(gzipCompress(oversizedKey), []byte(key0))
+	if err != nil {
+		t.Fatalf("encrypt token: %v", err)
+	}
+	userTokenB64 := base64.StdEncoding.EncodeToString(encryptedToken)
+	body := []byte(`{"data":"dGVzdA=="}`)
+
+	_, err = DecryptCoinGlassResponse(body, userTokenB64, "55", "", "", "")
+	if err == nil {
+		t.Fatal("expected error for oversized gzip key, got nil")
+	}
+	var decErr *CoinGlassDecodeError
+	if !errors.As(err, &decErr) {
+		t.Fatalf("expected *CoinGlassDecodeError, got %T (%v)", err, err)
+	}
+	if !strings.Contains(err.Error(), "exceeds limit") {
+		t.Errorf("unexpected error message: %v", err)
+	}
+}
+
+func TestDecryptCoinGlassResponse_OversizedGzipPayload(t *testing.T) {
+	actualKey := "0123456789abcdef0123456789abcdef"
+	oversizedPayload := string(bytes.Repeat([]byte(" "), int(maxCoinGlassPayloadBytes)+1))
+
+	body, userToken, err := buildCoinGlassResponse(oversizedPayload, actualKey, keyTable["55"], "55")
+	if err != nil {
+		t.Fatalf("build response: %v", err)
+	}
+
+	_, err = DecryptCoinGlassResponse(body, userToken, "55", "", "", "")
+	if err == nil {
+		t.Fatal("expected error for oversized gzip payload, got nil")
+	}
+	var decErr *CoinGlassDecodeError
+	if !errors.As(err, &decErr) {
+		t.Fatalf("expected *CoinGlassDecodeError, got %T (%v)", err, err)
+	}
+	if !strings.Contains(err.Error(), "exceeds limit") {
+		t.Errorf("unexpected error message: %v", err)
 	}
 }
 

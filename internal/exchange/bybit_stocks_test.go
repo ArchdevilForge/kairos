@@ -57,15 +57,15 @@ func TestBybitTradablePerpIncludesStocksWhileCryptoOnlyExcludes(t *testing.T) {
 		t.Fatalf("crypto allowlist should exclude stocks/ETFs: list=%v allow=%v", cryptoList, cryptoAllow)
 	}
 
-	tradableList, tradableAllow, err := FetchTradablePerpSymbols(ctx, "bybit")
+	tradableCatalog, tradableAllow, err := FetchTradablePerpCatalog(ctx, "bybit")
 	if err != nil {
-		t.Fatalf("FetchTradablePerpSymbols: %v", err)
+		t.Fatalf("FetchTradablePerpCatalog: %v", err)
 	}
 	if !tradableAllow["BTC/USDT:USDT"] || !tradableAllow["NVDA/USDT:USDT"] || !tradableAllow["QQQ/USDT:USDT"] {
-		t.Fatalf("tradable allowlist should include crypto + stock + ETF: list=%v allow=%v", tradableList, tradableAllow)
+		t.Fatalf("tradable allowlist should include crypto + stock + ETF: catalog=%v allow=%v", tradableCatalog, tradableAllow)
 	}
-	if len(tradableList) != 3 || tradableList[0] != "BTC/USDT:USDT" || tradableList[1] != "NVDA/USDT:USDT" {
-		t.Fatalf("expected turnover-sorted tradable list, got %v", tradableList)
+	if len(tradableCatalog) != 3 || tradableCatalog[0].Symbol != "BTC/USDT:USDT" || tradableCatalog[1].Symbol != "NVDA/USDT:USDT" {
+		t.Fatalf("expected turnover-sorted tradable catalog, got %v", tradableCatalog)
 	}
 }
 

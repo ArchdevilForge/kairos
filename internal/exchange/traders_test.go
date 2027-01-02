@@ -256,19 +256,19 @@ func TestFetchPublicTradersAndRecords_MockedHTTP(t *testing.T) {
 
 	ctx := context.Background()
 
-	// 1. FetchPublicTraders across all sources.
-	res, err := FetchPublicTraders(ctx, "all", "roi", "", 1, 60)
+	// 1. fetchPublicTraders across all sources.
+	res, err := fetchPublicTraders(ctx, "all", "roi", "", 1, 60, false)
 	if err != nil {
-		t.Fatalf("FetchPublicTraders(all): %v", err)
+		t.Fatalf("fetchPublicTraders(all): %v", err)
 	}
 	if len(res.Traders) < 3 {
 		t.Fatalf("expected >= 3 traders from binance+okx+hl, got %d: %+v", len(res.Traders), res.Traders)
 	}
 
 	// Second call hits in-memory cache.
-	cached, err := FetchPublicTraders(ctx, "all", "roi", "", 1, 60)
+	cached, err := fetchPublicTraders(ctx, "all", "roi", "", 1, 60, false)
 	if err != nil || len(cached.Traders) != len(res.Traders) {
-		t.Fatalf("cached FetchPublicTraders mismatch: %+v err=%v", cached, err)
+		t.Fatalf("cached fetchPublicTraders mismatch: %+v err=%v", cached, err)
 	}
 
 	// Fresh call with query filter.

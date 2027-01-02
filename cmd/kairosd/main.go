@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -8,12 +9,14 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -86,16 +89,30 @@ func run(ctx context.Context, p pipelineRunner) error {
 func main() {
 	cfgPath := flag.String("config", "config.yaml", "path to config YAML file")
 	deskListen := flag.String("desk-listen", "", "local loopback HTTP/WS listen address for Kairos Desk (e.g. 127.0.0.1:0)")
-	deskToken := flag.String("desk-token", "", "bearer token for Kairos Desk API (32-char hex generated if omitted)")
+	deskTokenStdin := flag.Bool("desk-token-stdin", false, "read Kairos Desk API bearer token from stdin instead of KAIROS_DESK_TOKEN or random generation")
+	deskAllowOrigin := flag.String("desk-allow-origin", "", "comma-separated extra loopback origins allowed to access Desk API (or set KAIROS_DESK_ALLOWED_ORIGINS)")
 	flag.Parse()
 
-	if err := runMain(*cfgPath, *deskListen, *deskToken); err != nil {
+	if err := runMain(*cfgPath, *deskListen, *deskTokenStdin, *deskAllowOrigin); err != nil {
 		log.Fatalf("%v", err)
 	}
 }
 
-func runMain(cfgPath, deskListen, deskToken string) error {
-	cfg, err := loadDaemonConfig(cfgPath, strings.TrimSpace(deskListen) != "")
+func runMain(cfgPath, deskListen string, deskTokenStdin bool, deskAllowOrigin string) error {
+	listenAddr := strings.TrimSpace(deskListen)
+	var allowedOrigins []string
+	if listenAddr != "" {
+		if err := validateDeskListenAddr(listenAddr); err != nil {
+			return fmt.Errorf("invalid --desk-listen %q: %w", listenAddr, err)
+		}
+		var err error
+		allowedOrigins, err = parseAllowedOrigins(deskAllowOrigin, os.Getenv("KAIROS_DESK_ALLOWED_ORIGINS"))
+		if err != nil {
+			return fmt.Errorf("invalid desk allowed origins: %w", err)
+		}
+	}
+
+	cfg, err := loadDaemonConfig(cfgPath, listenAddr != "")
 	if err != nil {
 		return fmt.Errorf("config load: %w", err)
 	}
@@ -143,7 +160,7 @@ func runMain(cfgPath, deskListen, deskToken string) error {
 		deskSrv    *deskapi.Server
 		httpSrv    *http.Server
 	)
-	if listenAddr := strings.TrimSpace(deskListen); listenAddr != "" {
+	if listenAddr != "" {
 		if err := pipeline.EnsureDeskStorage(); err != nil {
 			return fmt.Errorf("desk storage init: %w", err)
 		}
@@ -154,21 +171,24 @@ func runMain(cfgPath, deskListen, deskToken string) error {
 		defer func() { _ = cacheStore.Close() }()
 		pipeline.SetCacheStore(cacheStore)
 
-		token := strings.TrimSpace(deskToken)
-		if token == "" {
-			token, err = randomHexToken(16)
-			if err != nil {
-				return fmt.Errorf("generate desk token: %w", err)
-			}
+		token, err := resolveDeskToken(deskTokenStdin, os.Stdin, os.Getenv("KAIROS_DESK_TOKEN"))
+		if err != nil {
+			return fmt.Errorf("desk token: %w", err)
 		}
 
 		deskSrv = deskapi.NewServer(pipeline, cacheStore, token)
+		if err := deskSrv.SetAllowedOrigins(allowedOrigins); err != nil {
+			return fmt.Errorf("desk allowed origins: %w", err)
+		}
 		pipeline.SetDesktopObserver(deskSrv.Observer())
 		deskSrv.StartBackgroundLoops()
 
 		ln, err := net.Listen("tcp", listenAddr)
 		if err != nil {
 			return fmt.Errorf("desk listen %s: %w", listenAddr, err)
+		}
+		if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok && tcpAddr.Port > 0 {
+			deskSrv.SetBoundPort(tcpAddr.Port)
 		}
 		httpSrv = &http.Server{
 			Handler:           deskSrv.Handler(),
@@ -323,6 +343,73 @@ func loadDaemonConfig(cfgPath string, deskFallback bool) (*types.Config, error) 
 		applyDesktopDaemonProfileWithExplicit(cfg, explicitGateQuiet, explicitInPlay)
 	}
 	return cfg, nil
+}
+
+func validateDeskListenAddr(addr string) error {
+	host, portStr, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil {
+		return fmt.Errorf("expected host:port loopback address: %w", err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 0 || port > 65535 {
+		return fmt.Errorf("invalid port %q", portStr)
+	}
+	if host == "" {
+		return errors.New("loopback IP address is required (e.g. 127.0.0.1:0 or [::1]:9530)")
+	}
+	ip := net.ParseIP(host)
+	if ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("non-loopback bind host %q is not allowed; use 127.0.0.1 or [::1]", host)
+	}
+	return nil
+}
+
+func resolveDeskToken(fromStdin bool, stdin io.Reader, envToken string) (string, error) {
+	if fromStdin {
+		if stdin == nil {
+			return "", errors.New("stdin reader is unavailable")
+		}
+		reader := bufio.NewReader(io.LimitReader(stdin, 4096))
+		line, err := reader.ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return "", fmt.Errorf("read token from stdin: %w", err)
+		}
+		token := strings.TrimSpace(line)
+		if token == "" {
+			return "", errors.New("desk token from stdin is empty")
+		}
+		return token, nil
+	}
+	if token := strings.TrimSpace(envToken); token != "" {
+		return token, nil
+	}
+	token, err := randomHexToken(16)
+	if err != nil {
+		return "", fmt.Errorf("generate desk token: %w", err)
+	}
+	return token, nil
+}
+
+func parseAllowedOrigins(flagVal, envVal string) ([]string, error) {
+	var out []string
+	seen := make(map[string]struct{})
+	for _, rawList := range []string{envVal, flagVal} {
+		for _, part := range strings.Split(rawList, ",") {
+			trimmed := strings.TrimSpace(part)
+			if trimmed == "" {
+				continue
+			}
+			norm, err := deskapi.ValidateAllowedOrigin(trimmed)
+			if err != nil {
+				return nil, err
+			}
+			if _, ok := seen[norm]; !ok {
+				seen[norm] = struct{}{}
+				out = append(out, norm)
+			}
+		}
+	}
+	return out, nil
 }
 
 func randomHexToken(nBytes int) (string, error) {

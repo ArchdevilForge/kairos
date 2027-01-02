@@ -64,11 +64,11 @@ cover-check: cover
 	echo "isolated coverage: $$pct% (min $(COVERAGE_MIN)%)"; \
 	awk -v p="$$pct" -v m="$(COVERAGE_MIN)" 'BEGIN { if (p+0 < m+0) { exit 1 } }'
 
-# 每个 Python 子项目: uv sync(含 dev 组) + pytest。CI 与本地共用。
+# 每个 Python 子项目: uv sync(含 dev 组) + ruff + pytest。CI 与本地共用。
 check-python:
 	@set -e; for d in $(PYTHON_PROJECTS); do \
 		echo "== $$d"; \
-		(cd $$d && uv sync --quiet && (uv run pytest -q || test $$? -eq 5)); \
+		(cd $$d && uv sync --quiet && uv run ruff check . ../../scripts/coinglass_fetch.py && uv run ruff format --check . ../../scripts/coinglass_fetch.py && uv run pytest -q); \
 	done
 
 check-all: check check-python

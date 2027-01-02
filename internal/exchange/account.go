@@ -2,6 +2,7 @@ package exchange
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ArchdevilForge/kairos/internal/cache"
@@ -25,6 +27,17 @@ const (
 	envOKXReadonlyKey        = "OKX_READONLY_API_KEY"
 	envOKXReadonlySecret     = "OKX_READONLY_API_SECRET"     //nolint:gosec // G101: env var name, not a credential
 	envOKXReadonlyPassphrase = "OKX_READONLY_API_PASSPHRASE" //nolint:gosec // G101: env var name, not a credential
+	envKairosProxy           = "KAIROS_PROXY"
+)
+
+var (
+	// ErrInvalidCredential indicates a credential or secret value contains
+	// disallowed control characters (CR, LF, NUL, or other ASCII control bytes).
+	ErrInvalidCredential = errors.New("credential contains invalid control characters")
+	// ErrSecretsSymlink indicates the secrets.env target path is a symbolic link.
+	ErrSecretsSymlink = errors.New("secrets.env must not be a symlink")
+
+	secretsFileMu sync.Mutex
 )
 
 // AccountClient is the shared read-only perpetual account sync interface
@@ -76,8 +89,135 @@ func SecretsFilePath() (string, error) {
 	return filepath.Join(home, ".config", "kairos", "secrets.env"), nil
 }
 
+// ValidateCredential rejects CR, LF, NUL, and all ASCII control characters
+// before any trimming or serialization into secrets.env.
+func ValidateCredential(raw string) error {
+	for _, r := range raw {
+		if r < 0x20 || r == 0x7f {
+			return ErrInvalidCredential
+		}
+	}
+	return nil
+}
+
 func cleanCredential(v string) string {
 	return strings.Trim(strings.TrimSpace(v), "\"'")
+}
+
+func checkSecretsNotSymlink(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("lstat secrets.env: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return ErrSecretsSymlink
+	}
+	if info.IsDir() {
+		return fmt.Errorf("secrets.env path is a directory")
+	}
+	return nil
+}
+
+func updateSecretsEnv(updates map[string]string, deletes ...string) error {
+	for k, v := range updates {
+		if err := ValidateCredential(k); err != nil {
+			return err
+		}
+		if err := ValidateCredential(v); err != nil {
+			return err
+		}
+	}
+
+	secretsFileMu.Lock()
+	defer secretsFileMu.Unlock()
+
+	p, err := SecretsFilePath()
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(p)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("secrets mkdir: %w", err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: directory requires owner execute bit (0o700)
+		return fmt.Errorf("secrets dir chmod: %w", err)
+	}
+	if err := checkSecretsNotSymlink(p); err != nil {
+		return err
+	}
+
+	existing := parseEnvFile(p)
+	for _, k := range deletes {
+		delete(existing, k)
+	}
+	for k, v := range updates {
+		existing[k] = v
+	}
+
+	keys := make([]string, 0, len(existing))
+	for k := range existing {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	var b strings.Builder
+	b.WriteString("# Kairos read-only secrets (0600, never commit)\n")
+	for _, k := range keys {
+		if err := ValidateCredential(k); err != nil {
+			return err
+		}
+		if err := ValidateCredential(existing[k]); err != nil {
+			return err
+		}
+		b.WriteString(k)
+		b.WriteByte('=')
+		b.WriteString(existing[k])
+		b.WriteByte('\n')
+	}
+
+	tmp, err := os.CreateTemp(dir, ".secrets.env.tmp-*")
+	if err != nil {
+		return fmt.Errorf("create temp secrets.env: %w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("chmod temp secrets.env: %w", err)
+	}
+	if _, err := tmp.WriteString(b.String()); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write temp secrets.env: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("sync temp secrets.env: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temp secrets.env: %w", err)
+	}
+
+	if err := checkSecretsNotSymlink(p); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, p); err != nil {
+		return fmt.Errorf("rename secrets.env: %w", err)
+	}
+	cleanup = false
+
+	if err := os.Chmod(p, 0o600); err != nil {
+		return fmt.Errorf("chmod secrets.env: %w", err)
+	}
+	return nil
 }
 
 // LoadReadonlyKeys loads keyEnv and secretEnv from process environment variables
@@ -92,7 +232,9 @@ func LoadReadonlyKeys(keyEnv, secretEnv string) (apiKey, apiSecret string) {
 	if err != nil {
 		return apiKey, apiSecret
 	}
+	secretsFileMu.Lock()
 	kv := parseEnvFile(p)
+	secretsFileMu.Unlock()
 	if apiKey == "" {
 		apiKey = cleanCredential(kv[keyEnv])
 	}
@@ -105,41 +247,54 @@ func LoadReadonlyKeys(keyEnv, secretEnv string) (apiKey, apiSecret string) {
 // SaveReadonlyKeys stores keyEnv/secretEnv in ~/.config/kairos/secrets.env with 0600
 // permissions, preserving all existing entries in that file.
 func SaveReadonlyKeys(keyEnv, secretEnv, apiKey, apiSecret string) error {
-	p, err := SecretsFilePath()
-	if err != nil {
+	if err := ValidateCredential(apiKey); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return fmt.Errorf("secrets mkdir: %w", err)
+	if err := ValidateCredential(apiSecret); err != nil {
+		return err
 	}
-	existing := parseEnvFile(p)
+	updates := make(map[string]string, 2)
 	if k := cleanCredential(apiKey); k != "" {
-		existing[keyEnv] = k
+		updates[keyEnv] = k
 	}
 	if s := cleanCredential(apiSecret); s != "" {
-		existing[secretEnv] = s
+		updates[secretEnv] = s
 	}
+	return updateSecretsEnv(updates)
+}
 
-	keys := make([]string, 0, len(existing))
-	for k := range existing {
-		keys = append(keys, k)
+// LoadSavedProxyURL loads KAIROS_PROXY from ~/.config/kairos/secrets.env only.
+func LoadSavedProxyURL() string {
+	p, err := SecretsFilePath()
+	if err != nil {
+		return ""
 	}
-	sort.Strings(keys)
+	secretsFileMu.Lock()
+	kv := parseEnvFile(p)
+	secretsFileMu.Unlock()
+	return cleanCredential(kv[envKairosProxy])
+}
 
-	var b strings.Builder
-	b.WriteString("# Kairos read-only secrets (0600, never commit)\n")
-	for _, k := range keys {
-		b.WriteString(k)
-		b.WriteByte('=')
-		b.WriteString(existing[k])
-		b.WriteByte('\n')
+// LoadProxyURL loads KAIROS_PROXY from the environment first, falling back to
+// ~/.config/kairos/secrets.env.
+func LoadProxyURL() string {
+	if v := cleanCredential(os.Getenv(envKairosProxy)); v != "" {
+		return v
 	}
+	return LoadSavedProxyURL()
+}
 
-	if err := os.WriteFile(p, []byte(b.String()), 0o600); err != nil {
-		return fmt.Errorf("write secrets.env: %w", err)
+// SaveProxyURL stores KAIROS_PROXY in ~/.config/kairos/secrets.env with 0600
+// permissions, or removes KAIROS_PROXY when raw is empty.
+func SaveProxyURL(raw string) error {
+	if err := ValidateCredential(raw); err != nil {
+		return err
 	}
-	_ = os.Chmod(p, 0o600)
-	return nil
+	cleaned := cleanCredential(raw)
+	if cleaned == "" {
+		return updateSecretsEnv(nil, envKairosProxy)
+	}
+	return updateSecretsEnv(map[string]string{envKairosProxy: cleaned})
 }
 
 // LoadBybitReadonlyKeys loads BYBIT_READONLY_API_KEY and BYBIT_READONLY_API_SECRET
@@ -173,7 +328,10 @@ func LoadOKXReadonlyKeys() (apiKey, apiSecret, passphrase string) {
 	passphrase = cleanCredential(os.Getenv(envOKXReadonlyPassphrase))
 	if passphrase == "" {
 		if p, err := SecretsFilePath(); err == nil {
-			passphrase = cleanCredential(parseEnvFile(p)[envOKXReadonlyPassphrase])
+			secretsFileMu.Lock()
+			kv := parseEnvFile(p)
+			secretsFileMu.Unlock()
+			passphrase = cleanCredential(kv[envOKXReadonlyPassphrase])
 		}
 	}
 	return apiKey, apiSecret, passphrase
@@ -182,41 +340,26 @@ func LoadOKXReadonlyKeys() (apiKey, apiSecret, passphrase string) {
 // SaveOKXReadonlyKeys stores read-only OKX credentials in ~/.config/kairos/secrets.env
 // with 0600 permissions, preserving all existing entries.
 func SaveOKXReadonlyKeys(apiKey, apiSecret, passphrase string) error {
-	p, err := SecretsFilePath()
-	if err != nil {
+	if err := ValidateCredential(apiKey); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
-		return fmt.Errorf("secrets mkdir: %w", err)
+	if err := ValidateCredential(apiSecret); err != nil {
+		return err
 	}
-	existing := parseEnvFile(p)
+	if err := ValidateCredential(passphrase); err != nil {
+		return err
+	}
+	updates := make(map[string]string, 3)
 	if k := cleanCredential(apiKey); k != "" {
-		existing[envOKXReadonlyKey] = k
+		updates[envOKXReadonlyKey] = k
 	}
 	if s := cleanCredential(apiSecret); s != "" {
-		existing[envOKXReadonlySecret] = s
+		updates[envOKXReadonlySecret] = s
 	}
 	if pw := cleanCredential(passphrase); pw != "" {
-		existing[envOKXReadonlyPassphrase] = pw
+		updates[envOKXReadonlyPassphrase] = pw
 	}
-	keys := make([]string, 0, len(existing))
-	for k := range existing {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	var b strings.Builder
-	b.WriteString("# Kairos read-only secrets (0600, never commit)\n")
-	for _, k := range keys {
-		b.WriteString(k)
-		b.WriteByte('=')
-		b.WriteString(existing[k])
-		b.WriteByte('\n')
-	}
-	if err := os.WriteFile(p, []byte(b.String()), 0o600); err != nil {
-		return fmt.Errorf("write secrets.env: %w", err)
-	}
-	_ = os.Chmod(p, 0o600)
-	return nil
+	return updateSecretsEnv(updates)
 }
 
 // MaskAPIKey returns a redacted form suitable for UI display and logs.
@@ -1009,35 +1152,36 @@ func persistAccountSync(
 	walletBalanceUSD, unrealizedPnLUSD float64,
 	nowSec int64,
 ) error {
-	if err := store.ReplaceSyncedTradesForExchange(ctx, exchange, trades); err != nil {
-		return err
+	if store == nil {
+		return nil
 	}
-	if len(linkedFills) > 0 {
-		if err := store.DeleteFlipTradeFillsForExchange(ctx, exchange); err != nil {
-			return err
-		}
-		if err := store.UpsertTradeFillsForExchange(ctx, exchange, linkedFills); err != nil {
-			return err
-		}
-	}
-	if err := store.ReplaceOpenPositionsForExchange(ctx, exchange, openPositions); err != nil {
-		return err
+	ex := strings.ToLower(strings.TrimSpace(exchange))
+	if ex == "" {
+		ex = "binance"
 	}
 	walletStr := strconv.FormatFloat(walletBalanceUSD, 'f', 6, 64)
 	unrealStr := strconv.FormatFloat(unrealizedPnLUSD, 'f', 6, 64)
 	lastSyncStr := strconv.FormatInt(nowSec, 10)
-	_ = store.SetExchangeMeta(ctx, exchange, "wallet_balance_usd", walletStr)
-	_ = store.SetExchangeMeta(ctx, exchange, "unrealized_pnl_usd", unrealStr)
-	_ = store.SetExchangeMeta(ctx, exchange, "last_sync_at", lastSyncStr)
-	_ = store.SetExchangeMeta(ctx, exchange, "sync_error", "")
-	if exchange == "binance" {
-		// Mirror legacy unprefixed keys while Wave A deskapi still reads GetAllAccountMeta.
-		_ = store.SetAccountMeta(ctx, "wallet_balance_usd", walletStr)
-		_ = store.SetAccountMeta(ctx, "unrealized_pnl_usd", unrealStr)
-		_ = store.SetAccountMeta(ctx, "last_sync_at", lastSyncStr)
-		_ = store.SetAccountMeta(ctx, "sync_error", "")
+	meta := map[string]string{
+		ex + ":wallet_balance_usd": walletStr,
+		ex + ":unrealized_pnl_usd": unrealStr,
+		ex + ":last_sync_at":       lastSyncStr,
+		ex + ":sync_error":         "",
 	}
-	return nil
+	if ex == "binance" {
+		// Mirror legacy unprefixed keys while Wave A deskapi still reads GetAllAccountMeta.
+		meta["wallet_balance_usd"] = walletStr
+		meta["unrealized_pnl_usd"] = unrealStr
+		meta["last_sync_at"] = lastSyncStr
+		meta["sync_error"] = ""
+	}
+	return store.PersistAccountSync(ctx, cache.AccountSyncBatch{
+		Exchange:      ex,
+		Trades:        trades,
+		LinkedFills:   linkedFills,
+		OpenPositions: openPositions,
+		Meta:          meta,
+	})
 }
 
 type timeWindow struct {

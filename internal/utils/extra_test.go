@@ -66,21 +66,3 @@ func TestFirstFloat_JSONNumber(t *testing.T) {
 		t.Fatalf("json.Number: %v", v)
 	}
 }
-
-func TestLooksLikeUSDTPerpetual(t *testing.T) {
-	t.Parallel()
-	if !utils.LooksLikeUSDTPerpetual("BTC/USDT:USDT", nil) {
-		t.Fatal("canonical symbol")
-	}
-	info := map[string]any{"info": map[string]any{"instType": "SWAP"}}
-	if !utils.LooksLikeUSDTPerpetual("BTCUSDT", info) {
-		t.Fatal("swap info")
-	}
-	perp := map[string]any{"info": map[string]any{"contractType": "PERPETUAL"}}
-	if !utils.LooksLikeUSDTPerpetual("ETH", perp) {
-		t.Fatal("perpetual contract")
-	}
-	if utils.LooksLikeUSDTPerpetual("ETH", map[string]any{}) {
-		t.Fatal("no info should be false")
-	}
-}

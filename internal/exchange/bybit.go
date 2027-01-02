@@ -61,8 +61,9 @@ func newBybitPooledHTTPClient(timeout time.Duration) *http.Client {
 		timeout = 15 * time.Second
 	}
 	return &http.Client{
-		Transport: pooledBybitClientTransport(),
-		Timeout:   timeout,
+		Transport:     pooledBybitClientTransport(),
+		Timeout:       timeout,
+		CheckRedirect: noRedirect,
 	}
 }
 

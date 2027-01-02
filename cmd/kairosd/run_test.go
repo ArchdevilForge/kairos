@@ -221,7 +221,7 @@ func TestDaemonConfigAndHelpers(t *testing.T) {
 	}
 
 	// runMain returns error when config file is missing and deskListen is empty.
-	if err := runMain(missingPath, "", ""); err == nil {
+	if err := runMain(missingPath, "", false, ""); err == nil {
 		t.Fatal("expected runMain error on missing config")
 	}
 }

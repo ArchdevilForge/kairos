@@ -676,3 +676,131 @@ func (m *ohlcvRefreshMock) FetchOHLCV(_ context.Context, _ string, timeframe str
 	}
 	return nil, nil
 }
+
+type staticSeasonFetcher struct {
+	mu      sync.RWMutex
+	candles []types.Candle
+}
+
+func (f *staticSeasonFetcher) setCandles(c []types.Candle) {
+	f.mu.Lock()
+	f.candles = c
+	f.mu.Unlock()
+}
+
+func (f *staticSeasonFetcher) FetchOHLCV(_ context.Context, _ string, timeframe string, _ int, _ int64) ([]types.Candle, error) {
+	if timeframe != "5m" {
+		return nil, nil
+	}
+	f.mu.RLock()
+	cp := make([]types.Candle, len(f.candles))
+	copy(cp, f.candles)
+	f.mu.RUnlock()
+	return cp, nil
+}
+
+func TestPipeline_SeasonRegimeCache(t *testing.T) {
+	cfg := refreshTestConfig(t)
+	cfg.Storage.DatabasePath = filepath.Join(t.TempDir(), "kairos.db")
+	p := NewPipeline(cfg, nil)
+	defer p.Close()
+
+	baseOpen := int64(1_710_030_000)
+	lastClosedOpen := baseOpen + int64(23*300)
+	lastClosedCloseTS := lastClosedOpen + 300
+
+	tracked := []string{"ETH/USDT:USDT", "SOL/USDT:USDT", "XRP/USDT:USDT", "DOGE/USDT:USDT"}
+	p.setSymbols("mock", tracked)
+
+	var mu sync.RWMutex
+	evalNow := time.Unix(lastClosedCloseTS+60, 0)
+	p.seasonFeed.setNowFunc(func() time.Time {
+		mu.RLock()
+		defer mu.RUnlock()
+		return evalNow
+	})
+	setNow := func(ts time.Time) {
+		mu.Lock()
+		evalNow = ts
+		mu.Unlock()
+	}
+
+	fetcher := &staticSeasonFetcher{candles: buildPeerCrossSection5m(lastClosedOpen, true)}
+	p.seasonFeed.poll(context.Background(), fetcher, tracked)
+	v1 := p.seasonFeed.feedVersion()
+	if v1 == 0 {
+		t.Fatal("expected feedVersion > 0 after initial poll")
+	}
+
+	// 1. First call computes and caches WINTER.
+	if got := p.SeasonRegime(); got != types.SeasonRegimeWinter {
+		t.Fatalf("initial SeasonRegime=%q, want %q", got, types.SeasonRegimeWinter)
+	}
+	if got := p.seasonRegimeComputes.Load(); got != 1 {
+		t.Fatalf("computes=%d, want 1", got)
+	}
+
+	// 2. Repeated calls within the same feed version and inside the 10m staleness bound reuse cache.
+	for _, offset := range []int64{65, 120, 300, 600} {
+		setNow(time.Unix(lastClosedCloseTS+offset, 0))
+		if got := p.SeasonRegime(); got != types.SeasonRegimeWinter {
+			t.Fatalf("cached SeasonRegime at +%ds=%q, want %q", offset, got, types.SeasonRegimeWinter)
+		}
+	}
+	if got := p.seasonRegimeComputes.Load(); got != 1 {
+		t.Fatalf("expected cache hits without recomputation, got computes=%d", got)
+	}
+
+	// 3. Re-polling identical bars does not bump feedVersion or invalidate cache.
+	p.seasonFeed.poll(context.Background(), fetcher, tracked)
+	if v2 := p.seasonFeed.feedVersion(); v2 != v1 {
+		t.Fatalf("unchanged poll bumped feedVersion from %d to %d", v1, v2)
+	}
+	if got := p.SeasonRegime(); got != types.SeasonRegimeWinter {
+		t.Fatalf("SeasonRegime after unchanged poll=%q, want %q", got, types.SeasonRegimeWinter)
+	}
+	if got := p.seasonRegimeComputes.Load(); got != 1 {
+		t.Fatalf("expected cache hit after unchanged poll, got computes=%d", got)
+	}
+
+	// 4. Updating feed bars bumps feedVersion and triggers recomputation to SUMMER.
+	fetcher.setCandles(buildPeerCrossSection5m(lastClosedOpen, false))
+	p.seasonFeed.poll(context.Background(), fetcher, tracked)
+	if v3 := p.seasonFeed.feedVersion(); v3 <= v1 {
+		t.Fatalf("expected feedVersion to increase after bar change: before=%d after=%d", v1, v3)
+	}
+	setNow(time.Unix(lastClosedCloseTS+60, 0))
+	if got := p.SeasonRegime(); got != types.SeasonRegimeSummer {
+		t.Fatalf("SeasonRegime after update=%q, want %q", got, types.SeasonRegimeSummer)
+	}
+	if got := p.seasonRegimeComputes.Load(); got != 2 {
+		t.Fatalf("computes=%d, want 2", got)
+	}
+
+	// 5. Universe shrink (<4 symbols including BTC) invalidates cache and returns "".
+	p.setSymbols("mock", []string{"ETH/USDT:USDT", "SOL/USDT:USDT"})
+	if got := p.SeasonRegime(); got != "" {
+		t.Fatalf("SeasonRegime after universe shrink=%q, want empty", got)
+	}
+	if got := p.seasonRegimeComputes.Load(); got != 3 {
+		t.Fatalf("computes=%d, want 3", got)
+	}
+
+	// 6. Restoring universe invalidates cache and recomputes SUMMER.
+	p.setSymbols("mock", tracked)
+	if got := p.SeasonRegime(); got != types.SeasonRegimeSummer {
+		t.Fatalf("SeasonRegime after universe restore=%q, want %q", got, types.SeasonRegimeSummer)
+	}
+	if got := p.seasonRegimeComputes.Load(); got != 4 {
+		t.Fatalf("computes=%d, want 4", got)
+	}
+
+	// 7. Advancing clock past 10-minute bar staleness invalidates cache and returns "".
+	setNow(time.Unix(lastClosedCloseTS+601, 0))
+	if got := p.SeasonRegime(); got != "" {
+		t.Fatalf("SeasonRegime after staleness=%q, want empty", got)
+	}
+	if got := p.seasonRegimeComputes.Load(); got != 5 {
+		t.Fatalf("computes=%d, want 5", got)
+	}
+}

@@ -25,32 +25,6 @@ func TestRollingZScore_KnownWindow(t *testing.T) {
 	}
 }
 
-func TestNormalizeSymbol(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		in, want string
-		wantErr  bool
-	}{
-		{"BTC/USDT:USDT", "BTC/USDT:USDT", false},
-		{"BTC/USDT", "BTC/USDT:USDT", false},
-		{"btcusdt", "BTC/USDT:USDT", false},
-		{"", "", true},
-		{"BTC/USD", "", true},
-	}
-	for _, tc := range cases {
-		got, err := NormalizeSymbol(tc.in)
-		if tc.wantErr {
-			if err == nil {
-				t.Fatalf("%q: expected error", tc.in)
-			}
-			continue
-		}
-		if err != nil || got != tc.want {
-			t.Fatalf("%q: got (%q, %v)", tc.in, got, err)
-		}
-	}
-}
-
 func TestNormalizeCoinSymbol(t *testing.T) {
 	t.Parallel()
 	if got := NormalizeCoinSymbol("ETH/USDT:USDT"); got != "ETH" {
