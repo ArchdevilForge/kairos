@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -37,10 +38,18 @@ type Journal struct {
 	mu   sync.Mutex
 	meta ResearchMeta
 
-	cachedLines   []journalLine
-	cachedSize    int64
-	cachedModNano int64
-	cachedValid   bool
+	syncState jsonlSyncState
+
+	sessions    []types.OpportunitySession
+	sessionIdx  map[string]int
+	tickets     []types.DecisionTicket
+	ticketIdx   map[string]int
+	decisions   []types.DecisionRecord
+	decisionIdx map[string]int
+	outcomes    []CounterfactualOutcome
+	outcomeIdx  map[string]int
+	candidates  map[string]SessionCandidates
+	annotations []GateAnnotation
 }
 
 // SetMetadata attaches reproducibility metadata to all subsequently appended
@@ -110,11 +119,196 @@ func (j *Journal) append(kind, id string, payload any) error {
 		StrategyVersion: j.meta.StrategyVersion,
 		ExperimentID:    j.meta.ExperimentID, Mode: j.meta.Mode,
 	}
-	err = appendJSONLLine(j.path, rec)
+	written, postInfo, err := appendJSONLLineWithStat(j.path, rec)
 	if err == nil {
-		j.cachedValid = false
+		if canApply, isFresh := j.syncState.canApplyOwnAppend(written, postInfo); canApply {
+			if isFresh {
+				j.resetIndexLocked()
+			}
+			j.applyPayloadLocked(kind, id, payload)
+			j.syncState.recordOwnAppend(postInfo)
+		}
 	}
 	return err
+}
+
+func (j *Journal) resetIndexLocked() {
+	j.sessions = nil
+	j.sessionIdx = make(map[string]int)
+	j.tickets = nil
+	j.ticketIdx = make(map[string]int)
+	j.decisions = nil
+	j.decisionIdx = make(map[string]int)
+	j.outcomes = nil
+	j.outcomeIdx = make(map[string]int)
+	j.candidates = make(map[string]SessionCandidates)
+	j.annotations = nil
+}
+
+func (j *Journal) applySessionLocked(s types.OpportunitySession) {
+	if s.ID == "" {
+		return
+	}
+	if j.sessionIdx == nil {
+		j.sessionIdx = make(map[string]int)
+	}
+	cp := cloneSession(s)
+	if idx, ok := j.sessionIdx[s.ID]; ok {
+		j.sessions[idx] = cp
+		return
+	}
+	j.sessionIdx[s.ID] = len(j.sessions)
+	j.sessions = append(j.sessions, cp)
+}
+
+func (j *Journal) applyTicketLocked(t types.DecisionTicket) {
+	if t.ID == "" {
+		return
+	}
+	if j.ticketIdx == nil {
+		j.ticketIdx = make(map[string]int)
+	}
+	cp := cloneTicket(t)
+	if idx, ok := j.ticketIdx[t.ID]; ok {
+		j.tickets[idx] = cp
+		return
+	}
+	j.ticketIdx[t.ID] = len(j.tickets)
+	j.tickets = append(j.tickets, cp)
+}
+
+func (j *Journal) applyDecisionLocked(lineID string, d types.DecisionRecord) {
+	id := d.TicketID
+	if id == "" {
+		id = lineID
+	}
+	if id == "" {
+		return
+	}
+	if j.decisionIdx == nil {
+		j.decisionIdx = make(map[string]int)
+	}
+	cp := cloneDecision(d)
+	if cp.TicketID == "" {
+		cp.TicketID = id
+	}
+	if idx, ok := j.decisionIdx[id]; ok {
+		j.decisions[idx] = cp
+		return
+	}
+	j.decisionIdx[id] = len(j.decisions)
+	j.decisions = append(j.decisions, cp)
+}
+
+func (j *Journal) applyOutcomeLocked(o CounterfactualOutcome) {
+	if o.TicketID == "" {
+		return
+	}
+	if j.outcomeIdx == nil {
+		j.outcomeIdx = make(map[string]int)
+	}
+	cp := cloneOutcome(o)
+	if idx, ok := j.outcomeIdx[o.TicketID]; ok {
+		j.outcomes[idx] = cp
+		return
+	}
+	j.outcomeIdx[o.TicketID] = len(j.outcomes)
+	j.outcomes = append(j.outcomes, cp)
+}
+
+func (j *Journal) applyCandidatesLocked(lineID string, c SessionCandidates) {
+	if j.candidates == nil {
+		j.candidates = make(map[string]SessionCandidates)
+	}
+	cp := cloneCandidates(c)
+	if c.SessionID != "" {
+		j.candidates[c.SessionID] = cp
+	}
+	if lineID != "" && lineID != c.SessionID {
+		j.candidates[lineID] = cp
+	}
+}
+
+func (j *Journal) applyAnnotationLocked(a GateAnnotation) {
+	if a.TicketID == "" {
+		return
+	}
+	j.annotations = append(j.annotations, cloneAnnotation(a))
+}
+
+func (j *Journal) applyPayloadLocked(kind, id string, payload any) {
+	switch kind {
+	case JournalKindSession:
+		if s, ok := payload.(types.OpportunitySession); ok {
+			j.applySessionLocked(s)
+		}
+	case JournalKindTicket:
+		if t, ok := payload.(types.DecisionTicket); ok {
+			j.applyTicketLocked(t)
+		}
+	case JournalKindDecision:
+		if d, ok := payload.(types.DecisionRecord); ok {
+			j.applyDecisionLocked(id, d)
+		}
+	case JournalKindOutcome:
+		if o, ok := payload.(CounterfactualOutcome); ok {
+			j.applyOutcomeLocked(o)
+		}
+	case JournalKindCandidates:
+		if c, ok := payload.(SessionCandidates); ok {
+			j.applyCandidatesLocked(id, c)
+		}
+	case JournalKindAnnotation:
+		if a, ok := payload.(GateAnnotation); ok {
+			j.applyAnnotationLocked(a)
+		}
+	}
+}
+
+func (j *Journal) applyLineLocked(rec journalLine) {
+	switch rec.Kind {
+	case JournalKindSession:
+		var s types.OpportunitySession
+		if err := json.Unmarshal(rec.Payload, &s); err == nil {
+			j.applySessionLocked(s)
+		}
+	case JournalKindTicket:
+		var t types.DecisionTicket
+		if err := json.Unmarshal(rec.Payload, &t); err == nil {
+			j.applyTicketLocked(t)
+		}
+	case JournalKindDecision:
+		var d types.DecisionRecord
+		if err := json.Unmarshal(rec.Payload, &d); err == nil {
+			j.applyDecisionLocked(rec.ID, d)
+		}
+	case JournalKindOutcome:
+		var o CounterfactualOutcome
+		if err := json.Unmarshal(rec.Payload, &o); err == nil {
+			j.applyOutcomeLocked(o)
+		}
+	case JournalKindCandidates:
+		var c SessionCandidates
+		if err := json.Unmarshal(rec.Payload, &c); err == nil {
+			j.applyCandidatesLocked(rec.ID, c)
+		}
+	case JournalKindAnnotation:
+		var a GateAnnotation
+		if err := json.Unmarshal(rec.Payload, &a); err == nil {
+			j.applyAnnotationLocked(a)
+		}
+	}
+}
+
+func (j *Journal) syncLocked() error {
+	return j.syncState.sync(j.path, j.resetIndexLocked, func(line string) bool {
+		var rec journalLine
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			return false
+		}
+		j.applyLineLocked(rec)
+		return true
+	})
 }
 
 // SaveSession persists an opportunity session.
@@ -248,20 +442,20 @@ func (j *Journal) SaveAnnotation(a GateAnnotation) error {
 
 // ListAnnotations returns all gate annotations in append order.
 func (j *Journal) ListAnnotations() ([]GateAnnotation, error) {
-	lines, err := j.readAll()
-	if err != nil {
+	if j == nil {
+		return nil, nil
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if err := j.syncLocked(); err != nil {
 		return nil, err
 	}
-	var out []GateAnnotation
-	for _, ln := range lines {
-		if ln.Kind != JournalKindAnnotation {
-			continue
-		}
-		var a GateAnnotation
-		if err := json.Unmarshal(ln.Payload, &a); err != nil || a.TicketID == "" {
-			continue
-		}
-		out = append(out, a)
+	if len(j.annotations) == 0 {
+		return nil, nil
+	}
+	out := make([]GateAnnotation, len(j.annotations))
+	for i, a := range j.annotations {
+		out[i] = cloneAnnotation(a)
 	}
 	return out, nil
 }
@@ -276,11 +470,13 @@ type CooldownStats struct {
 // SameSymbolCooldownStatsFromOutcomes computes dual-track cooldown inputs for symbol from preloaded outcomes.
 func SameSymbolCooldownStatsFromOutcomes(outs []CounterfactualOutcome, symbol string, now time.Time) CooldownStats {
 	type timedOutcome struct {
-		end int64
-		out CounterfactualOutcome
+		end    int64
+		netR   float64
+		isStop bool
 	}
 	var accepted []timedOutcome
-	for _, o := range outs {
+	for i := range outs {
+		o := &outs[i]
 		if o.Symbol != symbol || o.Decision != types.DecisionAccepted || !o.IsFinalized() {
 			continue
 		}
@@ -288,7 +484,11 @@ func SameSymbolCooldownStatsFromOutcomes(outs []CounterfactualOutcome, symbol st
 		if end == 0 {
 			end = o.AsOfUnix
 		}
-		accepted = append(accepted, timedOutcome{end: end, out: o})
+		isStop := o.NetR < 0 ||
+			o.StopHitFirst ||
+			o.ExitReason == types.ExitReasonProtectiveStop ||
+			o.ExitReason == types.ExitReasonFakeoutAbort
+		accepted = append(accepted, timedOutcome{end: end, netR: o.NetR, isStop: isStop})
 	}
 	sort.Slice(accepted, func(i, k int) bool {
 		return accepted[i].end < accepted[k].end
@@ -299,12 +499,12 @@ func SameSymbolCooldownStatsFromOutcomes(outs []CounterfactualOutcome, symbol st
 	cutoff24h := now.Add(-24 * time.Hour).Unix()
 
 	for _, item := range accepted {
-		if item.out.NetR < 0 && item.end > latestLoss {
+		if item.netR < 0 && item.end > latestLoss {
 			latestLoss = item.end
 		}
 		if !now.IsZero() && item.end >= cutoff24h && item.end <= now.Unix() {
-			if item.out.NetR < 0 {
-				stats.CumulativeTrialLoss24hR += item.out.NetR
+			if item.netR < 0 {
+				stats.CumulativeTrialLoss24hR += item.netR
 			}
 		}
 	}
@@ -314,11 +514,7 @@ func SameSymbolCooldownStatsFromOutcomes(outs []CounterfactualOutcome, symbol st
 		if !now.IsZero() && (item.end < cutoff24h || item.end > now.Unix()) {
 			continue
 		}
-		isStopLoss := item.out.NetR < 0 ||
-			item.out.StopHitFirst ||
-			item.out.ExitReason == types.ExitReasonProtectiveStop ||
-			item.out.ExitReason == types.ExitReasonFakeoutAbort
-		if isStopLoss {
+		if item.isStop {
 			stats.ConsecutiveStops24h++
 		} else {
 			break
@@ -353,52 +549,36 @@ func (j *Journal) SaveCandidates(c SessionCandidates) error {
 
 // GetCandidates returns the latest candidate board for a session.
 func (j *Journal) GetCandidates(sessionID string) (SessionCandidates, bool, error) {
-	lines, err := j.readAll()
-	if err != nil {
+	if j == nil {
+		return SessionCandidates{}, false, nil
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if err := j.syncLocked(); err != nil {
 		return SessionCandidates{}, false, err
 	}
-	var found SessionCandidates
-	ok := false
-	for _, ln := range lines {
-		if ln.Kind != JournalKindCandidates {
-			continue
-		}
-		var c SessionCandidates
-		if err := json.Unmarshal(ln.Payload, &c); err != nil {
-			continue
-		}
-		if c.SessionID != sessionID && ln.ID != sessionID {
-			continue
-		}
-		found = c
-		ok = true
+	c, ok := j.candidates[sessionID]
+	if !ok {
+		return SessionCandidates{}, false, nil
 	}
-	return found, ok, nil
+	return cloneCandidates(c), true, nil
 }
 
 // GetOutcome returns the latest counterfactual row for a ticket.
 func (j *Journal) GetOutcome(ticketID string) (CounterfactualOutcome, bool, error) {
-	lines, err := j.readAll()
-	if err != nil {
+	if j == nil {
+		return CounterfactualOutcome{}, false, nil
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if err := j.syncLocked(); err != nil {
 		return CounterfactualOutcome{}, false, err
 	}
-	var found CounterfactualOutcome
-	ok := false
-	for _, ln := range lines {
-		if ln.Kind != JournalKindOutcome {
-			continue
-		}
-		var o CounterfactualOutcome
-		if err := json.Unmarshal(ln.Payload, &o); err != nil {
-			continue
-		}
-		if o.TicketID != ticketID {
-			continue
-		}
-		found = o
-		ok = true
+	idx, ok := j.outcomeIdx[ticketID]
+	if !ok {
+		return CounterfactualOutcome{}, false, nil
 	}
-	return found, ok, nil
+	return cloneOutcome(j.outcomes[idx]), true, nil
 }
 
 func (j *Journal) readAll() ([]journalLine, error) {
@@ -407,15 +587,6 @@ func (j *Journal) readAll() ([]journalLine, error) {
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	info, statErr := os.Stat(j.path)
-	if statErr == nil && j.cachedValid && info.Size() == j.cachedSize && info.ModTime().UnixNano() == j.cachedModNano {
-		return j.cachedLines, nil
-	}
-	if os.IsNotExist(statErr) {
-		j.cachedLines = nil
-		j.cachedValid = false
-		return nil, nil
-	}
 	var lines []journalLine
 	err := scanJSONLLines(j.path, 2*1024*1024, func(line string) {
 		var rec journalLine
@@ -425,178 +596,203 @@ func (j *Journal) readAll() ([]journalLine, error) {
 		lines = append(lines, rec)
 	})
 	if os.IsNotExist(err) {
-		j.cachedLines = nil
-		j.cachedValid = false
 		return nil, nil
-	}
-	if err == nil {
-		if postInfo, pErr := os.Stat(j.path); pErr == nil {
-			j.cachedLines = lines
-			j.cachedSize = postInfo.Size()
-			j.cachedModNano = postInfo.ModTime().UnixNano()
-			j.cachedValid = true
-		}
 	}
 	return lines, err
 }
 
+// JournalSnapshot holds a point-in-time defensive copy of tickets, decisions,
+// outcomes, and annotations read under a single lock and stat check.
+// DecisionIdx and OutcomeIdx map ticket_id to slice indices in Decisions and Outcomes.
+type JournalSnapshot struct {
+	Tickets     []types.DecisionTicket
+	Decisions   []types.DecisionRecord
+	DecisionIdx map[string]int
+	Outcomes    []CounterfactualOutcome
+	OutcomeIdx  map[string]int
+	Annotations []GateAnnotation
+}
+
+// Snapshot returns a consistent defensive copy of tickets, decisions, outcomes,
+// and annotations in one synchronized pass.
+func (j *Journal) Snapshot() (JournalSnapshot, error) {
+	if j == nil {
+		return JournalSnapshot{
+			DecisionIdx: make(map[string]int),
+			OutcomeIdx:  make(map[string]int),
+		}, nil
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if err := j.syncLocked(); err != nil {
+		return JournalSnapshot{}, err
+	}
+	return j.snapshotLocked(), nil
+}
+
+func (j *Journal) snapshotLocked() JournalSnapshot {
+	tickets := make([]types.DecisionTicket, len(j.tickets))
+	for i := range j.tickets {
+		tickets[len(j.tickets)-1-i] = cloneTicket(j.tickets[i])
+	}
+	decisions := make([]types.DecisionRecord, len(j.decisions))
+	for i := range j.decisions {
+		decisions[i] = cloneDecision(j.decisions[i])
+	}
+	decisionIdx := maps.Clone(j.decisionIdx)
+	if decisionIdx == nil {
+		decisionIdx = make(map[string]int)
+	}
+	outcomes := make([]CounterfactualOutcome, len(j.outcomes))
+	for i := range j.outcomes {
+		outcomes[i] = cloneOutcome(j.outcomes[i])
+	}
+	outcomeIdx := maps.Clone(j.outcomeIdx)
+	if outcomeIdx == nil {
+		outcomeIdx = make(map[string]int)
+	}
+	var annotations []GateAnnotation
+	if len(j.annotations) > 0 {
+		totalCodes := 0
+		for i := range j.annotations {
+			totalCodes += len(j.annotations[i].Codes)
+		}
+		var codeSlab []string
+		if totalCodes > 0 {
+			codeSlab = make([]string, totalCodes)
+		}
+		codeOff := 0
+		annotations = make([]GateAnnotation, len(j.annotations))
+		for i := range j.annotations {
+			a := j.annotations[i]
+			if n := len(a.Codes); n > 0 {
+				copy(codeSlab[codeOff:codeOff+n], a.Codes)
+				a.Codes = codeSlab[codeOff : codeOff+n : codeOff+n]
+				codeOff += n
+			} else if a.Codes != nil {
+				a.Codes = []string{}
+			}
+			annotations[i] = a
+		}
+	}
+	return JournalSnapshot{
+		Tickets:     tickets,
+		Decisions:   decisions,
+		DecisionIdx: decisionIdx,
+		Outcomes:    outcomes,
+		OutcomeIdx:  outcomeIdx,
+		Annotations: annotations,
+	}
+}
+
 // ListSessions returns sessions, last-write-wins by id, newest-first.
 func (j *Journal) ListSessions() ([]types.OpportunitySession, error) {
-	lines, err := j.readAll()
-	if err != nil {
+	if j == nil {
+		return nil, nil
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if err := j.syncLocked(); err != nil {
 		return nil, err
 	}
-	latest := map[string]types.OpportunitySession{}
-	order := make([]string, 0)
-	for _, ln := range lines {
-		if ln.Kind != JournalKindSession {
-			continue
-		}
-		var s types.OpportunitySession
-		if err := json.Unmarshal(ln.Payload, &s); err != nil || s.ID == "" {
-			continue
-		}
-		if _, ok := latest[s.ID]; !ok {
-			order = append(order, s.ID)
-		}
-		latest[s.ID] = s
-	}
-	out := make([]types.OpportunitySession, 0, len(order))
-	for i := len(order) - 1; i >= 0; i-- {
-		out = append(out, latest[order[i]])
+	out := make([]types.OpportunitySession, len(j.sessions))
+	for i := range j.sessions {
+		out[len(j.sessions)-1-i] = cloneSession(j.sessions[i])
 	}
 	return out, nil
 }
 
 // ListTickets returns tickets last-write-wins, newest-first. sessionID filters if non-empty.
 func (j *Journal) ListTickets(sessionID string) ([]types.DecisionTicket, error) {
-	lines, err := j.readAll()
-	if err != nil {
+	if j == nil {
+		return nil, nil
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if err := j.syncLocked(); err != nil {
 		return nil, err
 	}
-	latest := map[string]types.DecisionTicket{}
-	order := make([]string, 0)
-	for _, ln := range lines {
-		if ln.Kind != JournalKindTicket {
-			continue
+	if sessionID == "" {
+		out := make([]types.DecisionTicket, len(j.tickets))
+		for i := range j.tickets {
+			out[len(j.tickets)-1-i] = cloneTicket(j.tickets[i])
 		}
-		var t types.DecisionTicket
-		if err := json.Unmarshal(ln.Payload, &t); err != nil || t.ID == "" {
-			continue
-		}
-		if sessionID != "" && t.SessionID != sessionID {
-			continue
-		}
-		if _, ok := latest[t.ID]; !ok {
-			order = append(order, t.ID)
-		}
-		latest[t.ID] = t
+		return out, nil
 	}
-	out := make([]types.DecisionTicket, 0, len(order))
-	for i := len(order) - 1; i >= 0; i-- {
-		out = append(out, latest[order[i]])
+	out := make([]types.DecisionTicket, 0, len(j.tickets))
+	for i := len(j.tickets) - 1; i >= 0; i-- {
+		if j.tickets[i].SessionID != sessionID {
+			continue
+		}
+		out = append(out, cloneTicket(j.tickets[i]))
 	}
 	return out, nil
 }
 
 // GetTicket returns the latest ticket by id (last append wins).
 func (j *Journal) GetTicket(id string) (types.DecisionTicket, bool, error) {
-	lines, err := j.readAll()
-	if err != nil {
+	if j == nil {
+		return types.DecisionTicket{}, false, nil
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if err := j.syncLocked(); err != nil {
 		return types.DecisionTicket{}, false, err
 	}
-	var found types.DecisionTicket
-	ok := false
-	for _, ln := range lines {
-		if ln.Kind != JournalKindTicket {
-			continue
-		}
-		var t types.DecisionTicket
-		if err := json.Unmarshal(ln.Payload, &t); err != nil {
-			continue
-		}
-		if t.ID != id {
-			continue
-		}
-		found = t
-		ok = true
+	idx, ok := j.ticketIdx[id]
+	if !ok {
+		return types.DecisionTicket{}, false, nil
 	}
-	return found, ok, nil
+	return cloneTicket(j.tickets[idx]), true, nil
 }
 
 // GetDecision returns the latest human decision for a ticket.
 func (j *Journal) GetDecision(ticketID string) (types.DecisionRecord, bool, error) {
-	lines, err := j.readAll()
-	if err != nil {
+	if j == nil {
+		return types.DecisionRecord{}, false, nil
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if err := j.syncLocked(); err != nil {
 		return types.DecisionRecord{}, false, err
 	}
-	var found types.DecisionRecord
-	ok := false
-	for _, ln := range lines {
-		if ln.Kind != JournalKindDecision || ln.ID != ticketID {
-			continue
-		}
-		var d types.DecisionRecord
-		if err := json.Unmarshal(ln.Payload, &d); err != nil {
-			continue
-		}
-		found = d
-		ok = true
+	idx, ok := j.decisionIdx[ticketID]
+	if !ok {
+		return types.DecisionRecord{}, false, nil
 	}
-	return found, ok, nil
+	return cloneDecision(j.decisions[idx]), true, nil
 }
 
 // ListOutcomes returns latest outcome per ticket id.
 func (j *Journal) ListOutcomes() ([]CounterfactualOutcome, error) {
-	lines, err := j.readAll()
-	if err != nil {
+	if j == nil {
+		return nil, nil
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if err := j.syncLocked(); err != nil {
 		return nil, err
 	}
-	latest := map[string]CounterfactualOutcome{}
-	order := []string{}
-	for _, ln := range lines {
-		if ln.Kind != JournalKindOutcome {
-			continue
-		}
-		var o CounterfactualOutcome
-		if err := json.Unmarshal(ln.Payload, &o); err != nil || o.TicketID == "" {
-			continue
-		}
-		if _, ok := latest[o.TicketID]; !ok {
-			order = append(order, o.TicketID)
-		}
-		latest[o.TicketID] = o
-	}
-	out := make([]CounterfactualOutcome, 0, len(order))
-	for i := len(order) - 1; i >= 0; i-- {
-		out = append(out, latest[order[i]])
+	out := make([]CounterfactualOutcome, len(j.outcomes))
+	for i := range j.outcomes {
+		out[len(j.outcomes)-1-i] = cloneOutcome(j.outcomes[i])
 	}
 	return out, nil
 }
 
-// ListDecisions returns the latest human decision record per ticket id, oldest-first.
+// ListDecisions returns the latest human decision record per ticket id.
 func (j *Journal) ListDecisions() (map[string]types.DecisionRecord, error) {
-	lines, err := j.readAll()
-	if err != nil {
+	if j == nil {
+		return nil, nil
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if err := j.syncLocked(); err != nil {
 		return nil, err
 	}
-	latest := make(map[string]types.DecisionRecord)
-	for _, ln := range lines {
-		if ln.Kind != JournalKindDecision {
-			continue
-		}
-		var d types.DecisionRecord
-		if err := json.Unmarshal(ln.Payload, &d); err != nil {
-			continue
-		}
-		id := d.TicketID
-		if id == "" {
-			id = ln.ID
-		}
-		if id == "" {
-			continue
-		}
-		latest[id] = d
+	latest := make(map[string]types.DecisionRecord, len(j.decisionIdx))
+	for id, idx := range j.decisionIdx {
+		latest[id] = cloneDecision(j.decisions[idx])
 	}
 	return latest, nil
 }
@@ -670,22 +866,38 @@ func (j *Journal) RelapseHistoryStats(
 	if j == nil {
 		return stats, nil
 	}
-	tickets, err := j.ListTickets("")
+	snap, err := j.Snapshot()
 	if err != nil {
 		return stats, err
 	}
-	outcomes, err := j.ListOutcomes()
-	if err != nil {
-		return stats, err
-	}
-	decisions, err := j.ListDecisions()
-	if err != nil {
-		return stats, err
-	}
+	return RelapseHistoryStatsFromSnapshot(
+		snap,
+		symbol,
+		excludeTicketID,
+		now,
+		churnWindow,
+		recentSampleSize,
+	), nil
+}
 
-	ticketByID := make(map[string]types.DecisionTicket, len(tickets))
-	for _, t := range tickets {
-		ticketByID[t.ID] = t
+// RelapseHistoryStatsFromSnapshot computes STRATEGY §12 relapse warning inputs from a preloaded JournalSnapshot.
+func RelapseHistoryStatsFromSnapshot(
+	snap JournalSnapshot,
+	symbol string,
+	excludeTicketID string,
+	now time.Time,
+	churnWindow time.Duration,
+	recentSampleSize int,
+) RelapseStats {
+	tickets := snap.Tickets
+	outcomes := snap.Outcomes
+	decisions := snap.Decisions
+	decisionIdx := snap.DecisionIdx
+	var stats RelapseStats
+
+	ticketIDs := make(map[string]struct{}, len(tickets))
+	for i := range tickets {
+		ticketIDs[tickets[i].ID] = struct{}{}
 	}
 
 	type closedTrade struct {
@@ -696,9 +908,11 @@ func (j *Journal) RelapseHistoryStats(
 		isStop   bool
 		isLoss   bool
 	}
-	closedMap := make(map[string]closedTrade)
+	closedList := make([]closedTrade, 0, len(outcomes))
+	closedIDs := make(map[string]struct{}, len(outcomes))
 
-	for _, o := range outcomes {
+	for i := range outcomes {
+		o := &outcomes[i]
 		if o.TicketID == excludeTicketID || o.Decision != types.DecisionAccepted || !o.IsFinalized() {
 			continue
 		}
@@ -713,22 +927,24 @@ func (j *Journal) RelapseHistoryStats(
 		isStop := isLoss || o.StopHitFirst ||
 			o.ExitReason == types.ExitReasonProtectiveStop ||
 			o.ExitReason == types.ExitReasonFakeoutAbort
-		closedMap[o.TicketID] = closedTrade{
+		closedIDs[o.TicketID] = struct{}{}
+		closedList = append(closedList, closedTrade{
 			ticketID: o.TicketID,
 			symbol:   o.Symbol,
 			dir:      o.Direction,
 			endUnix:  end,
 			isStop:   isStop,
 			isLoss:   isLoss,
-		}
+		})
 	}
 
 	// Also merge tickets closed via `kairos-desk close` when outcome tracker has not finalized yet.
-	for _, t := range tickets {
+	for i := range tickets {
+		t := &tickets[i]
 		if t.ID == excludeTicketID || t.Status != types.TicketStatusClosed {
 			continue
 		}
-		if _, exists := closedMap[t.ID]; exists {
+		if _, exists := closedIDs[t.ID]; exists {
 			continue
 		}
 		end := t.ClosedAt
@@ -759,20 +975,17 @@ func (j *Journal) RelapseHistoryStats(
 				}
 			}
 		}
-		closedMap[t.ID] = closedTrade{
+		closedIDs[t.ID] = struct{}{}
+		closedList = append(closedList, closedTrade{
 			ticketID: t.ID,
 			symbol:   t.Symbol,
 			dir:      t.Direction,
 			endUnix:  end,
 			isStop:   isStop,
 			isLoss:   isLoss,
-		}
+		})
 	}
 
-	closedList := make([]closedTrade, 0, len(closedMap))
-	for _, ct := range closedMap {
-		closedList = append(closedList, ct)
-	}
 	sort.Slice(closedList, func(i, k int) bool {
 		if closedList[i].endUnix != closedList[k].endUnix {
 			return closedList[i].endUnix < closedList[k].endUnix
@@ -810,9 +1023,10 @@ func (j *Journal) RelapseHistoryStats(
 		id      string
 		riskUSD float64
 	}
-	var riskRows []timedRisk
+	riskRows := make([]timedRisk, 0, len(tickets))
 
-	for _, t := range tickets {
+	for i := range tickets {
+		t := &tickets[i]
 		if t.ID == excludeTicketID {
 			continue
 		}
@@ -826,8 +1040,8 @@ func (j *Journal) RelapseHistoryStats(
 			ticketTS = t.SignalAt
 		}
 		if ticketTS == 0 {
-			if dec, ok := decisions[t.ID]; ok && dec.DecidedAt > 0 {
-				ticketTS = dec.DecidedAt
+			if idx, ok := decisionIdx[t.ID]; ok && decisions[idx].DecidedAt > 0 {
+				ticketTS = decisions[idx].DecidedAt
 			}
 		}
 		if !now.IsZero() && ticketTS > 0 && ticketTS >= cutoffChurn && ticketTS <= now.Unix() {
@@ -835,7 +1049,11 @@ func (j *Journal) RelapseHistoryStats(
 		}
 
 		// Collect personal historical risk USD from accepted/closed trades.
-		dec, hasDec := decisions[t.ID]
+		dIdx, hasDec := decisionIdx[t.ID]
+		var dec *types.DecisionRecord
+		if hasDec {
+			dec = &decisions[dIdx]
+		}
 		ts := ticketTS
 		if hasDec && dec.DecidedAt > 0 {
 			ts = dec.DecidedAt
@@ -866,11 +1084,12 @@ func (j *Journal) RelapseHistoryStats(
 		}
 	}
 	// Also check decisions whose ticket might only have PlannedMaxLossUSD without ticket status update.
-	for id, dec := range decisions {
+	for id, idx := range decisionIdx {
+		dec := &decisions[idx]
 		if id == excludeTicketID || dec.Decision != types.DecisionAccepted {
 			continue
 		}
-		if _, exists := ticketByID[id]; exists {
+		if _, exists := ticketIDs[id]; exists {
 			continue
 		}
 		if dec.PlannedMaxLossUSD != nil && *dec.PlannedMaxLossUSD > 0 {
@@ -891,7 +1110,7 @@ func (j *Journal) RelapseHistoryStats(
 		stats.RecentPersonalRiskUSD = append(stats.RecentPersonalRiskUSD, r.riskUSD)
 	}
 
-	return stats, nil
+	return stats
 }
 
 // DetectGitSHA returns the current commit revision: build-info vcs.revision
