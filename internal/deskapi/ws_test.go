@@ -193,9 +193,6 @@ func TestWSHubObserverAndBroadcastHelpers(t *testing.T) {
 			t.Errorf("expected coalesced kline to preserve closed=true, got %+v", kl)
 		}
 	}
-	if _, ok := srv.klineMem.get("ETH/USDT:USDT", "ETH/USDT:USDT", "15m", 10); ok {
-		// unused key
-	}
 	if bars, ok := srv.klineMem.get("bybit", "ETH/USDT:USDT", "15m", 10); !ok || len(bars) != 1 {
 		t.Fatalf("expected OnKlineBatch to populate klineMem, got ok=%v len=%d", ok, len(bars))
 	}
