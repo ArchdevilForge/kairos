@@ -436,13 +436,10 @@ type WSEndpointsConfig struct {
 }
 
 // StorageConfig defines persistence configuration. DatabasePath anchors the
-// storage directory; MarketPulse events/outcomes and watch hints are JSONL
+// storage directory; MarketPulse events/outcomes and journals are JSONL
 // sidecar files next to it.
 type StorageConfig struct {
-	DatabasePath            string  `mapstructure:"databasePath" json:"databasePath" yaml:"databasePath"`
-	WatchHintsPath          string  `mapstructure:"watchHintsPath" json:"watchHintsPath" yaml:"watchHintsPath"`
-	WatchHintRetentionHours float64 `mapstructure:"watchHintRetentionHours" json:"watchHintRetentionHours" yaml:"watchHintRetentionHours"`
-	WatchHintScoreBoost     float64 `mapstructure:"watchHintScoreBoost" json:"watchHintScoreBoost" yaml:"watchHintScoreBoost"`
+	DatabasePath string `mapstructure:"databasePath" json:"databasePath" yaml:"databasePath"`
 }
 
 // InPlayConfig configures the independent closed-bar altcoin scanner (Scheme B).
