@@ -57,17 +57,18 @@ export function SwitchRow({
         aria-labelledby={labelId}
         disabled={disabled}
         onClick={onToggle}
-        className="relative inline-flex h-[20px] w-[36px] shrink-0 items-center rounded-full transition-colors duration-200 disabled:opacity-50"
+        className="relative inline-flex h-[20px] w-[36px] shrink-0 items-center rounded-full border transition-colors duration-200 disabled:opacity-50"
         style={{
           backgroundColor: checked ? 'var(--accent-brand)' : 'var(--bg-elevated)',
+          borderColor: checked ? 'var(--accent-brand)' : 'var(--border-strong)',
         }}
       >
         <span
           aria-hidden="true"
           className="inline-block h-[16px] w-[16px] rounded-full transition-transform duration-200"
           style={{
-            backgroundColor: 'var(--text-primary)',
-            transform: checked ? 'translateX(18px)' : 'translateX(2px)',
+            backgroundColor: checked ? 'var(--bg-canvas)' : 'var(--text-primary)',
+            transform: checked ? 'translateX(17px)' : 'translateX(1px)',
           }}
         />
       </button>

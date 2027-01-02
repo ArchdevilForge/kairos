@@ -130,7 +130,7 @@ func Summarize(rows []TicketRow) SummaryReport {
 	for _, r := range rows {
 		if r.HasOut {
 			rep.WithOutcome++
-			if r.Outcome.Complete || r.Outcome.Finalized {
+			if r.Outcome.IsFinalized() {
 				rep.Complete++
 			}
 		}
@@ -307,7 +307,7 @@ func resolveWaveClustersForRows(rows []TicketRow) map[string]string {
 }
 
 func isCompleteOutcome(r TicketRow) bool {
-	return r.HasOut && (r.Outcome.Finalized || r.Outcome.Complete)
+	return r.HasOut && r.Outcome.IsFinalized()
 }
 
 func ticketMechanicalWaveR(r TicketRow) float64 {
@@ -372,11 +372,8 @@ func statsOf(rows []TicketRow) GroupStats {
 
 func fold(g GroupStats, r TicketRow) GroupStats {
 	g.N++
-	if !r.HasOut || !r.Outcome.Finalized {
-		// fall back to Complete for older journal rows
-		if !r.HasOut || !r.Outcome.Complete {
-			return g
-		}
+	if !r.HasOut || !r.Outcome.IsFinalized() {
+		return g
 	}
 	g.NComplete++
 	g.MeanNetR += r.Outcome.NetR
