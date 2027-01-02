@@ -1,0 +1,6 @@
+# Ignore everything by default; allowlist only files needed to build kairosd.
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
