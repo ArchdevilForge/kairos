@@ -184,7 +184,7 @@ function SlotSymbolPicker({
         ? createPortal(
             <div
               ref={popupRef}
-              className="kairos-floating kairos-animate-popover fixed z-[80] w-[236px] overflow-hidden rounded-[8px]"
+              className="kairos-floating kairos-animate-popover fixed z-[var(--z-popover)] w-[236px] overflow-hidden rounded-[8px]"
               style={{ top: pos.top, left: pos.left }}
             >
               <div

@@ -57,7 +57,7 @@ export function ModalShell({
   size = 'md',
   maxHeightClass = 'max-h-[86dvh]',
   heightClass = '',
-  zIndexClass = 'z-[60]',
+  zIndexClass = 'z-[var(--z-modal)]',
   panelRef,
   closeBtnRef,
   bodyClassName = 'p-5',

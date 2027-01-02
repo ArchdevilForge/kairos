@@ -73,7 +73,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       <div
         aria-live="polite"
         aria-atomic="false"
-        className="pointer-events-none fixed right-3 bottom-3 z-[60] flex max-h-[45dvh] w-[min(92vw,340px)] flex-col gap-2 overflow-y-auto p-0.5"
+        className="pointer-events-none fixed right-3 bottom-3 z-[var(--z-toast)] flex max-h-[45dvh] w-[min(92vw,340px)] flex-col gap-2 overflow-y-auto p-0.5"
       >
         {toasts.map((toast) => (
           <ToastCard

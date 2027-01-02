@@ -4277,7 +4277,7 @@ function CompareSymbolPicker({
         ? createPortal(
             <div
               ref={popupRef}
-              className="kairos-floating kairos-animate-popover fixed z-[70] w-66 overflow-hidden rounded-[8px]"
+              className="kairos-floating kairos-animate-popover fixed z-[var(--z-popover)] w-66 overflow-hidden rounded-[8px]"
               style={{
                 top: `${popupPos.top}px`,
                 left: `${popupPos.left}px`,

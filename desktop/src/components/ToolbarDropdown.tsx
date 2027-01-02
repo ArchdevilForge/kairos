@@ -109,7 +109,7 @@ export function ToolbarDropdown({
             <div
               ref={menuRef}
               role="menu"
-              className="kairos-floating kairos-animate-popover fixed z-[80] w-[188px] overflow-hidden rounded-[9px] py-1 text-[12px]"
+              className="kairos-floating kairos-animate-popover fixed z-[var(--z-popover)] w-[188px] overflow-hidden rounded-[9px] py-1 text-[12px]"
               style={{ top: pos.top, left: pos.left }}
             >
               {items.map((item) => (
