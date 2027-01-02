@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/rand"
+	"math/rand/v2"
 	"sort"
 	"strings"
 	"sync"
@@ -36,10 +36,11 @@ func NewService(packs *PackStore, store *cache.Store) *Service {
 	if packs == nil {
 		packs = NewPackStore("")
 	}
+	nowSeed := uint64(time.Now().UnixNano())
 	return &Service{
 		packs:       packs,
 		store:       store,
-		rng:         rand.New(rand.NewSource(time.Now().UnixNano())),
+		rng:         rand.New(rand.NewPCG(nowSeed, nowSeed^0x9e3779b97f4a7c15)),
 		packCache:   make(map[string][]Scenario),
 		scenIndex:   make(map[string]map[string]Scenario),
 		memSessions: make(map[string]*cache.TrainerSessionRow),
@@ -52,7 +53,8 @@ func NewService(packs *PackStore, store *cache.Store) *Service {
 func (s *Service) SetSeed(seed int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.rng = rand.New(rand.NewSource(seed))
+	u := uint64(seed)
+	s.rng = rand.New(rand.NewPCG(u, u^0x9e3779b97f4a7c15))
 }
 
 // ListPacks lists available offline training packs on disk.
@@ -114,7 +116,7 @@ func (s *Service) CreateSession(ctx context.Context, cfg SessionConfig) (Session
 
 	now := time.Now().Unix()
 	s.mu.Lock()
-	id := fmt.Sprintf("trn_%d_%04d", now, s.rng.Intn(10000))
+	id := fmt.Sprintf("trn_%d_%04d", now, s.rng.IntN(10000))
 	s.mu.Unlock()
 
 	row := cache.TrainerSessionRow{
@@ -211,7 +213,7 @@ func (s *Service) NextDrill(ctx context.Context, sessionID string) (DrillPayload
 		refPrice = bars5m[len(bars5m)-1].Close
 	}
 	profile := NewBlindProfile(s.rng, refPrice, chosen.CursorTS, assetNum)
-	attemptID := fmt.Sprintf("att_%d_%04d", time.Now().UnixNano()/1e6, s.rng.Intn(10000))
+	attemptID := fmt.Sprintf("att_%d_%04d", time.Now().UnixNano()/1e6, s.rng.IntN(10000))
 	s.mu.Unlock()
 
 	profileBytes, err := json.Marshal(profile)
@@ -683,10 +685,10 @@ func (s *Service) sampleScenarioLocked(scenarios []Scenario, focus ScenarioBucke
 		}
 	}
 	if len(unseenAll) == 0 {
-		return scenarios[s.rng.Intn(len(scenarios))]
+		return scenarios[s.rng.IntN(len(scenarios))]
 	}
 	if focus != "" {
-		return unseenAll[s.rng.Intn(len(unseenAll))]
+		return unseenAll[s.rng.IntN(len(unseenAll))]
 	}
 
 	// Weighted bucket draw respecting DefaultBucketWeights (35/20/15/15/10/5).
@@ -714,10 +716,10 @@ func (s *Service) sampleScenarioLocked(scenarios []Scenario, focus ScenarioBucke
 		acc += item.w
 		if r <= acc {
 			list := byBucket[item.b]
-			return list[s.rng.Intn(len(list))]
+			return list[s.rng.IntN(len(list))]
 		}
 	}
-	return unseenAll[s.rng.Intn(len(unseenAll))]
+	return unseenAll[s.rng.IntN(len(unseenAll))]
 }
 
 func (s *Service) loadPack(packID string) ([]Scenario, error) {

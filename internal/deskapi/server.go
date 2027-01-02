@@ -358,7 +358,7 @@ func (c *klineMemCache) upsertOne(source, sym, tf string, candle types.Candle) b
 		return true
 	}
 	if candle.Timestamp > lastTS {
-		tfSec := maxInt64(60, tfDurationSec(tf))
+		tfSec := max(int64(60), tfDurationSec(tf))
 		if candle.Timestamp-lastTS > tfSec+tfSec/2 {
 			return false
 		}

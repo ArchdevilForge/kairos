@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"math"
-	"math/rand"
+	"math/rand/v2"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +23,8 @@ const virtualMondayEpoch int64 = 946857600
 //   - Mirror is hard-coded false (crypto perp microstructure asymmetry).
 func NewBlindProfile(rng *rand.Rand, refPrice float64, cursorTS int64, assetNum int) BlindProfile {
 	if rng == nil {
-		rng = rand.New(rand.NewSource(time.Now().UnixNano()))
+		nowSeed := uint64(time.Now().UnixNano())
+		rng = rand.New(rand.NewPCG(nowSeed, nowSeed^0x9e3779b97f4a7c15))
 	}
 	if refPrice <= 0 {
 		refPrice = 100.0
@@ -32,7 +33,7 @@ func NewBlindProfile(rng *rand.Rand, refPrice float64, cursorTS int64, assetNum 
 	anchor := math.Pow(10, 1.0+rng.Float64()*2.0)
 	scale := anchor / refPrice
 
-	jitter := rng.Intn(3) - 1 // -1, 0, +1
+	jitter := rng.IntN(3) - 1 // -1, 0, +1
 	dec := int(math.Round(math.Log10(anchor))) - 3 + jitter
 	if dec < 2 {
 		dec = 2
@@ -43,12 +44,12 @@ func NewBlindProfile(rng *rand.Rand, refPrice float64, cursorTS int64, assetNum 
 
 	// Preserve exact UTC intraday clock (ts % 86400) while erasing calendar date/year.
 	realDayStart := (cursorTS / 86400) * 86400
-	virtualDayShift := int64(rng.Intn(28)) * 86400
+	virtualDayShift := int64(rng.IntN(28)) * 86400
 	virtualDayStart := virtualMondayEpoch + virtualDayShift
 	offset := virtualDayStart - realDayStart
 
 	volScale := 0.25 + rng.Float64()*3.5
-	revealBars := 24 + rng.Intn(25) // random reveal window [24, 48] 5m bars (2h..4h)
+	revealBars := 24 + rng.IntN(25) // random reveal window [24, 48] 5m bars (2h..4h)
 
 	return BlindProfile{
 		AssetAlias:         fmt.Sprintf("ASSET-%02d", (assetNum%99)+1),

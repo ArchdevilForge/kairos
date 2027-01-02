@@ -11,7 +11,7 @@ Market / Cycle Models  (docs/20-models/)
     ↓
 Playbooks  (docs/30-playbooks/)
     ↓
-Runtime Contracts  (schemas/ + internal/ 代码)
+Runtime Contracts  (internal/ 代码)
     ↓
 Research Results  (docs/40-research/ — 证据, 不是规则)
 ```

@@ -41,7 +41,6 @@ jobs:
               - 'cmd/**'
               - 'internal/**'
               - 'config/**'
-              - 'schemas/**'
               - 'go.mod'
               - 'go.sum'
               - 'Makefile'

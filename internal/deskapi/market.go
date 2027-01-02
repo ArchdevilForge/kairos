@@ -242,7 +242,7 @@ func (s *Server) handleReplayState(w http.ResponseWriter, r *http.Request) {
 		if minFrom < 0 {
 			minFrom = 0
 		}
-		need1m := maxInt(limit*2, int(maxTFSec/60)+16)
+		need1m := max(limit*2, int(maxTFSec/60)+16)
 		if need1m < 1500 {
 			need1m = 1500
 		}
@@ -911,7 +911,7 @@ func (s *Server) loadBarsWithFallbackFor(ctx context.Context, source, sym, tf st
 	if source == "" {
 		source = s.activeExchange()
 	}
-	tfSec := maxInt64(60, tfDurationSec(tf))
+	tfSec := max(int64(60), tfDurationSec(tf))
 
 	if beforeTS > 0 {
 		bars, ok := s.loadHistWindowForSource(ctx, source, sym, tf, limit, beforeTS, tfSec, histPrimaryPageTimeout)
@@ -963,7 +963,7 @@ func (s *Server) loadBarsWithFallbackFor(ctx context.Context, source, sym, tf st
 		}
 	}
 
-	minUsable := minInt(limit, 20)
+	minUsable := min(limit, 20)
 	if len(cached) >= minUsable || (len(cached) > 0 && s.isBarsCacheFresh(source, sym, tf, 30*time.Second)) {
 		fresh := s.isBarsCacheFresh(source, sym, tf, 30*time.Second)
 		gapPrevTS, hasGap := earliestGapPrevTS(cached, tfSec)
@@ -980,11 +980,11 @@ func (s *Server) loadBarsWithFallbackFor(ctx context.Context, source, sym, tf st
 			markFill = fillKey
 		} else if hasGap && !s.isKeyFresh(gapKey, 5*time.Minute) {
 			needed := int((nowUnix-gapPrevTS)/tfSec) + 2
-			bgFetchLim = minInt(limit, maxInt(4, needed))
+			bgFetchLim = min(limit, max(4, needed))
 			markGap = gapKey
 		} else if !fresh && barAge >= tfSec {
 			needed := int(barAge/tfSec) + 2
-			bgFetchLim = minInt(limit, maxInt(4, needed))
+			bgFetchLim = min(limit, max(4, needed))
 		} else if !fresh && barAge < tfSec {
 			bgFetchLim = 2
 		}
@@ -1140,27 +1140,6 @@ func parseLimit(raw string, def, maxVal int) int {
 		return maxVal
 	}
 	return v
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
-}
-
-func maxInt64(a, b int64) int64 {
-	if a > b {
-		return a
-	}
-	return b
 }
 
 func redactLinkedTradeAtCursor(lt *cache.SyncedTrade, bundleFills []cache.TradeFill, cursorMs int64, clearGateCode bool) *cache.SyncedTrade {
