@@ -766,7 +766,8 @@ func hourUTC(ts float64) int {
 
 // forwardSnapshot300 finds the DataOK snapshot nearest targetTS (≈ +5m from t0).
 func forwardSnapshot300(snaps []snapshotRecord, fromIdx int, targetTS, tol float64) (snapshotRecord, bool) {
-	best := -1
+	var best snapshotRecord
+	found := false
 	bestDelta := tol + 1
 	for j := fromIdx; j < len(snaps); j++ {
 		d := math.Abs(snaps[j].Timestamp - targetTS)
@@ -778,13 +779,14 @@ func forwardSnapshot300(snaps []snapshotRecord, fromIdx int, targetTS, tol float
 		}
 		if d <= tol && d < bestDelta {
 			bestDelta = d
-			best = j
+			best = snaps[j]
+			found = true
 		}
 	}
-	if best < 0 {
+	if !found {
 		return snapshotRecord{}, false
 	}
-	return snaps[best], true
+	return best, true
 }
 
 func printRate(label string, ok, n int) {

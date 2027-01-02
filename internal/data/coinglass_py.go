@@ -95,6 +95,7 @@ func coinGlassUsePython() bool {
 
 func resolveCoinGlassDecryptRoot() string {
 	if p := strings.TrimSpace(os.Getenv(envCoinGlassDecrypt)); p != "" {
+		//nolint:gosec // G703: KAIROS_COINGLASS_DECRYPT is an operator-configured local checkout directory
 		if st, err := os.Stat(filepath.Join(p, "decrypt.py")); err == nil && !st.IsDir() {
 			return p
 		}

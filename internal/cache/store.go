@@ -1036,6 +1036,7 @@ func (s *Store) listTradeFills(ctx context.Context, exchange, symbol string, opt
 		commission, commission_asset, realized_pnl, time_ms, trade_id
 		FROM trade_fills`
 	if len(clauses) > 0 {
+		//nolint:gosec // G202: clauses contains only static parameterized predicates
 		q += " WHERE " + strings.Join(clauses, " AND ")
 	}
 	if opt.NewestFirst {
@@ -1423,6 +1424,7 @@ func (s *Store) listSyncedTrades(ctx context.Context, exchange, symbol string, o
 		status, linked_ticket_id, gate_code
 		FROM synced_trades`
 	if len(clauses) > 0 {
+		//nolint:gosec // G202: clauses contains only static parameterized predicates
 		q += " WHERE " + strings.Join(clauses, " AND ")
 	}
 	q += " ORDER BY entry_time_ms DESC, id DESC"

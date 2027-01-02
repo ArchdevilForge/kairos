@@ -70,7 +70,8 @@ func defaultCacheDBPath() string {
 		homeDB = filepath.Join(home, ".local", "share", "kairos", "desktop-cache.db")
 	}
 	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
-		xdgDB := filepath.Join(xdg, "kairos", "desktop-cache.db")
+		xdgDB := filepath.Join(filepath.Clean(xdg), "kairos", "desktop-cache.db")
+		//nolint:gosec // G703: XDG_DATA_HOME is an operator-configured local data directory for CLI cache lookup
 		if _, statErr := os.Stat(xdgDB); statErr == nil || homeDB == "" {
 			return xdgDB
 		}
