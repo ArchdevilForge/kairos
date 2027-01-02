@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/csv"
 	"encoding/hex"
@@ -35,10 +36,45 @@ const (
 	visionBaseURL     = "https://data.binance.vision/data/futures/um/monthly/klines"
 )
 
+var (
+	maxVisionZipBytes            int64 = 128 << 20 // 128 MiB compressed Binance Vision ZIP download
+	maxZipEntries                      = 64
+	maxZipEntryUncompressedBytes int64 = 64 << 20  // 64 MiB per CSV entry
+	maxZipTotalUncompressedBytes int64 = 128 << 20 // 128 MiB total across all ZIP entries
+	maxZipCandleRows                   = 100_000   // well above 31*1440 = 44,640 1m bars/month
+
+	maxManifestBytes              int64 = 4 << 20   // 4 MiB manifest.json cap
+	maxScenariosUncompressedBytes int64 = 128 << 20 // 128 MiB uncompressed scenarios.jsonl cap
+	maxScenarioCount                    = 50_000    // max scenarios per offline pack
+)
+
 // ErrInvalidPackID is returned when a training pack ID is empty or unsafe for filesystem paths.
 var ErrInvalidPackID = errors.New("invalid pack_id: must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
-var validPackIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+var (
+	validPackIDRe          = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+	validSHA256Re          = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
+	validVisionSymbolRe    = regexp.MustCompile(`^[A-Z0-9]{2,32}$`)
+	validVisionYearMonthRe = regexp.MustCompile(`^\d{4}-(0[1-9]|1[0-2])$`)
+
+	allowedVisionTimeframes = map[string]bool{
+		"1m":  true,
+		"3m":  true,
+		"5m":  true,
+		"15m": true,
+		"30m": true,
+		"1h":  true,
+		"2h":  true,
+		"4h":  true,
+		"6h":  true,
+		"8h":  true,
+		"12h": true,
+		"1d":  true,
+		"3d":  true,
+		"1w":  true,
+		"1mo": true,
+	}
+)
 
 // ValidatePackID verifies that packID is a safe single-segment directory name.
 func ValidatePackID(packID string) error {
@@ -149,6 +185,170 @@ func (ps *PackStore) ListPacks() ([]PackManifest, error) {
 	return out, nil
 }
 
+type overflowLimitReader struct {
+	lr       io.Reader
+	limit    int64
+	read     int64
+	overflow error
+}
+
+func newOverflowLimitReader(r io.Reader, limit int64, overflowErr error) *overflowLimitReader {
+	return &overflowLimitReader{
+		lr:       io.LimitReader(r, limit+1),
+		limit:    limit,
+		overflow: overflowErr,
+	}
+}
+
+func (o *overflowLimitReader) Read(p []byte) (int, error) {
+	n, err := o.lr.Read(p)
+	o.read += int64(n)
+	if o.read > o.limit {
+		return 0, o.overflow
+	}
+	return n, err
+}
+
+func openRegularFileNoFollow(root *os.Root, name string) (*os.File, error) {
+	info, err := root.Lstat(name)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return nil, fmt.Errorf("%w: symlink not allowed", ErrInvalidPackID)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("pack file must be a regular file")
+	}
+	f, err := root.OpenFile(name, os.O_RDONLY|openNoFollowFlag, 0)
+	if err != nil {
+		return nil, err
+	}
+	finfo, err := f.Stat()
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if !finfo.Mode().IsRegular() {
+		_ = f.Close()
+		return nil, fmt.Errorf("pack file must be a regular file")
+	}
+	if !os.SameFile(info, finfo) {
+		_ = f.Close()
+		return nil, fmt.Errorf("pack file changed during open")
+	}
+	return f, nil
+}
+
+func ensureNotSymlinkOrNonRegular(root *os.Root, name string) error {
+	info, err := root.Lstat(name)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("%w: symlink not allowed", ErrInvalidPackID)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("pack target must be a regular file")
+	}
+	return nil
+}
+
+func createTempInRoot(root *os.Root, prefix string) (*os.File, string, error) {
+	var suffix [8]byte
+	for i := 0; i < 16; i++ {
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return nil, "", err
+		}
+		tmpName := fmt.Sprintf("%s.%s.tmp", prefix, hex.EncodeToString(suffix[:]))
+		f, err := root.OpenFile(tmpName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				continue
+			}
+			return nil, "", err
+		}
+		return f, tmpName, nil
+	}
+	return nil, "", fmt.Errorf("failed to create temporary file in pack directory")
+}
+
+func writeFileAtomic(root *os.Root, targetName, tmpPrefix string, writeFn func(*os.File) error) error {
+	if err := ensureNotSymlinkOrNonRegular(root, targetName); err != nil {
+		return err
+	}
+	tmpFile, tmpName, err := createTempInRoot(root, tmpPrefix)
+	if err != nil {
+		return err
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = root.Remove(tmpName)
+		}
+	}()
+
+	if err := writeFn(tmpFile); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		return err
+	}
+	if err := root.Chmod(tmpName, 0o600); err != nil {
+		return err
+	}
+	if err := ensureNotSymlinkOrNonRegular(root, targetName); err != nil {
+		return err
+	}
+	if err := root.Rename(tmpName, targetName); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+func noRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+func binanceVisionHTTPClient(cli *http.Client) *http.Client {
+	if cli == nil {
+		return &http.Client{
+			Timeout:       45 * time.Second,
+			CheckRedirect: noRedirect,
+		}
+	}
+	cloned := *cli
+	if cloned.Timeout == 0 {
+		cloned.Timeout = 45 * time.Second
+	}
+	cloned.CheckRedirect = noRedirect
+	return &cloned
+}
+
+func validateBinanceVisionParams(rawSymbol, tf, yearMonth string) (string, string, string, error) {
+	if strings.TrimSpace(rawSymbol) == "" {
+		return "", "", "", fmt.Errorf("invalid binance vision symbol %q", rawSymbol)
+	}
+	sym := toBinanceVisionSymbol(rawSymbol)
+	if sym == "USDT" || !validVisionSymbolRe.MatchString(sym) {
+		return "", "", "", fmt.Errorf("invalid binance vision symbol %q", rawSymbol)
+	}
+	cleanTF := strings.TrimSpace(tf)
+	if !allowedVisionTimeframes[cleanTF] {
+		return "", "", "", fmt.Errorf("invalid binance vision timeframe %q", tf)
+	}
+	cleanYM := strings.TrimSpace(yearMonth)
+	if !validVisionYearMonthRe.MatchString(cleanYM) {
+		return "", "", "", fmt.Errorf("invalid binance vision year-month %q", yearMonth)
+	}
+	return sym, cleanTF, cleanYM, nil
+}
+
 // ReadManifest loads manifest.json for a pack.
 func (ps *PackStore) ReadManifest(packID string) (PackManifest, error) {
 	packRoot, err := ps.openPackRoot(packID, false)
@@ -157,9 +357,18 @@ func (ps *PackStore) ReadManifest(packID string) (PackManifest, error) {
 	}
 	defer func() { _ = packRoot.Close() }()
 
-	raw, err := packRoot.ReadFile("manifest.json")
+	f, err := openRegularFileNoFollow(packRoot, "manifest.json")
 	if err != nil {
 		return PackManifest{}, err
+	}
+	defer func() { _ = f.Close() }()
+
+	raw, err := io.ReadAll(io.LimitReader(f, maxManifestBytes+1))
+	if err != nil {
+		return PackManifest{}, err
+	}
+	if int64(len(raw)) > maxManifestBytes {
+		return PackManifest{}, fmt.Errorf("manifest.json exceeds maximum size of %d bytes", maxManifestBytes)
 	}
 	var m PackManifest
 	if err := json.Unmarshal(raw, &m); err != nil {
@@ -176,37 +385,32 @@ func (ps *PackStore) SavePack(manifest PackManifest, scenarios []Scenario) (Pack
 	}
 	defer func() { _ = packRoot.Close() }()
 
-	const scenName = "scenarios.jsonl.gz"
-	const tmpName = "scenarios.jsonl.gz.tmp"
-	f, err := packRoot.Create(tmpName)
-	if err != nil {
+	const (
+		scenName     = "scenarios.jsonl.gz"
+		manifestName = "manifest.json"
+	)
+	if err := ensureNotSymlinkOrNonRegular(packRoot, scenName); err != nil {
 		return PackManifest{}, err
 	}
-	hasher := sha256.New()
-	mw := io.MultiWriter(f, hasher)
-	gz := gzip.NewWriter(mw)
-	enc := json.NewEncoder(gz)
+	if err := ensureNotSymlinkOrNonRegular(packRoot, manifestName); err != nil {
+		return PackManifest{}, err
+	}
 
+	hasher := sha256.New()
 	counts := make(map[ScenarioBucket]int)
-	for _, sc := range scenarios {
-		counts[sc.Bucket]++
-		if err := enc.Encode(sc); err != nil {
-			_ = gz.Close()
-			_ = f.Close()
-			_ = packRoot.Remove(tmpName)
-			return PackManifest{}, err
+	if err := writeFileAtomic(packRoot, scenName, scenName, func(f *os.File) error {
+		mw := io.MultiWriter(f, hasher)
+		gz := gzip.NewWriter(mw)
+		enc := json.NewEncoder(gz)
+		for _, sc := range scenarios {
+			counts[sc.Bucket]++
+			if err := enc.Encode(sc); err != nil {
+				_ = gz.Close()
+				return err
+			}
 		}
-	}
-	if err := gz.Close(); err != nil {
-		_ = f.Close()
-		_ = packRoot.Remove(tmpName)
-		return PackManifest{}, err
-	}
-	if err := f.Close(); err != nil {
-		_ = packRoot.Remove(tmpName)
-		return PackManifest{}, err
-	}
-	if err := packRoot.Rename(tmpName, scenName); err != nil {
+		return gz.Close()
+	}); err != nil {
 		return PackManifest{}, err
 	}
 
@@ -222,7 +426,10 @@ func (ps *PackStore) SavePack(manifest PackManifest, scenarios []Scenario) (Pack
 	if err != nil {
 		return PackManifest{}, err
 	}
-	if err := packRoot.WriteFile("manifest.json", mBytes, 0o600); err != nil {
+	if err := writeFileAtomic(packRoot, manifestName, manifestName, func(f *os.File) error {
+		_, writeErr := f.Write(mBytes)
+		return writeErr
+	}); err != nil {
 		return PackManifest{}, err
 	}
 	return manifest, nil
@@ -236,11 +443,32 @@ func (ps *PackStore) LoadScenarios(packID string) ([]Scenario, error) {
 	}
 	defer func() { _ = packRoot.Close() }()
 
-	f, err := packRoot.Open("scenarios.jsonl.gz")
+	manifest, err := ps.ReadManifest(packID)
+	if err != nil {
+		return nil, err
+	}
+	expectedHash := strings.ToLower(strings.TrimSpace(manifest.SHA256))
+	if !validSHA256Re.MatchString(expectedHash) {
+		return nil, fmt.Errorf("invalid pack manifest sha256")
+	}
+
+	f, err := openRegularFileNoFollow(packRoot, "scenarios.jsonl.gz")
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = f.Close() }()
+
+	hasher := sha256.New()
+	if _, err := io.Copy(hasher, f); err != nil {
+		return nil, err
+	}
+	actualHash := hex.EncodeToString(hasher.Sum(nil))
+	if actualHash != expectedHash {
+		return nil, fmt.Errorf("pack scenarios sha256 mismatch")
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, err
+	}
 
 	gz, err := gzip.NewReader(f)
 	if err != nil {
@@ -248,13 +476,22 @@ func (ps *PackStore) LoadScenarios(packID string) ([]Scenario, error) {
 	}
 	defer func() { _ = gz.Close() }()
 
+	bounded := newOverflowLimitReader(
+		gz,
+		maxScenariosUncompressedBytes,
+		fmt.Errorf("pack scenarios exceed maximum uncompressed size of %d bytes", maxScenariosUncompressedBytes),
+	)
+
 	var out []Scenario
-	sc := bufio.NewScanner(gz)
+	sc := bufio.NewScanner(bounded)
 	sc.Buffer(make([]byte, 256*1024), 16*1024*1024)
 	for sc.Scan() {
 		line := bytes.TrimSpace(sc.Bytes())
 		if len(line) == 0 {
 			continue
+		}
+		if len(out) >= maxScenarioCount {
+			return nil, fmt.Errorf("pack exceeds maximum scenario count of %d", maxScenarioCount)
 		}
 		var item Scenario
 		if err := json.Unmarshal(line, &item); err != nil {
@@ -271,11 +508,12 @@ func (ps *PackStore) LoadScenarios(packID string) ([]Scenario, error) {
 // FetchBinanceVisionMonthlyKlines downloads and parses one monthly Binance Vision UM futures kline zip.
 // Returns (nil, nil) if the remote archive returns 404 (e.g., symbol not yet listed or already delisted in that month).
 func FetchBinanceVisionMonthlyKlines(ctx context.Context, cli *http.Client, rawSymbol, tf, yearMonth string) ([]types.Candle, error) {
-	if cli == nil {
-		cli = &http.Client{Timeout: 45 * time.Second}
+	sym, cleanTF, cleanYM, err := validateBinanceVisionParams(rawSymbol, tf, yearMonth)
+	if err != nil {
+		return nil, err
 	}
-	sym := toBinanceVisionSymbol(rawSymbol)
-	url := fmt.Sprintf("%s/%s/%s/%s-%s-%s.zip", visionBaseURL, sym, tf, sym, tf, yearMonth)
+	cli = binanceVisionHTTPClient(cli)
+	url := fmt.Sprintf("%s/%s/%s/%s-%s-%s.zip", visionBaseURL, sym, cleanTF, sym, cleanTF, cleanYM)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
@@ -292,9 +530,12 @@ func FetchBinanceVisionMonthlyKlines(ctx context.Context, cli *http.Client, rawS
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("binance vision %s returned HTTP %d", url, resp.StatusCode)
 	}
-	rawZip, err := io.ReadAll(io.LimitReader(resp.Body, 128<<20))
+	rawZip, err := io.ReadAll(io.LimitReader(resp.Body, maxVisionZipBytes+1))
 	if err != nil {
 		return nil, err
+	}
+	if int64(len(rawZip)) > maxVisionZipBytes {
+		return nil, fmt.Errorf("binance vision archive exceeds maximum size of %d bytes", maxVisionZipBytes)
 	}
 	return ParseBinanceVisionZip(rawZip)
 }
@@ -305,16 +546,37 @@ func ParseBinanceVisionZip(rawZip []byte) ([]types.Candle, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []types.Candle
+	if len(zr.File) > maxZipEntries {
+		return nil, fmt.Errorf("zip archive exceeds maximum entry count of %d", maxZipEntries)
+	}
+	var (
+		out               []types.Candle
+		totalUncompressed int64
+	)
 	for _, f := range zr.File {
 		if !strings.HasSuffix(strings.ToLower(f.Name), ".csv") {
 			continue
 		}
+		if maxZipEntryUncompressedBytes > 0 && f.UncompressedSize64 > uint64(maxZipEntryUncompressedBytes) {
+			return nil, fmt.Errorf("zip entry %q exceeds maximum uncompressed size of %d bytes", f.Name, maxZipEntryUncompressedBytes)
+		}
+		remainingTotal := maxZipTotalUncompressedBytes - totalUncompressed
+		if remainingTotal < 0 {
+			return nil, fmt.Errorf("zip archive exceeds maximum total uncompressed size of %d bytes", maxZipTotalUncompressedBytes)
+		}
+		entryLimit := maxZipEntryUncompressedBytes
+		limitErr := fmt.Errorf("zip entry %q exceeds maximum uncompressed size of %d bytes", f.Name, maxZipEntryUncompressedBytes)
+		if remainingTotal < entryLimit {
+			entryLimit = remainingTotal
+			limitErr = fmt.Errorf("zip archive exceeds maximum total uncompressed size of %d bytes", maxZipTotalUncompressedBytes)
+		}
+
 		rc, err := f.Open()
 		if err != nil {
 			return nil, err
 		}
-		r := csv.NewReader(rc)
+		bounded := newOverflowLimitReader(rc, entryLimit, limitErr)
+		r := csv.NewReader(bounded)
 		r.FieldsPerRecord = -1
 		for {
 			rec, err := r.Read()
@@ -342,6 +604,10 @@ func ParseBinanceVisionZip(rawZip []byte) ([]types.Candle, error) {
 			if err1 != nil || err2 != nil || err3 != nil || err4 != nil || err5 != nil || o <= 0 || c <= 0 {
 				continue
 			}
+			if len(out) >= maxZipCandleRows {
+				_ = rc.Close()
+				return nil, fmt.Errorf("zip archive exceeds maximum candle rows of %d", maxZipCandleRows)
+			}
 			out = append(out, types.Candle{
 				Timestamp: openMs / 1000,
 				Open:      o,
@@ -353,6 +619,7 @@ func ParseBinanceVisionZip(rawZip []byte) ([]types.Candle, error) {
 			})
 		}
 		_ = rc.Close()
+		totalUncompressed += bounded.read
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Timestamp < out[j].Timestamp })
 	return dedupeCandles(out), nil
