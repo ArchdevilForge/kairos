@@ -4284,7 +4284,7 @@ function CompareSymbolPicker({
               }}
             >
               <div
-                className="flex items-center gap-1.5 border-b px-2 py-1.5"
+                className="flex items-center gap-1.5 border-b px-2 py-1.5 focus-within:outline focus-within:outline-2 focus-within:outline-[var(--accent-brand)] focus-within:-outline-offset-2"
                 style={{ borderColor: 'var(--border-hairline)' }}
               >
                 <Search className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
@@ -4301,7 +4301,7 @@ function CompareSymbolPicker({
                     }
                   }}
                   placeholder={t('watch.comparePicker.searchPlaceholder')}
-                  className="w-full bg-transparent font-mono text-xs outline-none"
+                  className="focus-ring-delegated w-full bg-transparent font-mono text-xs"
                   style={{ color: 'var(--text-primary)' }}
                 />
               </div>

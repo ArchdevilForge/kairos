@@ -472,7 +472,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         onKeyDown={handleKeyDown}
       >
         <div
-          className="flex items-center gap-2.5 border-b px-3.5 py-2.5"
+          className="flex items-center gap-2.5 border-b px-3.5 py-2.5 focus-within:outline focus-within:outline-2 focus-within:outline-[var(--accent-brand)] focus-within:-outline-offset-2"
           style={{ borderColor: 'var(--border-hairline)' }}
         >
           <Search
@@ -488,7 +488,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               setSelectedIndex(0);
             }}
             placeholder={t('palette.searchPlaceholder')}
-            className="w-full bg-transparent text-[13px] outline-none"
+            className="focus-ring-delegated w-full bg-transparent text-[13px]"
             style={{ color: 'var(--text-primary)' }}
           />
           <kbd className="kairos-kbd shrink-0">ESC</kbd>

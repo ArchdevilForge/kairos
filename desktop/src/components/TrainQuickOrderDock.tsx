@@ -439,7 +439,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
 
               {/* Margin & Leverage Inputs */}
               <div className="grid grid-cols-[1fr_70px] gap-1.5">
-                <label className="flex items-center gap-1 rounded-[5px] border px-2 py-1" style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}>
+                <label className="flex items-center gap-1 rounded-[5px] border px-2 py-1 focus-within:outline focus-within:outline-2 focus-within:outline-[var(--accent-brand)] focus-within:-outline-offset-2" style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}>
                   <span className="shrink-0 text-[9.5px]" style={{ color: 'var(--text-muted)' }}>$</span>
                   <input
                     type="number"
@@ -448,11 +448,11 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                     aria-label={t('train.margin')}
                     value={marginText}
                     onChange={(e) => onMarginChange(e.target.value)}
-                    className="w-full bg-transparent font-mono text-[11px] tabular-nums outline-none"
+                    className="focus-ring-delegated w-full bg-transparent font-mono text-[11px] tabular-nums"
                     style={{ color: 'var(--text-primary)' }}
                   />
                 </label>
-                <label className="flex items-center gap-0.5 rounded-[5px] border px-2 py-1" style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}>
+                <label className="flex items-center gap-0.5 rounded-[5px] border px-2 py-1 focus-within:outline focus-within:outline-2 focus-within:outline-[var(--accent-brand)] focus-within:-outline-offset-2" style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}>
                   <input
                     type="number"
                     min={1}
@@ -461,7 +461,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                     aria-label={t('train.leverage')}
                     value={leverage}
                     onChange={(e) => onLeverageChange(e.target.value)}
-                    className="w-full bg-transparent text-right font-mono text-[11px] tabular-nums outline-none"
+                    className="focus-ring-delegated w-full bg-transparent text-right font-mono text-[11px] tabular-nums"
                     style={{ color: 'var(--text-primary)' }}
                   />
                   <span className="shrink-0 font-mono text-[9.5px]" style={{ color: 'var(--text-muted)' }}>x</span>

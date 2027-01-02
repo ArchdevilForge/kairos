@@ -4182,7 +4182,7 @@ export function ReviewWorkspace({
               aria-label={t('chart.stepSizeAria')}
               value={stepBars}
               onChange={(e) => handleChangeStepBars(Number(e.target.value))}
-              className="rounded border px-1 py-0.5 font-mono text-[10px] tabular-nums outline-none"
+              className="rounded border px-1 py-0.5 font-mono text-[10px] tabular-nums"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
@@ -4200,7 +4200,7 @@ export function ReviewWorkspace({
               aria-label={t('chart.playSpeedAria')}
               value={playSpeed}
               onChange={(e) => setPlaySpeed(Number(e.target.value))}
-              className="rounded border px-1 py-0.5 font-mono text-[10px] tabular-nums outline-none"
+              className="rounded border px-1 py-0.5 font-mono text-[10px] tabular-nums"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',

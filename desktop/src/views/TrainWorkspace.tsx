@@ -2633,7 +2633,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             aria-label={t('train.symbolLabel')}
             value={selectedSymbol}
             onChange={(e) => handleSymbolChange(e.target.value)}
-            className="cursor-pointer rounded-[5px] bg-transparent px-2 py-1 font-mono text-[12px] font-semibold outline-none transition-colors hover:bg-[var(--bg-hover)]"
+            className="cursor-pointer rounded-[5px] bg-transparent px-2 py-1 font-mono text-[12px] font-semibold transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-primary)' }}
           >
             {symbolOptions.map((sym) => (
@@ -2654,7 +2654,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             type="datetime-local"
             value={timeInput}
             onChange={(e) => setTimeInput(e.target.value)}
-            className="rounded-[5px] bg-transparent px-1.5 py-0.5 font-mono text-[11px] tabular-nums outline-none transition-colors hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-elevated)]"
+            className="rounded-[5px] bg-transparent px-1.5 py-0.5 font-mono text-[11px] tabular-nums transition-colors hover:bg-[var(--bg-hover)] focus:bg-[var(--bg-elevated)]"
             style={{ color: 'var(--text-secondary)' }}
           />
           <button
@@ -2692,7 +2692,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             aria-label={t('train.randomScope')}
             value={randomSymbolMode}
             onChange={(e) => setRandomSymbolMode(e.target.value === 'all' ? 'all' : 'current')}
-            className="cursor-pointer rounded-[5px] bg-transparent px-1.5 py-1 text-[11px] outline-none transition-colors hover:bg-[var(--bg-hover)]"
+            className="cursor-pointer rounded-[5px] bg-transparent px-1.5 py-1 text-[11px] transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-secondary)' }}
           >
             <option value="current" style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>
@@ -2711,7 +2711,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                 Number(e.target.value) as 30 | 180 | 365 | 730 | 1095 | 1825 | 2555,
               )
             }
-            className="cursor-pointer rounded-[5px] bg-transparent px-1.5 py-1 font-mono text-[11px] tabular-nums outline-none transition-colors hover:bg-[var(--bg-hover)]"
+            className="cursor-pointer rounded-[5px] bg-transparent px-1.5 py-1 font-mono text-[11px] tabular-nums transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-secondary)' }}
           >
             <option value={30} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>{t('train.range30d')}</option>
@@ -3479,13 +3479,13 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                           setTradeErr(null);
                         }}
                         placeholder={t('train.addOnCustomPlaceholder')}
-                        className="min-w-0 flex-1 rounded-[4px] border px-2 py-1 font-mono text-[10.5px] tabular-nums outline-none focus:border-[var(--accent-brand)]"
+                        className={`min-w-0 flex-1 rounded-[4px] border px-2 py-1 font-mono text-[10.5px] tabular-nums focus:border-[var(--accent-brand)] ${
+                          addMarginText.trim() !== '' && !customAddValid
+                            ? 'border-[var(--candle-bear)]'
+                            : 'border-[var(--border-hairline)]'
+                        }`}
                         style={{
                           backgroundColor: 'var(--bg-surface)',
-                          borderColor:
-                            addMarginText.trim() !== '' && !customAddValid
-                              ? 'var(--candle-bear)'
-                              : 'var(--border-hairline)',
                           color: 'var(--text-primary)',
                         }}
                       />
@@ -4250,7 +4250,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             aria-label={t('chart.stepSizeAria')}
             value={stepBars}
             onChange={(e) => handleChangeStepBars(Number(e.target.value))}
-            className="cursor-pointer rounded-[5px] bg-transparent px-1.5 py-0.5 font-mono text-[11px] tabular-nums outline-none transition-colors hover:bg-[var(--bg-hover)]"
+            className="cursor-pointer rounded-[5px] bg-transparent px-1.5 py-0.5 font-mono text-[11px] tabular-nums transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-secondary)' }}
           >
             {STEP_BAR_OPTIONS.map((n) => (
@@ -4264,7 +4264,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             aria-label="Speed"
             value={playSpeed}
             onChange={(e) => setPlaySpeed(Number(e.target.value) as 1 | 2 | 5)}
-            className="cursor-pointer rounded-[5px] bg-transparent px-1.5 py-0.5 font-mono text-[11px] tabular-nums outline-none transition-colors hover:bg-[var(--bg-hover)]"
+            className="cursor-pointer rounded-[5px] bg-transparent px-1.5 py-0.5 font-mono text-[11px] tabular-nums transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-secondary)' }}
           >
             <option value={1} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>1x</option>

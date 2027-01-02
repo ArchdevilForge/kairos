@@ -483,11 +483,6 @@
     touch-action: manipulation;
   }
 
-  :focus-visible {
-    outline: 1.5px solid var(--accent-brand);
-    outline-offset: 2px;
-  }
-
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
@@ -505,6 +500,16 @@
   ::-webkit-scrollbar-thumb:hover {
     background: var(--text-muted);
   }
+}
+
+:focus-visible:not(.focus-ring-delegated) {
+  outline: 2px solid var(--accent-brand);
+  outline-offset: 2px;
+}
+
+.focus-ring-delegated:focus,
+.focus-ring-delegated:focus-visible {
+  outline: none;
 }
 
 .font-editorial {

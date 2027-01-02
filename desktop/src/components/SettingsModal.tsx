@@ -669,10 +669,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   : t('settings.apiKeyPlaceholder', { envPrefix })
               }
               autoComplete="off"
-              className="tabular-nums w-full rounded-[7px] border px-3 py-2 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+              className="tabular-nums w-full rounded-[7px] border border-[var(--border-hairline)] px-3 py-2 text-[12.5px] transition-colors focus:border-[var(--accent-brand)]"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-hairline)',
                 color: 'var(--text-primary)',
               }}
             />
@@ -688,10 +687,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }}
                 placeholder={t('settings.apiSecretPlaceholder', { envPrefix })}
                 autoComplete="new-password"
-                className="tabular-nums w-full rounded-[7px] border py-2 pr-9 pl-3 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+                className="tabular-nums w-full rounded-[7px] border border-[var(--border-hairline)] py-2 pr-9 pl-3 text-[12.5px] transition-colors focus:border-[var(--accent-brand)]"
                 style={{
                   backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-hairline)',
                   color: 'var(--text-primary)',
                 }}
               />
@@ -721,10 +719,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }}
                 placeholder={t('settings.apiPassphrasePlaceholder')}
                 autoComplete="new-password"
-                className="tabular-nums w-full rounded-[7px] border px-3 py-2 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+                className="tabular-nums w-full rounded-[7px] border border-[var(--border-hairline)] px-3 py-2 text-[12.5px] transition-colors focus:border-[var(--accent-brand)]"
                 style={{
                   backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-hairline)',
                   color: 'var(--text-primary)',
                 }}
               />
@@ -798,10 +795,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               value={timezone}
               onChange={(e) => setTimezone(e.target.value)}
               placeholder="Asia/Shanghai"
-              className="w-[210px] rounded-[7px] border px-3 py-1.5 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+              className="w-[210px] rounded-[7px] border border-[var(--border-hairline)] px-3 py-1.5 text-[12.5px] transition-colors focus:border-[var(--accent-brand)]"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-hairline)',
                 color: 'var(--text-primary)',
               }}
             />
@@ -922,10 +918,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               setProxyUrl(e.target.value);
             }}
             placeholder={t('settings.proxyPlaceholder')}
-            className="w-full rounded-[7px] border px-3 py-2 font-mono text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+            className="w-full rounded-[7px] border border-[var(--border-hairline)] px-3 py-2 font-mono text-[12.5px] transition-colors focus:border-[var(--accent-brand)]"
             style={{
               backgroundColor: 'var(--bg-canvas)',
-              borderColor: 'var(--border-hairline)',
               color: 'var(--text-primary)',
             }}
           />
