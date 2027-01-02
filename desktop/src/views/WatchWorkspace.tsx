@@ -1142,6 +1142,38 @@ export function WatchWorkspace({
   const jumpGuardRef = useRef(createLatestRequestGuard());
   const [drawings, setDrawings] = useState<ChartDrawingItem[]>([]);
   const [compareDrawings, setCompareDrawings] = useState<ChartDrawingItem[]>([]);
+  const activeSymbolRef = useRef(activeSymbol);
+  activeSymbolRef.current = activeSymbol;
+  const compareSymbolRef = useRef(compareSymbol);
+  compareSymbolRef.current = compareSymbol;
+  const drawingsRef = useRef(drawings);
+  drawingsRef.current = drawings;
+  const compareDrawingsRef = useRef(compareDrawings);
+  compareDrawingsRef.current = compareDrawings;
+
+  const [primaryReloadNonce, setPrimaryReloadNonce] = useState(0);
+  const lastPrimaryReloadNonceRef = useRef(0);
+  const [multiReloadNonce, setMultiReloadNonce] = useState(0);
+  const lastMultiReloadNonceRef = useRef(0);
+  const multiReloadTargetRef = useRef<Timeframe | null>(null);
+  const [compareReloadNonce, setCompareReloadNonce] = useState(0);
+  const lastCompareReloadNonceRef = useRef(0);
+
+  const handleRetryPrimary = useCallback(() => {
+    if (primarySliceRef.current.loading) return;
+    setPrimaryReloadNonce((n) => n + 1);
+  }, []);
+
+  const handleRetryMultiTf = useCallback((tf: Timeframe) => {
+    if (multiSlicesRef.current[tf]?.loading) return;
+    multiReloadTargetRef.current = tf;
+    setMultiReloadNonce((n) => n + 1);
+  }, []);
+
+  const handleRetryCompare = useCallback(() => {
+    if (compareSliceRef.current.loading) return;
+    setCompareReloadNonce((n) => n + 1);
+  }, []);
 
   // Per-pane infinite scroll guards & in-memory K-line slice cache
   const primaryHistoryRef = useRef<HistoryLoadGuard>({ key: '', inFlight: false, exhausted: false });
@@ -1304,8 +1336,11 @@ export function WatchWorkspace({
   // Load primary chart bars whenever activeSymbol or activeTf changes (0ms instant from shared cache)
   useEffect(() => {
     if (multiTfMode) return;
+    const isRetry = primaryReloadNonce !== lastPrimaryReloadNonceRef.current;
+    lastPrimaryReloadNonceRef.current = primaryReloadNonce;
     const pendingJump = pendingJumpRef.current;
     if (
+      !isRetry &&
       pendingJump &&
       sameSymbol(pendingJump.symbol, activeSymbol) &&
       pendingJump.tf === activeTf
@@ -1326,7 +1361,7 @@ export function WatchWorkspace({
         metrics: [],
         marketCycle: cached.marketCycle,
         symbolCycle: cached.symbolCycle,
-        loading: false,
+        loading: isRetry,
         loadingMore: false,
         error: null,
         errorKey: null,
@@ -1340,7 +1375,8 @@ export function WatchWorkspace({
     }
 
     const isFreshFull = Boolean(
-      cached &&
+      !isRetry &&
+        cached &&
         hasCached &&
         Date.now() - cached.updatedAt < FRESH_CACHE_MS &&
         (cached.fullLoaded || cached.bars.length >= FULL_BARS_THRESHOLD),
@@ -1468,7 +1504,16 @@ export function WatchWorkspace({
       cancelled = true;
       ac.abort();
     };
-  }, [client, activeSymbol, activeTf, multiTfMode, getCachedSlice, setCachedSlice, onSelectSymbol]);
+  }, [
+    client,
+    activeSymbol,
+    activeTf,
+    multiTfMode,
+    primaryReloadNonce,
+    getCachedSlice,
+    setCachedSlice,
+    onSelectSymbol,
+  ]);
 
   const hasPrimaryBars = primarySlice.bars.length > 0;
   // Silently warm up to 4 inactive open symbol tabs so switching tabs is 0ms instant.
@@ -1519,6 +1564,10 @@ export function WatchWorkspace({
   // Load all unique multi-timeframe slices when multiTfMode is active
   useEffect(() => {
     if (!multiTfMode) return;
+    const isRetry = multiReloadNonce !== lastMultiReloadNonceRef.current;
+    lastMultiReloadNonceRef.current = multiReloadNonce;
+    const retryTf = isRetry ? multiReloadTargetRef.current : null;
+    multiReloadTargetRef.current = null;
     let cancelled = false;
     let canonicalNotified = false;
     const ac = new AbortController();
@@ -1526,22 +1575,28 @@ export function WatchWorkspace({
     const initial: Partial<Record<Timeframe, ChartSliceState>> = {};
     const skipFetch = new Set<Timeframe>();
     uniqueMultiTfs.forEach((tf, idx) => {
+      if (isRetry && retryTf && tf !== retryTf) {
+        skipFetch.add(tf);
+        return;
+      }
       const key = `${activeSymbol}|${tf}`;
       multiHistoryMapRef.current.set(key, { key, inFlight: false, exhausted: false });
       const cached = getCachedSlice(activeSymbol, tf);
+      const forceRefetch = isRetry && (!retryTf || retryTf === tf);
       if (cached && cached.bars.length > 0) {
         initial[tf] = {
           bars: cached.bars,
           metrics: [],
           marketCycle: cached.marketCycle,
           symbolCycle: cached.symbolCycle,
-          loading: false,
+          loading: forceRefetch,
           loadingMore: false,
           error: null,
           errorKey: null,
         };
         const hasCycle = idx > 0 || Boolean(cached.marketCycle || cached.symbolCycle);
         if (
+          !forceRefetch &&
           hasCycle &&
           Date.now() - cached.updatedAt < FRESH_CACHE_MS &&
           (cached.fullLoaded || cached.bars.length >= FULL_BARS_THRESHOLD)
@@ -1552,8 +1607,10 @@ export function WatchWorkspace({
         initial[tf] = { ...EMPTY_SLICE, loading: true };
       }
     });
-    multiSlicesRef.current = { ...multiSlicesRef.current, ...initial };
-    setMultiSlices((prev) => ({ ...prev, ...initial }));
+    if (Object.keys(initial).length > 0) {
+      multiSlicesRef.current = { ...multiSlicesRef.current, ...initial };
+      setMultiSlices((prev) => ({ ...prev, ...initial }));
+    }
 
     const silentBackfillMulti = (sym: string, tf: Timeframe, oldestTime: number) => {
       const key = `${activeSymbol}|${tf}`;
@@ -1687,7 +1744,16 @@ export function WatchWorkspace({
       cancelled = true;
       ac.abort();
     };
-  }, [client, activeSymbol, multiTfMode, uniqueMultiTfsKey, getCachedSlice, setCachedSlice, onSelectSymbol]);
+  }, [
+    client,
+    activeSymbol,
+    multiTfMode,
+    uniqueMultiTfsKey,
+    multiReloadNonce,
+    getCachedSlice,
+    setCachedSlice,
+    onSelectSymbol,
+  ]);
 
   // Load primary symbol drawings only when activeSymbol changes (never on timeframe switch)
   useEffect(() => {
@@ -1710,6 +1776,8 @@ export function WatchWorkspace({
   // Load bottom comparison chart bars when splitMode is ON (0ms instant from shared cache)
   useEffect(() => {
     if (!splitMode) return;
+    const isRetry = compareReloadNonce !== lastCompareReloadNonceRef.current;
+    lastCompareReloadNonceRef.current = compareReloadNonce;
     let cancelled = false;
     const ac = new AbortController();
     const key = `${compareSymbol}|${compareTf}`;
@@ -1723,7 +1791,7 @@ export function WatchWorkspace({
         metrics: [],
         marketCycle: cached.marketCycle,
         symbolCycle: cached.symbolCycle,
-        loading: false,
+        loading: isRetry,
         loadingMore: false,
         error: null,
         errorKey: null,
@@ -1737,7 +1805,8 @@ export function WatchWorkspace({
     }
 
     const isFreshFull = Boolean(
-      cached &&
+      !isRetry &&
+        cached &&
         hasCached &&
         Date.now() - cached.updatedAt < FRESH_CACHE_MS &&
         (cached.fullLoaded || cached.bars.length >= FULL_BARS_THRESHOLD),
@@ -1868,7 +1937,15 @@ export function WatchWorkspace({
       cancelled = true;
       ac.abort();
     };
-  }, [client, splitMode, compareSymbol, compareTf, getCachedSlice, setCachedSlice]);
+  }, [
+    client,
+    splitMode,
+    compareSymbol,
+    compareTf,
+    compareReloadNonce,
+    getCachedSlice,
+    setCachedSlice,
+  ]);
 
   // Load comparison symbol drawings only when compareSymbol changes
   useEffect(() => {
@@ -2540,14 +2617,15 @@ export function WatchWorkspace({
     return syncChartGroup(handles, { syncRange: true, syncRangeMode: 'exact' });
   }, [multiTfMode, timeSync, multiHandleRev, uniqueMultiTfsKey, multiHasBarsKey]);
 
-  // Drawing persistence handlers (0ms optimistic updates)
+  // Drawing persistence handlers (0ms optimistic updates with rollback & error toasts)
   const handleUserDrawing = useCallback(
     async (kind: DrawingKind, points: ChartDrawingPoint[]) => {
+      const targetSymbol = activeSymbol;
       const nowSec = Math.floor(Date.now() / 1000);
       const tempId = -Date.now() - Math.floor(Math.random() * 1000);
       const optimistic: ChartDrawingItem = {
         id: tempId,
-        symbol: activeSymbol,
+        symbol: targetSymbol,
         kind,
         points,
         created_at: nowSec,
@@ -2556,64 +2634,114 @@ export function WatchWorkspace({
       setDrawings((prev) => [...prev, optimistic]);
       try {
         const created = await client.createDrawing({
-          symbol: activeSymbol,
+          symbol: targetSymbol,
           kind,
           points,
         });
-        setDrawings((prev) =>
-          prev.map((d) => (d.id === tempId ? { ...created, points: d.points } : d)),
-        );
+        if (sameSymbol(activeSymbolRef.current, targetSymbol)) {
+          setDrawings((prev) =>
+            prev.map((d) => (d.id === tempId ? { ...created, points: d.points } : d)),
+          );
+        }
       } catch (err) {
         console.warn('保存画线失败', err);
+        if (sameSymbol(activeSymbolRef.current, targetSymbol)) {
+          setDrawings((prev) => prev.filter((d) => d.id !== tempId));
+        }
+        pushToast({
+          tone: 'error',
+          title: t('toast.drawingSaveFailed'),
+          description: err instanceof Error && err.message ? err.message : undefined,
+        });
       }
     },
-    [client, activeSymbol],
+    [client, activeSymbol, pushToast, t],
   );
 
   const handleDeleteDrawing = useCallback(
     async (id: number) => {
+      const targetSymbol = activeSymbol;
+      const snapshot = drawingsRef.current;
+      const removedIdx = snapshot.findIndex((d) => d.id === id);
+      const removed = removedIdx >= 0 ? snapshot[removedIdx] : null;
       setDrawings((prev) => prev.filter((d) => d.id !== id));
       if (id <= 0) return;
       try {
         await client.deleteDrawing(id);
       } catch (err) {
         console.warn('删除画线失败', err);
+        if (removed && sameSymbol(activeSymbolRef.current, targetSymbol)) {
+          setDrawings((prev) => {
+            if (prev.some((d) => d.id === removed.id)) return prev;
+            const next = [...prev];
+            next.splice(Math.min(removedIdx, next.length), 0, removed);
+            return next;
+          });
+        }
+        pushToast({
+          tone: 'error',
+          title: t('toast.drawingDeleteFailed'),
+          description: err instanceof Error && err.message ? err.message : undefined,
+        });
       }
     },
-    [client],
+    [client, activeSymbol, pushToast, t],
   );
 
   const handleUpdateDrawing = useCallback(
     async (id: number, points: ChartDrawingPoint[]) => {
+      const targetSymbol = activeSymbol;
+      const previous = drawingsRef.current.find((d) => d.id === id) ?? null;
       setDrawings((prev) => prev.map((d) => (d.id === id ? { ...d, points } : d)));
       if (id <= 0) return;
       try {
         const updated = await client.updateDrawing(id, { points });
-        setDrawings((prev) => prev.map((d) => (d.id === id ? updated : d)));
+        if (sameSymbol(activeSymbolRef.current, targetSymbol)) {
+          setDrawings((prev) => prev.map((d) => (d.id === id ? updated : d)));
+        }
       } catch (err) {
         console.warn('更新画线失败', err);
+        if (previous && sameSymbol(activeSymbolRef.current, targetSymbol)) {
+          setDrawings((prev) => prev.map((d) => (d.id === id ? previous : d)));
+        }
+        pushToast({
+          tone: 'error',
+          title: t('toast.drawingUpdateFailed'),
+          description: err instanceof Error && err.message ? err.message : undefined,
+        });
       }
     },
-    [client],
+    [client, activeSymbol, pushToast, t],
   );
 
   const handleEraseDrawings = useCallback(async () => {
+    const targetSymbol = activeSymbol;
+    const previous = drawingsRef.current;
     setDrawings([]);
     try {
-      await client.deleteDrawingsForSymbol(activeSymbol);
+      await client.deleteDrawingsForSymbol(targetSymbol);
       pushToast({ tone: 'info', title: t('toast.drawingsCleared'), durationMs: 2200 });
     } catch (err) {
       console.warn('清空画线失败', err);
+      if (sameSymbol(activeSymbolRef.current, targetSymbol)) {
+        setDrawings((prev) => (prev.length === 0 ? previous : [...previous, ...prev]));
+      }
+      pushToast({
+        tone: 'error',
+        title: t('toast.drawingsEraseFailed'),
+        description: err instanceof Error && err.message ? err.message : undefined,
+      });
     }
   }, [client, activeSymbol, pushToast, t]);
 
   const handleCompareDrawing = useCallback(
     async (kind: DrawingKind, points: ChartDrawingPoint[]) => {
+      const targetSymbol = compareSymbol;
       const nowSec = Math.floor(Date.now() / 1000);
       const tempId = -Date.now() - Math.floor(Math.random() * 1000);
       const optimistic: ChartDrawingItem = {
         id: tempId,
-        symbol: compareSymbol,
+        symbol: targetSymbol,
         kind,
         points,
         created_at: nowSec,
@@ -2622,54 +2750,103 @@ export function WatchWorkspace({
       setCompareDrawings((prev) => [...prev, optimistic]);
       try {
         const created = await client.createDrawing({
-          symbol: compareSymbol,
+          symbol: targetSymbol,
           kind,
           points,
         });
-        setCompareDrawings((prev) =>
-          prev.map((d) => (d.id === tempId ? { ...created, points: d.points } : d)),
-        );
+        if (sameSymbol(compareSymbolRef.current, targetSymbol)) {
+          setCompareDrawings((prev) =>
+            prev.map((d) => (d.id === tempId ? { ...created, points: d.points } : d)),
+          );
+        }
       } catch (err) {
         console.warn('保存画线失败', err);
+        if (sameSymbol(compareSymbolRef.current, targetSymbol)) {
+          setCompareDrawings((prev) => prev.filter((d) => d.id !== tempId));
+        }
+        pushToast({
+          tone: 'error',
+          title: t('toast.drawingSaveFailed'),
+          description: err instanceof Error && err.message ? err.message : undefined,
+        });
       }
     },
-    [client, compareSymbol],
+    [client, compareSymbol, pushToast, t],
   );
 
   const handleDeleteCompareDrawing = useCallback(
     async (id: number) => {
+      const targetSymbol = compareSymbol;
+      const snapshot = compareDrawingsRef.current;
+      const removedIdx = snapshot.findIndex((d) => d.id === id);
+      const removed = removedIdx >= 0 ? snapshot[removedIdx] : null;
       setCompareDrawings((prev) => prev.filter((d) => d.id !== id));
       if (id <= 0) return;
       try {
         await client.deleteDrawing(id);
       } catch (err) {
         console.warn('删除画线失败', err);
+        if (removed && sameSymbol(compareSymbolRef.current, targetSymbol)) {
+          setCompareDrawings((prev) => {
+            if (prev.some((d) => d.id === removed.id)) return prev;
+            const next = [...prev];
+            next.splice(Math.min(removedIdx, next.length), 0, removed);
+            return next;
+          });
+        }
+        pushToast({
+          tone: 'error',
+          title: t('toast.drawingDeleteFailed'),
+          description: err instanceof Error && err.message ? err.message : undefined,
+        });
       }
     },
-    [client],
+    [client, compareSymbol, pushToast, t],
   );
 
   const handleUpdateCompareDrawing = useCallback(
     async (id: number, points: ChartDrawingPoint[]) => {
+      const targetSymbol = compareSymbol;
+      const previous = compareDrawingsRef.current.find((d) => d.id === id) ?? null;
       setCompareDrawings((prev) => prev.map((d) => (d.id === id ? { ...d, points } : d)));
       if (id <= 0) return;
       try {
         const updated = await client.updateDrawing(id, { points });
-        setCompareDrawings((prev) => prev.map((d) => (d.id === id ? updated : d)));
+        if (sameSymbol(compareSymbolRef.current, targetSymbol)) {
+          setCompareDrawings((prev) => prev.map((d) => (d.id === id ? updated : d)));
+        }
       } catch (err) {
         console.warn('更新画线失败', err);
+        if (previous && sameSymbol(compareSymbolRef.current, targetSymbol)) {
+          setCompareDrawings((prev) => prev.map((d) => (d.id === id ? previous : d)));
+        }
+        pushToast({
+          tone: 'error',
+          title: t('toast.drawingUpdateFailed'),
+          description: err instanceof Error && err.message ? err.message : undefined,
+        });
       }
     },
-    [client],
+    [client, compareSymbol, pushToast, t],
   );
 
   const handleEraseCompareDrawings = useCallback(async () => {
+    const targetSymbol = compareSymbol;
+    const previous = compareDrawingsRef.current;
     setCompareDrawings([]);
     try {
-      await client.deleteDrawingsForSymbol(compareSymbol);
+      await client.deleteDrawingsForSymbol(targetSymbol);
       pushToast({ tone: 'info', title: t('toast.drawingsCleared'), durationMs: 2200 });
     } catch (err) {
       console.warn('清空画线失败', err);
+      if (sameSymbol(compareSymbolRef.current, targetSymbol)) {
+        setCompareDrawings((prev) => (prev.length === 0 ? previous : [...previous, ...prev]));
+      }
+      pushToast({
+        tone: 'error',
+        title: t('toast.drawingsEraseFailed'),
+        description: err instanceof Error && err.message ? err.message : undefined,
+      });
     }
   }, [client, compareSymbol, pushToast, t]);
 
@@ -3308,6 +3485,11 @@ export function WatchWorkspace({
     [loadMoreMultiTf, multiTfs],
   );
 
+  const multiSlotRetryHandlers = useMemo(
+    () => multiTfs.map((tf) => () => handleRetryMultiTf(tf)),
+    [handleRetryMultiTf, multiTfs],
+  );
+
   const multiSlotMaxButtons = useMemo(
     () =>
       multiTfs.map((tf) => (
@@ -3929,6 +4111,7 @@ export function WatchWorkspace({
                       loading={slice.loading}
                       loadingMore={Boolean(slice.loadingMore)}
                       error={slotError}
+                      onRetry={multiSlotRetryHandlers[slotIdx]}
                       followLatest
                       onLoadMoreHistory={multiSlotLoadMoreHandlers[slotIdx]}
                       onUserDrawing={handleUserDrawing}
@@ -3971,6 +4154,7 @@ export function WatchWorkspace({
                 loading={primarySlice.loading}
                 loadingMore={Boolean(primarySlice.loadingMore)}
                 error={primaryError}
+                onRetry={handleRetryPrimary}
                 followLatest={!watchVisibleRange}
                 onLoadMoreHistory={loadMorePrimary}
                 onUserDrawing={handleUserDrawing}
@@ -4061,6 +4245,7 @@ export function WatchWorkspace({
                 loading={compareSlice.loading}
                 loadingMore={Boolean(compareSlice.loadingMore)}
                 error={compareError}
+                onRetry={handleRetryCompare}
                 followLatest
                 onLoadMoreHistory={loadMoreCompare}
                 onUserDrawing={handleCompareDrawing}
@@ -4091,6 +4276,7 @@ export function WatchWorkspace({
             loading={primarySlice.loading}
             loadingMore={Boolean(primarySlice.loadingMore)}
             error={primaryError}
+            onRetry={handleRetryPrimary}
             followLatest={!watchVisibleRange}
             onLoadMoreHistory={loadMorePrimary}
             onUserDrawing={handleUserDrawing}

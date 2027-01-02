@@ -28,6 +28,7 @@ import {
   type Time,
 } from 'lightweight-charts';
 import {
+  AlertTriangle,
   ArrowUpRight,
   ChevronDown,
   ChevronLeft,
@@ -40,6 +41,7 @@ import {
   Pause,
   Pencil,
   Play,
+  RotateCw,
   Ruler,
   SlidersHorizontal,
   Square,
@@ -223,6 +225,7 @@ export interface KairosChartProps {
   traderDeliveries?: readonly ChartTraderDelivery[];
   loading?: boolean;
   error?: string | null;
+  onRetry?: () => void;
   statusSlot?: ReactNode;
   symbolSlot?: ReactNode;
   headerBadge?: string;
@@ -691,6 +694,7 @@ const KairosChart = memo(function KairosChart({
   traderDeliveries = EMPTY_TRADER_DELIVERIES,
   loading = false,
   error = null,
+  onRetry,
   statusSlot,
   symbolSlot,
   headerBadge,
@@ -3193,13 +3197,31 @@ const KairosChart = memo(function KairosChart({
             </span>
           ) : null}
           {error ? (
-            <span
-              className="max-w-[220px] truncate text-[11px]"
-              style={{ color: 'var(--candle-bear)' }}
-              role="alert"
-              title={error}
-            >
-              {error}
+            <span className="inline-flex shrink-0 items-center gap-1.5">
+              <span
+                className="max-w-[220px] truncate text-[11px]"
+                style={{ color: 'var(--candle-bear)' }}
+                role="alert"
+                title={error}
+              >
+                {error}
+              </span>
+              {onRetry ? (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={onRetry}
+                  className="kairos-btn kairos-press inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium transition-opacity disabled:cursor-not-allowed disabled:opacity-50"
+                  style={{
+                    borderColor: 'var(--border-hairline)',
+                    backgroundColor: 'var(--bg-elevated)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <RotateCw className="h-2.5 w-2.5" />
+                  {t('app.retry')}
+                </button>
+              ) : null}
             </span>
           ) : null}
           {statusSlot}
@@ -3514,6 +3536,47 @@ const KairosChart = memo(function KairosChart({
             style={{ backgroundColor: withAlpha(theme.bgCanvas, 0.55) }}
           >
             <CandlestickLoader label={t('chart.loading')} size="sm" />
+          </div>
+        ) : !loading && error && bars.length === 0 ? (
+          <div
+            className="kairos-animate-backdrop absolute inset-0 z-[5] flex items-center justify-center p-4"
+            style={{ backgroundColor: withAlpha(theme.bgCanvas, 0.72) }}
+          >
+            <div
+              role="alert"
+              className="kairos-floating flex max-w-[360px] flex-col items-center gap-2.5 rounded-[8px] border px-4 py-3.5 text-center"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-hairline)',
+              }}
+            >
+              <AlertTriangle
+                className="h-5 w-5 shrink-0"
+                style={{ color: 'var(--candle-bear)' }}
+              />
+              <p
+                className="break-words text-[12px] leading-relaxed"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                {error}
+              </p>
+              {onRetry ? (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={onRetry}
+                  className="kairos-btn kairos-press inline-flex items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-[11px] font-medium transition-opacity disabled:cursor-not-allowed disabled:opacity-50"
+                  style={{
+                    borderColor: 'var(--border-hairline)',
+                    backgroundColor: 'var(--bg-elevated)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <RotateCw className="h-3 w-3" />
+                  {t('app.retry')}
+                </button>
+              ) : null}
+            </div>
           </div>
         ) : loading && bars.length > 0 && !hideInlineLoadingPill ? (
           <div

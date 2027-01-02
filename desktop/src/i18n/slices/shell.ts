@@ -56,6 +56,10 @@ export const shellZh = {
   'toast.syncFailedTitle': '账户同步失败',
   'toast.settingsSaved': '配置已保存并实时生效',
   'toast.drawingsCleared': '已清空当前标的画线',
+  'toast.drawingSaveFailed': '保存画线失败，已撤销',
+  'toast.drawingUpdateFailed': '更新画线失败，已恢复',
+  'toast.drawingDeleteFailed': '删除画线失败，已恢复',
+  'toast.drawingsEraseFailed': '清空画线失败，已恢复',
 
   // ShortcutsModal
   'shortcuts.title': '键盘快捷键',
@@ -289,6 +293,10 @@ export const shellEn: Record<keyof typeof shellZh, string> = {
   'toast.syncFailedTitle': 'Account sync failed',
   'toast.settingsSaved': 'Settings saved and applied',
   'toast.drawingsCleared': 'Cleared drawings for current symbol',
+  'toast.drawingSaveFailed': 'Failed to save drawing; change reverted',
+  'toast.drawingUpdateFailed': 'Failed to update drawing; change reverted',
+  'toast.drawingDeleteFailed': 'Failed to delete drawing; change reverted',
+  'toast.drawingsEraseFailed': 'Failed to clear drawings; change reverted',
 
   // ShortcutsModal
   'shortcuts.title': 'Keyboard Shortcuts',
