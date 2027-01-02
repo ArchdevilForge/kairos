@@ -523,12 +523,26 @@ export function ReviewWorkspace({
   });
   const [fullMetrics, setFullMetrics] = useState<MetricsPoint[]>([]);
   const [fullDrawings, setFullDrawings] = useState<ChartDrawingItem[]>([]);
+  const symbolRef = useRef(symbol);
+  symbolRef.current = symbol;
+  const fullDrawingsRef = useRef(fullDrawings);
+  fullDrawingsRef.current = fullDrawings;
   const [sessionDrawingIds, setSessionDrawingIds] = useState<ReadonlySet<number>>(
     () => new Set(),
   );
+  const sessionDrawingIdsRef = useRef(sessionDrawingIds);
+  sessionDrawingIdsRef.current = sessionDrawingIds;
   const [barsLoading, setBarsLoading] = useState(false);
+  const barsLoadingRef = useRef(barsLoading);
+  barsLoadingRef.current = barsLoading;
   const [loadingMoreBars, setLoadingMoreBars] = useState(false);
   const [barsErrorState, setBarsErrorState] = useState<{ raw: string | null } | null>(null);
+  const [barsReloadNonce, setBarsReloadNonce] = useState(0);
+  const lastBarsReloadNonceRef = useRef(0);
+  const handleRetryBars = useCallback(() => {
+    if (barsLoadingRef.current) return;
+    setBarsReloadNonce((n) => n + 1);
+  }, []);
   const reviewHistoryRef = useRef<{ key: string; inFlight: boolean; exhausted: boolean }>({
     key: '',
     inFlight: false,
@@ -1169,6 +1183,8 @@ export function ReviewWorkspace({
 
   // Load market bars (LRU barWindowCache enabled for instant 0ms Review switching)
   useEffect(() => {
+    const isRetry = barsReloadNonce !== lastBarsReloadNonceRef.current;
+    lastBarsReloadNonceRef.current = barsReloadNonce;
     let cancelled = false;
     const ac = new AbortController();
     if (prevProxyUrlRef.current !== bootstrap.status.proxy_url) {
@@ -1188,7 +1204,7 @@ export function ReviewWorkspace({
         activeTf,
         activeDeliveryExchange,
       );
-      const isWarm = client.hasFreshBarWindow(winParams);
+      const isWarm = !isRetry && client.hasFreshBarWindow(winParams);
       const cachedEntry = getReviewCachedBars(reviewBarCacheRef.current, sliceKey);
       const cachedSlice = cachedEntry?.bars;
       const entrySec = toEpochSec(activeDelivery.open_time);
@@ -1209,7 +1225,7 @@ export function ReviewWorkspace({
           source: cachedEntry?.source,
           fallbackFrom: cachedEntry?.fallbackFrom,
         });
-        setBarsLoading(false);
+        setBarsLoading(isRetry);
         if (isWarm) {
           setLoadTiming({ key: sliceKey, ms: 0, fromCache: true });
           return () => {
@@ -1222,7 +1238,7 @@ export function ReviewWorkspace({
       }
 
       client
-        .getMarketBars({ ...winParams, useWindowCache: true, signal: ac.signal })
+        .getMarketBars({ ...winParams, useWindowCache: !isRetry, signal: ac.signal })
         .then((res) => {
           if (cancelled) return;
           const elapsed = Math.max(0, Math.round(performance.now() - t0));
@@ -1285,7 +1301,7 @@ export function ReviewWorkspace({
         source: cachedEntry?.source,
         fallbackFrom: cachedEntry?.fallbackFrom,
       });
-      setBarsLoading(false);
+      setBarsLoading(isRetry);
     } else {
       setBarsLoading(true);
     }
@@ -1296,7 +1312,7 @@ export function ReviewWorkspace({
         let baseBars: Bar[] | undefined;
         let resolvedSource: string | undefined;
         let resolvedFallbackFrom: string | undefined;
-        const sharedCached = client.getCachedBars(symbol, activeTf);
+        const sharedCached = !isRetry ? client.getCachedBars(symbol, activeTf) : null;
         if (
           sharedCached &&
           sharedCached.bars.length > 0 &&
@@ -1311,7 +1327,7 @@ export function ReviewWorkspace({
             symbol,
             tf: activeTf,
             limit: 800,
-            useWindowCache: true,
+            useWindowCache: !isRetry,
             signal: ac.signal,
           });
           if (cancelled) return;
@@ -1343,10 +1359,10 @@ export function ReviewWorkspace({
             beforeTs: targetEnd + 200 * tfStepSec,
             includeCycle: false,
           };
-          const histWarm = client.hasFreshBarWindow(histParams);
+          const histWarm = !isRetry && client.hasFreshBarWindow(histParams);
           const histRes = await client.getMarketBars({
             ...histParams,
-            useWindowCache: true,
+            useWindowCache: !isRetry,
             signal: ac.signal,
           });
           if (cancelled) return;
@@ -1415,6 +1431,7 @@ export function ReviewWorkspace({
     selectedBounds.entrySec,
     selectedBounds.exitSec,
     tfStepSec,
+    barsReloadNonce,
   ]);
 
   // Non-blocking entry-time BTC 1h/4h anchor (strictly closed bars before open_time, zero lookahead)
@@ -2643,12 +2660,13 @@ export function ReviewWorkspace({
 
   const handleUserDrawing = useCallback(
     async (kind: DrawingKind, points: ChartDrawingPoint[]) => {
+      const targetSymbol = symbol;
       const nowSec = Math.floor(Date.now() / 1000);
       const tempId = -Date.now() - Math.floor(Math.random() * 1000);
       const trackInBlindSession = hideFutureRef.current;
       const optimistic: ChartDrawingItem = {
         id: tempId,
-        symbol,
+        symbol: targetSymbol,
         kind,
         points,
         created_at: nowSec,
@@ -2663,28 +2681,50 @@ export function ReviewWorkspace({
         });
       }
       try {
-        const created = await client.createDrawing({ symbol, kind, points });
-        const replaceTemp = (list: ChartDrawingItem[]) =>
-          list.map((d) => (d.id === tempId ? { ...created, points: d.points } : d));
-        setFullDrawings(replaceTemp);
-        if (trackInBlindSession) {
-          setSessionDrawingIds((prev) => {
-            if (!prev.has(tempId)) return prev;
-            const next = new Set(prev);
-            next.delete(tempId);
-            next.add(created.id);
-            return next;
-          });
+        const created = await client.createDrawing({ symbol: targetSymbol, kind, points });
+        if (sameSymbol(symbolRef.current, targetSymbol)) {
+          const replaceTemp = (list: ChartDrawingItem[]) =>
+            list.map((d) => (d.id === tempId ? { ...created, points: d.points } : d));
+          setFullDrawings(replaceTemp);
+          if (trackInBlindSession) {
+            setSessionDrawingIds((prev) => {
+              if (!prev.has(tempId)) return prev;
+              const next = new Set(prev);
+              next.delete(tempId);
+              next.add(created.id);
+              return next;
+            });
+          }
         }
-      } catch {
-        // Ignore transient failure.
+      } catch (err) {
+        if (sameSymbol(symbolRef.current, targetSymbol)) {
+          setFullDrawings((prev) => prev.filter((d) => d.id !== tempId));
+          if (trackInBlindSession) {
+            setSessionDrawingIds((prev) => {
+              if (!prev.has(tempId)) return prev;
+              const next = new Set(prev);
+              next.delete(tempId);
+              return next;
+            });
+          }
+        }
+        pushToast({
+          tone: 'error',
+          title: t('toast.drawingSaveFailed'),
+          description: err instanceof Error && err.message ? err.message : undefined,
+        });
       }
     },
-    [client, symbol],
+    [client, symbol, pushToast, t],
   );
 
   const handleDeleteDrawing = useCallback(
     async (id: number) => {
+      const targetSymbol = symbol;
+      const snapshot = fullDrawingsRef.current;
+      const removedIdx = snapshot.findIndex((d) => d.id === id);
+      const removed = removedIdx >= 0 ? snapshot[removedIdx] : null;
+      const wasInBlindSession = sessionDrawingIdsRef.current.has(id);
       setFullDrawings((prev) => prev.filter((d) => d.id !== id));
       setSessionDrawingIds((prev) => {
         if (!prev.has(id)) return prev;
@@ -2695,40 +2735,88 @@ export function ReviewWorkspace({
       if (id <= 0) return;
       try {
         await client.deleteDrawing(id);
-      } catch {
-        // Ignore.
+      } catch (err) {
+        if (removed && sameSymbol(symbolRef.current, targetSymbol)) {
+          setFullDrawings((prev) => {
+            if (prev.some((d) => d.id === removed.id)) return prev;
+            const next = [...prev];
+            next.splice(Math.min(removedIdx, next.length), 0, removed);
+            return next;
+          });
+          if (wasInBlindSession) {
+            setSessionDrawingIds((prev) => {
+              if (prev.has(removed.id)) return prev;
+              const next = new Set(prev);
+              next.add(removed.id);
+              return next;
+            });
+          }
+        }
+        pushToast({
+          tone: 'error',
+          title: t('toast.drawingDeleteFailed'),
+          description: err instanceof Error && err.message ? err.message : undefined,
+        });
       }
     },
-    [client],
+    [client, symbol, pushToast, t],
   );
 
   const handleUpdateDrawing = useCallback(
     async (id: number, points: ChartDrawingPoint[]) => {
+      const targetSymbol = symbol;
+      const previous = fullDrawingsRef.current.find((d) => d.id === id) ?? null;
       const patch = (list: ChartDrawingItem[]) =>
         list.map((d) => (d.id === id ? { ...d, points } : d));
       setFullDrawings(patch);
       if (id <= 0) return;
       try {
         const updated = await client.updateDrawing(id, { points });
-        const apply = (list: ChartDrawingItem[]) =>
-          list.map((d) => (d.id === id ? updated : d));
-        setFullDrawings(apply);
-      } catch {
-        // Ignore transient failure.
+        if (sameSymbol(symbolRef.current, targetSymbol)) {
+          const apply = (list: ChartDrawingItem[]) =>
+            list.map((d) => (d.id === id ? updated : d));
+          setFullDrawings(apply);
+        }
+      } catch (err) {
+        if (previous && sameSymbol(symbolRef.current, targetSymbol)) {
+          setFullDrawings((prev) => prev.map((d) => (d.id === id ? previous : d)));
+        }
+        pushToast({
+          tone: 'error',
+          title: t('toast.drawingUpdateFailed'),
+          description: err instanceof Error && err.message ? err.message : undefined,
+        });
       }
     },
-    [client],
+    [client, symbol, pushToast, t],
   );
 
   const handleEraseDrawings = useCallback(async () => {
+    const targetSymbol = symbol;
+    const previous = fullDrawingsRef.current;
+    const previousSessionIds = sessionDrawingIdsRef.current;
     setFullDrawings([]);
     setSessionDrawingIds((prev) => (prev.size === 0 ? prev : new Set()));
     try {
-      await client.deleteDrawingsForSymbol(symbol);
-    } catch {
-      // Ignore.
+      await client.deleteDrawingsForSymbol(targetSymbol);
+    } catch (err) {
+      if (sameSymbol(symbolRef.current, targetSymbol)) {
+        setFullDrawings((prev) => (prev.length === 0 ? previous : [...previous, ...prev]));
+        if (previousSessionIds.size > 0) {
+          setSessionDrawingIds((prev) => {
+            const next = new Set(previousSessionIds);
+            for (const id of prev) next.add(id);
+            return next;
+          });
+        }
+      }
+      pushToast({
+        tone: 'error',
+        title: t('toast.drawingsEraseFailed'),
+        description: err instanceof Error && err.message ? err.message : undefined,
+      });
     }
-  }, [client, symbol]);
+  }, [client, symbol, pushToast, t]);
 
   const activeTicket =
     selectedSubject?.kind === 'ticket' ? selectedSubject.bundle : null;
@@ -3830,6 +3918,7 @@ export function ReviewWorkspace({
             loading={barsLoading}
             loadingMore={loadingMoreBars}
             error={barsError}
+            onRetry={handleRetryBars}
             onLoadMoreHistory={hideFuture ? undefined : handleLoadMoreHistory}
             cursorTs={hideFuture ? cursorTs : null}
             onCursorDrag={(ts) => {

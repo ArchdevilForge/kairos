@@ -730,6 +730,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     symbol: string;
     targetTs?: number;
   } | null>(null);
+  const lastLoadRequestRef = useRef<{
+    symbol: string;
+    rawTargetTs: number;
+    opts?: { exact?: boolean; mode?: TrainLoadMode; preservePosition?: boolean };
+  } | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [playing, setPlaying] = useState<boolean>(false);
   const [playSpeed, setPlaySpeed] = useState<1 | 2 | 5>(1);
@@ -1251,6 +1256,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
       const signal = replayAbortRef.current?.signal;
       setPlaying(false);
       setLoading(true);
+      lastLoadRequestRef.current = { symbol, rawTargetTs, opts };
       setLoadingMeta({
         mode: opts?.mode ?? 'jump',
         symbol,
@@ -1532,6 +1538,17 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     },
     [client, cursorTs, markPrice, position, prefetchForwardBars, settleActivePosition, t],
   );
+
+  const handleRetryReplay = useCallback(() => {
+    if (loading) return;
+    const req = lastLoadRequestRef.current;
+    if (req) {
+      void loadReplayAt(req.symbol, req.rawTargetTs, req.opts);
+      return;
+    }
+    const fallbackTs = cursorTs > 0 ? cursorTs : Math.floor(Date.now() / 1000) - 7 * 86400;
+    void loadReplayAt(selectedSymbol, fallbackTs, { exact: false, mode: 'jump' });
+  }, [cursorTs, loadReplayAt, loading, selectedSymbol]);
 
   // Launch immediately into a naked 3-TF chart replay on mount, restoring persisted session if present.
   useEffect(() => {
@@ -2893,14 +2910,29 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
           ) : null}
           {errorMsg ? (
             <div
-              className="flex shrink-0 items-center justify-between border-b px-3 py-1.5 text-[11px]"
+              role="alert"
+              className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 text-[11px]"
               style={{
                 backgroundColor: 'var(--candle-bear-soft)',
                 borderColor: 'var(--candle-bear)',
                 color: 'var(--pnl-neg)',
               }}
             >
-              <span>{errorMsg}</span>
+              <span className="min-w-0 break-words">{errorMsg}</span>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={handleRetryReplay}
+                className="kairos-btn kairos-press inline-flex shrink-0 items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-medium transition-opacity disabled:cursor-not-allowed disabled:opacity-50"
+                style={{
+                  borderColor: 'var(--candle-bear)',
+                  backgroundColor: 'var(--bg-elevated)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <RotateCcw className="h-2.5 w-2.5" />
+                {t('app.retry')}
+              </button>
             </div>
           ) : null}
           {isSlPickActive || isTpPickActive ? (
