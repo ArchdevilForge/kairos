@@ -347,13 +347,21 @@ export class DeskClient {
     entry: Omit<CachedBarsEntry, 'updatedAt'> & { updatedAt?: number },
   ): void {
     const key = this.barCacheKey(symbol, tf);
+    const existing = this.barCache.get(key);
+    if (existing) {
+      existing.bars = entry.bars;
+      existing.marketCycle = entry.marketCycle;
+      existing.symbolCycle = entry.symbolCycle;
+      if (entry.fullLoaded !== undefined) {
+        existing.fullLoaded = entry.fullLoaded;
+      }
+      existing.updatedAt = entry.updatedAt ?? Date.now();
+      return;
+    }
     const next: CachedBarsEntry = {
       ...entry,
       updatedAt: entry.updatedAt ?? Date.now(),
     };
-    if (this.barCache.has(key)) {
-      this.barCache.delete(key);
-    }
     this.barCache.set(key, next);
     while (this.barCache.size > 200) {
       const oldest = this.barCache.keys().next().value;

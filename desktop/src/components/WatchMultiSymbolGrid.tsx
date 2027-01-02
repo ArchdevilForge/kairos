@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Maximize2, Search } from 'lucide-react';
 import KairosChart from '../chart/KairosChart';
+import type { SyncChartHandle } from '../chart/syncCharts';
 import { useI18n } from '../i18n';
 import type { DeskClient } from '../services/deskClient';
 import {
@@ -11,6 +12,7 @@ import {
   type Timeframe,
 } from '../types/kairos';
 import { normalizeSymbolKey, sameSymbol } from '../utils/doctrine';
+import { createKlineCoalescer, type KlineCoalescer } from '../utils/klineCoalescer';
 import type { SymbolLeaderBadge } from './WatchSymbolTabs';
 import { TIMEFRAME_SECONDS } from '../utils/format';
 
@@ -36,6 +38,7 @@ const EMPTY_SLOT: SlotState = { bars: [], loading: true, error: null };
 const EMPTY_ANOMALIES: never[] = [];
 const EMPTY_NOTICES: never[] = [];
 const EMPTY_DRAWINGS: never[] = [];
+const MAX_BARS = 10000;
 
 function shortTicker(sym: string): string {
   return sym.replace(/\/USDT(:USDT)?$/i, '').replace(/:USDT$/i, '');
@@ -60,7 +63,8 @@ function upsertBar(bars: Bar[], incoming: Bar, tfSec: number): Bar[] {
     return copy;
   }
   if (incoming.time > last.time && incoming.time - last.time <= tfSec * 2) {
-    return [...bars, incoming];
+    const next = [...bars, incoming];
+    return next.length > MAX_BARS ? next.slice(next.length - MAX_BARS) : next;
   }
   return bars;
 }
@@ -72,7 +76,8 @@ function mergeBars(existing: Bar[], incoming: Bar[]): Bar[] {
   for (const b of incoming) {
     if (b && Number.isFinite(b.time) && b.close > 0) map.set(b.time, b);
   }
-  return Array.from(map.values()).sort((a, b) => a.time - b.time);
+  const merged = Array.from(map.values()).sort((a, b) => a.time - b.time);
+  return merged.length > MAX_BARS ? merged.slice(merged.length - MAX_BARS) : merged;
 }
 
 function SlotSymbolPicker({
@@ -243,6 +248,95 @@ function SlotSymbolPicker({
   );
 }
 
+const SlotStatusControls = memo(function SlotStatusControls({
+  slotIdx,
+  symbol,
+  tf,
+  availableSymbols,
+  symbolCatalog,
+  badge,
+  onChangeSlotSymbol,
+  onMaximizeSlot,
+}: {
+  slotIdx: number;
+  symbol: string;
+  tf: Timeframe;
+  availableSymbols: readonly string[];
+  symbolCatalog?: readonly SymbolCatalogItem[];
+  badge?: SymbolLeaderBadge;
+  onChangeSlotSymbol: (slotIdx: number, symbol: string) => void;
+  onMaximizeSlot: (symbol: string, tf: Timeframe) => void;
+}) {
+  const { t } = useI18n();
+  const handleSelectSymbol = useCallback(
+    (nextSym: string) => onChangeSlotSymbol(slotIdx, nextSym),
+    [onChangeSlotSymbol, slotIdx],
+  );
+  const handleMaximize = useCallback(
+    () => onMaximizeSlot(symbol, tf),
+    [onMaximizeSlot, symbol, tf],
+  );
+
+  return (
+    <div className="flex items-center gap-1">
+      <SlotSymbolPicker
+        symbol={symbol}
+        availableSymbols={availableSymbols}
+        symbolCatalog={symbolCatalog}
+        onSelect={handleSelectSymbol}
+      />
+      {badge ? (
+        <>
+          {badge.tier === 'true_leader' || badge.tier === 'emerging' ? (
+            <span
+              className="rounded px-1 py-0.5 text-[8.5px] font-semibold"
+              style={{
+                backgroundColor:
+                  badge.tier === 'true_leader'
+                    ? 'var(--accent-brand-soft)'
+                    : 'var(--candle-bull-soft)',
+                color:
+                  badge.tier === 'true_leader'
+                    ? 'var(--accent-brand-text)'
+                    : 'var(--pnl-pos)',
+              }}
+            >
+              {badge.tier === 'true_leader'
+                ? t('watch.screener.leaderTrue')
+                : t('watch.screener.leaderEmerging')}
+            </span>
+          ) : null}
+          {badge.isNew ? (
+            <span
+              className="rounded px-1 py-0.5 text-[8.5px] font-medium"
+              style={{
+                backgroundColor: 'var(--accent-info-soft)',
+                color: 'var(--accent-info)',
+              }}
+            >
+              {t('watch.screener.newListing')}
+            </span>
+          ) : null}
+        </>
+      ) : null}
+      <button
+        type="button"
+        onClick={handleMaximize}
+        title={t('watch.multiSym.maximizeTitle')}
+        aria-label={t('watch.multiSym.maximizeTitle')}
+        className="kairos-btn grid h-[26px] w-[26px] place-items-center rounded-[5px] border"
+        style={{
+          backgroundColor: 'var(--bg-canvas)',
+          borderColor: 'var(--border-hairline)',
+          color: 'var(--text-secondary)',
+        }}
+      >
+        <Maximize2 className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
+});
+
 export function WatchMultiSymbolGrid({
   client,
   symbols,
@@ -256,10 +350,101 @@ export function WatchMultiSymbolGrid({
 }: WatchMultiSymbolGridProps) {
   const { t } = useI18n();
   const [slots, setSlots] = useState<Record<string, SlotState>>({});
+  const slotsRef = useRef<Record<string, SlotState>>(slots);
+  slotsRef.current = slots;
   const symbolsRef = useRef(symbols);
   symbolsRef.current = symbols;
   const tfsRef = useRef(tfs);
   tfsRef.current = tfs;
+  const slotHandlesRef = useRef<Map<number, SyncChartHandle>>(new Map());
+  const coalescerRef = useRef<KlineCoalescer | null>(null);
+
+  const slotTfHandlers = useMemo(
+    () =>
+      [0, 1, 2, 3].map(
+        (slotIdx) => (nextTf: Timeframe) => onChangeSlotTf(slotIdx, nextTf),
+      ),
+    [onChangeSlotTf],
+  );
+
+  const slotChartReadyHandlers = useMemo(
+    () =>
+      [0, 1, 2, 3].map((slotIdx) => (handle: SyncChartHandle | null) => {
+        if (handle) {
+          slotHandlesRef.current.set(slotIdx, handle);
+        } else {
+          slotHandlesRef.current.delete(slotIdx);
+        }
+      }),
+    [],
+  );
+
+  const badge0 = leaderBadges?.get(normalizeSymbolKey(symbols[0]));
+  const badge1 = leaderBadges?.get(normalizeSymbolKey(symbols[1]));
+  const badge2 = leaderBadges?.get(normalizeSymbolKey(symbols[2]));
+  const badge3 = leaderBadges?.get(normalizeSymbolKey(symbols[3]));
+
+  const statusSlot0 = useMemo(
+    () => (
+      <SlotStatusControls
+        slotIdx={0}
+        symbol={symbols[0]}
+        tf={tfs[0]}
+        availableSymbols={availableSymbols}
+        symbolCatalog={symbolCatalog}
+        badge={badge0}
+        onChangeSlotSymbol={onChangeSlotSymbol}
+        onMaximizeSlot={onMaximizeSlot}
+      />
+    ),
+    [symbols[0], tfs[0], availableSymbols, symbolCatalog, badge0, onChangeSlotSymbol, onMaximizeSlot],
+  );
+  const statusSlot1 = useMemo(
+    () => (
+      <SlotStatusControls
+        slotIdx={1}
+        symbol={symbols[1]}
+        tf={tfs[1]}
+        availableSymbols={availableSymbols}
+        symbolCatalog={symbolCatalog}
+        badge={badge1}
+        onChangeSlotSymbol={onChangeSlotSymbol}
+        onMaximizeSlot={onMaximizeSlot}
+      />
+    ),
+    [symbols[1], tfs[1], availableSymbols, symbolCatalog, badge1, onChangeSlotSymbol, onMaximizeSlot],
+  );
+  const statusSlot2 = useMemo(
+    () => (
+      <SlotStatusControls
+        slotIdx={2}
+        symbol={symbols[2]}
+        tf={tfs[2]}
+        availableSymbols={availableSymbols}
+        symbolCatalog={symbolCatalog}
+        badge={badge2}
+        onChangeSlotSymbol={onChangeSlotSymbol}
+        onMaximizeSlot={onMaximizeSlot}
+      />
+    ),
+    [symbols[2], tfs[2], availableSymbols, symbolCatalog, badge2, onChangeSlotSymbol, onMaximizeSlot],
+  );
+  const statusSlot3 = useMemo(
+    () => (
+      <SlotStatusControls
+        slotIdx={3}
+        symbol={symbols[3]}
+        tf={tfs[3]}
+        availableSymbols={availableSymbols}
+        symbolCatalog={symbolCatalog}
+        badge={badge3}
+        onChangeSlotSymbol={onChangeSlotSymbol}
+        onMaximizeSlot={onMaximizeSlot}
+      />
+    ),
+    [symbols[3], tfs[3], availableSymbols, symbolCatalog, badge3, onChangeSlotSymbol, onMaximizeSlot],
+  );
+  const statusSlots = [statusSlot0, statusSlot1, statusSlot2, statusSlot3] as const;
 
   const uniquePairs = useMemo(() => {
     const seen = new Set<string>();
@@ -278,6 +463,7 @@ export function WatchMultiSymbolGrid({
   const uniquePairsKey = uniquePairs.map((p) => p.key).join(',');
 
   useEffect(() => {
+    coalescerRef.current?.clear();
     const ac = new AbortController();
     for (const pair of uniquePairs) {
       setSlots((prev) => {
@@ -313,30 +499,94 @@ export function WatchMultiSymbolGrid({
           }));
         });
     }
-    return () => ac.abort();
+    return () => {
+      ac.abort();
+      coalescerRef.current?.clear();
+    };
   }, [client, uniquePairsKey, t]);
 
   useEffect(() => {
-    const unsub = client.onWsEvent((evt) => {
-      if (evt.type === 'kline') {
-        const tfSec = TIMEFRAME_SECONDS[evt.tf] ?? 300;
-        setSlots((prev) => {
-          let changed = false;
-          const next = { ...prev };
-          for (let i = 0; i < 4; i += 1) {
-            if (sameSymbol(symbolsRef.current[i], evt.symbol) && tfsRef.current[i] === evt.tf) {
-              const key = `${symbolsRef.current[i]}|${tfsRef.current[i]}`;
-              const cur = next[key];
-              if (!cur || (cur.loading && cur.bars.length === 0)) continue;
-              const updated = upsertBar(cur.bars, evt.bar, tfSec);
-              if (updated !== cur.bars) {
-                next[key] = { ...cur, bars: updated };
-                changed = true;
+    const coalescer = createKlineCoalescer((batch) => {
+      const stateUpdates: Array<{ key: string; bar: Bar; tfSec: number }> = [];
+
+      for (let bIdx = 0; bIdx < batch.length; bIdx += 1) {
+        const item = batch[bIdx];
+        const tfSec = TIMEFRAME_SECONDS[item.tf] ?? 300;
+        const matchedKeys = new Map<string, number[]>();
+        for (let i = 0; i < 4; i += 1) {
+          if (sameSymbol(symbolsRef.current[i], item.symbol) && tfsRef.current[i] === item.tf) {
+            const key = `${symbolsRef.current[i]}|${tfsRef.current[i]}`;
+            const list = matchedKeys.get(key);
+            if (list) list.push(i);
+            else matchedKeys.set(key, [i]);
+          }
+        }
+
+        for (const [key, slotIndices] of matchedKeys) {
+          const cur = slotsRef.current[key];
+          if (!cur || (cur.loading && cur.bars.length === 0)) continue;
+          const last = cur.bars.length > 0 ? cur.bars[cur.bars.length - 1] : undefined;
+          if (last && item.bar.time === last.time) {
+            if (
+              last.open === item.bar.open &&
+              last.high === item.bar.high &&
+              last.low === item.bar.low &&
+              last.close === item.bar.close &&
+              last.volume === item.bar.volume
+            ) {
+              continue;
+            }
+            const handles: SyncChartHandle[] = [];
+            for (let j = 0; j < slotIndices.length; j += 1) {
+              const h = slotHandlesRef.current.get(slotIndices[j]);
+              if (h) handles.push(h);
+            }
+            if (handles.length === slotIndices.length && handles.length > 0) {
+              cur.bars[cur.bars.length - 1] = item.bar;
+              let allApplied = true;
+              for (let j = 0; j < handles.length; j += 1) {
+                if (!handles[j].applyLiveBar(item.bar, tfSec)) {
+                  allApplied = false;
+                }
+              }
+              if (allApplied) {
+                continue;
               }
             }
           }
-          return changed ? next : prev;
-        });
+          stateUpdates.push({ key, bar: item.bar, tfSec });
+        }
+      }
+
+      if (stateUpdates.length === 0) return;
+
+      setSlots((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (let i = 0; i < stateUpdates.length; i += 1) {
+          const { key, bar, tfSec } = stateUpdates[i];
+          const cur = next[key];
+          if (!cur || (cur.loading && cur.bars.length === 0)) continue;
+          const updated = upsertBar(cur.bars, bar, tfSec);
+          if (updated !== cur.bars) {
+            next[key] = { ...cur, bars: updated };
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    });
+
+    coalescerRef.current = coalescer;
+
+    const unsub = client.onWsEvent((evt) => {
+      if (evt.type === 'kline') {
+        for (let i = 0; i < 4; i += 1) {
+          if (sameSymbol(symbolsRef.current[i], evt.symbol) && tfsRef.current[i] === evt.tf) {
+            coalescer.push(evt.symbol, evt.tf, evt.bar);
+            break;
+          }
+        }
       } else if (evt.type === 'bars_updated' && evt.bars?.length) {
         setSlots((prev) => {
           let changed = false;
@@ -358,7 +608,13 @@ export function WatchMultiSymbolGrid({
         });
       }
     });
-    return () => unsub();
+    return () => {
+      coalescer.dispose();
+      if (coalescerRef.current === coalescer) {
+        coalescerRef.current = null;
+      }
+      unsub();
+    };
   }, [client]);
 
   return (
@@ -381,69 +637,8 @@ export function WatchMultiSymbolGrid({
               symbol={sym}
               timeframe={tf}
               availableTimeframes={TIMEFRAMES}
-              onTimeframeChange={(nextTf) => onChangeSlotTf(slotIdx, nextTf)}
-              statusSlot={
-                <div className="flex items-center gap-1">
-                  <SlotSymbolPicker
-                    symbol={sym}
-                    availableSymbols={availableSymbols}
-                    symbolCatalog={symbolCatalog}
-                    onSelect={(nextSym) => onChangeSlotSymbol(slotIdx, nextSym)}
-                  />
-                  {(() => {
-                    const badge = leaderBadges?.get(normalizeSymbolKey(sym));
-                    if (!badge) return null;
-                    return (
-                      <>
-                        {badge.tier === 'true_leader' || badge.tier === 'emerging' ? (
-                          <span
-                            className="rounded px-1 py-0.5 text-[8.5px] font-semibold"
-                            style={{
-                              backgroundColor:
-                                badge.tier === 'true_leader'
-                                  ? 'var(--accent-brand-soft)'
-                                  : 'var(--candle-bull-soft)',
-                              color:
-                                badge.tier === 'true_leader'
-                                  ? 'var(--accent-brand-text)'
-                                  : 'var(--pnl-pos)',
-                            }}
-                          >
-                            {badge.tier === 'true_leader'
-                              ? t('watch.screener.leaderTrue')
-                              : t('watch.screener.leaderEmerging')}
-                          </span>
-                        ) : null}
-                        {badge.isNew ? (
-                          <span
-                            className="rounded px-1 py-0.5 text-[8.5px] font-medium"
-                            style={{
-                              backgroundColor: 'var(--accent-info-soft)',
-                              color: 'var(--accent-info)',
-                            }}
-                          >
-                            {t('watch.screener.newListing')}
-                          </span>
-                        ) : null}
-                      </>
-                    );
-                  })()}
-                  <button
-                    type="button"
-                    onClick={() => onMaximizeSlot(sym, tf)}
-                    title={t('watch.multiSym.maximizeTitle')}
-                    aria-label={t('watch.multiSym.maximizeTitle')}
-                    className="kairos-btn grid h-[26px] w-[26px] place-items-center rounded-[5px] border"
-                    style={{
-                      backgroundColor: 'var(--bg-canvas)',
-                      borderColor: 'var(--border-hairline)',
-                      color: 'var(--text-secondary)',
-                    }}
-                  >
-                    <Maximize2 className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              }
+              onTimeframeChange={slotTfHandlers[slotIdx]}
+              statusSlot={statusSlots[slotIdx]}
               bars={slot.bars}
               anomalies={EMPTY_ANOMALIES}
               notices={EMPTY_NOTICES}
@@ -451,6 +646,7 @@ export function WatchMultiSymbolGrid({
               loading={slot.loading}
               error={slot.error}
               followLatest
+              onChartReady={slotChartReadyHandlers[slotIdx]}
             />
           </div>
         );

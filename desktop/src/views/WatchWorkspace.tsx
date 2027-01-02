@@ -53,6 +53,7 @@ import {
 } from '../types/kairos';
 import { useI18n } from '../i18n';
 import { createLatestRequestGuard } from '../utils/asyncGuards';
+import { createKlineCoalescer } from '../utils/klineCoalescer';
 import { normalizeSymbolKey, PHASE_LABEL, sameSymbol } from '../utils/doctrine';
 import { TIMEFRAME_SECONDS, fmtDateTimeSec, fmtIsoUtc8, fmtPctPoints } from '../utils/format';
 import {
@@ -1208,9 +1209,21 @@ export function WatchWorkspace({
     [client],
   );
 
-  // Sync handles for Top/Bottom dual chart and 4-pane multi-TF grid
+  // Sync handles for Single, Top/Bottom dual chart, and 4-pane multi-TF grid
   const [primaryHandle, setPrimaryHandle] = useState<SyncChartHandle | null>(null);
   const [compareHandle, setCompareHandle] = useState<SyncChartHandle | null>(null);
+  const primaryHandleRef = useRef<SyncChartHandle | null>(null);
+  const compareHandleRef = useRef<SyncChartHandle | null>(null);
+  const multiTfsRef = useRef(multiTfs);
+  multiTfsRef.current = multiTfs;
+  const handlePrimaryChartReady = useCallback((handle: SyncChartHandle | null) => {
+    primaryHandleRef.current = handle;
+    setPrimaryHandle(handle);
+  }, []);
+  const handleCompareChartReady = useCallback((handle: SyncChartHandle | null) => {
+    compareHandleRef.current = handle;
+    setCompareHandle(handle);
+  }, []);
 
   // Live pro trader delivery overlay & shared key market events
   const traderOverlay = useTraderOverlay(client);
@@ -2167,6 +2180,11 @@ export function WatchWorkspace({
     }
     client.subscribeMany(subs);
 
+    // WatchMultiSymbolGrid owns kline/bars_updated handling while 4-symbol mode is active.
+    if (multiSymbolMode) {
+      return;
+    }
+
     const primaryTfSec = TIMEFRAME_SECONDS[activeTf] ?? 300;
     const compareTfSec = TIMEFRAME_SECONDS[compareTf] ?? 300;
     const isPrimaryCurrent = () =>
@@ -2183,19 +2201,65 @@ export function WatchWorkspace({
       sameSymbol(paneRef.current.activeSymbol, activeSymbol) &&
       paneRef.current.uniqueMultiTfs.includes(tf);
 
+    const getMultiHandlesForTf = (tf: Timeframe): SyncChartHandle[] => {
+      const out: SyncChartHandle[] = [];
+      const tfs = multiTfsRef.current;
+      for (let i = 0; i < tfs.length; i += 1) {
+        if (tfs[i] === tf) {
+          const h = multiHandlesRef.current.get(i);
+          if (h) out.push(h);
+        }
+      }
+      return out;
+    };
+
     const applyWsKline = (
       sym: string,
       tf: Timeframe,
       tfSec: number,
       lastTime: number,
       bar: Bar,
+      getSlice: () => ChartSliceState,
+      getHandles: () => SyncChartHandle[],
+      setLastTime: (t: number) => void,
       setter: SliceUpdater,
       isCurrent: () => boolean,
     ) => {
+      const slice = getSlice();
+      if (slice.loading && slice.bars.length === 0) return;
+
+      const existingBars = slice.bars;
+      const lastBar = existingBars.length > 0 ? existingBars[existingBars.length - 1] : undefined;
+      if (lastBar && bar.time === lastBar.time) {
+        if (
+          bar.open === lastBar.open &&
+          bar.high === lastBar.high &&
+          bar.low === lastBar.low &&
+          bar.close === lastBar.close &&
+          bar.volume === lastBar.volume
+        ) {
+          return;
+        }
+        const handles = getHandles();
+        if (handles.length > 0) {
+          existingBars[existingBars.length - 1] = bar;
+          let allApplied = true;
+          for (let i = 0; i < handles.length; i += 1) {
+            if (!handles[i].applyLiveBar(bar, tfSec)) {
+              allApplied = false;
+            }
+          }
+          if (allApplied) {
+            return;
+          }
+        }
+      }
+
       const key = `${sym}|${tf}`;
       let allowGap = false;
-      if (lastTime > 0 && bar.time - lastTime > tfSec * 1.5) {
-        if (gapFallbackAnchorRef.current.get(key) === lastTime) {
+      const effectiveLastTime = lastBar?.time ?? lastTime;
+      if (effectiveLastTime > 0 && bar.time - effectiveLastTime > tfSec * 1.5) {
+        if (gapFallbackAnchorRef.current.get(key) === effectiveLastTime) {
           allowGap = true;
         } else {
           pendingGapBarRef.current.set(key, { bar, setter, isCurrent });
@@ -2212,6 +2276,7 @@ export function WatchWorkspace({
         if (prev.loading && prev.bars.length === 0) return prev;
         const nextBars = upsertBar(prev.bars, bar, tfSec, allowGap);
         if (nextBars === prev.bars) return prev;
+        setLastTime(nextBars[nextBars.length - 1]?.time ?? bar.time);
         setCachedSlice(sym, tf, {
           bars: nextBars,
           marketCycle: prev.marketCycle,
@@ -2222,6 +2287,63 @@ export function WatchWorkspace({
         return { ...prev, bars: nextBars };
       });
     };
+
+    const klineCoalescer = createKlineCoalescer((batch) => {
+      for (let i = 0; i < batch.length; i += 1) {
+        const item = batch[i];
+        if (multiTfMode) {
+          if (sameSymbol(item.symbol, activeSymbol) && uniqueMultiTfs.includes(item.tf)) {
+            applyWsKline(
+              activeSymbol,
+              item.tf,
+              TIMEFRAME_SECONDS[item.tf] ?? 300,
+              multiLastTimeRef.current[item.tf] ?? 0,
+              item.bar,
+              () => multiSlicesRef.current[item.tf] ?? EMPTY_SLICE,
+              () => getMultiHandlesForTf(item.tf),
+              (t) => {
+                multiLastTimeRef.current[item.tf] = t;
+              },
+              makeMultiSetter(item.tf),
+              () => isMultiCurrent(item.tf),
+            );
+          }
+          continue;
+        }
+        if (sameSymbol(item.symbol, activeSymbol) && item.tf === activeTf) {
+          applyWsKline(
+            activeSymbol,
+            activeTf,
+            primaryTfSec,
+            primaryLastTimeRef.current,
+            item.bar,
+            () => primarySliceRef.current,
+            () => (primaryHandleRef.current ? [primaryHandleRef.current] : []),
+            (t) => {
+              primaryLastTimeRef.current = t;
+            },
+            updatePrimarySlice,
+            isPrimaryCurrent,
+          );
+        }
+        if (splitMode && sameSymbol(item.symbol, compareSymbol) && item.tf === compareTf) {
+          applyWsKline(
+            compareSymbol,
+            compareTf,
+            compareTfSec,
+            compareLastTimeRef.current,
+            item.bar,
+            () => compareSliceRef.current,
+            () => (compareHandleRef.current ? [compareHandleRef.current] : []),
+            (t) => {
+              compareLastTimeRef.current = t;
+            },
+            updateCompareSlice,
+            isCompareCurrent,
+          );
+        }
+      }
+    });
 
     const unsub = client.onWsEvent((evt) => {
       if (evt.type === 'bars_updated') {
@@ -2279,39 +2401,15 @@ export function WatchWorkspace({
       if (evt.type !== 'kline') return;
       if (multiTfMode) {
         if (sameSymbol(evt.symbol, activeSymbol) && uniqueMultiTfs.includes(evt.tf)) {
-          applyWsKline(
-            activeSymbol,
-            evt.tf,
-            TIMEFRAME_SECONDS[evt.tf] ?? 300,
-            multiLastTimeRef.current[evt.tf] ?? 0,
-            evt.bar,
-            makeMultiSetter(evt.tf),
-            () => isMultiCurrent(evt.tf),
-          );
+          klineCoalescer.push(evt.symbol, evt.tf, evt.bar);
         }
         return;
       }
-      if (sameSymbol(evt.symbol, activeSymbol) && evt.tf === activeTf) {
-        applyWsKline(
-          activeSymbol,
-          activeTf,
-          primaryTfSec,
-          primaryLastTimeRef.current,
-          evt.bar,
-          updatePrimarySlice,
-          isPrimaryCurrent,
-        );
-      }
-      if (splitMode && sameSymbol(evt.symbol, compareSymbol) && evt.tf === compareTf) {
-        applyWsKline(
-          compareSymbol,
-          compareTf,
-          compareTfSec,
-          compareLastTimeRef.current,
-          evt.bar,
-          updateCompareSlice,
-          isCompareCurrent,
-        );
+      if (
+        (sameSymbol(evt.symbol, activeSymbol) && evt.tf === activeTf) ||
+        (splitMode && sameSymbol(evt.symbol, compareSymbol) && evt.tf === compareTf)
+      ) {
+        klineCoalescer.push(evt.symbol, evt.tf, evt.bar);
       }
     });
 
@@ -2369,6 +2467,7 @@ export function WatchWorkspace({
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
+      klineCoalescer.dispose();
       unsub();
       unsubConn();
       document.removeEventListener('visibilitychange', onVisibilityChange);
@@ -3977,7 +4076,7 @@ export function WatchWorkspace({
                 onUpdateDrawing={handleUpdateDrawing}
                 onDeleteDrawing={handleDeleteDrawing}
                 onEraseDrawings={handleEraseDrawings}
-                onChartReady={setPrimaryHandle}
+                onChartReady={handlePrimaryChartReady}
               />
             </div>
 
@@ -4067,7 +4166,7 @@ export function WatchWorkspace({
                 onUpdateDrawing={handleUpdateCompareDrawing}
                 onDeleteDrawing={handleDeleteCompareDrawing}
                 onEraseDrawings={handleEraseCompareDrawings}
-                onChartReady={setCompareHandle}
+                onChartReady={handleCompareChartReady}
               />
             </div>
           </div>
@@ -4097,6 +4196,7 @@ export function WatchWorkspace({
             onUpdateDrawing={handleUpdateDrawing}
             onDeleteDrawing={handleDeleteDrawing}
             onEraseDrawings={handleEraseDrawings}
+            onChartReady={handlePrimaryChartReady}
           />
         )}
       </section>

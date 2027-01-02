@@ -1538,6 +1538,44 @@ const KairosChart = memo(function KairosChart({
       getBars: () => barsRef.current,
       getTimeframeSec: () => TIMEFRAME_SECONDS[timeframeRef.current] ?? 300,
       requestHistoryBefore: (tsSec) => onLoadMoreHistoryRef.current?.(tsSec),
+      applyLiveBar: (bar, _tfSec) => {
+        const activeBundle = bundleRef.current;
+        if (!activeBundle || !bar || !Number.isFinite(bar.time) || bar.close <= 0) {
+          return false;
+        }
+        const list = barsRef.current;
+        if (list.length === 0) return false;
+        const lastIdx = list.length - 1;
+        if (list[lastIdx].time !== bar.time) return false;
+
+        list[lastIdx] = bar;
+        if (lastIdx === 0) {
+          prevFirstOpenRef.current = bar.open;
+        }
+
+        const currentTheme = themeRef.current;
+        const bullVolColor = withAlpha(currentTheme.candleBull, 0.22);
+        const bearVolColor = withAlpha(currentTheme.candleBear, 0.22);
+
+        activeBundle.candleSeries.update({
+          time: bar.time as Time,
+          open: bar.open,
+          high: bar.high,
+          low: bar.low,
+          close: bar.close,
+        });
+        activeBundle.volumeSeries.update({
+          time: bar.time as Time,
+          value: bar.volume,
+          color: bar.close >= bar.open ? bullVolColor : bearVolColor,
+        });
+
+        if (!isHoveringCrosshairRef.current || hoveredBarTimeRef.current === bar.time) {
+          renderLegendRef.current(bar);
+        }
+        schedulePaintOverlay();
+        return true;
+      },
     });
 
     return () => {
@@ -1865,9 +1903,9 @@ const KairosChart = memo(function KairosChart({
     if (!isHoveringCrosshairRef.current) {
       renderLegendRef.current(bars[bars.length - 1]);
     }
-    paintOverlayRef.current();
+    schedulePaintOverlay();
     reportVisibleBgCountRef.current();
-  }, [bars, symbol, timeframe, sessionKey, followLatest, chartEpoch]);
+  }, [bars, symbol, timeframe, sessionKey, followLatest, chartEpoch, schedulePaintOverlay]);
 
   const markerBarKey = `${bars.length}|${bars[0]?.time ?? 0}|${bars[bars.length - 1]?.time ?? 0}`;
 
@@ -1950,22 +1988,23 @@ const KairosChart = memo(function KairosChart({
 
   // Snap only background trades overlapping the loaded candle range (O(N) scan, zero DOM nodes).
   const snappedBackgroundSegments = useMemo<BackgroundTradeSegmentSpec[]>(() => {
-    if (backgroundTrades.length === 0 || bars.length === 0) return [];
+    const list = barsRef.current;
+    if (backgroundTrades.length === 0 || list.length === 0 || !markerBarKey) return [];
     const tfSec = TIMEFRAME_SECONDS[timeframe] ?? 300;
-    const minT = bars[0].time - tfSec;
-    const maxT = bars[bars.length - 1].time + tfSec;
+    const minT = list[0].time - tfSec;
+    const maxT = list[list.length - 1].time + tfSec;
     const out: BackgroundTradeSegmentSpec[] = [];
     for (let i = 0; i < backgroundTrades.length; i += 1) {
       const tr = backgroundTrades[i];
       const endT = tr.exitTime && tr.exitTime > tr.entryTime ? tr.exitTime : tr.entryTime;
       if (endT < minT || tr.entryTime > maxT) continue;
-      const entryBarTime = snapTimestampToBars(bars, tr.entryTime, tfSec);
+      const entryBarTime = snapTimestampToBars(list, tr.entryTime, tfSec);
       if (entryBarTime == null || !Number.isFinite(tr.entryPrice) || tr.entryPrice <= 0) {
         continue;
       }
       const exitBarTime =
         tr.exitTime && tr.exitPrice && tr.exitPrice > 0
-          ? snapTimestampToBars(bars, tr.exitTime, tfSec)
+          ? snapTimestampToBars(list, tr.exitTime, tfSec)
           : null;
       out.push({
         id: tr.id,
@@ -1983,7 +2022,7 @@ const KairosChart = memo(function KairosChart({
       });
     }
     return out;
-  }, [backgroundTrades, bars, timeframe]);
+  }, [backgroundTrades, markerBarKey, timeframe]);
 
   snappedBgSegmentsRef.current = snappedBackgroundSegments;
 
@@ -2000,6 +2039,7 @@ const KairosChart = memo(function KairosChart({
   useEffect(() => {
     const bundle = bundleRef.current;
     if (!bundle) return;
+    const list = barsRef.current;
     const entryLine = priceLines.find((l) => l.id === 'entry');
     const stopLine = priceLines.find((l) => l.id === 'stop');
     const targetLine = priceLines.find((l) => l.id === 'target');
@@ -2016,12 +2056,12 @@ const KairosChart = memo(function KairosChart({
     primitiveEmptyRef.current = isEmpty;
     const tfSec = TIMEFRAME_SECONDS[timeframeRef.current] ?? 300;
     const entryBarTime =
-      tradeSegment && bars.length > 0
-        ? snapTimestampToBars(bars, tradeSegment.entryTime, tfSec)
+      tradeSegment && list.length > 0
+        ? snapTimestampToBars(list, tradeSegment.entryTime, tfSec)
         : null;
     const exitBarTime =
-      tradeSegment && tradeSegment.exitTime && bars.length > 0
-        ? snapTimestampToBars(bars, tradeSegment.exitTime, tfSec)
+      tradeSegment && tradeSegment.exitTime && list.length > 0
+        ? snapTimestampToBars(list, tradeSegment.exitTime, tfSec)
         : null;
     const overlaySpec: TicketOverlaySpec = {
       smc: smcOverlay,
@@ -2032,8 +2072,8 @@ const KairosChart = memo(function KairosChart({
       stopPrice: stopLine?.price ?? null,
       targetPrice: targetLine?.price ?? null,
       direction,
-      firstBarTime: bars[0]?.time ?? null,
-      lastBarTime: bars[bars.length - 1]?.time ?? null,
+      firstBarTime: list[0]?.time ?? null,
+      lastBarTime: list[list.length - 1]?.time ?? null,
       backgroundSegments:
         snappedBackgroundSegments.length > 0 ? snappedBackgroundSegments : null,
       hoveredBackgroundTradeId: hoveredBgTradeIdRef.current,
@@ -2061,7 +2101,7 @@ const KairosChart = memo(function KairosChart({
     tradeSegment,
     snappedBackgroundSegments,
     direction,
-    bars,
+    markerBarKey,
     theme,
     chartEpoch,
   ]);
