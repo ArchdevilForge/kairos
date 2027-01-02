@@ -1,4 +1,4 @@
-.PHONY: build vet test test-race lint fmt-check mod-check vuln check check-python check-all cover cover-check cross-check
+.PHONY: build vet test test-race lint fmt-check mod-check vuln check check-python check-all cover cover-check cross-check contract-check test-sidecar contract-integration
 
 # 仍留在本仓的 Python: tools/research 研究查询与评测层。其它已回到独立仓。
 PYTHON_PROJECTS := tools/research
@@ -74,5 +74,14 @@ check-python:
 	done
 
 check-all: check check-python
+
+contract-check:
+	go test -race -count=1 ./internal/deskapi/... ./cmd/kairos-oiscan/...
+	pnpm --dir desktop run verify:contracts
+
+test-sidecar:
+	pnpm --dir desktop run test:sidecar
+
+contract-integration: contract-check test-sidecar
 
 check: build vet fmt-check mod-check lint test-race

@@ -377,16 +377,6 @@ function connectDaemonNotifications() {
               topSym,
             );
           }
-        } else if (evt.type === 'ticket_updated' && evt.bundle?.ticket) {
-          const t = evt.bundle.ticket;
-          if (t.status === 'open') {
-            showNotification(
-              `ticket:${t.id}:${t.status}`,
-              `Decision Ticket · ${t.symbol}`,
-              `${t.direction.toUpperCase()} Grade ${t.grade} · ${t.playbook_id}`,
-              t.symbol,
-            );
-          }
         } else if (evt.type === 'anomaly' && evt.anomaly) {
           const a = evt.anomaly;
           const evType = a.event_type || '';

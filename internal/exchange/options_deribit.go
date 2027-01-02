@@ -26,6 +26,24 @@ var (
 	deribitCurrencies = []string{"BTC", "ETH"}
 )
 
+// SetDeribitTestHooks overrides the Deribit public API base URL and clears the
+// options cache for offline unit tests. Call the returned cleanup function to restore.
+func SetDeribitTestHooks(baseURL string) func() {
+	deribitCacheMu.Lock()
+	origURL := deribitBaseURL
+	if baseURL != "" {
+		deribitBaseURL = baseURL
+	}
+	deribitCache = make(map[string]deribitCacheEntry)
+	deribitCacheMu.Unlock()
+	return func() {
+		deribitCacheMu.Lock()
+		deribitBaseURL = origURL
+		deribitCache = make(map[string]deribitCacheEntry)
+		deribitCacheMu.Unlock()
+	}
+}
+
 type deribitCacheEntry struct {
 	pulse     DeribitOptionsPulse
 	fetchedAt time.Time

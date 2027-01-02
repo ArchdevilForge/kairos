@@ -453,21 +453,6 @@ function AppShell() {
             if (firstNoticeChime && !alreadyChimedTrigger && chimeEnabledRef.current) {
               playSoftChime(audioCtxRef);
             }
-          } else if (evt.type === 'ticket_updated') {
-            setBootstrap((prev) => {
-              if (!prev) return prev;
-              const idx = prev.tickets.findIndex(
-                (b) => b.ticket.id === evt.bundle.ticket.id,
-              );
-              const nextTickets =
-                idx >= 0
-                  ? prev.tickets.map((b, i) => (i === idx ? evt.bundle : b))
-                  : [evt.bundle, ...prev.tickets];
-              return { ...prev, tickets: nextTickets };
-            });
-            if (evt.bundle.ticket.status === 'open' && chimeEnabledRef.current) {
-              playSoftChime(audioCtxRef);
-            }
           } else if (evt.type === 'account_updated') {
             setBootstrap((prev) =>
               prev

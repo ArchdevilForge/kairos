@@ -383,6 +383,7 @@ export interface ReviewAnnotation {
 }
 
 export interface TradeFillItem {
+  exchange?: string;
   fill_id: string;
   order_id: string;
   symbol: string;
@@ -399,6 +400,7 @@ export interface TradeFillItem {
 }
 
 export interface SyncedTrade {
+  exchange: string;
   id: string;
   symbol: string;
   direction: 'long' | 'short' | CycleDirection;
@@ -419,7 +421,6 @@ export interface SyncedTrade {
   status: 'open' | 'closed' | string;
   linked_ticket_id?: string;
   gate_code?: string;
-  review?: ReviewAnnotation | null;
   fills?: TradeFillItem[];
 }
 
@@ -442,7 +443,6 @@ export interface PositionSnapshot {
   cur_realised_pnl?: number;
   updated_at: number;
   linked_ticket_id?: string;
-  review?: ReviewAnnotation | null;
 }
 
 export interface TicketBundle {
@@ -450,7 +450,6 @@ export interface TicketBundle {
   decision?: DecisionRecord | null;
   outcome?: CounterfactualOutcome | null;
   annotations: GateAnnotation[];
-  review?: ReviewAnnotation | null;
   fills?: TradeFillItem[];
   linked_trade?: SyncedTrade | null;
 }
@@ -836,10 +835,6 @@ export type WsEvent =
       notice: Notice;
     }
   | {
-      type: 'ticket_updated';
-      bundle: TicketBundle;
-    }
-  | {
       type: 'account_updated';
       account: DeskStatus['account'];
       open_positions?: PositionSnapshot[];
@@ -856,6 +851,10 @@ export type WsEvent =
       type: 'subscribed';
       symbol: string;
       tfs: Timeframe[];
+      subs: Array<{
+        symbol: string;
+        tfs: Timeframe[];
+      }>;
     }
   | {
       type: 'error';

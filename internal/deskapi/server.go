@@ -970,6 +970,12 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	}
 
 	snapCopy := pulseView.Snapshot
+	if snapCopy.Leaders == nil {
+		snapCopy.Leaders = []types.SymbolMove{}
+	}
+	if snapCopy.Laggards == nil {
+		snapCopy.Laggards = []types.SymbolMove{}
+	}
 	payload := BootstrapPayload{
 		Status: DeskStatus{
 			Exchange:         exName,

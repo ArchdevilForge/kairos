@@ -1,0 +1,192 @@
+{
+  "account_updated": {
+    "account": {
+      "api_key_masked": "test***key",
+      "configured": true,
+      "exchange": "bybit",
+      "last_sync_at": 1700003600,
+      "unrealized_pnl_usd": 0,
+      "wallet_balance_usd": 1000
+    },
+    "open_positions": [
+      {
+        "break_even_price": 0,
+        "cur_realised_pnl": 0,
+        "entry_price": 3450,
+        "exchange": "bybit",
+        "isolated_wallet": 0,
+        "leverage": 5,
+        "liq_price": 0,
+        "margin_mode": "cross",
+        "mark_price": 3500,
+        "position_side": "BOTH",
+        "position_value": 0,
+        "qty": 1,
+        "stop_loss": 0,
+        "symbol": "ETH/USDT:USDT",
+        "take_profit": 0,
+        "unrealized_pnl": 50,
+        "updated_at": 1700003600
+      }
+    ],
+    "synced_at_ms": 1700003600000,
+    "synced_fills": 1,
+    "synced_trades": 1,
+    "type": "account_updated"
+  },
+  "anomaly": {
+    "anomaly": {
+      "data": {
+        "volume_ratio": 3.5
+      },
+      "event_id": "evt-contract-1",
+      "event_type": "volume_surge",
+      "exchange": "bybit",
+      "severity": "HIGH",
+      "symbol": "BTC/USDT:USDT",
+      "timestamp": 1700003600
+    },
+    "type": "anomaly"
+  },
+  "bars_updated": {
+    "bars": [
+      {
+        "close": 65000,
+        "high": 65100,
+        "low": 64750,
+        "open": 64800,
+        "quote_vol": 7800000,
+        "time": 1700003600,
+        "volume": 120
+      }
+    ],
+    "symbol": "BTC/USDT:USDT",
+    "tf": "15m",
+    "type": "bars_updated"
+  },
+  "catalog_updated": {
+    "available_symbols": [
+      "BTC/USDT:USDT",
+      "ETH/USDT:USDT"
+    ],
+    "symbol_catalog": [
+      {
+        "symbol": "BTC/USDT:USDT"
+      },
+      {
+        "symbol": "ETH/USDT:USDT"
+      }
+    ],
+    "type": "catalog_updated"
+  },
+  "error": {
+    "message": "invalid JSON subscribe payload",
+    "type": "error"
+  },
+  "kline": {
+    "bar": {
+      "close": 65000,
+      "high": 65100,
+      "low": 64750,
+      "open": 64800,
+      "quote_vol": 7800000,
+      "time": 1700003600,
+      "volume": 120
+    },
+    "closed": true,
+    "symbol": "BTC/USDT:USDT",
+    "tf": "15m",
+    "type": "kline"
+  },
+  "notice": {
+    "notice": {
+      "delivery_status": "sent",
+      "disclaimer": "read-only alert",
+      "env": {
+        "box_state": "outside_box"
+      },
+      "exchange": "bybit",
+      "notice_id": "not-contract-1",
+      "schema_version": "kairos.notice.v1",
+      "symbol": "BTC/USDT:USDT",
+      "trigger_facts": {
+        "event_type": "volume_surge",
+        "fact_summary": "3.5x volume"
+      },
+      "ts": "2023-11-14T23:13:20Z"
+    },
+    "type": "notice"
+  },
+  "pulse": {
+    "pulse": {
+      "data_ok": true,
+      "direction": "up",
+      "down_breadth_60s": 0.15,
+      "median_return_300s": 0.95,
+      "median_return_60s": 0.45,
+      "median_z_60s": 2.1,
+      "snapshot": {
+        "advancers": 36,
+        "data_ok": true,
+        "decliners": 7,
+        "down_breadth_60s": 0.15,
+        "eligible_symbols": 48,
+        "fresh_ratio": 1,
+        "laggards": [
+          {
+            "relative_pct": -0.85,
+            "return_pct": -0.4,
+            "symbol": "SOL/USDT:USDT",
+            "z_score": -1.2
+          }
+        ],
+        "leaders": [
+          {
+            "relative_pct": 1.05,
+            "return_pct": 1.5,
+            "symbol": "ETH/USDT:USDT",
+            "z_score": 2.8
+          }
+        ],
+        "median_return_180s": 0.72,
+        "median_return_300s": 0.95,
+        "median_return_60s": 0.45,
+        "median_z_60s": 2.1,
+        "neutral": 5,
+        "timestamp": 1700003600,
+        "universe_size": 50,
+        "up_breadth_60s": 0.75,
+        "valid_symbols": 48,
+        "valid_symbols_300s": 48,
+        "valid_z_symbols": 48,
+        "z_usable": true
+      },
+      "state": "IMPULSE_UP",
+      "up_breadth_60s": 0.75,
+      "updated_at": 1700003600
+    },
+    "season_regime": "SUMMER",
+    "type": "pulse"
+  },
+  "subscribed": {
+    "subs": [
+      {
+        "symbol": "BTC/USDT:USDT",
+        "tfs": []
+      }
+    ],
+    "symbol": "BTC/USDT:USDT",
+    "tfs": [],
+    "type": "subscribed"
+  },
+  "ticker": {
+    "change_24h_pct": 2,
+    "funding_rate": 0.0001,
+    "open_interest": 2000000000,
+    "price": 65000,
+    "quote_volume_24h": 5000000000,
+    "symbol": "BTC/USDT:USDT",
+    "ts": 1700003600,
+    "type": "ticker"
+  }
+}
