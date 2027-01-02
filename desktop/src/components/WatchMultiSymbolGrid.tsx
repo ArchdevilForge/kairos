@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, Maximize2, Search } from 'lucide-react';
+import { ChevronDown, Maximize2 } from 'lucide-react';
 import KairosChart from '../chart/KairosChart';
+import { SearchInput } from './SearchInput';
 import { useI18n } from '../i18n';
 import type { DeskClient } from '../services/deskClient';
 import {
@@ -187,21 +188,19 @@ function SlotSymbolPicker({
               className="kairos-floating kairos-animate-popover fixed z-[80] w-[236px] overflow-hidden rounded-[8px]"
               style={{ top: pos.top, left: pos.left }}
             >
-              <div
-                className="flex items-center gap-1.5 border-b px-2 py-1.5"
-                style={{ borderColor: 'var(--border-hairline)' }}
-              >
-                <Search className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
-                <input
-                  ref={inputRef}
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder={t('watch.tabs.searchPlaceholder')}
-                  className="w-full bg-transparent font-mono text-[11px] outline-none"
-                  style={{ color: 'var(--text-primary)' }}
-                />
-              </div>
+              <SearchInput
+                ref={inputRef}
+                label={t('watch.tabs.searchLabel')}
+                containerClassName="flex items-center gap-1.5 border-b px-2 py-1.5"
+                containerStyle={{ borderColor: 'var(--border-hairline)' }}
+                iconClassName="h-3 w-3 shrink-0"
+                iconStyle={{ color: 'var(--text-muted)' }}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t('watch.tabs.searchPlaceholder')}
+                inputClassName="w-full bg-transparent font-mono text-[11px] outline-none"
+                inputStyle={{ color: 'var(--text-primary)' }}
+              />
               <div className="max-h-[210px] overflow-y-auto py-1">
                 {candidates.length === 0 ? (
                   <div

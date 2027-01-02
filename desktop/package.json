@@ -14,6 +14,7 @@
     "build": "pnpm run build:ui",
     "typecheck": "tsc --noEmit --pretty false",
     "verify:tokens": "node scripts/verify-tokens.mjs",
+    "verify:a11y": "node scripts/verify-a11y-names.mjs",
     "desktop": "node scripts/run-electron.mjs",
     "pack:dir": "electron-builder --dir --config electron-builder.json --publish never",
     "pack:linux": "electron-builder --linux AppImage tar.gz --config electron-builder.json --publish never",

@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { LabeledField } from './components/LabeledField';
 import { AppShellSkeleton, WorkspaceFallback } from './components/Skeleton';
 import { ToastProvider, useToast } from './components/ToastViewport';
 import { TopStatusBar, type WorkspaceTab } from './components/TopStatusBar';
@@ -882,25 +883,27 @@ function AppShell() {
             {connError || t('app.daemonUnavailableDesc')}
           </p>
           <form onSubmit={(e) => void handleManualConnect(e)} className="space-y-2.5">
-            <input
+            <LabeledField
+              label={t('app.daemonUrlLabel')}
               type="text"
               value={manualApiUrl}
               onChange={(e) => setManualApiUrl(e.target.value)}
               placeholder={t('app.daemonUrlPlaceholder')}
-              className="tabular-nums w-full rounded-[6px] border px-2.5 py-1.5 text-[12px] transition-colors duration-150 focus:border-[var(--accent-brand)]"
-              style={{
+              inputClassName="tabular-nums w-full rounded-[6px] border px-2.5 py-1.5 text-[12px] transition-colors duration-150 focus:border-[var(--accent-brand)]"
+              inputStyle={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
                 color: 'var(--text-primary)',
               }}
             />
-            <input
+            <LabeledField
+              label={t('app.tokenLabel')}
               type="password"
               value={manualToken}
               onChange={(e) => setManualToken(e.target.value)}
               placeholder={t('app.tokenPlaceholder')}
-              className="tabular-nums w-full rounded-[6px] border px-2.5 py-1.5 text-[12px] transition-colors duration-150 focus:border-[var(--accent-brand)]"
-              style={{
+              inputClassName="tabular-nums w-full rounded-[6px] border px-2.5 py-1.5 text-[12px] transition-colors duration-150 focus:border-[var(--accent-brand)]"
+              inputStyle={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
                 color: 'var(--text-primary)',

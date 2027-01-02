@@ -11,13 +11,13 @@ import {
   Keyboard,
   Languages,
   RefreshCw,
-  Search,
   Settings,
   SunMoon,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type { BootstrapPayload, SymbolCatalogItem } from '../types/kairos';
 import { formatExchangeLabel, resolveAccountExchange } from '../utils/doctrine';
+import { SearchInput } from './SearchInput';
 import type { WorkspaceTab } from './TopStatusBar';
 
 export interface CommandPaletteProps {
@@ -459,28 +459,23 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
       >
-        <div
-          className="flex items-center gap-2.5 border-b px-3.5 py-2.5"
-          style={{ borderColor: 'var(--border-hairline)' }}
-        >
-          <Search
-            className="h-4 w-4 shrink-0"
-            style={{ color: 'var(--accent-brand)' }}
-          />
-          <input
-            ref={inputRef}
-            type="text"
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setSelectedIndex(0);
-            }}
-            placeholder={t('palette.searchPlaceholder')}
-            className="w-full bg-transparent text-[13px] outline-none"
-            style={{ color: 'var(--text-primary)' }}
-          />
-          <kbd className="kairos-kbd shrink-0">ESC</kbd>
-        </div>
+        <SearchInput
+          ref={inputRef}
+          label={t('palette.searchLabel')}
+          containerClassName="flex items-center gap-2.5 border-b px-3.5 py-2.5"
+          containerStyle={{ borderColor: 'var(--border-hairline)' }}
+          iconClassName="h-4 w-4 shrink-0"
+          iconStyle={{ color: 'var(--accent-brand)' }}
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setSelectedIndex(0);
+          }}
+          placeholder={t('palette.searchPlaceholder')}
+          inputClassName="w-full bg-transparent text-[13px] outline-none"
+          inputStyle={{ color: 'var(--text-primary)' }}
+          trailing={<kbd className="kairos-kbd shrink-0">ESC</kbd>}
+        />
 
         <div className="max-h-[380px] overflow-y-auto p-1.5">
           {items.length === 0 ? (

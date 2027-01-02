@@ -12,6 +12,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { ModalShell } from './ModalShell';
+import { SearchInput } from './SearchInput';
 import { ListRowSkeleton } from './Skeleton';
 import { SegmentedControl, type SegmentedOption } from './SegmentedControl';
 import { useI18n } from '../i18n';
@@ -899,28 +900,23 @@ export function ReviewTapeRail({
                   role="listbox"
                   aria-label={t('review.tape.traderSelect')}
                 >
-                  <div
-                    className="relative border-b p-1.5"
-                    style={{ borderColor: 'var(--border-hairline)' }}
-                  >
-                    <Search
-                      className="pointer-events-none absolute top-1/2 left-3.5 h-3 w-3 -translate-y-1/2"
-                      style={{ color: 'var(--text-muted)' }}
-                    />
-                    <input
-                      ref={searchInputRef}
-                      type="text"
-                      value={traderSearch}
-                      onChange={(e) => onTraderSearchChange(e.target.value)}
-                      placeholder={t('review.tape.traderSearch')}
-                      className="w-full rounded-[5px] border py-1 pr-2 pl-7 text-[11px] outline-none"
-                      style={{
-                        backgroundColor: 'var(--bg-canvas)',
-                        borderColor: 'var(--border-hairline)',
-                        color: 'var(--text-primary)',
-                      }}
-                    />
-                  </div>
+                  <SearchInput
+                    ref={searchInputRef}
+                    label={t('review.tape.traderSearch')}
+                    containerClassName="relative border-b p-1.5"
+                    containerStyle={{ borderColor: 'var(--border-hairline)' }}
+                    iconClassName="pointer-events-none absolute top-1/2 left-3.5 h-3 w-3 -translate-y-1/2"
+                    iconStyle={{ color: 'var(--text-muted)' }}
+                    value={traderSearch}
+                    onChange={(e) => onTraderSearchChange(e.target.value)}
+                    placeholder={t('review.tape.traderSearch')}
+                    inputClassName="w-full rounded-[5px] border py-1 pr-2 pl-7 text-[11px] outline-none"
+                    inputStyle={{
+                      backgroundColor: 'var(--bg-canvas)',
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
 
                   <div className="min-h-0 flex-1 divide-y overflow-y-auto" style={{ borderColor: 'var(--border-hairline)' }}>
                     {tradersLoading && traders.length === 0 ? (

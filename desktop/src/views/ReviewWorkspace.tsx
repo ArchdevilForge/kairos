@@ -4079,6 +4079,7 @@ export function ReviewWorkspace({
               <input
                 type="range"
                 aria-label={t('review.replay.cursorAria')}
+                aria-valuetext={fmtDateTimeWithSec(clampedCursor)}
                 disabled={fullBars.length === 0}
                 min={minCursorTs}
                 max={Math.max(minCursorTs + 60, maxCursorTs)}

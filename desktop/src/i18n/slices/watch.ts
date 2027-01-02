@@ -48,6 +48,7 @@ export const watchZh = {
   'watch.tabs.addTitle': '添加交易对标签页（也可 Ctrl+Shift+T 恢复）',
   'watch.tabs.closeAria': '关闭 {symbol} 标签页',
   'watch.tabs.closeTitle': '关闭标签页（中键 / Alt+W）',
+  'watch.tabs.searchLabel': '搜索交易对',
   'watch.tabs.searchPlaceholder': '搜索币种 / 代码 (↑↓ Enter)',
   'watch.tabs.empty': '无匹配交易对',
   'watch.tabs.recentTitle': '最近关闭',
@@ -99,6 +100,7 @@ export const watchZh = {
   'watch.queue.switchSymbolTitle': '切换主图至 {symbol}',
 
   'watch.comparePicker.tooltip': '切换对照永续合约（Crypto / 美股）',
+  'watch.comparePicker.searchLabel': '搜索对照永续合约',
   'watch.comparePicker.searchPlaceholder': '搜索永续合约（如 BTC、NVDA、NVIDIA、美股）…',
   'watch.comparePicker.empty': '无匹配永续合约',
   'watch.comparePicker.current': '当前',
@@ -108,6 +110,7 @@ export const watchZh = {
 
   'watch.events.btn': '事件节点',
   'watch.events.btnTitle': '查看与标注宏观/市场关键时间节点',
+  'watch.events.dismissAria': '关闭固定事件提示',
   'watch.traders.btn': '实盘交割',
   'watch.traders.btnTitle': '开启/关闭优秀实盘交易员交割单叠加与榜单选择',
 
@@ -256,6 +259,7 @@ export const watchEn: Record<keyof typeof watchZh, string> = {
   'watch.tabs.addTitle': 'Add symbol tab (Ctrl+Shift+T reopens closed)',
   'watch.tabs.closeAria': 'Close {symbol} tab',
   'watch.tabs.closeTitle': 'Close tab (Middle-click / Alt+W)',
+  'watch.tabs.searchLabel': 'Search symbols',
   'watch.tabs.searchPlaceholder': 'Search ticker / symbol (↑↓ Enter)',
   'watch.tabs.empty': 'No matching pairs',
   'watch.tabs.recentTitle': 'Recently closed',
@@ -307,6 +311,7 @@ export const watchEn: Record<keyof typeof watchZh, string> = {
   'watch.queue.switchSymbolTitle': 'Switch primary chart to {symbol}',
 
   'watch.comparePicker.tooltip': 'Switch comparison perpetual (Crypto & Stocks)',
+  'watch.comparePicker.searchLabel': 'Search comparison perpetual',
   'watch.comparePicker.searchPlaceholder': 'Search perpetuals (e.g. BTC, NVDA, NVIDIA, Stock)…',
   'watch.comparePicker.empty': 'No matching perpetuals',
   'watch.comparePicker.current': 'Active',
@@ -316,6 +321,7 @@ export const watchEn: Record<keyof typeof watchZh, string> = {
 
   'watch.events.btn': 'Events',
   'watch.events.btnTitle': 'View and pin market key events & regime timestamps',
+  'watch.events.dismissAria': 'Dismiss pinned event banner',
   'watch.traders.btn': 'Pro Fills',
   'watch.traders.btnTitle': 'Toggle live pro trader delivery orders & position overlays',
 
