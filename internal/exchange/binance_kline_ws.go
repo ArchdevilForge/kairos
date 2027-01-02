@@ -29,7 +29,7 @@ func (b *binanceExchange) SubscribeKline(ctx context.Context, symbol, tf string,
 // SubscribeKline connects to wss://fstream.binance.com/ws/<sym>@kline_<tf> and
 // invokes onKline for each incoming bar update until ctx is cancelled.
 func SubscribeKline(ctx context.Context, symbol, tf string, onKline func(types.Candle, bool)) error {
-	return subscribeBinanceKlineWithEndpoint(ctx, binanceWSEndpoint, symbol, tf, onKline)
+	return subscribeBinanceKlineWithEndpoint(ctx, binanceTransport.wsEndpoint(), symbol, tf, onKline)
 }
 
 func subscribeBinanceKlineWithEndpoint(ctx context.Context, wsBase, symbol, tf string, onKline func(types.Candle, bool)) error {

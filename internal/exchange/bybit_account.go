@@ -210,12 +210,9 @@ func isBybitErrCode(err error, code int) bool {
 // BybitAccountClient is a strictly read-only Bybit V5 linear account client.
 // It exposes ONLY HTTP GET endpoints and never serializes or logs credentials.
 type BybitAccountClient struct {
-	mu           sync.RWMutex
-	apiKey       string `json:"-"`
-	apiSecret    string `json:"-"`
-	baseURL      string
-	httpCli      *http.Client
-	timeOffsetMs int64
+	readonlyCredStore
+	baseURL string
+	httpCli *http.Client
 }
 
 // NewBybitAccountClient constructs a strictly read-only Bybit V5 client loading
@@ -223,68 +220,14 @@ type BybitAccountClient struct {
 func NewBybitAccountClient() *BybitAccountClient {
 	k, s := LoadBybitReadonlyKeys()
 	return &BybitAccountClient{
-		apiKey:    k,
-		apiSecret: s,
-		baseURL:   bybitRESTEndpoint,
-		httpCli:   newPooledHTTPClient(15 * time.Second),
+		readonlyCredStore: newReadonlyCredStore(k, s, LoadBybitReadonlyKeys),
+		baseURL:           bybitRESTEndpoint,
+		httpCli:           newPooledHTTPClient(15 * time.Second),
 	}
 }
 
 // Exchange identifies this client as "bybit".
 func (c *BybitAccountClient) Exchange() string { return "bybit" }
-
-// HasKeys reports whether both API key and secret are configured.
-func (c *BybitAccountClient) HasKeys() bool {
-	if c == nil {
-		return false
-	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.apiKey != "" && c.apiSecret != ""
-}
-
-// APIKeyMasked returns the masked API key for UI display.
-func (c *BybitAccountClient) APIKeyMasked() string {
-	if c == nil {
-		return ""
-	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return MaskAPIKey(c.apiKey)
-}
-
-// SetKeys updates credentials in memory (never logged or serialized).
-func (c *BybitAccountClient) SetKeys(apiKey, apiSecret string) {
-	if c == nil {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if k := cleanCredential(apiKey); k != "" {
-		c.apiKey = k
-	}
-	if s := cleanCredential(apiSecret); s != "" {
-		c.apiSecret = s
-	}
-}
-
-// ReloadKeys refreshes credentials from env / ~/.config/kairos/secrets.env.
-func (c *BybitAccountClient) ReloadKeys() {
-	if c == nil {
-		return
-	}
-	k, s := LoadBybitReadonlyKeys()
-	c.mu.Lock()
-	c.apiKey = k
-	c.apiSecret = s
-	c.mu.Unlock()
-}
-
-func (c *BybitAccountClient) credentials() (string, string, int64) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.apiKey, c.apiSecret, c.timeOffsetMs
-}
 
 func (c *BybitAccountClient) syncServerTime(ctx context.Context) {
 	u := strings.TrimRight(c.baseURL, "/") + "/v5/market/time"
@@ -311,9 +254,7 @@ func (c *BybitAccountClient) syncServerTime(ctx context.Context) {
 	}
 	if serverMs > 0 {
 		offset := serverMs - time.Now().UnixMilli()
-		c.mu.Lock()
-		c.timeOffsetMs = offset
-		c.mu.Unlock()
+		c.setTimeOffsetMs(offset)
 	}
 }
 

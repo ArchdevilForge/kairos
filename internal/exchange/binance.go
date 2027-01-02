@@ -19,7 +19,7 @@ const (
 	cryptoCacheTTL      = time.Hour
 )
 
-var binanceWSEndpoint = "wss://fstream.binance.com/market/ws"
+var binanceTransport = newExchangeTransportHooks("wss://fstream.binance.com/market/ws", binanceRESTEndpoint)
 
 var binanceCryptoCache = struct {
 	mu         sync.Mutex
@@ -29,58 +29,14 @@ var binanceCryptoCache = struct {
 	refreshing bool
 }{}
 
-var sharedBinanceTransport = func() *http.Transport {
-	if base, ok := http.DefaultTransport.(*http.Transport); ok {
-		cloned := base.Clone()
-		cloned.Proxy = proxyFromConfigOrEnv
-		cloned.MaxIdleConns = 64
-		cloned.MaxIdleConnsPerHost = 16
-		cloned.IdleConnTimeout = 90 * time.Second
-		return cloned
-	}
-	return &http.Transport{
-		Proxy:               proxyFromConfigOrEnv,
-		MaxIdleConns:        64,
-		MaxIdleConnsPerHost: 16,
-		IdleConnTimeout:     90 * time.Second,
-	}
-}()
-
-var (
-	binanceTestMu            sync.RWMutex
-	binanceTransportOverride http.RoundTripper
-)
-
 func pooledClientTransport() http.RoundTripper {
-	binanceTestMu.RLock()
-	rt := binanceTransportOverride
-	binanceTestMu.RUnlock()
-	if rt != nil {
-		return rt
-	}
-	return sharedBinanceTransport
+	return binanceTransport.transport()
 }
 
 // SetBinanceTestHooks overrides the pooled Binance HTTP transport and WebSocket endpoint
 // and resets in-memory Binance discovery/OI caches for deterministic offline tests.
 func SetBinanceTestHooks(rt http.RoundTripper, wsEndpoint string) func() {
-	binanceTestMu.Lock()
-	prevRT := binanceTransportOverride
-	prevWS := binanceWSEndpoint
-	binanceTransportOverride = rt
-	if wsEndpoint != "" {
-		binanceWSEndpoint = wsEndpoint
-	}
-	binanceTestMu.Unlock()
-	resetBinanceTestCaches()
-
-	return func() {
-		binanceTestMu.Lock()
-		binanceTransportOverride = prevRT
-		binanceWSEndpoint = prevWS
-		binanceTestMu.Unlock()
-		resetBinanceTestCaches()
-	}
+	return binanceTransport.setTestHooks(rt, wsEndpoint, resetBinanceTestCaches)
 }
 
 func resetBinanceTestCaches() {
@@ -106,13 +62,7 @@ func resetBinanceTestCaches() {
 }
 
 func newPooledHTTPClient(timeout time.Duration) *http.Client {
-	if timeout <= 0 {
-		timeout = 15 * time.Second
-	}
-	return &http.Client{
-		Transport: pooledClientTransport(),
-		Timeout:   timeout,
-	}
+	return binanceTransport.httpClient(timeout)
 }
 
 type binanceExchange struct {
@@ -147,7 +97,8 @@ func (b *binanceExchange) SubscribeTickers(ctx context.Context, symbols []string
 		return fmt.Errorf("binance: no symbols to subscribe")
 	}
 
-	uri := binanceWSEndpoint + "/" + strings.Join(streams, "/")
+	wsEp := binanceTransport.wsEndpoint()
+	uri := wsEp + "/" + strings.Join(streams, "/")
 	backoff := wsInitialBackoff
 
 	flog := newFeedLog("binance")
@@ -158,7 +109,7 @@ func (b *binanceExchange) SubscribeTickers(ctx context.Context, symbols []string
 		conn, _, err := websocket.Dial(ctx, uri, newWSDialOptions())
 		if err != nil {
 			flog.Warn("dial", "ws dial failed, retrying",
-				"endpoint", binanceWSEndpoint, "symbols", len(streams), "error", err, "backoff", backoff)
+				"endpoint", wsEp, "symbols", len(streams), "error", err, "backoff", backoff)
 			if err := ctxSleep(ctx, backoff); err != nil {
 				return err
 			}
@@ -166,10 +117,10 @@ func (b *binanceExchange) SubscribeTickers(ctx context.Context, symbols []string
 			continue
 		}
 		backoff = wsInitialBackoff
-		flog.Info("ws connected", "endpoint", binanceWSEndpoint, "symbols", len(streams))
+		flog.Info("ws connected", "endpoint", wsEp, "symbols", len(streams))
 		// Binance carries the subscription in the dial URL, so "subscribed" is
 		// reached as soon as the combined stream socket is up.
-		flog.Info("ws subscribed", "endpoint", binanceWSEndpoint, "symbols", len(streams), "mode", "streams_in_url")
+		flog.Info("ws subscribed", "endpoint", wsEp, "symbols", len(streams), "mode", "streams_in_url")
 		b.feed.markSubscribed(time.Now())
 		if err := b.readTickers(ctx, conn, tickerCh, lookup); err != nil {
 			b.feed.markDisconnected()
@@ -178,7 +129,7 @@ func (b *binanceExchange) SubscribeTickers(ctx context.Context, symbols []string
 				return ctx.Err()
 			}
 			flog.Warn("read", "ws read ended, reconnecting",
-				"endpoint", binanceWSEndpoint, "symbols", len(streams), "error", err, "backoff", time.Duration(0))
+				"endpoint", wsEp, "symbols", len(streams), "error", err, "backoff", time.Duration(0))
 			continue
 		}
 	}

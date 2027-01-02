@@ -27,12 +27,9 @@ var (
 // OKXAccountClient is a strictly read-only OKX USDT-M perpetual account client.
 // It uses GET endpoints only and never exposes order placement or credential serialization.
 type OKXAccountClient struct {
-	mu         sync.RWMutex
-	apiKey     string `json:"-"`
-	apiSecret  string `json:"-"`
-	passphrase string `json:"-"`
-	baseURL    string
-	httpCli    *http.Client
+	readonlyCredStore
+	baseURL string
+	httpCli *http.Client
 }
 
 // NewOKXAccountClient constructs a read-only OKX SWAP account client loading credentials
@@ -40,50 +37,21 @@ type OKXAccountClient struct {
 func NewOKXAccountClient() *OKXAccountClient {
 	k, s, p := LoadOKXReadonlyKeys()
 	return &OKXAccountClient{
-		apiKey:     k,
-		apiSecret:  s,
-		passphrase: p,
-		baseURL:    okxRESTEndpoint,
-		httpCli:    newHTTPClient(),
+		readonlyCredStore: newPassphraseReadonlyCredStore(k, s, p, LoadOKXReadonlyKeys),
+		baseURL:           okxRESTEndpoint,
+		httpCli:           newHTTPClient(),
 	}
 }
 
 // Exchange identifies this client as "okx".
 func (c *OKXAccountClient) Exchange() string { return "okx" }
 
-// HasKeys reports whether key, secret, and passphrase are all configured.
-func (c *OKXAccountClient) HasKeys() bool {
-	if c == nil {
-		return false
-	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.apiKey != "" && c.apiSecret != "" && c.passphrase != ""
-}
-
 // HasPassphrase reports whether the OKX API passphrase is present.
 func (c *OKXAccountClient) HasPassphrase() bool {
 	if c == nil {
 		return false
 	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.passphrase != ""
-}
-
-// APIKeyMasked returns the redacted API key for UI display.
-func (c *OKXAccountClient) APIKeyMasked() string {
-	if c == nil {
-		return ""
-	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return MaskAPIKey(c.apiKey)
-}
-
-// SetKeys updates key and secret in memory (never logged or serialized).
-func (c *OKXAccountClient) SetKeys(apiKey, apiSecret string) {
-	c.SetKeysWithPassphrase(apiKey, apiSecret, "")
+	return c.hasPassphrase()
 }
 
 // SetKeysWithPassphrase updates key, secret, and passphrase in memory.
@@ -91,36 +59,11 @@ func (c *OKXAccountClient) SetKeysWithPassphrase(apiKey, apiSecret, passphrase s
 	if c == nil {
 		return
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if k := cleanCredential(apiKey); k != "" {
-		c.apiKey = k
-	}
-	if s := cleanCredential(apiSecret); s != "" {
-		c.apiSecret = s
-	}
-	if pw := cleanCredential(passphrase); pw != "" {
-		c.passphrase = pw
-	}
-}
-
-// ReloadKeys refreshes credentials from env / ~/.config/kairos/secrets.env.
-func (c *OKXAccountClient) ReloadKeys() {
-	if c == nil {
-		return
-	}
-	k, s, p := LoadOKXReadonlyKeys()
-	c.mu.Lock()
-	c.apiKey = k
-	c.apiSecret = s
-	c.passphrase = p
-	c.mu.Unlock()
+	c.setKeysWithPassphrase(apiKey, apiSecret, passphrase)
 }
 
 func (c *OKXAccountClient) signedGet(ctx context.Context, requestPath string, dst any) error {
-	c.mu.RLock()
-	key, sec, pass := c.apiKey, c.apiSecret, c.passphrase
-	c.mu.RUnlock()
+	key, sec, pass := c.credentialsWithPassphrase()
 	if key == "" || sec == "" || pass == "" {
 		return fmt.Errorf("okx read-only api credentials incomplete")
 	}

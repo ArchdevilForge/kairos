@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ArchdevilForge/kairos/internal/cache"
@@ -229,6 +230,131 @@ func MaskAPIKey(key string) string {
 		return "****"
 	}
 	return key[:4] + "****" + key[len(key)-4:]
+}
+
+// readonlyCredStore provides mutex-guarded storage and lifecycle methods for
+// read-only exchange API credentials (key, secret, and optional passphrase).
+// Credentials are kept unexported and never logged or serialized.
+type readonlyCredStore struct {
+	mu                sync.RWMutex
+	apiKey            string `json:"-"`
+	apiSecret         string `json:"-"`
+	passphrase        string `json:"-"`
+	requirePassphrase bool
+	timeOffsetMs      int64
+	reloadFn          func() (apiKey, apiSecret, passphrase string)
+}
+
+func newReadonlyCredStore(apiKey, apiSecret string, reload func() (string, string)) readonlyCredStore {
+	return readonlyCredStore{
+		apiKey:    apiKey,
+		apiSecret: apiSecret,
+		reloadFn: func() (string, string, string) {
+			if reload == nil {
+				return "", "", ""
+			}
+			k, s := reload()
+			return k, s, ""
+		},
+	}
+}
+
+func newPassphraseReadonlyCredStore(apiKey, apiSecret, passphrase string, reload func() (string, string, string)) readonlyCredStore {
+	return readonlyCredStore{
+		apiKey:            apiKey,
+		apiSecret:         apiSecret,
+		passphrase:        passphrase,
+		requirePassphrase: true,
+		reloadFn:          reload,
+	}
+}
+
+// HasKeys reports whether all required credentials are configured.
+func (s *readonlyCredStore) HasKeys() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.apiKey == "" || s.apiSecret == "" {
+		return false
+	}
+	if s.requirePassphrase && s.passphrase == "" {
+		return false
+	}
+	return true
+}
+
+// APIKeyMasked returns the masked API key for UI display.
+func (s *readonlyCredStore) APIKeyMasked() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return MaskAPIKey(s.apiKey)
+}
+
+// SetKeys updates key and secret in memory (never logged or serialized).
+func (s *readonlyCredStore) SetKeys(apiKey, apiSecret string) {
+	s.setKeysWithPassphrase(apiKey, apiSecret, "")
+}
+
+func (s *readonlyCredStore) setKeysWithPassphrase(apiKey, apiSecret, passphrase string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if k := cleanCredential(apiKey); k != "" {
+		s.apiKey = k
+	}
+	if sec := cleanCredential(apiSecret); sec != "" {
+		s.apiSecret = sec
+	}
+	if pw := cleanCredential(passphrase); pw != "" {
+		s.passphrase = pw
+	}
+}
+
+func (s *readonlyCredStore) hasPassphrase() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.passphrase != ""
+}
+
+// ReloadKeys refreshes credentials from env / ~/.config/kairos/secrets.env.
+func (s *readonlyCredStore) ReloadKeys() {
+	if s == nil || s.reloadFn == nil {
+		return
+	}
+	k, sec, pw := s.reloadFn()
+	s.mu.Lock()
+	s.apiKey = k
+	s.apiSecret = sec
+	s.passphrase = pw
+	s.mu.Unlock()
+}
+
+func (s *readonlyCredStore) credentials() (string, string, int64) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.apiKey, s.apiSecret, s.timeOffsetMs
+}
+
+func (s *readonlyCredStore) credentialsWithPassphrase() (string, string, string) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.apiKey, s.apiSecret, s.passphrase
+}
+
+func (s *readonlyCredStore) setTimeOffsetMs(offset int64) {
+	s.mu.Lock()
+	s.timeOffsetMs = offset
+	s.mu.Unlock()
 }
 
 func parseEnvFile(path string) map[string]string {

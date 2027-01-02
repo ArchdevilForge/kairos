@@ -261,11 +261,10 @@ func TestBybitIncrementalSyncPreservesLeverageAndEnrichedPositionFields(t *testi
 	defer func() { _ = store.Close() }()
 
 	cli := &BybitAccountClient{
-		apiKey:    "test-key",
-		apiSecret: "test-secret",
-		baseURL:   srv.URL,
-		httpCli:   srv.Client(),
+		baseURL: srv.URL,
+		httpCli: srv.Client(),
 	}
+	cli.SetKeys("test-key", "test-secret")
 
 	ctx := context.Background()
 	if _, err := cli.SyncToCache(ctx, store, nil, nil); err != nil {
