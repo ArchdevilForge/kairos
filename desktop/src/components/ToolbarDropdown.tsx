@@ -7,6 +7,7 @@ export interface ToolbarDropdownItem {
   label: ReactNode;
   icon?: ReactNode;
   active?: boolean;
+  expanded?: boolean;
   meta?: ReactNode;
   title?: string;
   onSelect: () => void;
@@ -117,6 +118,7 @@ export function ToolbarDropdown({
                   key={item.id}
                   type="button"
                   role="menuitem"
+                  aria-expanded={item.expanded}
                   title={item.title}
                   onClick={() => {
                     item.onSelect();

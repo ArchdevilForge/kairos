@@ -483,6 +483,9 @@ export function ReviewWorkspace({
   const [traderSourceFilter, setTraderSourceFilter] = useState<TraderSource | 'all'>('all');
   const [traderSearch, setTraderSearch] = useState('');
   const [traders, setTraders] = useState<TraderProfile[]>([]);
+  const [customTraders, setCustomTraders] = useState<TraderProfile[]>([]);
+  const customTradersRef = useRef<TraderProfile[]>(customTraders);
+  customTradersRef.current = customTraders;
   const [tradersLoading, setTradersLoading] = useState(false);
   const [tradersError, setTradersError] = useState<string | null>(null);
   const [activeTrader, setActiveTrader] = useState<TraderProfile | null>(null);
@@ -726,6 +729,7 @@ export function ReviewWorkspace({
           if (prev && matchesFilter(prev)) {
             const refreshed = res.traders.find((tr) => tr.id === prev.id);
             if (refreshed) return refreshed;
+            if (customTradersRef.current.some((tr) => tr.id === prev.id)) return prev;
             if (traderSearch.trim()) return prev;
           }
           if (!traderSearch.trim()) {
@@ -836,6 +840,23 @@ export function ReviewWorkspace({
     traderOverlay.toggleTrader(activeTrader);
   }, [activeTrader, traderOverlay]);
 
+  const mergedTraders = useMemo(() => {
+    const q = traderSearch.trim().toLowerCase();
+    const matchingCustom = customTraders.filter((tr) => {
+      const sourceOk = traderSourceFilter === 'all' || tr.source === traderSourceFilter;
+      if (!sourceOk) return false;
+      if (!q) return true;
+      return (
+        tr.nickname.toLowerCase().includes(q) ||
+        tr.external_id.toLowerCase().includes(q) ||
+        tr.id.toLowerCase().includes(q)
+      );
+    });
+    if (matchingCustom.length === 0) return traders;
+    const seen = new Set(matchingCustom.map((tr) => tr.id));
+    return [...matchingCustom, ...traders.filter((tr) => !seen.has(tr.id))];
+  }, [customTraders, traderSearch, traderSourceFilter, traders]);
+
   const handleSelectTrader = useCallback((trader: TraderProfile) => {
     stopLifecyclePlayback();
     setPlaying(false);
@@ -844,6 +865,53 @@ export function ReviewWorkspace({
     saveReviewTraderId(trader.id);
     setSelectedKey('');
   }, [stopLifecyclePlayback]);
+
+  const handleAddCustomTrader = useCallback(
+    (source: TraderSource, externalId: string) => {
+      const cleanId = externalId.trim();
+      if (!cleanId) return;
+      const normId = `${source}:${cleanId.toLowerCase()}`;
+      const existing =
+        traders.find(
+          (tr) =>
+            tr.id === normId ||
+            (tr.source === source && tr.external_id.toLowerCase() === cleanId.toLowerCase()),
+        ) ??
+        customTradersRef.current.find(
+          (tr) =>
+            tr.id === normId ||
+            (tr.source === source && tr.external_id.toLowerCase() === cleanId.toLowerCase()),
+        );
+      const label =
+        cleanId.length > 14 ? `${cleanId.slice(0, 6)}...${cleanId.slice(-4)}` : cleanId;
+      const profile: TraderProfile = existing ?? {
+        id: normId,
+        source,
+        external_id: cleanId,
+        nickname: label,
+        roi_30d: 0,
+        pnl_30d: 0,
+        win_rate: 0,
+        aum: 0,
+        mdd: 0,
+        lead_days: 0,
+        followers: 0,
+      };
+      if (!existing) {
+        setCustomTraders((prev) => [profile, ...prev.filter((tr) => tr.id !== profile.id)]);
+      }
+      stopLifecyclePlayback();
+      setPlaying(false);
+      setSourceMode('traders');
+      saveReviewSourceMode('traders');
+      setTraderSourceFilter((prev) => (prev === 'all' || prev === source ? prev : source));
+      setActiveTrader(profile);
+      saveReviewTraderId(profile.id);
+      setSelectedKey('');
+      setDeliveriesRefreshNonce((n) => n + 1);
+    },
+    [stopLifecyclePlayback, traders],
+  );
 
   const handleRefreshDeliveries = useCallback(() => {
     setDeliveriesRefreshNonce((n) => n + 1);
@@ -3561,7 +3629,7 @@ export function ReviewWorkspace({
         onSelectSubject={handleSelectSubject}
         traderSourceFilter={traderSourceFilter}
         onTraderSourceFilterChange={setTraderSourceFilter}
-        traders={traders}
+        traders={mergedTraders}
         tradersLoading={tradersLoading}
         tradersError={tradersError}
         traderSearch={traderSearch}
@@ -3576,6 +3644,7 @@ export function ReviewWorkspace({
         deliveriesHidden={deliveriesHidden}
         onRefreshDeliveries={handleRefreshDeliveries}
         onOpenImport={() => setImportModalOpen(true)}
+        onAddCustomTrader={handleAddCustomTrader}
         onDeleteImportedTrader={handleDeleteImportedTrader}
         isDeliveryCached={isDeliveryCached}
         maskActiveOutcome={deliveryOutcomeMasked}

@@ -7,15 +7,18 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Upload,
   Users,
   X,
 } from 'lucide-react';
 import { ModalShell } from './ModalShell';
 import { PaginationBar } from './PaginationBar';
 import { TraderRowSkeleton } from './Skeleton';
+import { TraderImportModal } from './TraderImportModal';
 import { useI18n } from '../i18n';
 import type { DeskClient } from '../services/deskClient';
 import type {
+  ImportTraderResponse,
   TraderDelivery,
   TraderLivePosition,
   TraderProfile,
@@ -113,6 +116,14 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
   const [customSource, setCustomSource] = useState<TraderSource>('hyperliquid');
   const [customId, setCustomId] = useState('');
   const [onlyCurrentSymbol, setOnlyCurrentSymbol] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [boardRefreshNonce, setBoardRefreshNonce] = useState(0);
+
+  useEffect(() => {
+    if (!open) {
+      setImportModalOpen(false);
+    }
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -151,7 +162,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
       window.clearTimeout(timer);
       ac.abort();
     };
-  }, [client, open, searchQuery, sortBy, sourceFilter]);
+  }, [boardRefreshNonce, client, open, searchQuery, sortBy, sourceFilter]);
 
   const selectedMap = useMemo(() => {
     const m = new Map<string, SelectedTraderEntry>();
@@ -200,9 +211,23 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
     return names;
   }, [recordsByTrader, selected]);
 
+  const handleImported = (res: ImportTraderResponse) => {
+    setImportModalOpen(false);
+    setSourceFilter('imported');
+    setSearchQuery('');
+    setBoardPage(1);
+    setBoardRefreshNonce((n) => n + 1);
+    const alreadySelected = selectedMap.has(res.trader.id);
+    onSelectTraders([res.trader]);
+    if (alreadySelected) {
+      onRefreshRecords(true);
+    }
+  };
+
   if (!open) return null;
 
   return (
+    <>
     <ModalShell
       onClose={onClose}
       title={t('traders.panelTitle')}
@@ -242,7 +267,8 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
             disabled={loadingRecords || selected.length === 0}
             className="kairos-btn grid h-7 w-7 place-items-center rounded-[6px] border border-transparent hover:bg-[var(--bg-hover)] disabled:opacity-40"
             style={{ color: 'var(--text-secondary)' }}
-            title={t('traders.loadingRecords')}
+            title={loadingRecords ? t('traders.loadingRecords') : t('traders.refreshRecords')}
+            aria-label={loadingRecords ? t('traders.loadingRecords') : t('traders.refreshRecords')}
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loadingRecords ? 'animate-spin' : ''}`} />
           </button>
@@ -353,6 +379,22 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                 );
               })}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setImportModalOpen(true)}
+              title={t('review.tape.importTitle')}
+              aria-label={t('review.tape.importTitle')}
+              className="kairos-btn flex shrink-0 items-center gap-1 rounded-[6px] border px-2 py-1 text-[11.5px] font-medium whitespace-nowrap transition-colors hover:bg-[var(--bg-hover)]"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <Upload className="h-3.5 w-3.5" />
+              <span>{t('review.tape.importBtn')}</span>
+            </button>
 
             <div className="relative min-w-[160px] flex-1">
               <Search
@@ -810,5 +852,13 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
         </div>
       )}
     </ModalShell>
+    <TraderImportModal
+      open={importModalOpen}
+      onClose={() => setImportModalOpen(false)}
+      client={client}
+      zIndexClass="z-[70]"
+      onImported={handleImported}
+    />
+    </>
   );
 };

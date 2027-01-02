@@ -3026,7 +3026,6 @@ export function WatchWorkspace({
   // Inline KISS controls inside KairosChart toolbar
   const traderOverlayEnabled = traderOverlay.enabled;
   const traderOverlayCount = traderOverlay.selected.length;
-  const setTraderOverlayEnabled = traderOverlay.setEnabled;
   const activeLayoutMode: 'single' | 'split' | 'multiTf' | 'multiSym' = multiSymbolMode
     ? 'multiSym'
     : multiTfMode
@@ -3182,20 +3181,25 @@ export function WatchWorkspace({
         <ToolbarDropdown
           label={locale === 'zh' ? '叠加' : 'Layers'}
           icon={<Layers className="h-3.5 w-3.5" />}
-          activeDot={traderOverlayEnabled || eventsPanelOpen}
+          activeDot={traderOverlayEnabled || traderPanelOpen || eventsPanelOpen}
           items={[
             {
               id: 'traders',
               label: t('watch.traders.btn'),
               icon: <Users className="h-3.5 w-3.5" />,
               active: traderOverlayEnabled,
+              expanded: traderPanelOpen,
               meta: traderOverlayCount > 0 ? traderOverlayCount : undefined,
               title: t('watch.traders.btnTitle'),
               onSelect: () => {
-                setTraderOverlayEnabled(!traderOverlayEnabled);
-                setTraderPanelOpen(true);
-                setEventsPanelOpen(false);
-                setScreenerOpen(false);
+                setTraderPanelOpen((v) => {
+                  const next = !v;
+                  if (next) {
+                    setEventsPanelOpen(false);
+                    setScreenerOpen(false);
+                  }
+                  return next;
+                });
               },
             },
             {
@@ -3290,10 +3294,10 @@ export function WatchWorkspace({
       queueItems.length,
       screenerOpen,
       setLayoutMode,
-      setTraderOverlayEnabled,
       t,
       traderOverlayCount,
       traderOverlayEnabled,
+      traderPanelOpen,
       watchlistItems.length,
     ],
   );

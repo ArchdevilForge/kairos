@@ -2782,7 +2782,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
           <ToolbarDropdown
             label={locale === 'zh' ? '视图' : 'View'}
             icon={<Layers className="h-3.5 w-3.5" />}
-            activeDot={traderOverlay.enabled || syncZoom}
+            activeDot={traderOverlay.enabled || traderPanelOpen || syncZoom}
             align="right"
             items={[
               {
@@ -2802,11 +2802,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                 label: t('train.tradersBtn'),
                 icon: <Users className="h-3.5 w-3.5" />,
                 active: traderOverlay.enabled,
+                expanded: traderPanelOpen,
                 meta: traderOverlay.selected.length > 0 ? traderOverlay.selected.length : undefined,
                 title: t('train.tradersTitle'),
                 onSelect: () => {
-                  traderOverlay.setEnabled(!traderOverlay.enabled);
-                  setTraderPanelOpen(true);
+                  setTraderPanelOpen((v) => !v);
                 },
               },
             ]}
