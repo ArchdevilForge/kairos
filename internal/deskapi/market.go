@@ -133,7 +133,6 @@ func (s *Server) handleMarketBars(w http.ResponseWriter, r *http.Request) {
 		Stale:        stale,
 		MarketCycle:  mktCycle,
 		SymbolCycle:  symCycle,
-		Box:          nil,
 		Metrics:      []exchange.MetricsPoint{},
 	})
 }
@@ -394,7 +393,6 @@ func (s *Server) handleReplayState(w http.ResponseWriter, r *http.Request) {
 		Fills:       fills,
 		MarketCycle: mktCycle,
 		SymbolCycle: symCycle,
-		Box:         nil,
 	})
 }
 

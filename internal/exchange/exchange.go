@@ -22,11 +22,6 @@ type Exchange interface {
 	Close() error
 }
 
-// FundingEnricher is implemented by exchanges that fetch funding rates lazily.
-type FundingEnricher interface {
-	EnrichFunding(ctx context.Context, tickers map[string]*types.Ticker, symbols []string)
-}
-
 // KlineSubscriber is implemented by exchanges that stream real-time candlesticks.
 type KlineSubscriber interface {
 	SubscribeKline(ctx context.Context, symbol, tf string, onKline func(candle types.Candle, closed bool)) error

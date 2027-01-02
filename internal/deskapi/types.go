@@ -35,7 +35,6 @@ type MarketBarsResponse struct {
 	Stale        bool                    `json:"stale,omitempty"`
 	MarketCycle  *types.CycleMap         `json:"market_cycle,omitempty"`
 	SymbolCycle  *types.CycleMap         `json:"symbol_cycle,omitempty"`
-	Box          *types.BoxPattern       `json:"box,omitempty"`
 	Metrics      []exchange.MetricsPoint `json:"metrics"`
 }
 
@@ -160,7 +159,6 @@ type ReplayStateResponse struct {
 	Fills       []cache.TradeFill    `json:"fills"`
 	MarketCycle *types.CycleMap      `json:"market_cycle,omitempty"`
 	SymbolCycle *types.CycleMap      `json:"symbol_cycle,omitempty"`
-	Box         *types.BoxPattern    `json:"box,omitempty"`
 }
 
 // UpdateSettingsRequest is accepted by PUT /api/v1/settings.
