@@ -3192,10 +3192,13 @@ export function WatchWorkspace({
               meta: traderOverlayCount > 0 ? traderOverlayCount : undefined,
               title: t('watch.traders.btnTitle'),
               onSelect: () => {
-                setTraderOverlayEnabled(!traderOverlayEnabled);
-                setTraderPanelOpen(true);
-                setEventsPanelOpen(false);
-                setScreenerOpen(false);
+                const next = !traderOverlayEnabled;
+                setTraderOverlayEnabled(next);
+                setTraderPanelOpen(next);
+                if (next) {
+                  setEventsPanelOpen(false);
+                  setScreenerOpen(false);
+                }
               },
             },
             {
@@ -3926,10 +3929,11 @@ export function WatchWorkspace({
                       priceLines={primaryTraderPriceLines}
                       timeAnnotations={watchTimeAnnotations}
                       traderDeliveries={primaryTraderDeliveries}
+                      visibleRange={watchVisibleRange}
                       loading={slice.loading}
                       loadingMore={Boolean(slice.loadingMore)}
                       error={slotError}
-                      followLatest
+                      followLatest={!watchVisibleRange}
                       onLoadMoreHistory={multiSlotLoadMoreHandlers[slotIdx]}
                       onUserDrawing={handleUserDrawing}
                       onUpdateDrawing={handleUpdateDrawing}

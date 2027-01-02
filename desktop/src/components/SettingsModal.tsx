@@ -20,6 +20,7 @@ import {
   resetDisplayPrefs,
   updateDisplayPrefs,
   useDisplayPrefs,
+  type ChartTimezone,
   type ModalScale,
 } from '../utils/displayPrefs';
 import { useI18n, type Locale } from '../i18n';
@@ -521,6 +522,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 );
               })}
             </div>
+          </div>
+
+          <div
+            className="flex flex-wrap items-center justify-between gap-4 border-b py-4"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <div>
+              <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                {locale === 'zh' ? '图表坐标时区' : 'Chart Timezone'}
+              </div>
+              <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+                {locale === 'zh'
+                  ? '切换 K 线时间轴与十字光标时间显示（本地 / UTC / UTC+8）'
+                  : 'Time zone used on chart X-axis ticks and crosshair timestamps'}
+              </div>
+            </div>
+            <SegmentedControl<ChartTimezone>
+              options={[
+                { value: 'local', label: locale === 'zh' ? '本地' : 'Local' },
+                { value: 'utc', label: 'UTC' },
+                { value: 'utc+8', label: 'UTC+8' },
+              ]}
+              value={displayPrefs.chartTimezone}
+              onChange={(chartTimezone) => updateDisplayPrefs({ chartTimezone })}
+              size="xs"
+            />
           </div>
 
           <div

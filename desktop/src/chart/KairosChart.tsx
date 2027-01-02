@@ -84,8 +84,8 @@ import {
 import { type ChartTheme, readChartTheme, withAlpha } from '../utils/chartTheme';
 import {
   TIMEFRAME_SECONDS,
-  fmtChartCrosshairUtc8,
-  fmtChartTickUtc8,
+  fmtChartCrosshair,
+  fmtChartTick,
   fmtDateTimeSec,
   fmtIsoUtc8,
   fmtPrice,
@@ -608,10 +608,11 @@ function toChartOptions(
   locale: Locale,
   overrides?: ChartFormatOverrides,
   includeInitialViewport = true,
-  displayPrefs?: Pick<DisplayPrefs, 'chartFontSize' | 'showChartGrid'>,
+  displayPrefs?: Pick<DisplayPrefs, 'chartFontSize' | 'showChartGrid' | 'chartTimezone'>,
 ) {
   const fontSize = displayPrefs?.chartFontSize ?? 12;
   const gridColor = displayPrefs?.showChartGrid === false ? 'transparent' : theme.gridLine;
+  const chartTz = displayPrefs?.chartTimezone ?? 'utc+8';
   return {
     layout: {
       background: { type: ColorType.Solid, color: theme.bgCanvas },
@@ -653,7 +654,7 @@ function toChartOptions(
       tickMarkFormatter: (time: Time, tickMarkType: TickMarkType) =>
         overrides?.tickFormatter
           ? overrides.tickFormatter(time, tickMarkType)
-          : fmtChartTickUtc8(time, tickMarkType),
+          : fmtChartTick(time, tickMarkType, chartTz),
     },
     localization: {
       locale: locale === 'en' ? 'en-US' : 'zh-CN',
@@ -662,7 +663,7 @@ function toChartOptions(
       timeFormatter: (time: Time) =>
         overrides?.timeFormatter
           ? overrides.timeFormatter(time)
-          : fmtChartCrosshairUtc8(time),
+          : fmtChartCrosshair(time, chartTz),
     },
   };
 }
@@ -1374,7 +1375,7 @@ const KairosChart = memo(function KairosChart({
 
     const currentTheme = themeRef.current;
     const chart = createChart(el, {
-      ...toChartOptions(currentTheme, localeRef.current, formatOverridesRef.current),
+      ...toChartOptions(currentTheme, localeRef.current, formatOverridesRef.current, true, displayPrefs),
       width: Math.max(1, el.clientWidth),
       height: Math.max(1, el.clientHeight),
     });
@@ -1637,6 +1638,7 @@ const KairosChart = memo(function KairosChart({
     disableAutoShiftRight,
     displayPrefs.chartFontSize,
     displayPrefs.showChartGrid,
+    displayPrefs.chartTimezone,
   ]);
 
   // Refresh OHLC legend immediately when locale changes

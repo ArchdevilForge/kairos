@@ -1046,6 +1046,8 @@ function AppShell() {
             onChangeView={setActiveView}
             onOpenTicketInReview={handleOpenInReview}
             onToggleSplit={handleToggleSplit}
+            onToggleMultiTf={handleToggleMultiTf}
+            multiTfMode={multiTfMode}
             onToggleTheme={handleToggleTheme}
             onSyncAccount={handleTriggerSync}
             onOpenSettings={handleOpenSettings}
