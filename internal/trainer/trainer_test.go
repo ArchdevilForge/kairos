@@ -5,9 +5,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -701,5 +703,120 @@ func TestSeedFromLocalCacheMergesHTFHistoryZeroLookahead(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestValidatePackIDAndPackStoreContainment(t *testing.T) {
+	validIDs := []string{
+		"e2e-pack",
+		"unit-pack-v1",
+		"local-cache-20240101",
+		"vision-20240101",
+		"pack.1_2-3",
+		strings.Repeat("a", 128),
+	}
+	for _, id := range validIDs {
+		if err := ValidatePackID(id); err != nil {
+			t.Fatalf("ValidatePackID(%q) unexpected error: %v", id, err)
+		}
+	}
+
+	invalidIDs := []string{
+		"",
+		"../escape",
+		`..\escape`,
+		"/tmp/abs",
+		"nested/id",
+		`nested\id`,
+		"..",
+		".",
+		".hidden",
+		"-leading-dash",
+		"_leading_underscore",
+		"has space",
+		strings.Repeat("a", 129),
+	}
+
+	root := t.TempDir()
+	packsDir := filepath.Join(root, "packs")
+	ps := NewPackStore(packsDir)
+
+	for _, bad := range invalidIDs {
+		if err := ValidatePackID(bad); !errors.Is(err, ErrInvalidPackID) {
+			t.Fatalf("ValidatePackID(%q) = %v, want ErrInvalidPackID", bad, err)
+		}
+		if _, err := ps.SavePack(PackManifest{PackID: bad, Source: "test"}, nil); !errors.Is(err, ErrInvalidPackID) {
+			t.Fatalf("SavePack(%q) = %v, want ErrInvalidPackID", bad, err)
+		}
+		if _, err := ps.ReadManifest(bad); !errors.Is(err, ErrInvalidPackID) {
+			t.Fatalf("ReadManifest(%q) = %v, want ErrInvalidPackID", bad, err)
+		}
+		if _, err := ps.LoadScenarios(bad); !errors.Is(err, ErrInvalidPackID) {
+			t.Fatalf("LoadScenarios(%q) = %v, want ErrInvalidPackID", bad, err)
+		}
+	}
+
+	// Ensure no directory was created outside packsDir.
+	if _, err := os.Stat(filepath.Join(root, "escape")); !os.IsNotExist(err) {
+		t.Fatalf("traversal created unexpected path %q (err=%v)", filepath.Join(root, "escape"), err)
+	}
+
+	// Reject symlinked pack directory under BaseDir in SavePack, ReadManifest, LoadScenarios, and ListPacks.
+	if err := os.MkdirAll(packsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outsideDir := filepath.Join(root, "outside-pack")
+	if err := os.MkdirAll(outsideDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outsideDir, "manifest.json"), []byte(`{"pack_id":"sym-pack","version":"train_pack.v1"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideDir, filepath.Join(packsDir, "sym-pack")); err != nil {
+		t.Skipf("symlink creation unavailable: %v", err)
+	}
+	if _, err := ps.ReadManifest("sym-pack"); !errors.Is(err, ErrInvalidPackID) {
+		t.Fatalf("ReadManifest(symlink) = %v, want ErrInvalidPackID", err)
+	}
+	if _, err := ps.LoadScenarios("sym-pack"); !errors.Is(err, ErrInvalidPackID) {
+		t.Fatalf("LoadScenarios(symlink) = %v, want ErrInvalidPackID", err)
+	}
+	if _, err := ps.SavePack(PackManifest{PackID: "sym-pack", Source: "test"}, nil); !errors.Is(err, ErrInvalidPackID) {
+		t.Fatalf("SavePack(symlink) = %v, want ErrInvalidPackID", err)
+	}
+	packs, err := ps.ListPacks()
+	if err != nil {
+		t.Fatalf("ListPacks failed: %v", err)
+	}
+	for _, p := range packs {
+		if p.PackID == "sym-pack" {
+			t.Fatalf("ListPacks should skip symlinked pack directory, got %+v", packs)
+		}
+	}
+}
+
+func TestSeedFailFastOnInvalidPackID(t *testing.T) {
+	ctx := context.Background()
+	ps := NewPackStore(filepath.Join(t.TempDir(), "packs"))
+	db, err := cache.Open(filepath.Join(t.TempDir(), "cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+
+	badIDs := []string{"../escape", `..\escape`, "/tmp/abs", "nested/id", "..", ".hidden"}
+	for _, bad := range badIDs {
+		if _, err := SeedFromLocalCache(ctx, ps, db, bad, ""); !errors.Is(err, ErrInvalidPackID) {
+			t.Fatalf("SeedFromLocalCache(%q) = %v, want ErrInvalidPackID", bad, err)
+		}
+		if _, err := SeedFromBinanceVision(ctx, ps, VisionSeedConfig{PackID: bad}); !errors.Is(err, ErrInvalidPackID) {
+			t.Fatalf("SeedFromBinanceVision(%q) = %v, want ErrInvalidPackID", bad, err)
+		}
+	}
+
+	// Empty pack_id still triggers default ID generation (and proceeds to cache check, not ErrInvalidPackID).
+	_, err = SeedFromLocalCache(ctx, ps, db, "", "")
+	if errors.Is(err, ErrInvalidPackID) {
+		t.Fatalf("empty packID should trigger default ID generation, got ErrInvalidPackID: %v", err)
 	}
 }

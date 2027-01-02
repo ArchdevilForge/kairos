@@ -88,8 +88,9 @@ export type ShortcutId =
   | 'review.toggleRail'
   | 'review.nextRecord'
   | 'review.prevRecord'
-  // Train (16: 15 bindings + Shift+ArrowRight)
+  // Train (17: 15 bindings + ArrowLeft rewind + Shift+ArrowRight)
   | 'train.playPause'
+  | 'train.stepBack'
   | 'train.stepN'
   | 'train.stepOne'
   | 'train.size1'
@@ -482,12 +483,21 @@ export const SHORTCUT_REGISTRY: readonly ShortcutDefinition[] = [
     blockInModal: true,
   },
   {
+    id: 'train.stepBack',
+    scope: 'train',
+    combos: [{ key: 'ArrowLeft' }],
+    labelKey: 'shortcuts.item.trainStep',
+    helpRowId: 'train.step',
+    helpKeyCaps: ['ARROW_LEFT', 'ARROW_RIGHT', '/', 'SHIFT_ARROW_RIGHT'],
+    searchTokens: ['arrowleft', 'step', 'back', 'rewind', 'bar'],
+    blockInModal: true,
+  },
+  {
     id: 'train.stepN',
     scope: 'train',
     combos: [{ key: 'ArrowRight' }],
     labelKey: 'shortcuts.item.trainStep',
     helpRowId: 'train.step',
-    helpKeyCaps: ['ARROW_RIGHT', '/', 'SHIFT_ARROW_RIGHT'],
     searchTokens: ['arrowright', 'shift+arrowright', 'step', 'bar'],
     blockInModal: true,
   },

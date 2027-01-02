@@ -111,6 +111,7 @@ test('help groups cover every registered shortcut with keycaps and include all 5
     'review.nextRecord',
     'review.prevRecord',
     'train.playPause',
+    'train.stepBack',
     'train.stepN',
     'train.stepOne',
     'train.randomSession',
@@ -124,10 +125,17 @@ test('help groups cover every registered shortcut with keycaps and include all 5
 
 test('Train playPause matches both Space and P, and Shift+ArrowRight is distinct from ArrowRight', () => {
   const playPause = getShortcutById('train.playPause');
+  const stepBack = getShortcutById('train.stepBack');
   const stepN = getShortcutById('train.stepN');
   const stepOne = getShortcutById('train.stepOne');
 
-  assert.ok(playPause && stepN && stepOne);
+  assert.ok(playPause && stepBack && stepN && stepOne);
+
+  assert.equal(matchesShortcutDefinition(makeKeyEvent({ key: 'ArrowLeft' }), stepBack), true);
+  assert.equal(
+    matchesShortcutDefinition(makeKeyEvent({ key: 'ArrowLeft', shiftKey: true }), stepBack),
+    false,
+  );
 
   assert.equal(
     matchesShortcutDefinition(makeKeyEvent({ code: 'Space', key: ' ' }), playPause),
