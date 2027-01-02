@@ -587,12 +587,15 @@ func doTraderHTTP(ctx context.Context, method, url string, body any) ([]byte, er
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxTraderHTTPBodyBytes))
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return nil, fmt.Errorf("http %d: unexpected redirect", resp.StatusCode)
+	}
+	data, err := readBoundedBody(resp.Body, maxTraderHTTPBodyBytes)
 	if err != nil {
 		return nil, err
 	}
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("http %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		return nil, fmt.Errorf("http %d: %s", resp.StatusCode, truncateErrorSnippet(string(data)))
 	}
 	return data, nil
 }
@@ -1176,6 +1179,9 @@ func fetchHyperliquidTraders(ctx context.Context) ([]TraderProfile, error) {
 			return nil, err
 		}
 		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			return nil, fmt.Errorf("hyperliquid leaderboard http %d: unexpected redirect", resp.StatusCode)
+		}
 		if resp.StatusCode >= 400 {
 			return nil, fmt.Errorf("hyperliquid leaderboard http %d", resp.StatusCode)
 		}
