@@ -14,24 +14,12 @@ import type {
   ImportTraderRequest,
   ImportTraderResponse,
   MarketBarsResponse,
-  ReplayStateResponse,
   ScreenerResponse,
   StatsPayload,
   Timeframe,
   TraderListResponse,
   TraderRecordsResponse,
   TraderSource,
-  TrainBlockSummary,
-  TrainCommitRequest,
-  TrainDecision,
-  TrainDrillPayload,
-  TrainPackManifest,
-  TrainRevealResult,
-  TrainRiskPreview,
-  TrainSessionConfig,
-  TrainSessionSummary,
-  TrainStage1Submission,
-  TrainStage2Submission,
   UpdateDrawingRequest,
   UpdateSettingsRequest,
   WatchlistItem,
@@ -183,10 +171,6 @@ export class DeskClient {
     }
   }
 
-  getToken(): string {
-    return this.token;
-  }
-
   isWsConnected(): boolean {
     return this.wsConnected;
   }
@@ -298,10 +282,6 @@ export class DeskClient {
       clearTimeout(timer);
       callerSignal?.removeEventListener('abort', onCallerAbort);
     }
-  }
-
-  async health(): Promise<{ ok: boolean; ts: number }> {
-    return this.request<{ ok: boolean; ts: number }>('/api/v1/health');
   }
 
   async bootstrap(): Promise<BootstrapPayload> {
@@ -434,10 +414,6 @@ export class DeskClient {
     return true;
   }
 
-  getBarWindowCacheSize(): number {
-    return this.barWindowCache.size;
-  }
-
   async getMarketBars(params: {
     symbol: string;
     tf: Timeframe;
@@ -568,31 +544,6 @@ export class DeskClient {
     );
   }
 
-  async getReplayState(params: {
-    symbol: string;
-    cursorTs: number;
-    tfs?: Timeframe[];
-    limit?: number;
-  }): Promise<ReplayStateResponse> {
-    const res = await this.request<ReplayStateResponse>('/api/v1/replay/state', {
-      params: {
-        symbol: params.symbol,
-        cursor_ts: params.cursorTs,
-        tfs: params.tfs?.join(','),
-        limit: params.limit,
-      },
-    });
-    return {
-      ...res,
-      bars_by_tf: res.bars_by_tf ?? {},
-      drawings: res.drawings ?? [],
-      anomalies: res.anomalies ?? [],
-      notices: res.notices ?? [],
-      tickets: res.tickets ?? [],
-      fills: res.fills ?? [],
-    };
-  }
-
   async getDrawings(symbol: string, signal?: AbortSignal): Promise<ChartDrawingItem[]> {
     const res = await this.request<
       | ChartDrawingItem[]
@@ -714,102 +665,6 @@ export class DeskClient {
     return res;
   }
 
-  async wake(): Promise<{ ok: boolean }> {
-    return this.request<{ ok: boolean }>('/api/v1/system/wake', {
-      method: 'POST',
-      timeoutMs: 45_000,
-    });
-  }
-
-  // ---------------------------------------------------------------------------
-  // Double-Blind K-Line Trainer API
-  // ---------------------------------------------------------------------------
-
-  async listTrainPacks(): Promise<TrainPackManifest[]> {
-    const res = await this.request<TrainPackManifest[]>('/api/v1/train/packs');
-    return Array.isArray(res) ? res : [];
-  }
-
-  async bootstrapTrainPack(req?: { pack_id?: string; source?: string }): Promise<TrainPackManifest> {
-    return this.request<TrainPackManifest>('/api/v1/train/packs/bootstrap', {
-      method: 'POST',
-      body: JSON.stringify(req ?? {}),
-      timeoutMs: 60_000,
-    });
-  }
-
-  async createTrainSession(cfg: TrainSessionConfig): Promise<TrainSessionSummary> {
-    return this.request<TrainSessionSummary>('/api/v1/train/session', {
-      method: 'POST',
-      body: JSON.stringify(cfg),
-    });
-  }
-
-  async getTrainSession(sessionId: string): Promise<TrainSessionSummary> {
-    return this.request<TrainSessionSummary>(`/api/v1/train/session/${encodeURIComponent(sessionId)}`);
-  }
-
-  async nextTrainDrill(sessionId: string): Promise<TrainDrillPayload> {
-    return this.request<TrainDrillPayload>('/api/v1/train/next', {
-      method: 'POST',
-      body: JSON.stringify({ session_id: sessionId }),
-    });
-  }
-
-  async submitTrainStage1(attemptId: string, stage1: TrainStage1Submission): Promise<TrainDrillPayload> {
-    return this.request<TrainDrillPayload>('/api/v1/train/stage', {
-      method: 'POST',
-      body: JSON.stringify({ attempt_id: attemptId, stage: 'context', stage1 }),
-    });
-  }
-
-  async submitTrainStage2(attemptId: string, stage2: TrainStage2Submission): Promise<TrainDrillPayload> {
-    return this.request<TrainDrillPayload>('/api/v1/train/stage', {
-      method: 'POST',
-      body: JSON.stringify({ attempt_id: attemptId, stage: 'setup', stage2 }),
-    });
-  }
-
-  async previewTrainRisk(req: {
-    attempt_id: string;
-    decision: TrainDecision;
-    stop_price_blind: number;
-    target_price_blind: number;
-    risk_usd: number;
-  }): Promise<TrainRiskPreview> {
-    return this.request<TrainRiskPreview>('/api/v1/train/risk-preview', {
-      method: 'POST',
-      body: JSON.stringify(req),
-    });
-  }
-
-  async commitTrainDrill(req: TrainCommitRequest): Promise<TrainDrillPayload> {
-    return this.request<TrainDrillPayload>('/api/v1/train/commit', {
-      method: 'POST',
-      body: JSON.stringify(req),
-    });
-  }
-
-  async revealTrainDrill(attemptId: string): Promise<TrainRevealResult> {
-    return this.request<TrainRevealResult>('/api/v1/train/reveal', {
-      method: 'POST',
-      body: JSON.stringify({ attempt_id: attemptId }),
-    });
-  }
-
-  async flagTrainContaminated(attemptId: string, contaminated: boolean): Promise<{ ok: boolean }> {
-    return this.request<{ ok: boolean }>('/api/v1/train/flag', {
-      method: 'POST',
-      body: JSON.stringify({ attempt_id: attemptId, contaminated }),
-    });
-  }
-
-  async getTrainBlockSummary(sessionId: string): Promise<TrainBlockSummary> {
-    return this.request<TrainBlockSummary>('/api/v1/train/block/summary', {
-      params: { session_id: sessionId },
-    });
-  }
-
   connectWs(): void {
     this.closedByCaller = false;
     if (
@@ -912,10 +767,6 @@ export class DeskClient {
       this.ws = null;
     }
     this.setConnected(false);
-  }
-
-  subscribe(symbol: string, tfs: Timeframe[]): void {
-    this.subscribeMany([{ symbol, tfs }]);
   }
 
   subscribeMany(subs: Array<{ symbol: string; tfs: Timeframe[] }>): void {

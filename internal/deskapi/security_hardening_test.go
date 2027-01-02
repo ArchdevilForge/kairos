@@ -16,7 +16,6 @@ import (
 	"github.com/ArchdevilForge/kairos/internal/cache"
 	"github.com/ArchdevilForge/kairos/internal/deskapi"
 	"github.com/ArchdevilForge/kairos/internal/exchange"
-	"github.com/ArchdevilForge/kairos/internal/trainer"
 )
 
 func strPtr(s string) *string { return &s }
@@ -260,7 +259,7 @@ func TestProxyMigration_RedactedBootstrap_AndPreserveUnchanged(t *testing.T) {
 	}
 }
 
-func TestErrorSanitization_SQLiteSecretsAndTrainer(t *testing.T) {
+func TestErrorSanitization_SQLiteAndSecrets(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
@@ -274,15 +273,8 @@ func TestErrorSanitization_SQLiteSecretsAndTrainer(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	packRoot := t.TempDir()
-	notADir := filepath.Join(packRoot, "not-a-dir")
-	if err := os.WriteFile(notADir, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
 	srv := deskapi.NewServer(nil, store, "tok")
 	defer srv.Close()
-	srv.SetTrainerService(trainer.NewService(trainer.NewPackStore(notADir), store))
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
@@ -333,7 +325,7 @@ func TestErrorSanitization_SQLiteSecretsAndTrainer(t *testing.T) {
 		}
 	}
 
-	// 2. Close SQLite store to simulate SQLite failures on drawing and trainer handlers.
+	// 2. Close SQLite store to simulate SQLite failures on drawing handlers.
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +358,7 @@ func TestErrorSanitization_SQLiteSecretsAndTrainer(t *testing.T) {
 		if msg == "" {
 			t.Fatalf("%s %s returned empty error message", method, path)
 		}
-		for _, forbidden := range []string{dbDir, dbPath, packRoot, notADir, "sql:", "SQLITE", "not a directory", "database is closed"} {
+		for _, forbidden := range []string{dbDir, dbPath, "sql:", "SQLITE", "not a directory", "database is closed"} {
 			if strings.Contains(msg, forbidden) {
 				t.Fatalf("%s %s leaked internal detail %q in error %q", method, path, forbidden, msg)
 			}
@@ -383,10 +375,4 @@ func TestErrorSanitization_SQLiteSecretsAndTrainer(t *testing.T) {
 	}, http.StatusInternalServerError)
 	checkSafeError(http.MethodDelete, "/api/v1/drawings/1", nil, http.StatusInternalServerError)
 	checkSafeError(http.MethodDelete, "/api/v1/drawings?symbol=BTCUSDT", nil, http.StatusInternalServerError)
-
-	// Trainer filesystem and DB error sanitization.
-	checkSafeError(http.MethodGet, "/api/v1/train/packs", nil, http.StatusInternalServerError)
-	checkSafeError(http.MethodGet, "/api/v1/train/session/sess-1", nil, http.StatusNotFound)
-	checkSafeError(http.MethodPost, "/api/v1/train/next", map[string]string{"session_id": "sess-1"}, http.StatusBadRequest)
-	checkSafeError(http.MethodGet, "/api/v1/train/block/summary?session_id=sess-1", nil, http.StatusNotFound)
 }

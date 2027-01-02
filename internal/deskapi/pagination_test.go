@@ -16,7 +16,7 @@ import (
 	"github.com/ArchdevilForge/kairos/internal/types"
 )
 
-func TestBootstrapStatsReplayPaginationAndEnrichment(t *testing.T) {
+func TestBootstrapStatsPaginationAndEnrichment(t *testing.T) {
 	ctx := context.Background()
 	tmpDir := t.TempDir()
 	store, err := cache.Open(filepath.Join(tmpDir, "desktop-cache.db"))
@@ -120,7 +120,7 @@ func TestBootstrapStatsReplayPaginationAndEnrichment(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Seed 520 fills (exceeding bootstrap/replay default of 500), including fills for the old linked trades.
+	// Seed 520 fills (exceeding bootstrap default of 500), including fills for the old linked trades.
 	const totalFills = 520
 	fills := make([]cache.TradeFill, totalFills)
 	for i := 0; i < totalFills; i++ {
@@ -149,13 +149,6 @@ func TestBootstrapStatsReplayPaginationAndEnrichment(t *testing.T) {
 		}
 	}
 	if err := store.UpsertTradeFillsForExchange(ctx, "bybit", fills); err != nil {
-		t.Fatal(err)
-	}
-
-	// Seed a 1m candle for BTC so replay/state has valid market data.
-	if err := store.UpsertKlines(ctx, "BTC/USDT:USDT", "1m", "bybit", []types.Candle{
-		{Timestamp: 1700000000, Open: 50000, High: 50100, Low: 49900, Close: 50050, Volume: 100},
-	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -251,30 +244,5 @@ func TestBootstrapStatsReplayPaginationAndEnrichment(t *testing.T) {
 	getJSON("/api/v1/stats?limit=200&cursor="+stats1.TradesPage.NextCursor, &stats2)
 	if stats2.TradesPage == nil || stats2.TradesPage.Returned != 165 || stats2.TradesPage.HasMore {
 		t.Fatalf("unexpected stats page 2: %+v", stats2.TradesPage)
-	}
-
-	// 3. /api/v1/replay/state respects fills_limit/trades_limit and returns older pages via fills_cursor.
-	cursorTS := int64(1700010000) // after all 520 fills (max fill is 1700005190s)
-	var rep1 deskapi.ReplayStateResponse
-	getJSON(fmt.Sprintf("/api/v1/replay/state?symbol=BTC/USDT:USDT&cursor_ts=%d&tfs=1m&fills_limit=100&trades_limit=50", cursorTS), &rep1)
-	if rep1.FillsPage == nil || rep1.FillsPage.Limit != 100 || rep1.FillsPage.Returned != 100 || !rep1.FillsPage.HasMore || rep1.FillsPage.NextCursor == "" {
-		t.Fatalf("unexpected replay fills_page 1: %+v", rep1.FillsPage)
-	}
-	if rep1.TradesPage == nil || rep1.TradesPage.Limit != 50 || rep1.TradesPage.Returned != 50 || !rep1.TradesPage.HasMore || rep1.TradesPage.NextCursor == "" {
-		t.Fatalf("unexpected replay trades_page 1: %+v", rep1.TradesPage)
-	}
-	if len(rep1.Fills) != 100 {
-		t.Fatalf("expected 100 fills in replay page 1, got %d", len(rep1.Fills))
-	}
-
-	var rep2 deskapi.ReplayStateResponse
-	getJSON(fmt.Sprintf("/api/v1/replay/state?symbol=BTC/USDT:USDT&cursor_ts=%d&tfs=1m&fills_limit=100&fills_cursor=%s", cursorTS, rep1.FillsPage.NextCursor), &rep2)
-	if rep2.FillsPage == nil || rep2.FillsPage.Returned != 100 || !rep2.FillsPage.HasMore {
-		t.Fatalf("unexpected replay fills_page 2: %+v", rep2.FillsPage)
-	}
-	// Verify page 2 fills are strictly older than page 1's oldest fill.
-	if rep2.Fills[len(rep2.Fills)-1].TimeMs >= rep1.Fills[0].TimeMs {
-		t.Fatalf("expected replay page 2 fills to be strictly older than page 1: p2_last=%d p1_first=%d",
-			rep2.Fills[len(rep2.Fills)-1].TimeMs, rep1.Fills[0].TimeMs)
 	}
 }

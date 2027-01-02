@@ -723,22 +723,7 @@ func TestDeskAPIServer_HTTP_And_WS_Integration(t *testing.T) {
 		t.Fatalf("expected 404 drawing update, got %d", missD.StatusCode)
 	}
 
-	// 6. Replay state (zero-lookahead hides future ruler drawing & closed_at after cursor_ts).
-	cursor := now - 2500
-	repResp := doReq(t, http.MethodGet, httpSrv.URL+"/api/v1/replay/state?symbol=BTCUSDT&tfs=1m,5m,1h&cursor_ts="+strconvInt64(cursor), token, nil)
-	var rep deskapi.ReplayStateResponse
-	if err := json.NewDecoder(repResp.Body).Decode(&rep); err != nil {
-		t.Fatal(err)
-	}
-	_ = repResp.Body.Close()
-	if repResp.StatusCode != http.StatusOK || len(rep.Drawings) != 1 || len(rep.BarsByTF["1h"]) == 0 {
-		t.Fatalf("replay state mismatch: code=%d drawings=%d 1h_bars=%d", repResp.StatusCode, len(rep.Drawings), len(rep.BarsByTF["1h"]))
-	}
-	if len(rep.Tickets) != 1 || rep.Tickets[0].Ticket.Status != types.TicketStatusAccepted {
-		t.Fatalf("expected replay ticket rolled back to accepted at cursor_ts, got %+v", rep.Tickets)
-	}
-
-	// Delete drawings after replay test.
+	// Delete drawings.
 	delOne := doReq(t, http.MethodDelete, httpSrv.URL+"/api/v1/drawings/"+strconvInt64(createdH.ID), token, nil)
 	_ = delOne.Body.Close()
 	if delOne.StatusCode != http.StatusNoContent {

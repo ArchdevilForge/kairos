@@ -157,22 +157,6 @@ type UpdateDrawingRequest struct {
 	Label  *string                   `json:"label,omitempty"`
 }
 
-// ReplayStateResponse is returned by GET /api/v1/replay/state with strict zero-lookahead <= cursor_ts.
-type ReplayStateResponse struct {
-	Symbol      string               `json:"symbol"`
-	CursorTS    int64                `json:"cursor_ts"`
-	BarsByTF    map[string][]Bar     `json:"bars_by_tf"`
-	Drawings    []cache.ChartDrawing `json:"drawings"`
-	Anomalies   []types.AnomalyEvent `json:"anomalies"`
-	Notices     []types.Notice       `json:"notices"`
-	Tickets     []TicketBundle       `json:"tickets"`
-	Fills       []cache.TradeFill    `json:"fills"`
-	FillsPage   *HistoryPageMeta     `json:"fills_page,omitempty"`
-	TradesPage  *HistoryPageMeta     `json:"trades_page,omitempty"`
-	MarketCycle *types.CycleMap      `json:"market_cycle,omitempty"`
-	SymbolCycle *types.CycleMap      `json:"symbol_cycle,omitempty"`
-}
-
 // UpdateSettingsRequest is accepted by PUT /api/v1/settings.
 type UpdateSettingsRequest struct {
 	TradingBankrollUSD       *float64 `json:"trading_bankroll_usd,omitempty"`
