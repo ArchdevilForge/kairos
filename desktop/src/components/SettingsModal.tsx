@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Bell,
   BellOff,
   Eye,
@@ -148,12 +149,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const acctSyncError = selectedAcctStatus?.sync_error ?? '';
 
   const exchangeLabel = formatExchangeLabel(accountExchange, locale);
-  const envPrefix =
-    accountExchange === 'binance'
-      ? 'BINANCE'
-      : accountExchange === 'okx'
-        ? 'OKX'
-        : 'BYBIT';
+  const initialTimezone = (status.timezone || 'Asia/Shanghai').trim();
+  const initialProxyUrl = (status.proxy_url ?? '').trim();
+  const hasServerChanges =
+    Boolean(apiKey.trim() || apiSecret.trim() || apiPassphrase.trim()) ||
+    accountExchange !== initialAccountExchange ||
+    marketExchange !== initialMarketExchange ||
+    (timezone.trim() || 'Asia/Shanghai') !== initialTimezone ||
+    proxyUrl.trim() !== initialProxyUrl;
   const permHintKey =
     accountExchange === 'binance'
       ? 'settings.apiPermHintBinance'
@@ -226,10 +229,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const handleImmediateSync = async () => {
     setErrorMsg(null);
     setSuccessMsg(null);
-    const needsSave =
-      Boolean(apiKey.trim() || apiSecret.trim() || apiPassphrase.trim()) ||
-      accountExchange !== initialAccountExchange ||
-      marketExchange !== initialMarketExchange;
+    const needsSave = hasServerChanges;
 
     if (needsSave) {
       const req = buildSettingsRequest();
@@ -294,56 +294,115 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
-  const navItems: Array<{
-    id: 'display' | 'market' | 'account' | 'prefs' | 'appearance' | 'network';
+  type SettingsSection = 'display' | 'market' | 'account' | 'prefs' | 'appearance' | 'network';
+  type NavItem = {
+    id: SettingsSection;
     label: string;
     pageTitle: string;
     icon: React.ReactNode;
-  }> = [
+    instant: boolean;
+  };
+
+  const navItems: NavItem[] = [
     {
       id: 'display',
       label: locale === 'zh' ? '显示与缩放' : 'Display & Scale',
       pageTitle: locale === 'zh' ? '显示与缩放' : 'Display & Scale',
       icon: <Maximize2 className="h-3.5 w-3.5" />,
-    },
-    {
-      id: 'market',
-      label: locale === 'zh' ? '行情数据源' : 'Market Data',
-      pageTitle: t('settings.section.marketSource'),
-      icon: <Globe className="h-3.5 w-3.5" />,
-    },
-    {
-      id: 'account',
-      label: locale === 'zh' ? '账户对账' : 'Account API',
-      pageTitle: t('settings.accountExchangeLabel'),
-      icon: <Lock className="h-3.5 w-3.5" />,
+      instant: true,
     },
     {
       id: 'prefs',
-      label: locale === 'zh' ? '偏好与声音' : 'Preferences',
+      label: locale === 'zh' ? '语言与声音' : 'Language & Audio',
       pageTitle: t('settings.section.preferences'),
       icon: <SlidersHorizontal className="h-3.5 w-3.5" />,
+      instant: true,
     },
     {
       id: 'appearance',
       label: t('settings.themeLabel'),
       pageTitle: t('settings.themeLabel'),
       icon: <Palette className="h-3.5 w-3.5" />,
+      instant: true,
+    },
+    {
+      id: 'market',
+      label: locale === 'zh' ? '行情数据源' : 'Market Data',
+      pageTitle: t('settings.section.marketSource'),
+      icon: <Globe className="h-3.5 w-3.5" />,
+      instant: false,
+    },
+    {
+      id: 'account',
+      label: locale === 'zh' ? '账户对账' : 'Account API',
+      pageTitle: t('settings.accountExchangeLabel'),
+      icon: <Lock className="h-3.5 w-3.5" />,
+      instant: false,
     },
     {
       id: 'network',
       label: t('settings.section.network'),
       pageTitle: t('settings.section.network'),
       icon: <RefreshCw className="h-3.5 w-3.5" />,
+      instant: false,
     },
   ];
 
-  const activeNavLabel = navItems.find((n) => n.id === section)?.pageTitle ?? t('settings.title');
+  const instantNavItems = navItems.filter((item) => item.instant);
+  const serverNavItems = navItems.filter((item) => !item.instant);
+  const activeNavItem = navItems.find((n) => n.id === section);
+  const activeNavLabel = activeNavItem?.pageTitle ?? t('settings.title');
+  const isInstantSection = Boolean(activeNavItem?.instant);
+
+  const renderNavButton = (item: NavItem) => {
+    const active = item.id === section;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => setSection(item.id)}
+        className="flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[12.5px] transition-colors"
+        style={{
+          backgroundColor: active ? 'var(--bg-active)' : 'transparent',
+          color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+          fontWeight: active ? 500 : 400,
+        }}
+      >
+        <span style={{ color: active ? 'var(--accent-brand)' : 'var(--text-muted)' }}>
+          {item.icon}
+        </span>
+        <span className="truncate">{item.label}</span>
+      </button>
+    );
+  };
 
   return (
     <ModalShell
       onClose={onClose}
       title={activeNavLabel}
+      titleMeta={
+        isInstantSection ? (
+          <span
+            className="rounded-full px-2 py-0.5 text-[10.5px] font-medium"
+            style={{
+              backgroundColor: 'var(--candle-bull-soft)',
+              color: 'var(--pnl-pos)',
+            }}
+          >
+            {t('settings.badge.instant')}
+          </span>
+        ) : (
+          <span
+            className="rounded-full px-2 py-0.5 text-[10.5px] font-medium"
+            style={{
+              backgroundColor: hasServerChanges ? 'var(--state-warn-soft)' : 'var(--bg-elevated)',
+              color: hasServerChanges ? 'var(--state-warn)' : 'var(--text-muted)',
+            }}
+          >
+            {hasServerChanges ? t('settings.badge.unsaved') : t('settings.badge.requiresSave')}
+          </span>
+        )
+      }
       ariaLabel={t('settings.title')}
       closeAriaLabel={t('settings.closeAria')}
       closeBtnRef={closeBtnRef}
@@ -358,28 +417,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {t('settings.title')}
             </div>
           </div>
-          <nav className="space-y-0.5" aria-label={t('settings.title')}>
-            {navItems.map((item) => {
-              const active = item.id === section;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setSection(item.id)}
-                  className="flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[12.5px] transition-colors"
-                  style={{
-                    backgroundColor: active ? 'var(--bg-active)' : 'transparent',
-                    color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
-                    fontWeight: active ? 500 : 400,
-                  }}
+          <nav className="space-y-4" aria-label={t('settings.title')}>
+            <div>
+              <div
+                className="px-2.5 pb-1.5 text-[10.5px] font-medium tracking-[0.02em]"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                {t('settings.group.instant')}
+              </div>
+              <div className="space-y-0.5">{instantNavItems.map(renderNavButton)}</div>
+            </div>
+
+            <div className="border-t pt-3" style={{ borderColor: 'var(--border-hairline)' }}>
+              <div className="flex items-center justify-between px-2.5 pb-1.5">
+                <span
+                  className="text-[10.5px] font-medium tracking-[0.02em]"
+                  style={{ color: 'var(--text-muted)' }}
                 >
-                  <span style={{ color: active ? 'var(--accent-brand)' : 'var(--text-muted)' }}>
-                    {item.icon}
-                  </span>
-                  <span className="truncate">{item.label}</span>
-                </button>
-              );
-            })}
+                  {t('settings.group.server')}
+                </span>
+                {hasServerChanges ? (
+                  <span
+                    aria-label={t('settings.badge.unsaved')}
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: 'var(--state-warn)' }}
+                  />
+                ) : null}
+              </div>
+              <div className="space-y-0.5">{serverNavItems.map(renderNavButton)}</div>
+            </div>
           </nav>
         </div>
       }
@@ -396,9 +462,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           <button
             type="button"
-            disabled={saving}
+            disabled={saving || !hasServerChanges}
             onClick={() => void submit(false)}
-            className="kairos-btn flex items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-[12px] font-medium disabled:opacity-60"
+            className="kairos-btn flex items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-[12px] font-medium disabled:cursor-not-allowed disabled:opacity-50"
             style={{
               backgroundColor: 'var(--bg-elevated)',
               borderColor: 'var(--border-hairline)',
@@ -598,21 +664,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       ) : null}
 
       {section === 'market' ? (
-        <div className="flex flex-wrap items-start justify-between gap-4 py-1">
-          <p className="min-w-0 max-w-[360px] text-[12.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-            {t('settings.marketSourceHint')}
-          </p>
-          <SegmentedControl<AccountExchange>
-            options={exchangeOptions}
-            value={marketExchange}
-            onChange={(v) => {
-              setMarketExchange(v);
-              setErrorMsg(null);
-              setSuccessMsg(null);
-            }}
-            ariaLabel={t('settings.section.marketSource')}
-            size="xs"
-          />
+        <div className="space-y-4 py-1">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <p className="min-w-0 max-w-[360px] text-[12.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+              {t('settings.marketSourceHint')}
+            </p>
+            <SegmentedControl<AccountExchange>
+              options={exchangeOptions}
+              value={marketExchange}
+              onChange={(v) => {
+                setMarketExchange(v);
+                setErrorMsg(null);
+                setSuccessMsg(null);
+              }}
+              ariaLabel={t('settings.section.marketSource')}
+              size="xs"
+            />
+          </div>
+
+          {marketExchange !== initialMarketExchange ? (
+            <div
+              role="alert"
+              className="kairos-animate-view flex items-start gap-2.5 rounded-[7px] border px-3 py-2.5 text-[12px] leading-relaxed"
+              style={{
+                backgroundColor: 'var(--state-warn-soft)',
+                borderColor: 'var(--state-warn)',
+                color: 'var(--state-warn)',
+              }}
+            >
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>{t('settings.marketReloadWarning')}</span>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
@@ -664,7 +747,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               placeholder={
                 acctConfigured
                   ? t('settings.apiKeyKeepPlaceholder', { masked: acctMasked })
-                  : t('settings.apiKeyPlaceholder', { envPrefix })
+                  : t('settings.apiKeyPlaceholder', { exchange: exchangeLabel })
               }
               autoComplete="off"
               className="tabular-nums w-full rounded-[7px] border px-3 py-2 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
@@ -684,7 +767,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   setSuccessMsg(null);
                   setApiSecret(e.target.value);
                 }}
-                placeholder={t('settings.apiSecretPlaceholder', { envPrefix })}
+                placeholder={t('settings.apiSecretPlaceholder', { exchange: exchangeLabel })}
                 autoComplete="new-password"
                 className="tabular-nums w-full rounded-[7px] border py-2 pr-9 pl-3 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
                 style={{
@@ -744,9 +827,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             style={{ borderColor: 'var(--border-hairline)' }}
           >
             <p className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
-              {t('settings.secretsPrefix')}
-              <code>~/.config/kairos/secrets.env</code>
-              {t('settings.secretsSuffix')}
+              {t('settings.secretsNotice')}
             </p>
             <button
               type="button"
@@ -788,24 +869,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             className="flex flex-wrap items-center justify-between gap-4 border-b py-4"
             style={{ borderColor: 'var(--border-hairline)' }}
           >
-            <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
-              {t('settings.timezoneLabel')}
-            </div>
-            <input
-              type="text"
-              value={timezone}
-              onChange={(e) => setTimezone(e.target.value)}
-              placeholder="Asia/Shanghai"
-              className="w-[210px] rounded-[7px] border px-3 py-1.5 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
-              style={{
-                backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--text-primary)',
-              }}
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-4 py-4">
             <div className="flex items-center gap-2">
               {chimeEnabled ? (
                 <Bell className="h-3.5 w-3.5" style={{ color: 'var(--accent-brand)' }} />
@@ -834,6 +897,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }}
               />
             </button>
+          </div>
+
+          <div className="pt-4">
+            <span className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+              {t('settings.instantApplyHint')}
+            </span>
           </div>
         </div>
       ) : null}
@@ -897,35 +966,67 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               );
             })}
           </div>
+          <div className="border-t pt-3" style={{ borderColor: 'var(--border-hairline)' }}>
+            <span className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+              {t('settings.instantApplyHint')}
+            </span>
+          </div>
         </div>
       ) : null}
 
       {section === 'network' ? (
-        <div className="space-y-3">
-          <div>
-            <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
-              {t('settings.proxyLabel')}
+        <div>
+          <div
+            className="space-y-3 border-b pb-5"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <div>
+              <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                {t('settings.proxyLabel')}
+              </div>
+              <p className="mt-1 text-[12px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                {t('settings.proxyHint')}
+              </p>
             </div>
-            <p className="mt-1 text-[12px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-              {t('settings.proxyHint')}
-            </p>
+            <input
+              type="text"
+              value={proxyUrl}
+              onChange={(e) => {
+                setErrorMsg(null);
+                setSuccessMsg(null);
+                setProxyUrl(e.target.value);
+              }}
+              placeholder={t('settings.proxyPlaceholder')}
+              className="w-full rounded-[7px] border px-3 py-2 font-mono text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-primary)',
+              }}
+            />
           </div>
-          <input
-            type="text"
-            value={proxyUrl}
-            onChange={(e) => {
-              setErrorMsg(null);
-              setSuccessMsg(null);
-              setProxyUrl(e.target.value);
-            }}
-            placeholder={t('settings.proxyPlaceholder')}
-            className="w-full rounded-[7px] border px-3 py-2 font-mono text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
-            style={{
-              backgroundColor: 'var(--bg-canvas)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-primary)',
-            }}
-          />
+
+          <div className="flex flex-wrap items-center justify-between gap-4 pt-5">
+            <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+              {t('settings.timezoneLabel')}
+            </div>
+            <input
+              type="text"
+              value={timezone}
+              onChange={(e) => {
+                setErrorMsg(null);
+                setSuccessMsg(null);
+                setTimezone(e.target.value);
+              }}
+              placeholder="Asia/Shanghai"
+              className="w-[210px] rounded-[7px] border px-3 py-1.5 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-primary)',
+              }}
+            />
+          </div>
         </div>
       ) : null}
 

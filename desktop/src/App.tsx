@@ -29,9 +29,12 @@ import {
   stepUiScale,
 } from './utils/displayPrefs';
 import {
+  DEFAULT_LIGHT_THEME,
   DEFAULT_THEME,
   isLightTheme,
   normalizeThemeId,
+  resolveDarkThemeId,
+  resolveLightThemeId,
   type ThemeId,
 } from './utils/themes';
 import { WatchWorkspace } from './views/WatchWorkspace';
@@ -56,6 +59,8 @@ const ShortcutsModal = lazy(() =>
 );
 
 const THEME_STORAGE_KEY = 'kairos.desk.theme';
+const LAST_DARK_THEME_STORAGE_KEY = 'kairos.desk.theme.lastDark';
+const LAST_LIGHT_THEME_STORAGE_KEY = 'kairos.desk.theme.lastLight';
 const CHIME_STORAGE_KEY = 'kairos.desk.chime';
 const SYMBOL_STORAGE_KEY = 'kairos.desk.symbol';
 const MULTI_TF_MODE_STORAGE_KEY = 'kairos.desk.watch.multiTfMode';
@@ -108,6 +113,32 @@ function readInitialTheme(): ThemeId {
     return normalizeThemeId(localStorage.getItem(THEME_STORAGE_KEY));
   } catch {
     return DEFAULT_THEME;
+  }
+}
+
+function readInitialDarkTheme(activeTheme: ThemeId): ThemeId {
+  if (!isLightTheme(activeTheme)) return activeTheme;
+  try {
+    return resolveDarkThemeId(localStorage.getItem(LAST_DARK_THEME_STORAGE_KEY));
+  } catch {
+    return DEFAULT_THEME;
+  }
+}
+
+function readInitialLightTheme(activeTheme: ThemeId): ThemeId {
+  if (isLightTheme(activeTheme)) return activeTheme;
+  try {
+    return resolveLightThemeId(localStorage.getItem(LAST_LIGHT_THEME_STORAGE_KEY));
+  } catch {
+    return DEFAULT_LIGHT_THEME;
+  }
+}
+
+function persistThemeSlot(key: string, value: ThemeId): void {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // ignore storage errors
   }
 }
 
@@ -207,6 +238,8 @@ function AppShell() {
   const [reviewDisplaySymbol, setReviewDisplaySymbol] = useState<string | null>(null);
 
   const [theme, setTheme] = useState<ThemeId>(readInitialTheme);
+  const lastDarkThemeRef = useRef<ThemeId>(readInitialDarkTheme(theme));
+  const lastLightThemeRef = useRef<ThemeId>(readInitialLightTheme(theme));
   const [chimeEnabled, setChimeEnabled] = useState<boolean>(readInitialChime);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -244,10 +277,13 @@ function AppShell() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, theme);
-    } catch {
-      // ignore storage errors
+    persistThemeSlot(THEME_STORAGE_KEY, theme);
+    if (isLightTheme(theme)) {
+      lastLightThemeRef.current = theme;
+      persistThemeSlot(LAST_LIGHT_THEME_STORAGE_KEY, theme);
+    } else {
+      lastDarkThemeRef.current = theme;
+      persistThemeSlot(LAST_DARK_THEME_STORAGE_KEY, theme);
     }
   }, [theme]);
 
@@ -788,11 +824,21 @@ function AppShell() {
   );
 
   const handleToggleTheme = useCallback(() => {
-    setTheme((prev) => (isLightTheme(prev) ? 'dark' : 'light'));
+    setTheme((prev) =>
+      isLightTheme(prev) ? lastDarkThemeRef.current : lastLightThemeRef.current,
+    );
   }, []);
 
   const handleChangeTheme = useCallback((next: ThemeId) => {
-    setTheme(normalizeThemeId(next));
+    const normalized = normalizeThemeId(next);
+    if (isLightTheme(normalized)) {
+      lastLightThemeRef.current = normalized;
+      persistThemeSlot(LAST_LIGHT_THEME_STORAGE_KEY, normalized);
+    } else {
+      lastDarkThemeRef.current = normalized;
+      persistThemeSlot(LAST_DARK_THEME_STORAGE_KEY, normalized);
+    }
+    setTheme(normalized);
   }, []);
 
   const handleToggleSplit = useCallback(() => {
