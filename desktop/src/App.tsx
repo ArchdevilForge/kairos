@@ -688,11 +688,10 @@ function AppShell() {
         return;
       }
 
-      if (e.key === 'Escape' && anyModalOpen) {
+      if (e.key === 'Escape' && (m.paletteOpen || m.shortcutsOpen)) {
         e.preventDefault();
         e.stopImmediatePropagation();
         if (m.paletteOpen) setPaletteOpen(false);
-        else if (m.settingsOpen) setSettingsOpen(false);
         else if (m.shortcutsOpen) setShortcutsOpen(false);
         return;
       }

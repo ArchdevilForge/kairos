@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { useDisplayPrefs, type DisplayPrefs } from '../utils/displayPrefs';
 import {
   CandlestickSeries,
@@ -732,6 +733,7 @@ const KairosChart = memo(function KairosChart({
 }: KairosChartProps) {
   const { t, locale } = useI18n();
   const displayPrefs = useDisplayPrefs();
+  const [confirmEraseOpen, setConfirmEraseOpen] = useState(false);
   const localeRef = useRef<Locale>(locale);
   localeRef.current = locale;
 
@@ -3473,10 +3475,7 @@ const KairosChart = memo(function KairosChart({
               active={false}
               title={t('chart.clearDrawingsTitle', { count: drawings.length })}
               onClick={() => {
-                clearTransientRuler();
-                setSelectedDrawingId(null);
-                setDrawMode('none');
-                onEraseDrawings();
+                setConfirmEraseOpen(true);
               }}
             >
               <Trash2 className="h-3.5 w-3.5" />
@@ -3588,6 +3587,22 @@ const KairosChart = memo(function KairosChart({
           </div>
         ) : null}
       </div>
+      <ConfirmDialog
+        open={confirmEraseOpen}
+        tone="danger"
+        title={t('chart.confirmEraseTitle')}
+        description={t('chart.confirmEraseDesc', { count: drawings.length })}
+        confirmLabel={t('chart.confirmEraseAction')}
+        cancelLabel={t('confirm.cancel')}
+        onCancel={() => setConfirmEraseOpen(false)}
+        onConfirm={() => {
+          setConfirmEraseOpen(false);
+          clearTransientRuler();
+          setSelectedDrawingId(null);
+          setDrawMode('none');
+          onEraseDrawings?.();
+        }}
+      />
     </div>
   );
 });
