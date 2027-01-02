@@ -797,6 +797,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/account/sync", s.handleAccountSync)
 	mux.HandleFunc("GET /api/v1/stats", s.handleStats)
 	mux.HandleFunc("PUT /api/v1/settings", s.handleUpdateSettings)
+	mux.HandleFunc("POST /api/v1/settings/test-connection", s.handleTestConnection)
 	mux.HandleFunc("POST /api/v1/system/wake", s.handleSystemWake)
 	mux.HandleFunc("POST /api/v1/ws/ticket", s.handleWSTicket)
 	mux.HandleFunc("GET /api/v1/ws", s.handleWS)
@@ -1643,6 +1644,39 @@ type readonlyKeySpec struct {
 }
 
 func (s *Server) applyReadonlyKeySettings(ctx context.Context, req UpdateSettingsRequest) (bool, int, string, string) {
+	if req.ClearAccountExchange != nil && strings.TrimSpace(*req.ClearAccountExchange) != "" {
+		clearEx, ok := normalizeDeskExchange(*req.ClearAccountExchange)
+		if !ok {
+			return false, http.StatusBadRequest, "INVALID_EXCHANGE", "不支持的账户交易所: " + *req.ClearAccountExchange
+		}
+		var clearErr error
+		switch clearEx {
+		case "bybit":
+			clearErr = exchange.ClearBybitReadonlyKeys()
+		case "binance":
+			clearErr = exchange.ClearBinanceReadonlyKeys()
+		case "okx":
+			clearErr = exchange.ClearOKXReadonlyKeys()
+		}
+		if clearErr != nil {
+			slog.Error("deskapi: clear readonly API keys failed", "exchange", clearEx, "err", clearErr)
+			return false, http.StatusInternalServerError, "SECRETS_CLEAR_FAILED", "failed to clear API credentials"
+		}
+		if cli := s.accountClientFor(clearEx); cli != nil {
+			if clearable, ok := cli.(exchange.ClearableAccountClient); ok {
+				clearable.ClearKeys()
+			} else {
+				cli.ReloadKeys()
+			}
+		}
+		if s.cache != nil {
+			_ = s.cache.SetExchangeMeta(ctx, clearEx, "sync_error", "")
+			if clearEx == "binance" {
+				_ = s.cache.SetAccountMeta(ctx, "sync_error", "")
+			}
+		}
+	}
+
 	specs := []readonlyKeySpec{
 		{
 			exName:      "bybit",
@@ -1740,6 +1774,77 @@ func (s *Server) applyReadonlyKeySettings(ctx context.Context, req UpdateSetting
 		}
 	}
 	return updated, 0, "", ""
+}
+
+const testConnectionTimeout = 10 * time.Second
+
+func (s *Server) handleTestConnection(w http.ResponseWriter, r *http.Request) {
+	var req TestConnectionRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error(), "INVALID_JSON")
+		return
+	}
+
+	exName := s.activeAccountExchange()
+	if strings.TrimSpace(req.Exchange) != "" {
+		normalized, ok := normalizeDeskExchange(req.Exchange)
+		if !ok {
+			writeError(w, http.StatusBadRequest, "不支持的账户交易所: "+req.Exchange, "INVALID_EXCHANGE")
+			return
+		}
+		exName = normalized
+	}
+
+	httpCli, cleanup, err := exchange.NewEphemeralHTTPClient(testConnectionTimeout, req.ProxyURL)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error(), "INVALID_PROXY_URL")
+		return
+	}
+	defer cleanup()
+
+	apiKey := strings.TrimSpace(req.APIKey)
+	apiSecret := strings.TrimSpace(req.APISecret)
+	passphrase := strings.TrimSpace(req.Passphrase)
+	if exName != "okx" && apiKey != "" && apiSecret == "" {
+		if fields := strings.Fields(apiKey); len(fields) == 2 {
+			apiKey, apiSecret = fields[0], fields[1]
+		}
+	}
+
+	cli := s.accountClientFor(exName)
+	testable, ok := cli.(exchange.ConnectionTestableAccountClient)
+	if !ok {
+		writeError(w, http.StatusNotImplemented, "exchange client does not support connection test", "TEST_UNSUPPORTED")
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), testConnectionTimeout)
+	defer cancel()
+
+	start := time.Now()
+	balance, testErr := testable.TestConnection(ctx, httpCli, apiKey, apiSecret, passphrase)
+	latencyMs := time.Since(start).Milliseconds()
+
+	if testErr != nil {
+		if errors.Is(testErr, exchange.ErrIncompleteCredentials) {
+			writeError(w, http.StatusBadRequest, testErr.Error(), "INCOMPLETE_API_KEYS")
+			return
+		}
+		writeJSON(w, http.StatusOK, TestConnectionResponse{
+			Ok:        false,
+			Exchange:  exName,
+			LatencyMs: latencyMs,
+			Error:     testErr.Error(),
+		})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, TestConnectionResponse{
+		Ok:               true,
+		Exchange:         exName,
+		WalletBalanceUSD: balance,
+		LatencyMs:        latencyMs,
+	})
 }
 
 func (s *Server) handleSystemWake(w http.ResponseWriter, r *http.Request) {

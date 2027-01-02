@@ -22,13 +22,32 @@ const DICTIONARIES: Record<Locale, Readonly<Record<TranslationKey, string>>> = {
   en,
 };
 
+export function detectBrowserLocale(lang?: string): Locale {
+  const raw = (
+    lang ??
+    (typeof navigator !== 'undefined'
+      ? navigator.language || navigator.languages?.[0] || ''
+      : '')
+  )
+    .trim()
+    .toLowerCase();
+  if (raw === 'zh' || raw.startsWith('zh-') || raw.startsWith('zh_')) {
+    return 'zh';
+  }
+  return 'en';
+}
+
 function readStoredLocale(): Locale {
   if (typeof window === 'undefined') return 'zh';
   try {
-    return window.localStorage.getItem(LOCALE_STORAGE_KEY) === 'en' ? 'en' : 'zh';
+    const stored = window.localStorage.getItem(LOCALE_STORAGE_KEY);
+    if (stored === 'en' || stored === 'zh') {
+      return stored;
+    }
   } catch {
-    return 'zh';
+    // ignore storage errors and fall back to browser locale
   }
+  return detectBrowserLocale();
 }
 
 function applyDocumentLang(locale: Locale): void {

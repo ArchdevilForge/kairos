@@ -181,6 +181,7 @@ type UpdateSettingsRequest struct {
 	ProxyURL                 *string  `json:"proxy_url,omitempty"`
 	MarketExchange           *string  `json:"market_exchange,omitempty"`
 	AccountExchange          *string  `json:"account_exchange,omitempty"`
+	ClearAccountExchange     *string  `json:"clear_account_exchange,omitempty"`
 	BybitReadonlyAPIKey      *string  `json:"bybit_readonly_api_key,omitempty"`
 	BybitReadonlyAPISecret   *string  `json:"bybit_readonly_api_secret,omitempty"`
 	BinanceReadonlyAPIKey    *string  `json:"binance_readonly_api_key,omitempty"`
@@ -188,6 +189,25 @@ type UpdateSettingsRequest struct {
 	OKXReadonlyAPIKey        *string  `json:"okx_readonly_api_key,omitempty"`
 	OKXReadonlyAPISecret     *string  `json:"okx_readonly_api_secret,omitempty"`
 	OKXReadonlyPassphrase    *string  `json:"okx_readonly_passphrase,omitempty"`
+}
+
+// TestConnectionRequest is accepted by POST /api/v1/settings/test-connection.
+// Credentials are optional: omitted fields fall back to currently stored keys.
+type TestConnectionRequest struct {
+	Exchange   string  `json:"exchange,omitempty"`
+	ProxyURL   *string `json:"proxy_url,omitempty"`
+	APIKey     string  `json:"api_key,omitempty"`
+	APISecret  string  `json:"api_secret,omitempty"`
+	Passphrase string  `json:"passphrase,omitempty"`
+}
+
+// TestConnectionResponse is returned by POST /api/v1/settings/test-connection.
+type TestConnectionResponse struct {
+	Ok               bool    `json:"ok"`
+	Exchange         string  `json:"exchange"`
+	WalletBalanceUSD float64 `json:"wallet_balance_usd,omitempty"`
+	LatencyMs        int64   `json:"latency_ms"`
+	Error            string  `json:"error,omitempty"`
 }
 
 // AccountSyncResponse is returned by POST /api/v1/account/sync.

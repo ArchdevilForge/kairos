@@ -60,33 +60,41 @@ var sharedWSTransport = func() *http.Transport {
 	return tr
 }()
 
+// ParseProxyURL validates and normalizes an explicit proxy URL (http, https, socks5, socks5h).
+// Empty input returns (nil, "", nil).
+func ParseProxyURL(raw string) (*url.URL, string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, "", nil
+	}
+	normalized := trimmed
+	if !strings.Contains(normalized, "://") {
+		normalized = "http://" + normalized
+	}
+	u, err := url.Parse(normalized)
+	if err != nil {
+		return nil, "", fmt.Errorf("invalid proxy URL: %w", err)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	switch scheme {
+	case "http", "https", "socks5", "socks5h":
+	default:
+		return nil, "", fmt.Errorf("unsupported proxy scheme %q (use http, https, or socks5)", u.Scheme)
+	}
+	if u.Host == "" {
+		return nil, "", fmt.Errorf("invalid proxy URL: missing host")
+	}
+	u.Scheme = scheme
+	return u, u.String(), nil
+}
+
 // SetProxyURL configures an explicit proxy URL (http/https/socks5) for all
 // exchange REST and WebSocket connections. Empty string clears the override and
 // falls back to KAIROS_PROXY / standard HTTP(S)_PROXY environment variables.
 func SetProxyURL(raw string) error {
-	trimmed := strings.TrimSpace(raw)
-	var parsed *url.URL
-	if trimmed != "" {
-		normalized := trimmed
-		if !strings.Contains(normalized, "://") {
-			normalized = "http://" + normalized
-		}
-		u, err := url.Parse(normalized)
-		if err != nil {
-			return fmt.Errorf("invalid proxy URL: %w", err)
-		}
-		scheme := strings.ToLower(u.Scheme)
-		switch scheme {
-		case "http", "https", "socks5", "socks5h":
-		default:
-			return fmt.Errorf("unsupported proxy scheme %q (use http, https, or socks5)", u.Scheme)
-		}
-		if u.Host == "" {
-			return fmt.Errorf("invalid proxy URL: missing host")
-		}
-		u.Scheme = scheme
-		parsed = u
-		trimmed = u.String()
+	parsed, trimmed, err := ParseProxyURL(raw)
+	if err != nil {
+		return err
 	}
 
 	proxyMu.Lock()
@@ -101,6 +109,77 @@ func SetProxyURL(raw string) error {
 	resetKlineMuxes()
 	ResetTradableCaches()
 	return nil
+}
+
+// NewEphemeralHTTPClient creates an isolated http.Client with an ephemeral transport
+// for one-off connection tests without mutating global proxy state or shared transports.
+// When candidateProxy is non-nil, its validated value overrides the configured proxy
+// (empty string falls back to environment proxy / direct).
+func NewEphemeralHTTPClient(timeout time.Duration, candidateProxy *string) (*http.Client, func(), error) {
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	tr := cloneBaseTransport()
+	if candidateProxy != nil {
+		parsed, _, err := ParseProxyURL(*candidateProxy)
+		if err != nil {
+			return nil, nil, err
+		}
+		tr.Proxy = func(req *http.Request) (*url.URL, error) {
+			if req != nil && req.URL != nil && isLoopbackHost(req.URL.Host) {
+				return nil, nil
+			}
+			if parsed != nil {
+				return parsed, nil
+			}
+			return envProxyOnly(req)
+		}
+	} else {
+		tr.Proxy = proxyFromConfigOrEnv
+	}
+	cli := &http.Client{
+		Transport:     tr,
+		Timeout:       timeout,
+		CheckRedirect: noRedirect,
+	}
+	return cli, tr.CloseIdleConnections, nil
+}
+
+func envProxyOnly(req *http.Request) (*url.URL, error) {
+	if envProxy := strings.TrimSpace(os.Getenv("KAIROS_PROXY")); envProxy != "" {
+		if !strings.Contains(envProxy, "://") {
+			envProxy = "http://" + envProxy
+		}
+		if parsed, err := url.Parse(envProxy); err == nil && parsed.Host != "" {
+			return parsed, nil
+		}
+	}
+	return http.ProxyFromEnvironment(req)
+}
+
+func isGeoRestrictedError(statusCode int, body string) bool {
+	if statusCode == http.StatusUnavailableForLegalReasons {
+		return true
+	}
+	if statusCode == http.StatusForbidden {
+		lower := strings.ToLower(body)
+		if strings.Contains(lower, "restricted location") ||
+			strings.Contains(lower, "service unavailable from a restricted") ||
+			(strings.Contains(lower, "region") && strings.Contains(lower, "restrict")) ||
+			(strings.Contains(lower, "country") && strings.Contains(lower, "restrict")) ||
+			(strings.Contains(lower, "geo") && strings.Contains(lower, "block")) ||
+			(strings.Contains(lower, "access denied") && strings.Contains(lower, "cloudfront")) {
+			return true
+		}
+	}
+	return false
+}
+
+func formatGeoRestrictedError(exchangeName, path string, statusCode int) error {
+	return fmt.Errorf(
+		"%s %s: region restricted (HTTP %d) — configure an HTTP or SOCKS5 proxy in Settings > Network",
+		exchangeName, path, statusCode,
+	)
 }
 
 // GetProxyURL returns the configured explicit proxy URL, or "" if using env/direct.

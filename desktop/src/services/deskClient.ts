@@ -12,6 +12,8 @@ import type {
   ReplayStateResponse,
   ScreenerResponse,
   StatsPayload,
+  TestConnectionRequest,
+  TestConnectionResponse,
   Timeframe,
   TraderListResponse,
   TraderRecordsResponse,
@@ -698,6 +700,14 @@ export class DeskClient {
       this.clearBarCache();
     }
     return res;
+  }
+
+  async testConnection(req: TestConnectionRequest): Promise<TestConnectionResponse> {
+    return this.request<TestConnectionResponse>('/api/v1/settings/test-connection', {
+      method: 'POST',
+      body: JSON.stringify(req),
+      timeoutMs: 15_000,
+    });
   }
 
   async wake(): Promise<{ ok: boolean }> {

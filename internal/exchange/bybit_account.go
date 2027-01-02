@@ -179,6 +179,9 @@ type bybitAPIError struct {
 }
 
 func (e *bybitAPIError) Error() string {
+	if isGeoRestrictedError(e.HTTPStatus, e.Msg) {
+		return formatGeoRestrictedError("bybit", e.Path, e.HTTPStatus).Error()
+	}
 	switch e.Code {
 	case 10003:
 		return fmt.Sprintf("bybit %s: invalid API key (retCode=10003): verify BYBIT_READONLY_API_KEY matches mainnet api.bybit.com (%s)", e.Path, e.Msg)
@@ -277,6 +280,54 @@ func (c *BybitAccountClient) ReloadKeys() {
 	c.apiKey = k
 	c.apiSecret = s
 	c.mu.Unlock()
+}
+
+// ClearKeys wipes in-memory credentials without touching disk or env.
+func (c *BybitAccountClient) ClearKeys() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.apiKey = ""
+	c.apiSecret = ""
+	c.mu.Unlock()
+}
+
+// TestConnection validates candidate or stored Bybit read-only credentials using
+// an isolated ephemeral HTTP client without mutating this client's state.
+func (c *BybitAccountClient) TestConnection(ctx context.Context, httpCli *http.Client, apiKey, apiSecret, _ string) (float64, error) {
+	c.mu.RLock()
+	resolvedKey := c.apiKey
+	resolvedSecret := c.apiSecret
+	baseURL := c.baseURL
+	c.mu.RUnlock()
+
+	if k := cleanCredential(apiKey); k != "" {
+		resolvedKey = k
+	}
+	if s := cleanCredential(apiSecret); s != "" {
+		resolvedSecret = s
+	}
+	if resolvedKey == "" || resolvedSecret == "" {
+		return 0, fmt.Errorf("%w: bybit API key and secret are required", ErrIncompleteCredentials)
+	}
+	if httpCli == nil {
+		httpCli = newPooledHTTPClient(10 * time.Second)
+	}
+	tmp := &BybitAccountClient{
+		apiKey:    resolvedKey,
+		apiSecret: resolvedSecret,
+		baseURL:   baseURL,
+		httpCli:   httpCli,
+	}
+	sum, err := tmp.GetWalletBalance(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if sum == nil {
+		return 0, nil
+	}
+	return sum.WalletBalanceUSD, nil
 }
 
 func (c *BybitAccountClient) credentials() (string, string, int64) {
@@ -382,6 +433,10 @@ func (c *BybitAccountClient) signedGet(ctx context.Context, path string, params 
 		_ = resp.Body.Close()
 		if readErr != nil {
 			return nil, fmt.Errorf("bybit %s read: %w", path, readErr)
+		}
+
+		if isGeoRestrictedError(resp.StatusCode, string(body)) {
+			return nil, formatGeoRestrictedError("bybit", path, resp.StatusCode)
 		}
 
 		var env struct {

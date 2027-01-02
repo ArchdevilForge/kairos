@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -55,6 +56,20 @@ type AccountClient interface {
 type PassphraseAccountClient interface {
 	SetKeysWithPassphrase(apiKey, apiSecret, passphrase string)
 	HasPassphrase() bool
+}
+
+// ClearableAccountClient is implemented by account clients that support clearing in-memory credentials.
+type ClearableAccountClient interface {
+	ClearKeys()
+}
+
+// ErrIncompleteCredentials is returned when a connection test lacks required API credentials.
+var ErrIncompleteCredentials = errors.New("incomplete read-only api credentials")
+
+// ConnectionTestableAccountClient is implemented by account clients that can validate
+// candidate or stored credentials over an isolated ephemeral http.Client without mutating state.
+type ConnectionTestableAccountClient interface {
+	TestConnection(ctx context.Context, httpCli *http.Client, apiKey, apiSecret, passphrase string) (float64, error)
 }
 
 // NewAccountClient constructs a strictly read-only account client for exchangeName.
@@ -295,6 +310,37 @@ func SaveProxyURL(raw string) error {
 		return updateSecretsEnv(nil, envKairosProxy)
 	}
 	return updateSecretsEnv(map[string]string{envKairosProxy: cleaned})
+}
+
+// ClearReadonlyKeys removes only the specified envKeys from ~/.config/kairos/secrets.env,
+// preserving all other entries and maintaining 0600 file permissions.
+func ClearReadonlyKeys(envKeys ...string) error {
+	p, err := SecretsFilePath()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Lstat(p); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("lstat secrets.env: %w", err)
+	}
+	return updateSecretsEnv(nil, envKeys...)
+}
+
+// ClearBybitReadonlyKeys removes only Bybit read-only credentials from secrets.env.
+func ClearBybitReadonlyKeys() error {
+	return ClearReadonlyKeys(envBybitReadonlyKey, envBybitReadonlySecret)
+}
+
+// ClearBinanceReadonlyKeys removes only Binance read-only credentials from secrets.env.
+func ClearBinanceReadonlyKeys() error {
+	return ClearReadonlyKeys(envBinanceReadonlyKey, envBinanceReadonlySecret)
+}
+
+// ClearOKXReadonlyKeys removes only OKX read-only credentials from secrets.env.
+func ClearOKXReadonlyKeys() error {
+	return ClearReadonlyKeys(envOKXReadonlyKey, envOKXReadonlySecret, envOKXReadonlyPassphrase)
 }
 
 // LoadBybitReadonlyKeys loads BYBIT_READONLY_API_KEY and BYBIT_READONLY_API_SECRET
