@@ -1376,11 +1376,20 @@ export interface ScreenerResponse {
   error?: string;
 }
 
+export interface DesktopPreferences {
+  chimeEnabled: boolean;
+  locale: 'zh' | 'en';
+  osNotificationsEnabled: boolean;
+  suppressWhenFocused: boolean;
+  closeToTray: boolean;
+}
+
 export interface KairosDesktopBridge {
   getConfig: () => Promise<{ url: string; wsUrl: string; token: string }>;
   syncNow: () => Promise<void>;
   notify: (payload: { id?: string; title: string; body: string; symbol?: string }) => void;
   setZoomFactor?: (factor: number) => void;
+  syncPreferences?: (prefs: Partial<DesktopPreferences>) => void;
   onTriggerSync?: (cb: () => void) => () => void;
   onFocusSymbol?: (cb: (symbol: string) => void) => () => void;
 }

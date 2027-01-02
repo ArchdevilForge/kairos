@@ -43,6 +43,12 @@ export interface SettingsModalProps {
   status: DeskStatus;
   chimeEnabled: boolean;
   onToggleChime: () => void;
+  osNotificationsEnabled: boolean;
+  onToggleOsNotifications: () => void;
+  suppressWhenFocused: boolean;
+  onToggleSuppressWhenFocused: () => void;
+  closeToTray: boolean;
+  onChangeCloseToTray: (next: boolean) => void;
   theme: ThemeId;
   onChangeTheme: (id: ThemeId) => void;
   syncingAccount: boolean;
@@ -59,6 +65,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   status,
   chimeEnabled,
   onToggleChime,
+  osNotificationsEnabled,
+  onToggleOsNotifications,
+  suppressWhenFocused,
+  onToggleSuppressWhenFocused,
+  closeToTray,
+  onChangeCloseToTray,
   theme,
   onChangeTheme,
   syncingAccount,
@@ -115,6 +127,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       { value: 'en', label: 'EN' },
     ],
     [],
+  );
+
+  const closeBehaviorOptions = useMemo<ReadonlyArray<SegmentedOption<'tray' | 'quit'>>>(
+    () => [
+      { value: 'tray', label: t('settings.closeBehaviorTray') },
+      { value: 'quit', label: t('settings.closeBehaviorQuit') },
+    ],
+    [t],
   );
 
   useEffect(() => {
@@ -805,20 +825,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             />
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-4 py-4">
-            <div className="flex items-center gap-2">
-              {chimeEnabled ? (
-                <Bell className="h-3.5 w-3.5" style={{ color: 'var(--accent-brand)' }} />
-              ) : (
-                <BellOff className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
-              )}
-              <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
-                {t('settings.chimeLabel')}
-              </span>
+          <div
+            className="flex flex-wrap items-center justify-between gap-4 border-b py-4"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <div>
+              <div className="flex items-center gap-2">
+                {chimeEnabled ? (
+                  <Bell className="h-3.5 w-3.5" style={{ color: 'var(--accent-brand)' }} />
+                ) : (
+                  <BellOff className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
+                )}
+                <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                  {t('settings.chimeLabel')}
+                </span>
+              </div>
+              <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+                {t('settings.chimeHint')}
+              </div>
             </div>
             <button
               type="button"
               role="switch"
+              aria-label={t('settings.chimeLabel')}
               aria-checked={chimeEnabled}
               onClick={onToggleChime}
               className="relative inline-flex h-[20px] w-[36px] shrink-0 items-center rounded-full transition-colors duration-200"
@@ -834,6 +863,93 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }}
               />
             </button>
+          </div>
+
+          <div
+            className="flex flex-wrap items-center justify-between gap-4 border-b py-4"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <div>
+              <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                {t('settings.osNotificationsLabel')}
+              </div>
+              <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+                {t('settings.osNotificationsHint')}
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-label={t('settings.osNotificationsLabel')}
+              aria-checked={osNotificationsEnabled}
+              onClick={onToggleOsNotifications}
+              className="relative inline-flex h-[20px] w-[36px] shrink-0 items-center rounded-full transition-colors duration-200"
+              style={{
+                backgroundColor: osNotificationsEnabled ? 'var(--accent-brand)' : 'var(--bg-elevated)',
+              }}
+            >
+              <span
+                className="inline-block h-[16px] w-[16px] rounded-full transition-transform duration-200"
+                style={{
+                  backgroundColor: 'var(--text-primary)',
+                  transform: osNotificationsEnabled ? 'translateX(18px)' : 'translateX(2px)',
+                }}
+              />
+            </button>
+          </div>
+
+          <div
+            className={`flex flex-wrap items-center justify-between gap-4 border-b py-4 transition-opacity ${
+              osNotificationsEnabled ? '' : 'opacity-50'
+            }`}
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <div>
+              <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                {t('settings.suppressWhenFocusedLabel')}
+              </div>
+              <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+                {t('settings.suppressWhenFocusedHint')}
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              disabled={!osNotificationsEnabled}
+              aria-label={t('settings.suppressWhenFocusedLabel')}
+              aria-checked={suppressWhenFocused}
+              onClick={onToggleSuppressWhenFocused}
+              className="relative inline-flex h-[20px] w-[36px] shrink-0 items-center rounded-full transition-colors duration-200 disabled:cursor-not-allowed"
+              style={{
+                backgroundColor: suppressWhenFocused ? 'var(--accent-brand)' : 'var(--bg-elevated)',
+              }}
+            >
+              <span
+                className="inline-block h-[16px] w-[16px] rounded-full transition-transform duration-200"
+                style={{
+                  backgroundColor: 'var(--text-primary)',
+                  transform: suppressWhenFocused ? 'translateX(18px)' : 'translateX(2px)',
+                }}
+              />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 py-4">
+            <div>
+              <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                {t('settings.closeBehaviorLabel')}
+              </div>
+              <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+                {t('settings.closeBehaviorHint')}
+              </div>
+            </div>
+            <SegmentedControl<'tray' | 'quit'>
+              options={closeBehaviorOptions}
+              value={closeToTray ? 'tray' : 'quit'}
+              onChange={(v) => onChangeCloseToTray(v === 'tray')}
+              ariaLabel={t('settings.closeBehaviorLabel')}
+              size="xs"
+            />
           </div>
         </div>
       ) : null}

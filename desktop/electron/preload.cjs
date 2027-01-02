@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('kairosDesktop', {
   syncNow: () => ipcRenderer.invoke('kairos:sync-now'),
   notify: (payload) => ipcRenderer.send('kairos:notify', payload),
   setZoomFactor: (factor) => ipcRenderer.send('kairos:set-zoom', factor),
+  syncPreferences: (prefs) => ipcRenderer.send('kairos:sync-preferences', prefs),
   onTriggerSync: (cb) => {
     const handler = () => cb();
     ipcRenderer.on('kairos:trigger-sync', handler);

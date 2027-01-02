@@ -46,8 +46,14 @@ function formatMessage(template: string, params?: TranslateParams): string {
   });
 }
 
+function syncDesktopLocale(locale: Locale): void {
+  if (typeof window === 'undefined') return;
+  window.kairosDesktop?.syncPreferences?.({ locale });
+}
+
 let currentLocale: Locale = readStoredLocale();
 applyDocumentLang(currentLocale);
+syncDesktopLocale(currentLocale);
 
 const listeners = new Set<(locale: Locale) => void>();
 
@@ -65,6 +71,7 @@ export function setLocale(next: Locale): void {
     }
   }
   applyDocumentLang(normalized);
+  syncDesktopLocale(normalized);
   if (normalized === currentLocale) return;
   currentLocale = normalized;
   for (const listener of listeners) {

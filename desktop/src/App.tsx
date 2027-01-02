@@ -52,6 +52,9 @@ const ShortcutsModal = lazy(() =>
 
 const THEME_STORAGE_KEY = 'kairos.desk.theme';
 const CHIME_STORAGE_KEY = 'kairos.desk.chime';
+const OS_NOTIFICATIONS_STORAGE_KEY = 'kairos.desk.osNotifications';
+const SUPPRESS_WHEN_FOCUSED_STORAGE_KEY = 'kairos.desk.suppressWhenFocused';
+const CLOSE_TO_TRAY_STORAGE_KEY = 'kairos.desk.closeToTray';
 const SYMBOL_STORAGE_KEY = 'kairos.desk.symbol';
 const MULTI_TF_MODE_STORAGE_KEY = 'kairos.desk.watch.multiTfMode';
 
@@ -106,13 +109,18 @@ function readInitialTheme(): ThemeId {
   }
 }
 
-function readInitialChime(): boolean {
+function readInitialBoolPref(key: string, defaultValue: boolean): boolean {
   try {
-    const saved = localStorage.getItem(CHIME_STORAGE_KEY);
+    const saved = localStorage.getItem(key);
+    if (saved === null) return defaultValue;
     return saved !== 'false';
   } catch {
-    return true;
+    return defaultValue;
   }
+}
+
+function readInitialChime(): boolean {
+  return readInitialBoolPref(CHIME_STORAGE_KEY, true);
 }
 
 function playSoftChime(audioCtxRef: React.MutableRefObject<AudioContext | null>): void {
@@ -203,6 +211,15 @@ function AppShell() {
 
   const [theme, setTheme] = useState<ThemeId>(readInitialTheme);
   const [chimeEnabled, setChimeEnabled] = useState<boolean>(readInitialChime);
+  const [osNotificationsEnabled, setOsNotificationsEnabled] = useState<boolean>(() =>
+    readInitialBoolPref(OS_NOTIFICATIONS_STORAGE_KEY, true),
+  );
+  const [suppressWhenFocused, setSuppressWhenFocused] = useState<boolean>(() =>
+    readInitialBoolPref(SUPPRESS_WHEN_FOCUSED_STORAGE_KEY, true),
+  );
+  const [closeToTray, setCloseToTray] = useState<boolean>(() =>
+    readInitialBoolPref(CLOSE_TO_TRAY_STORAGE_KEY, true),
+  );
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
@@ -253,6 +270,40 @@ function AppShell() {
       // ignore storage errors
     }
   }, [chimeEnabled]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(OS_NOTIFICATIONS_STORAGE_KEY, String(osNotificationsEnabled));
+    } catch {
+      // ignore storage errors
+    }
+  }, [osNotificationsEnabled]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SUPPRESS_WHEN_FOCUSED_STORAGE_KEY, String(suppressWhenFocused));
+    } catch {
+      // ignore storage errors
+    }
+  }, [suppressWhenFocused]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CLOSE_TO_TRAY_STORAGE_KEY, String(closeToTray));
+    } catch {
+      // ignore storage errors
+    }
+  }, [closeToTray]);
+
+  useEffect(() => {
+    window.kairosDesktop?.syncPreferences?.({
+      chimeEnabled,
+      locale,
+      osNotificationsEnabled,
+      suppressWhenFocused,
+      closeToTray,
+    });
+  }, [chimeEnabled, locale, osNotificationsEnabled, suppressWhenFocused, closeToTray]);
 
   useEffect(() => {
     try {
@@ -834,6 +885,18 @@ function AppShell() {
     setChimeEnabled((prev) => !prev);
   }, []);
 
+  const handleToggleOsNotifications = useCallback(() => {
+    setOsNotificationsEnabled((prev) => !prev);
+  }, []);
+
+  const handleToggleSuppressWhenFocused = useCallback(() => {
+    setSuppressWhenFocused((prev) => !prev);
+  }, []);
+
+  const handleChangeCloseToTray = useCallback((next: boolean) => {
+    setCloseToTray(next);
+  }, []);
+
   const handleTriggerSync = useCallback(() => {
     void handleSyncAccount();
   }, [handleSyncAccount]);
@@ -1077,6 +1140,12 @@ function AppShell() {
             status={bootstrap.status}
             chimeEnabled={chimeEnabled}
             onToggleChime={handleToggleChime}
+            osNotificationsEnabled={osNotificationsEnabled}
+            onToggleOsNotifications={handleToggleOsNotifications}
+            suppressWhenFocused={suppressWhenFocused}
+            onToggleSuppressWhenFocused={handleToggleSuppressWhenFocused}
+            closeToTray={closeToTray}
+            onChangeCloseToTray={handleChangeCloseToTray}
             theme={theme}
             onChangeTheme={handleChangeTheme}
             syncingAccount={syncingAccount}

@@ -9,6 +9,7 @@ import {
   net,
   powerMonitor,
   protocol,
+  screen,
   session,
 } from 'electron';
 import { execFileSync, spawn } from 'node:child_process';
@@ -27,6 +28,25 @@ import {
   resolveAppAssetPath,
   validateNotifyPayload,
 } from './security.mjs';
+import {
+  MIN_WINDOW_HEIGHT,
+  MIN_WINDOW_WIDTH,
+  clampWindowBounds,
+  createDefaultShellState,
+  formatInPlayNotification,
+  formatLegacyAnomalyNotification,
+  formatNoticeNotification,
+  formatPulseNotification,
+  formatTicketNotification,
+  getApplicationMenuTemplate,
+  getTrayHideNotice,
+  getTrayMenuLabels,
+  isNotificationSilent,
+  loadShellState,
+  normalizeShellPreferences,
+  saveShellStateAtomic,
+  shouldShowNotification,
+} from './shellState.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -77,12 +97,9 @@ const notifiedIds = new Set();
 const anomalyCooldownByKey = new Map();
 const IN_PLAY_NOTIFY_COOLDOWN_MS = 15 * 60 * 1000;
 const LEGACY_ANOMALY_NOTIFY_COOLDOWN_MS = 10 * 60 * 1000;
-
-function shortCoin(sym) {
-  return String(sym || '')
-    .replace(/\/USDT(:USDT)?$/i, '')
-    .replace(/:USDT$/i, '');
-}
+let shellStateFilePath = '';
+let shellState = createDefaultShellState();
+let boundsSaveTimer = null;
 
 function shouldPassCooldown(key, cooldownMs) {
   const now = Date.now();
@@ -97,52 +114,6 @@ function shouldPassCooldown(key, cooldownMs) {
   return true;
 }
 
-function formatInPlayNotification(a) {
-  const d = a?.data || {};
-  const coin = shortCoin(a.symbol);
-  const dir = d.direction === 'short' ? 'short' : 'long';
-  const dirLabel = dir === 'short' ? '下行破位' : '上行突破';
-  const prefix = a.severity === 'HIGH' ? '强异动' : '异动启动';
-  const title = `${prefix} · ${coin} ${dirLabel}`;
-
-  const factors = Array.isArray(d.factors) ? d.factors : [];
-  const tags = [];
-  if (factors.includes('rvol') && Number(d.rvol) > 0) {
-    tags.push(`RVOL ${Number(d.rvol).toFixed(1)}×`);
-  }
-  if (factors.includes('rs_vs_btc')) {
-    const rs15 = Number(d.rs_vs_btc_15m_pct || 0);
-    const rs1h = Number(d.rs_vs_btc_1h_pct || 0);
-    const rs = Math.abs(rs15) >= Math.abs(rs1h) ? rs15 : rs1h;
-    const tf = Math.abs(rs15) >= Math.abs(rs1h) ? '15m' : '1h';
-    tags.push(`RS ${tf} ${rs >= 0 ? '+' : ''}${rs.toFixed(1)}%`);
-  }
-  if (factors.includes('box_breakout') || d.box_breakout) {
-    tags.push(`突破24h${dir === 'short' ? '低' : '高'}`);
-  }
-  if (factors.includes('oi_delta') && d.oi_ready) {
-    const oi = Number(d.oi_delta_pct || 0);
-    tags.push(`OI ${oi >= 0 ? '+' : ''}${oi.toFixed(1)}%`);
-  }
-  const price = Number(d.price || 0);
-  if (price > 0) {
-    tags.push(`现价 ${price < 1 ? price.toPrecision(4) : price.toFixed(price < 10 ? 3 : 2)}`);
-  }
-  return {
-    title,
-    body: tags.length > 0 ? tags.join(' · ') : `闭线多因子 ${dirLabel}`,
-  };
-}
-
-const PULSE_NOTIFY_TITLE = {
-  IMPULSE_UP: '大盘脉冲上攻',
-  IMPULSE_DOWN: '大盘脉冲下杀',
-  TRENDING_UP: '大盘延续上攻',
-  TRENDING_DOWN: '大盘延续下跌',
-  STRESS_UP: '大盘极端上攻',
-  STRESS_DOWN: '大盘极端下跌',
-};
-
 function pulseDirection(state) {
   if (state === 'IMPULSE_UP' || state === 'TRENDING_UP' || state === 'STRESS_UP') {
     return 'up';
@@ -151,6 +122,66 @@ function pulseDirection(state) {
     return 'down';
   }
   return '';
+}
+
+function persistShellState() {
+  if (!shellStateFilePath) return;
+  saveShellStateAtomic(shellStateFilePath, shellState);
+}
+
+function captureCurrentWindowBounds() {
+  if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isMinimized()) {
+    return;
+  }
+  const normal = mainWindow.getNormalBounds();
+  shellState = {
+    ...shellState,
+    windowBounds: {
+      x: Math.round(normal.x),
+      y: Math.round(normal.y),
+      width: Math.round(normal.width),
+      height: Math.round(normal.height),
+      isMaximized: mainWindow.isMaximized(),
+    },
+  };
+}
+
+function scheduleWindowStateSave() {
+  captureCurrentWindowBounds();
+  if (boundsSaveTimer) {
+    clearTimeout(boundsSaveTimer);
+  }
+  boundsSaveTimer = setTimeout(() => {
+    boundsSaveTimer = null;
+    persistShellState();
+  }, 250);
+}
+
+function persistWindowStateNow() {
+  if (boundsSaveTimer) {
+    clearTimeout(boundsSaveTimer);
+    boundsSaveTimer = null;
+  }
+  captureCurrentWindowBounds();
+  persistShellState();
+}
+
+function isMainWindowFocused() {
+  return Boolean(
+    mainWindow &&
+      !mainWindow.isDestroyed() &&
+      mainWindow.isVisible() &&
+      mainWindow.isFocused(),
+  );
+}
+
+function applyApplicationMenu() {
+  const template = getApplicationMenuTemplate(process.platform);
+  if (template) {
+    Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+  } else {
+    Menu.setApplicationMenu(null);
+  }
 }
 
 app.setName('Kairos');
@@ -334,8 +365,16 @@ async function callDaemon(pathname, method = 'POST') {
   }
 }
 
-function showNotification(id, title, body, symbol) {
+function showNotification(id, title, body, symbol, options = {}) {
   if (!Notification.isSupported()) return;
+  if (
+    !shouldShowNotification(shellState.preferences, {
+      isMainWindowFocused: isMainWindowFocused(),
+      bypassGate: Boolean(options.bypassGate),
+    })
+  ) {
+    return;
+  }
   if (id) {
     if (notifiedIds.has(id)) return;
     notifiedIds.add(id);
@@ -347,7 +386,7 @@ function showNotification(id, title, body, symbol) {
   const n = new Notification({
     title,
     body,
-    silent: false,
+    silent: isNotificationSilent(shellState.preferences, { silent: options.silent }),
   });
   n.on('click', () => {
     showMainWindow();
@@ -396,47 +435,24 @@ function connectDaemonNotifications() {
           lastPulseDir = nextDir;
 
           if (shouldNotify) {
-            const breadth =
-              nextDir === 'down'
-                ? Number(evt.pulse?.down_breadth_60s || 0)
-                : Number(evt.pulse?.up_breadth_60s || 0);
-            const med60 = Number(evt.pulse?.median_return_60s || 0);
-            const rawMovers =
-              nextDir === 'down'
-                ? evt.pulse?.snapshot?.laggards
-                : evt.pulse?.snapshot?.leaders;
-            const movers = Array.isArray(rawMovers)
-              ? rawMovers
-                  .filter((m) => m?.symbol && m.symbol.toUpperCase() !== 'MARKET')
-                  .slice(0, 3)
-              : [];
-            const topSym = movers.length > 0 ? movers[0].symbol : undefined;
-            const topLabels = movers
-              .map((m) => {
-                const coin = String(m.symbol)
-                  .replace(/\/USDT(:USDT)?$/i, '')
-                  .replace(/:USDT$/i, '');
-                const ret = Number(m.return_pct || 0);
-                return `${coin} ${ret >= 0 ? '+' : ''}${ret.toFixed(2)}%`;
-              })
-              .join(' · ');
-            const summary = `60s 中位 ${med60 >= 0 ? '+' : ''}${med60.toFixed(2)}% · 广度 ${(breadth * 100).toFixed(0)}%`;
+            const { title, body, symbol } = formatPulseNotification(
+              evt.pulse,
+              nextState,
+              nextDir,
+              shellState.preferences.locale,
+            );
             showNotification(
               `pulse:${nextState}:${evt.pulse?.updated_at || Date.now()}`,
-              `MarketPulse · ${PULSE_NOTIFY_TITLE[nextState] || nextState}`,
-              topLabels ? `${summary} | ${topLabels}` : summary,
-              topSym,
+              title,
+              body,
+              symbol,
             );
           }
         } else if (evt.type === 'ticket_updated' && evt.bundle?.ticket) {
           const t = evt.bundle.ticket;
           if (t.status === 'open') {
-            showNotification(
-              `ticket:${t.id}:${t.status}`,
-              `Decision Ticket · ${t.symbol}`,
-              `${t.direction.toUpperCase()} Grade ${t.grade} · ${t.playbook_id}`,
-              t.symbol,
-            );
+            const { title, body } = formatTicketNotification(t, shellState.preferences.locale);
+            showNotification(`ticket:${t.id}:${t.status}`, title, body, t.symbol);
           }
         } else if (evt.type === 'anomaly' && evt.anomaly) {
           const a = evt.anomaly;
@@ -450,7 +466,10 @@ function connectDaemonNotifications() {
               const barKey = a.data?.bar_close_ts || a.event_id || Math.floor(Date.now() / 60_000);
               const symKey = `in_play:${a.symbol}`;
               if (shouldPassCooldown(symKey, IN_PLAY_NOTIFY_COOLDOWN_MS)) {
-                const { title, body } = formatInPlayNotification(a);
+                const { title, body } = formatInPlayNotification(
+                  a,
+                  shellState.preferences.locale,
+                );
                 showNotification(`anomaly:${evType}:${a.symbol}:${barKey}`, title, body, a.symbol);
               }
             }
@@ -460,13 +479,14 @@ function connectDaemonNotifications() {
           ) {
             const symKey = `legacy:${evType}:${a.symbol}`;
             if (shouldPassCooldown(symKey, LEGACY_ANOMALY_NOTIFY_COOLDOWN_MS)) {
-              const coin = shortCoin(a.symbol);
-              const chg = Number(a.data?.change_pct || 0);
-              const detail = chg !== 0 ? `变动 ${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%` : evType;
+              const { title, body } = formatLegacyAnomalyNotification(
+                a,
+                shellState.preferences.locale,
+              );
               showNotification(
                 `anomaly:${a.event_id || `${evType}:${a.symbol}:${Math.floor(Date.now() / 60_000)}`}`,
-                `异动告警 · ${coin}`,
-                detail,
+                title,
+                body,
                 a.symbol,
               );
             }
@@ -477,12 +497,8 @@ function connectDaemonNotifications() {
             n.delivery_status !== 'suppressed' &&
             n.trigger_facts?.event_type !== 'in_play_breakout'
           ) {
-            showNotification(
-              `notice:${n.notice_id}`,
-              `Notice · ${n.symbol}`,
-              n.trigger_facts?.fact_summary || n.env?.box_state || 'Scene detected',
-              n.symbol,
-            );
+            const { title, body } = formatNoticeNotification(n, shellState.preferences.locale);
+            showNotification(`notice:${n.notice_id}`, title, body, n.symbol);
           }
         }
       } catch {
@@ -521,15 +537,16 @@ function showMainWindow() {
 }
 
 function createMainWindow() {
-  mainWindow = new BrowserWindow({
-    width: 1480,
-    height: 920,
-    minWidth: 1120,
-    minHeight: 700,
+  const restored = clampWindowBounds(shellState.windowBounds, screen);
+  const windowOpts = {
+    width: restored.width,
+    height: restored.height,
+    minWidth: MIN_WINDOW_WIDTH,
+    minHeight: MIN_WINDOW_HEIGHT,
     title: 'Kairos',
     icon: path.join(__dirname, 'tray-icon.png'),
     backgroundColor: '#141413',
-    autoHideMenuBar: true,
+    autoHideMenuBar: process.platform !== 'darwin',
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
@@ -537,38 +554,70 @@ function createMainWindow() {
       nodeIntegration: false,
       sandbox: true,
     },
-  });
-  mainWindow.setMenuBarVisibility(false);
+  };
+  if (typeof restored.x === 'number' && typeof restored.y === 'number') {
+    windowOpts.x = restored.x;
+    windowOpts.y = restored.y;
+  }
+
+  mainWindow = new BrowserWindow(windowOpts);
+  if (process.platform !== 'darwin') {
+    mainWindow.setMenuBarVisibility(false);
+  }
   attachNavigationGuards(mainWindow.webContents, (url) =>
     isTrustedUiUrl(url, trustedUiTarget),
   );
 
   mainWindow.once('ready-to-show', () => {
+    if (restored.isMaximized) {
+      mainWindow?.maximize();
+    }
     mainWindow?.show();
   });
 
+  mainWindow.on('resize', () => scheduleWindowStateSave());
+  mainWindow.on('move', () => scheduleWindowStateSave());
+  mainWindow.on('maximize', () => scheduleWindowStateSave());
+  mainWindow.on('unmaximize', () => scheduleWindowStateSave());
+
   mainWindow.on('close', (event) => {
+    persistWindowStateNow();
     if (!isQuitting) {
-      event.preventDefault();
-      mainWindow?.hide();
+      if (shellState.preferences.closeToTray) {
+        event.preventDefault();
+        mainWindow?.hide();
+        if (!shellState.trayNoticeShown) {
+          shellState = { ...shellState, trayNoticeShown: true };
+          persistShellState();
+          const notice = getTrayHideNotice(shellState.preferences.locale);
+          showNotification(
+            'shell:tray-hide-first-time',
+            notice.title,
+            notice.body,
+            undefined,
+            { bypassGate: true, silent: true },
+          );
+        }
+      } else {
+        isQuitting = true;
+        app.quit();
+      }
     }
   });
 
   mainWindow.loadURL(trustedUiTarget.url);
 }
 
-function createTray() {
-  const icon = createTrayIcon();
-  tray = new Tray(icon);
-  tray.setToolTip('Kairos');
-
+function updateTrayMenu() {
+  if (!tray) return;
+  const labels = getTrayMenuLabels(shellState.preferences.locale);
   const menu = Menu.buildFromTemplate([
     {
-      label: 'Open Kairos',
+      label: labels.open,
       click: () => showMainWindow(),
     },
     {
-      label: 'Sync Account Now',
+      label: labels.syncNow,
       click: async () => {
         if (mainWindow && !mainWindow.isDestroyed()) {
           mainWindow.webContents.send('kairos:trigger-sync');
@@ -579,15 +628,21 @@ function createTray() {
     },
     { type: 'separator' },
     {
-      label: 'Quit Kairos & Stop Daemon',
+      label: labels.quit,
       click: () => {
         isQuitting = true;
         app.quit();
       },
     },
   ]);
-
   tray.setContextMenu(menu);
+}
+
+function createTray() {
+  const icon = createTrayIcon();
+  tray = new Tray(icon);
+  tray.setToolTip('Kairos');
+  updateTrayMenu();
   tray.on('double-click', () => showMainWindow());
 }
 
@@ -672,6 +727,24 @@ ipcMain.on('kairos:set-zoom', (event, rawFactor) => {
     mainWindow.webContents.setZoomFactor(clamped);
   }
 });
+ipcMain.on('kairos:sync-preferences', (event, rawPrefs) => {
+  if (!isTrustedIpcSender(event)) return;
+  if (!rawPrefs || typeof rawPrefs !== 'object') return;
+  const prevLocale = shellState.preferences.locale;
+  const nextPrefs = normalizeShellPreferences(rawPrefs, shellState.preferences);
+  const changed =
+    nextPrefs.chimeEnabled !== shellState.preferences.chimeEnabled ||
+    nextPrefs.locale !== shellState.preferences.locale ||
+    nextPrefs.osNotificationsEnabled !== shellState.preferences.osNotificationsEnabled ||
+    nextPrefs.suppressWhenFocused !== shellState.preferences.suppressWhenFocused ||
+    nextPrefs.closeToTray !== shellState.preferences.closeToTray;
+  if (!changed) return;
+  shellState = { ...shellState, preferences: nextPrefs };
+  if (nextPrefs.locale !== prevLocale) {
+    updateTrayMenu();
+  }
+  persistShellState();
+});
 
 app.on('web-contents-created', (_event, contents) => {
   attachNavigationGuards(contents, (url) => isTrustedUiUrl(url, trustedUiTarget));
@@ -692,6 +765,8 @@ if (!singleLock) {
       }
       return net.fetch(pathToFileURL(filePath).href);
     });
+    shellStateFilePath = path.join(app.getPath('userData'), 'shell-state.json');
+    shellState = loadShellState(shellStateFilePath);
 
     try {
       deskConfig = await startDaemon();
@@ -701,7 +776,7 @@ if (!singleLock) {
       return;
     }
 
-    Menu.setApplicationMenu(null);
+    applyApplicationMenu();
     createTray();
     createMainWindow();
     connectDaemonNotifications();
@@ -724,6 +799,7 @@ if (!singleLock) {
     event.preventDefault();
     cleanupDone = true;
     isQuitting = true;
+    persistWindowStateNow();
     await stopDaemonGracefully();
     app.exit(0);
   });
