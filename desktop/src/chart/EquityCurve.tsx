@@ -28,6 +28,7 @@ export interface EquityCurveProps {
   height?: number;
   emptyHint?: string;
   walletSummary?: string;
+  onPointClick?: (point: EquityPoint) => void;
 }
 
 export default function EquityCurve({
@@ -35,6 +36,7 @@ export default function EquityCurve({
   height = 240,
   emptyHint,
   walletSummary,
+  onPointClick,
 }: EquityCurveProps) {
   const { t, locale } = useI18n();
   const resolvedEmptyHint = emptyHint ?? t('equity.emptyHint');
@@ -45,11 +47,14 @@ export default function EquityCurve({
   const walletRef = useRef<ISeriesApi<'Line'> | null>(null);
   const ddRef = useRef<ISeriesApi<'Area'> | null>(null);
   const timeSlotRef = useRef<HTMLSpanElement>(null);
+  const symbolSlotRef = useRef<HTMLSpanElement>(null);
   const bankrollSlotRef = useRef<HTMLSpanElement>(null);
   const walletSlotRef = useRef<HTMLSpanElement>(null);
   const pnlSlotRef = useRef<HTMLSpanElement>(null);
   const cumRSlotRef = useRef<HTMLSpanElement>(null);
   const ddSlotRef = useRef<HTMLSpanElement>(null);
+  const onPointClickRef = useRef(onPointClick);
+  onPointClickRef.current = onPointClick;
 
   const [mode, setMode] = useState<'equity' | 'drawdown'>('equity');
   const [theme, setTheme] = useState<ChartTheme>(() => readChartTheme());
@@ -94,6 +99,7 @@ export default function EquityCurve({
   const updateReadout = useCallback(
     (pt?: EquityPoint) => {
       const tEl = timeSlotRef.current;
+      const sEl = symbolSlotRef.current;
       const bEl = bankrollSlotRef.current;
       const wEl = walletSlotRef.current;
       const pEl = pnlSlotRef.current;
@@ -102,6 +108,7 @@ export default function EquityCurve({
       if (!tEl || !bEl || !wEl || !pEl || !rEl || !dEl) return;
       if (!pt) {
         tEl.textContent = '';
+        if (sEl) sEl.textContent = '';
         bEl.textContent = '';
         wEl.textContent = '';
         pEl.textContent = '';
@@ -110,6 +117,9 @@ export default function EquityCurve({
         return;
       }
       tEl.textContent = fmtDateTimeSec(pt.time);
+      if (sEl) {
+        sEl.textContent = pt.symbol ? pt.symbol.replace(/:USDT$/i, '') : '';
+      }
       bEl.textContent = t('equity.readoutBankroll', { value: fmtUsd(pt.bankroll_usd) });
       const hasWallet = pt.wallet_usd != null && Number.isFinite(pt.wallet_usd);
       wEl.textContent = t('equity.readoutWallet', {
@@ -232,7 +242,19 @@ export default function EquityCurve({
       updateReadoutRef.current(match);
     };
 
+    const onClick = (param: MouseEventParams<Time>) => {
+      const cb = onPointClickRef.current;
+      if (!cb || param.time == null) return;
+      const ts = Number(param.time);
+      const list = pointsRef.current;
+      const match = list.find((p) => p.time === ts);
+      if (match && (match.symbol || match.trade_id)) {
+        cb(match);
+      }
+    };
+
     chart.subscribeCrosshairMove(onCrosshair);
+    chart.subscribeClick(onClick);
 
     const ro = new ResizeObserver(() => {
       if (!containerRef.current || containerRef.current.clientWidth === 0) return;
@@ -246,6 +268,7 @@ export default function EquityCurve({
     return () => {
       ro.disconnect();
       chart.unsubscribeCrosshairMove(onCrosshair);
+      chart.unsubscribeClick(onClick);
       chart.remove();
       chartRef.current = null;
       bankrollRef.current = null;
@@ -437,15 +460,25 @@ export default function EquityCurve({
         style={{ borderColor: 'var(--border-hairline)' }}
       >
         <span ref={timeSlotRef} className="whitespace-nowrap" style={{ color: 'var(--text-muted)' }} />
+        <span ref={symbolSlotRef} className="whitespace-nowrap font-semibold" style={{ color: 'var(--accent-brand-text)' }} />
         <span ref={bankrollSlotRef} className="whitespace-nowrap" style={{ color: 'var(--text-primary)' }} />
         <span ref={walletSlotRef} className="whitespace-nowrap" style={{ color: 'var(--text-muted)' }} />
         <span ref={pnlSlotRef} className="whitespace-nowrap" style={{ color: 'var(--text-secondary)' }} />
         <span ref={cumRSlotRef} className="whitespace-nowrap" style={{ color: 'var(--text-secondary)' }} />
         <span ref={ddSlotRef} className="whitespace-nowrap" style={{ color: 'var(--pnl-neg)' }} />
+        {onPointClick ? (
+          <span className="ml-auto whitespace-nowrap text-[10px]" style={{ color: 'var(--text-muted)' }}>
+            {t('equity.clickHint')}
+          </span>
+        ) : null}
       </div>
 
       <div className="pt-2 pb-1">
-        <div ref={containerRef} style={{ height }} className="w-full" />
+        <div
+          ref={containerRef}
+          style={{ height }}
+          className={`w-full ${onPointClick ? 'cursor-pointer' : ''}`}
+        />
       </div>
     </section>
   );

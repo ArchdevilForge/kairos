@@ -17,6 +17,7 @@ import type {
   ReplayStateResponse,
   ScreenerResponse,
   StatsPayload,
+  StatsQueryFilters,
   Timeframe,
   TraderListResponse,
   TraderRecordsResponse,
@@ -677,10 +678,25 @@ export class DeskClient {
     });
   }
 
-  async getStats(signal?: AbortSignal): Promise<StatsPayload> {
-    const res = await this.request<StatsPayload>('/api/v1/stats', { signal });
+  async getStats(
+    filters?: StatsQueryFilters,
+    signal?: AbortSignal,
+  ): Promise<StatsPayload> {
+    const params: Record<string, string> = {};
+    if (filters?.from) params.from = filters.from;
+    if (filters?.to) params.to = filters.to;
+    if (filters?.symbol) params.symbol = filters.symbol;
+    if (filters?.direction) params.direction = filters.direction;
+    if (filters?.tag) params.tag = filters.tag;
+    if (filters?.source) params.source = filters.source;
+    const res = await this.request<StatsPayload>('/api/v1/stats', {
+      params: Object.keys(params).length > 0 ? params : undefined,
+      signal,
+    });
     return {
       ...res,
+      available_symbols: Array.isArray(res.available_symbols) ? res.available_symbols : [],
+      available_tags: Array.isArray(res.available_tags) ? res.available_tags : [],
       equity_curve: res.equity_curve ?? [],
       r_distribution: {
         ...res.r_distribution,

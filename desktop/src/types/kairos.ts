@@ -677,6 +677,18 @@ export interface SummaryReport {
   by_direction?: Record<string, GroupStats>;
 }
 
+export type StatsSource = 'live' | 'paper' | 'imported' | 'all';
+export type StatsDirectionFilter = '' | 'long' | 'short';
+
+export interface StatsQueryFilters {
+  from?: string;
+  to?: string;
+  symbol?: string;
+  direction?: StatsDirectionFilter;
+  tag?: string;
+  source?: StatsSource;
+}
+
 export interface EquityPoint {
   time: number;
   bankroll_usd: number;
@@ -684,6 +696,9 @@ export interface EquityPoint {
   trade_pnl_usd: number;
   cumulative_r: number;
   drawdown_pct: number;
+  trade_id?: string;
+  symbol?: string;
+  ticket_id?: string;
 }
 
 export interface WalletReconciliation {
@@ -735,6 +750,10 @@ export interface RBucket {
   max_r: number;
   count: number;
   net_pnl_usd: number;
+  sample_trade_id?: string;
+  sample_symbol?: string;
+  sample_ticket_id?: string;
+  sample_ts?: number;
 }
 
 export interface RDistribution {
@@ -767,6 +786,10 @@ export interface HourlyBucket {
   net_pnl_usd: number;
   mean_r: number;
   in_live_window: boolean;
+  sample_trade_id?: string;
+  sample_symbol?: string;
+  sample_ticket_id?: string;
+  sample_ts?: number;
 }
 
 export interface TagMetricRow {
@@ -783,6 +806,9 @@ export interface TagMetricRow {
 }
 
 export interface StatsPayload {
+  source?: StatsSource;
+  available_symbols?: string[];
+  available_tags?: string[];
   equity_curve: EquityPoint[];
   wallet_reconciliation: WalletReconciliation;
   summary: SummaryReport;
