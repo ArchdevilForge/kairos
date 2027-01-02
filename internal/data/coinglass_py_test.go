@@ -152,6 +152,7 @@ func TestFetchMarketCapMap_LivePython(t *testing.T) {
 	if decrypt == "" {
 		decrypt = filepath.Clean(filepath.Join(findKairosRoot(), "..", "coinglass-decrypt"))
 	}
+	//nolint:gosec // G703: live integration test checks operator-configured KAIROS_COINGLASS_DECRYPT directory
 	if _, err := os.Stat(filepath.Join(decrypt, "decrypt.py")); err != nil {
 		t.Skip("coinglass-decrypt not available; set KAIROS_COINGLASS_DECRYPT")
 	}

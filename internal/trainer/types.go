@@ -81,6 +81,8 @@ const (
 )
 
 // GateStopWidened is the new P0 code for widening stop loss while in a position.
+//
+//nolint:gosec // G101: gate reason code constant, not a credential
 const GateStopWidened = "GATE_STOP_WIDENED"
 
 // GateLiqTooClose is the pre-trade invariant failure when liquidation distance <= 2 * stop distance.

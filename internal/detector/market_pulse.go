@@ -1738,7 +1738,7 @@ func lookupPrice(points *mpPointRing, target, maxGap float64) (float64, bool) {
 	// Find the first index with p.ts > target (upper bound).
 	lo, hi := 0, points.count
 	for lo < hi {
-		mid := int(uint(lo+hi) >> 1)
+		mid := lo + (hi-lo)/2
 		if points.at(mid).ts <= target {
 			lo = mid + 1
 		} else {
@@ -1766,7 +1766,7 @@ func upsertPricePoint(ser *mpSymbolSeries, ts, price float64) {
 	// Binary search for the first logical index where int64(p.ts) >= sec.
 	lo, hi := 0, r.count
 	for lo < hi {
-		mid := int(uint(lo+hi) >> 1)
+		mid := lo + (hi-lo)/2
 		if int64(r.at(mid).ts) < sec {
 			lo = mid + 1
 		} else {

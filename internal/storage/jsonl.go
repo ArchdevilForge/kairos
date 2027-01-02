@@ -14,7 +14,8 @@ func appendJSONLLine(path string, v any) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	//nolint:gosec // G304: path is resolved from local storage configuration
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -24,6 +25,7 @@ func appendJSONLLine(path string, v any) error {
 }
 
 func scanJSONLLines(path string, maxTokenSize int, fn func(line string)) error {
+	//nolint:gosec // G304: path is resolved from local storage configuration
 	f, err := os.Open(path)
 	if err != nil {
 		return err

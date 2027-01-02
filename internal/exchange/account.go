@@ -23,9 +23,12 @@ const (
 	envBinanceReadonlyKey    = "BINANCE_READONLY_API_KEY"
 	envBinanceReadonlySecret = "BINANCE_READONLY_API_SECRET"
 	envBybitReadonlyKey      = "BYBIT_READONLY_API_KEY"
-	envBybitReadonlySecret   = "BYBIT_READONLY_API_SECRET"
-	envOKXReadonlyKey        = "OKX_READONLY_API_KEY"
-	envOKXReadonlySecret     = "OKX_READONLY_API_SECRET"
+	//nolint:gosec // G101: environment variable name, not a hardcoded credential
+	envBybitReadonlySecret = "BYBIT_READONLY_API_SECRET"
+	envOKXReadonlyKey      = "OKX_READONLY_API_KEY"
+	//nolint:gosec // G101: environment variable name, not a hardcoded credential
+	envOKXReadonlySecret = "OKX_READONLY_API_SECRET"
+	//nolint:gosec // G101: environment variable name, not a hardcoded credential
 	envOKXReadonlyPassphrase = "OKX_READONLY_API_PASSPHRASE"
 	envKairosProxy           = "KAIROS_PROXY"
 )
@@ -142,6 +145,7 @@ func updateSecretsEnv(updates map[string]string, deletes ...string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("secrets mkdir: %w", err)
 	}
+	//nolint:gosec // G302: dir is a directory requiring owner traverse (0o700)
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return fmt.Errorf("secrets dir chmod: %w", err)
 	}
@@ -376,6 +380,7 @@ func MaskAPIKey(key string) string {
 
 func parseEnvFile(path string) map[string]string {
 	out := make(map[string]string)
+	//nolint:gosec // G304: path is resolved from trusted local env file lookup
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return out

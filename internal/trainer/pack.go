@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/csv"
 	"encoding/hex"
@@ -124,32 +125,37 @@ func NewPackStore(baseDir string) *PackStore {
 	return &PackStore{BaseDir: baseDir}
 }
 
-// packDir validates packID, resolves its absolute path inside ps.BaseDir,
-// verifies path containment, and rejects symlinked pack directories.
-func (ps *PackStore) packDir(packID string) (string, error) {
+// openPackRoot validates packID, rejects symlinked pack directories, optionally
+// creates ps.BaseDir and the pack directory, and returns a path-confined *os.Root.
+func (ps *PackStore) openPackRoot(packID string, create bool) (*os.Root, error) {
 	if err := ValidatePackID(packID); err != nil {
-		return "", err
+		return nil, err
 	}
-	baseAbs, err := filepath.Abs(ps.BaseDir)
+	if create {
+		if err := os.MkdirAll(ps.BaseDir, 0o750); err != nil {
+			return nil, err
+		}
+	}
+	baseRoot, err := os.OpenRoot(ps.BaseDir)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	targetAbs, err := filepath.Abs(filepath.Join(baseAbs, packID))
-	if err != nil {
-		return "", err
-	}
-	rel, err := filepath.Rel(baseAbs, targetAbs)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) || strings.ContainsAny(rel, `/\`) {
-		return "", ErrInvalidPackID
-	}
-	if info, lstatErr := os.Lstat(targetAbs); lstatErr == nil {
+	defer func() { _ = baseRoot.Close() }()
+
+	if info, lstatErr := baseRoot.Lstat(packID); lstatErr == nil {
 		if info.Mode()&fs.ModeSymlink != 0 {
-			return "", fmt.Errorf("%w: symlink not allowed", ErrInvalidPackID)
+			return nil, fmt.Errorf("%w: symlink not allowed", ErrInvalidPackID)
 		}
 	} else if !errors.Is(lstatErr, fs.ErrNotExist) {
-		return "", lstatErr
+		return nil, lstatErr
 	}
-	return targetAbs, nil
+
+	if create {
+		if err := baseRoot.MkdirAll(packID, 0o750); err != nil {
+			return nil, err
+		}
+	}
+	return baseRoot.OpenRoot(packID)
 }
 
 // ListPacks enumerates all valid offline training packs on disk.
@@ -203,8 +209,8 @@ func (o *overflowLimitReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func openRegularFileNoFollow(path string) (*os.File, error) {
-	info, err := os.Lstat(path)
+func openRegularFileNoFollow(root *os.Root, name string) (*os.File, error) {
+	info, err := root.Lstat(name)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +220,7 @@ func openRegularFileNoFollow(path string) (*os.File, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("pack file must be a regular file")
 	}
-	f, err := os.OpenFile(path, os.O_RDONLY|openNoFollowFlag, 0)
+	f, err := root.OpenFile(name, os.O_RDONLY|openNoFollowFlag, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -234,8 +240,8 @@ func openRegularFileNoFollow(path string) (*os.File, error) {
 	return f, nil
 }
 
-func ensureNotSymlinkOrNonRegular(path string) error {
-	info, err := os.Lstat(path)
+func ensureNotSymlinkOrNonRegular(root *os.Root, name string) error {
+	info, err := root.Lstat(name)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -251,19 +257,37 @@ func ensureNotSymlinkOrNonRegular(path string) error {
 	return nil
 }
 
-func writeFileAtomic(dir, targetPath, tmpPattern string, writeFn func(*os.File) error) error {
-	if err := ensureNotSymlinkOrNonRegular(targetPath); err != nil {
+func createTempInRoot(root *os.Root, prefix string) (*os.File, string, error) {
+	var suffix [8]byte
+	for i := 0; i < 16; i++ {
+		if _, err := rand.Read(suffix[:]); err != nil {
+			return nil, "", err
+		}
+		tmpName := fmt.Sprintf("%s.%s.tmp", prefix, hex.EncodeToString(suffix[:]))
+		f, err := root.OpenFile(tmpName, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				continue
+			}
+			return nil, "", err
+		}
+		return f, tmpName, nil
+	}
+	return nil, "", fmt.Errorf("failed to create temporary file in pack directory")
+}
+
+func writeFileAtomic(root *os.Root, targetName, tmpPrefix string, writeFn func(*os.File) error) error {
+	if err := ensureNotSymlinkOrNonRegular(root, targetName); err != nil {
 		return err
 	}
-	tmpFile, err := os.CreateTemp(dir, tmpPattern)
+	tmpFile, tmpName, err := createTempInRoot(root, tmpPrefix)
 	if err != nil {
 		return err
 	}
-	tmpPath := tmpFile.Name()
 	cleanup := true
 	defer func() {
 		if cleanup {
-			_ = os.Remove(tmpPath)
+			_ = root.Remove(tmpName)
 		}
 	}()
 
@@ -274,13 +298,13 @@ func writeFileAtomic(dir, targetPath, tmpPattern string, writeFn func(*os.File) 
 	if err := tmpFile.Close(); err != nil {
 		return err
 	}
-	if err := os.Chmod(tmpPath, 0o644); err != nil {
+	if err := root.Chmod(tmpName, 0o600); err != nil {
 		return err
 	}
-	if err := ensureNotSymlinkOrNonRegular(targetPath); err != nil {
+	if err := ensureNotSymlinkOrNonRegular(root, targetName); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpPath, targetPath); err != nil {
+	if err := root.Rename(tmpName, targetName); err != nil {
 		return err
 	}
 	cleanup = false
@@ -327,11 +351,13 @@ func validateBinanceVisionParams(rawSymbol, tf, yearMonth string) (string, strin
 
 // ReadManifest loads manifest.json for a pack.
 func (ps *PackStore) ReadManifest(packID string) (PackManifest, error) {
-	packDir, err := ps.packDir(packID)
+	packRoot, err := ps.openPackRoot(packID, false)
 	if err != nil {
 		return PackManifest{}, err
 	}
-	f, err := openRegularFileNoFollow(filepath.Join(packDir, "manifest.json"))
+	defer func() { _ = packRoot.Close() }()
+
+	f, err := openRegularFileNoFollow(packRoot, "manifest.json")
 	if err != nil {
 		return PackManifest{}, err
 	}
@@ -353,26 +379,26 @@ func (ps *PackStore) ReadManifest(packID string) (PackManifest, error) {
 
 // SavePack writes scenarios.jsonl.gz and manifest.json atomically with SHA-256 verification.
 func (ps *PackStore) SavePack(manifest PackManifest, scenarios []Scenario) (PackManifest, error) {
-	packDir, err := ps.packDir(manifest.PackID)
+	packRoot, err := ps.openPackRoot(manifest.PackID, true)
 	if err != nil {
 		return PackManifest{}, err
 	}
-	if err := os.MkdirAll(packDir, 0o755); err != nil {
-		return PackManifest{}, err
-	}
+	defer func() { _ = packRoot.Close() }()
 
-	scenPath := filepath.Join(packDir, "scenarios.jsonl.gz")
-	manifestPath := filepath.Join(packDir, "manifest.json")
-	if err := ensureNotSymlinkOrNonRegular(scenPath); err != nil {
+	const (
+		scenName     = "scenarios.jsonl.gz"
+		manifestName = "manifest.json"
+	)
+	if err := ensureNotSymlinkOrNonRegular(packRoot, scenName); err != nil {
 		return PackManifest{}, err
 	}
-	if err := ensureNotSymlinkOrNonRegular(manifestPath); err != nil {
+	if err := ensureNotSymlinkOrNonRegular(packRoot, manifestName); err != nil {
 		return PackManifest{}, err
 	}
 
 	hasher := sha256.New()
 	counts := make(map[ScenarioBucket]int)
-	if err := writeFileAtomic(packDir, scenPath, "scenarios.jsonl.gz.*.tmp", func(f *os.File) error {
+	if err := writeFileAtomic(packRoot, scenName, scenName, func(f *os.File) error {
 		mw := io.MultiWriter(f, hasher)
 		gz := gzip.NewWriter(mw)
 		enc := json.NewEncoder(gz)
@@ -400,7 +426,7 @@ func (ps *PackStore) SavePack(manifest PackManifest, scenarios []Scenario) (Pack
 	if err != nil {
 		return PackManifest{}, err
 	}
-	if err := writeFileAtomic(packDir, manifestPath, "manifest.json.*.tmp", func(f *os.File) error {
+	if err := writeFileAtomic(packRoot, manifestName, manifestName, func(f *os.File) error {
 		_, writeErr := f.Write(mBytes)
 		return writeErr
 	}); err != nil {
@@ -411,10 +437,12 @@ func (ps *PackStore) SavePack(manifest PackManifest, scenarios []Scenario) (Pack
 
 // LoadScenarios reads all scenarios from a pack's scenarios.jsonl.gz file.
 func (ps *PackStore) LoadScenarios(packID string) ([]Scenario, error) {
-	packDir, err := ps.packDir(packID)
+	packRoot, err := ps.openPackRoot(packID, false)
 	if err != nil {
 		return nil, err
 	}
+	defer func() { _ = packRoot.Close() }()
+
 	manifest, err := ps.ReadManifest(packID)
 	if err != nil {
 		return nil, err
@@ -424,8 +452,7 @@ func (ps *PackStore) LoadScenarios(packID string) ([]Scenario, error) {
 		return nil, fmt.Errorf("invalid pack manifest sha256")
 	}
 
-	scenPath := filepath.Join(packDir, "scenarios.jsonl.gz")
-	f, err := openRegularFileNoFollow(scenPath)
+	f, err := openRegularFileNoFollow(packRoot, "scenarios.jsonl.gz")
 	if err != nil {
 		return nil, err
 	}
@@ -530,7 +557,7 @@ func ParseBinanceVisionZip(rawZip []byte) ([]types.Candle, error) {
 		if !strings.HasSuffix(strings.ToLower(f.Name), ".csv") {
 			continue
 		}
-		if f.UncompressedSize64 > uint64(maxZipEntryUncompressedBytes) {
+		if maxZipEntryUncompressedBytes > 0 && f.UncompressedSize64 > uint64(maxZipEntryUncompressedBytes) {
 			return nil, fmt.Errorf("zip entry %q exceeds maximum uncompressed size of %d bytes", f.Name, maxZipEntryUncompressedBytes)
 		}
 		remainingTotal := maxZipTotalUncompressedBytes - totalUncompressed

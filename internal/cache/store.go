@@ -53,6 +53,7 @@ func Open(path string) (*Store, error) {
 			return nil, fmt.Errorf("cache mkdir %s: %w", dir, err)
 		}
 		if dir != "." && dir != string(filepath.Separator) {
+			//nolint:gosec // G302: dir is a directory requiring owner traverse (0o700)
 			if err := os.Chmod(dir, 0o700); err != nil {
 				return nil, fmt.Errorf("cache chmod %s: %w", dir, err)
 			}
@@ -502,19 +503,26 @@ func (s *Store) migrateOpenPositionsPK(ctx context.Context, hasExchange bool) er
 		return fmt.Errorf("cache migrate open_positions create: %w", err)
 	}
 
-	exExpr := "'binance'"
-	if hasExchange {
-		exExpr = "CASE WHEN exchange = '' THEN 'binance' ELSE exchange END"
-	}
-	copySQL := fmt.Sprintf(`
+	copySQL := `
 		INSERT OR REPLACE INTO open_positions_new (
 			exchange, symbol, position_side, margin_mode, leverage, qty,
 			entry_price, mark_price, unrealized_pnl, liq_price, isolated_wallet, updated_at
 		)
-		SELECT %s, symbol, position_side, margin_mode, leverage, qty,
+		SELECT 'binance', symbol, position_side, margin_mode, leverage, qty,
 			entry_price, mark_price, unrealized_pnl, liq_price, isolated_wallet, updated_at
 		FROM open_positions;
-	`, exExpr)
+	`
+	if hasExchange {
+		copySQL = `
+			INSERT OR REPLACE INTO open_positions_new (
+				exchange, symbol, position_side, margin_mode, leverage, qty,
+				entry_price, mark_price, unrealized_pnl, liq_price, isolated_wallet, updated_at
+			)
+			SELECT CASE WHEN exchange = '' THEN 'binance' ELSE exchange END, symbol, position_side, margin_mode, leverage, qty,
+				entry_price, mark_price, unrealized_pnl, liq_price, isolated_wallet, updated_at
+			FROM open_positions;
+		`
+	}
 	if _, err := tx.ExecContext(ctx, copySQL); err != nil {
 		return fmt.Errorf("cache migrate open_positions copy: %w", err)
 	}
@@ -650,6 +658,7 @@ func (s *Store) GetKlinesForSource(ctx context.Context, symbol, tf, source strin
 		clauses = append(clauses, "time_sec < ?")
 		args = append(args, beforeSec)
 	}
+	//nolint:gosec // G202: clauses contains only static parameterized predicates
 	q := `SELECT time_sec, open, high, low, close, volume, quote_vol FROM klines WHERE ` + strings.Join(clauses, " AND ")
 	if source == "" {
 		q += ` GROUP BY time_sec`
@@ -680,6 +689,7 @@ func (s *Store) GetKlinesUpToForSource(ctx context.Context, symbol, tf, source s
 		clauses = append(clauses, "source = ?")
 		args = append(args, source)
 	}
+	//nolint:gosec // G202: clauses contains only static parameterized predicates
 	q := `SELECT time_sec, open, high, low, close, volume, quote_vol FROM klines WHERE ` + strings.Join(clauses, " AND ")
 	if source == "" {
 		q += ` GROUP BY time_sec`
@@ -707,6 +717,7 @@ func (s *Store) GetKlinesRangeForSource(ctx context.Context, symbol, tf, source 
 		clauses = append(clauses, "source = ?")
 		args = append(args, source)
 	}
+	//nolint:gosec // G202: clauses contains only static parameterized predicates
 	q := `SELECT time_sec, open, high, low, close, volume, quote_vol FROM klines WHERE ` + strings.Join(clauses, " AND ")
 	if source == "" {
 		q += ` GROUP BY time_sec`
@@ -1025,6 +1036,7 @@ func (s *Store) listTradeFills(ctx context.Context, exchange, symbol string, opt
 		commission, commission_asset, realized_pnl, time_ms, trade_id
 		FROM trade_fills`
 	if len(clauses) > 0 {
+		//nolint:gosec // G202: clauses contains only static parameterized predicates
 		q += " WHERE " + strings.Join(clauses, " AND ")
 	}
 	if opt.NewestFirst {
@@ -1104,6 +1116,7 @@ func (s *Store) ListTradeFillsByTradeIDsForExchange(ctx context.Context, exchang
 		for _, id := range chunk {
 			args = append(args, id)
 		}
+		//nolint:gosec // G202: placeholders contains only generated "?" parameter markers
 		rows, err := s.readDB.QueryContext(ctx, `
 			SELECT exchange, fill_id, order_id, symbol, side, position_side, price, qty, quote_qty,
 				commission, commission_asset, realized_pnl, time_ms, trade_id
@@ -1411,6 +1424,7 @@ func (s *Store) listSyncedTrades(ctx context.Context, exchange, symbol string, o
 		status, linked_ticket_id, gate_code
 		FROM synced_trades`
 	if len(clauses) > 0 {
+		//nolint:gosec // G202: clauses contains only static parameterized predicates
 		q += " WHERE " + strings.Join(clauses, " AND ")
 	}
 	q += " ORDER BY entry_time_ms DESC, id DESC"
@@ -1504,6 +1518,7 @@ func (s *Store) ListSyncedTradesByLinkedTicketsForExchange(ctx context.Context, 
 		for _, id := range chunk {
 			args = append(args, id)
 		}
+		//nolint:gosec // G202: placeholders contains only generated "?" parameter markers
 		rows, err := s.readDB.QueryContext(ctx, `
 			SELECT exchange, id, symbol, direction, position_side, margin_mode, leverage,
 				entry_price, exit_price, qty, entry_time_ms, exit_time_ms,

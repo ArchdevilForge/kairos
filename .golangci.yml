@@ -7,6 +7,7 @@ linters:
   default: none
   enable:
     - errcheck
+    - gosec
     - govet
     - ineffassign
     - staticcheck
@@ -17,6 +18,13 @@ linters:
       - linters:
           - errcheck
         path: _test\.go
+      # Test fixtures intentionally use dummy API keys, relaxed temp directory/file
+      # permissions, test paths, deterministic math/rand seeds, integer conversions
+      # on small test slices, and unchecked test helper writes.
+      - linters:
+          - gosec
+        path: _test\.go
+        text: "G101|G104|G115|G301|G302|G304|G306|G404"
       - linters:
           - errcheck
         path: internal/engine/pipeline\.go

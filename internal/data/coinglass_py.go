@@ -37,6 +37,7 @@ func fetchCoinGlassViaPython(ctx context.Context, path string, params map[string
 
 	python := resolveCoinGlassPython(decryptRoot)
 	paramStr := encodeCoinGlassParams(params)
+	//nolint:gosec // G204: python and script paths are resolved from local configuration without shell interpolation
 	cmd := exec.CommandContext(ctx, python, script, "--path", path, "--params", paramStr, "--timeout", fmt.Sprintf("%d", int(timeout.Seconds())))
 	cmd.Env = buildCoinGlassPythonEnv(decryptRoot)
 
@@ -94,6 +95,7 @@ func coinGlassUsePython() bool {
 
 func resolveCoinGlassDecryptRoot() string {
 	if p := strings.TrimSpace(os.Getenv(envCoinGlassDecrypt)); p != "" {
+		//nolint:gosec // G703: KAIROS_COINGLASS_DECRYPT is an operator-configured local checkout directory
 		if st, err := os.Stat(filepath.Join(p, "decrypt.py")); err == nil && !st.IsDir() {
 			return p
 		}

@@ -82,7 +82,7 @@ func (r *pricePointRing) insertSorted(p pricePoint) {
 	// Upper bound on p.ts so duplicate timestamps keep newer points last.
 	lo, hi := 0, r.count
 	for lo < hi {
-		mid := int(uint(lo+hi) >> 1)
+		mid := lo + (hi-lo)/2
 		if r.at(mid).ts <= p.ts {
 			lo = mid + 1
 		} else {
@@ -113,7 +113,7 @@ func (r *pricePointRing) lookupAtOrBefore(targetTime float64) (float64, bool) {
 	}
 	lo, hi := 0, r.count
 	for lo < hi {
-		mid := int(uint(lo+hi) >> 1)
+		mid := lo + (hi-lo)/2
 		if r.at(mid).ts <= targetTime {
 			lo = mid + 1
 		} else {

@@ -58,6 +58,7 @@ func (s *jsonlSyncState) sync(path string, reset func(), onLine func(line string
 	// last parsed byte offset. Same-size mtime changes or shrinkage rebuild.
 	incremental := s.loaded && s.fileInfo != nil && os.SameFile(s.fileInfo, info) && info.Size() > s.offset
 
+	//nolint:gosec // G304: path is a trusted internal storage journal path
 	f, err := os.Open(path)
 	if os.IsNotExist(err) {
 		reset()
@@ -169,7 +170,8 @@ func appendJSONLLineWithStat(path string, v any) (int64, os.FileInfo, error) {
 		return 0, nil, err
 	}
 	buf := append(line, '\n')
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	//nolint:gosec // G304: path is a trusted internal storage journal path
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return 0, nil, err
 	}

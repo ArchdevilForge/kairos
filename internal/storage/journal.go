@@ -66,7 +66,7 @@ func (j *Journal) SetMetadata(m ResearchMeta) {
 // NewJournal opens or creates the trading journal.
 func NewJournal(cfg types.StorageConfig) (*Journal, error) {
 	dir := Dir(cfg)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("journal mkdir: %w", err)
 	}
 	return &Journal{path: JournalPath(cfg)}, nil
@@ -1124,7 +1124,12 @@ func DetectGitSHA() string {
 		}
 	}
 	// Dev fallback: read .git/HEAD one level up from the working dir.
-	raw, err := os.ReadFile(filepath.Join("..", ".git", "HEAD"))
+	gitRoot, err := os.OpenRoot(filepath.Join("..", ".git"))
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = gitRoot.Close() }()
+	raw, err := gitRoot.ReadFile("HEAD")
 	if err != nil {
 		return ""
 	}
@@ -1132,11 +1137,12 @@ func DetectGitSHA() string {
 	if !strings.HasPrefix(ref, "ref: ") {
 		return ref[:min(len(ref), 12)]
 	}
-	b, err := os.ReadFile(filepath.Join("..", ".git", strings.TrimPrefix(ref, "ref: ")))
+	b, err := gitRoot.ReadFile(strings.TrimPrefix(ref, "ref: "))
 	if err != nil {
 		return ""
 	}
-	return strings.TrimSpace(string(b))[:12]
+	sha := strings.TrimSpace(string(b))
+	return sha[:min(len(sha), 12)]
 }
 
 // ConfigHashOf returns a short sha256 fingerprint of the marshaled config —

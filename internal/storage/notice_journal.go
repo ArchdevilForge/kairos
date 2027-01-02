@@ -49,7 +49,7 @@ type NoticeJournal struct {
 // NewNoticeJournal opens or creates the notice journal directory and handle.
 func NewNoticeJournal(cfg types.StorageConfig) (*NoticeJournal, error) {
 	dir := Dir(cfg)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("notice journal mkdir: %w", err)
 	}
 	return &NoticeJournal{path: NoticeJournalPath(cfg)}, nil
@@ -57,7 +57,7 @@ func NewNoticeJournal(cfg types.StorageConfig) (*NoticeJournal, error) {
 
 // NewNoticeJournalAt opens a NoticeJournal at an explicit file path (for CLI/research/tests).
 func NewNoticeJournalAt(path string) (*NoticeJournal, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return nil, fmt.Errorf("notice journal mkdir: %w", err)
 	}
 	return &NoticeJournal{path: path}, nil
