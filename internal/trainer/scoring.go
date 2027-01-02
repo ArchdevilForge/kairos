@@ -120,7 +120,7 @@ func EvaluatePreReveal(
 	var warnings []string
 
 	// Build machine CycleMap strictly from closed history up to CursorTS (zero future info).
-	symCycle := BuildCycleMapWarmed(sc.Symbol, sc.CursorTS, sc.BarsByTF)
+	symCycle := BuildCycleMapWarmed(sc.Symbol, sc.CursorTS, types.MarketPhase(sc.LegacySeason), sc.BarsByTF)
 
 	// 1. Sequence compliance check (Kairos mode enforces Context -> Setup -> Trigger).
 	sSeq := 1.0
@@ -253,7 +253,7 @@ func EvaluateReveal(
 	blockProgress, blockSize int,
 ) (RevealResult, int) {
 	// 1. Machine Ground Truth (warmed CycleMap + LeaderPullback with doctrine_fail vs data_missing split).
-	symCycle := BuildCycleMapWarmed(sc.Symbol, sc.CursorTS, sc.BarsByTF)
+	symCycle := BuildCycleMapWarmed(sc.Symbol, sc.CursorTS, types.MarketPhase(sc.LegacySeason), sc.BarsByTF)
 	mktCycle := symCycle // fallback when market benchmark symbol bars aren't embedded separately
 	if sc.Benchmark.UpBreadth >= 0.60 {
 		mktCycle.PrimaryDirection = types.CycleDirectionUp
@@ -521,30 +521,32 @@ func EvaluateReveal(
 	blockReady := blockSize > 0 && blockProgress >= blockSize && (blockProgress%blockSize == 0)
 
 	gt := MachineGroundTruth{
-		ActualSymbol:         sc.Symbol,
-		ActualCursorTS:       sc.CursorTS,
-		Bucket:               sc.Bucket,
-		IsOwnTrade:           sc.IsOwnTrade,
-		OwnTradeNote:         sc.OwnTradeNote,
-		MarketCycle:          mktCycle,
-		SymbolCycle:          symCycle,
-		PlaybookGrade:        string(pbHistorical.Grade),
-		PlaybookMatched:      pbHistorical.Matched,
-		PlaybookDirection:    pbHistorical.Direction,
-		PlaybookTradeClass:   pbHistorical.TradeClass,
-		DoctrineFailures:     doctrineFails,
-		DataMissingFailures:  dataMissingFails,
-		PlaybookReasons:      pbHistorical.Reasons,
-		PlaybookWarnings:     pbHistorical.Warnings,
-		MechanicalNetR:       roundTo(mechOut.NetR, 3),
-		PolicyWaveNetR:       roundTo(waveRes.NetR(), 3),
-		UserPlanNetR:         userNetR,
-		MFE:                  roundTo(userOut.MFE, 2),
-		MAE:                  roundTo(userOut.MAE, 2),
-		MaxRealizableR:       roundTo(userOut.MaxRealizableR, 2),
-		StopHitFirst:         userOut.StopHitFirst,
-		TargetHitFirst:       userOut.TargetHitFirst,
-		MachineFalseNegative: machineFN,
+		ActualSymbol:             sc.Symbol,
+		ActualCursorTS:           sc.CursorTS,
+		Bucket:                   sc.Bucket,
+		IsOwnTrade:               sc.IsOwnTrade,
+		OwnTradeNote:             sc.OwnTradeNote,
+		MarketCycle:              mktCycle,
+		SymbolCycle:              symCycle,
+		LegacyClimate:            sc.LegacySeason,
+		LegacyClimateDisplayOnly: true, // NEVER grants directional permission
+		PlaybookGrade:            string(pbHistorical.Grade),
+		PlaybookMatched:          pbHistorical.Matched,
+		PlaybookDirection:        pbHistorical.Direction,
+		PlaybookTradeClass:       pbHistorical.TradeClass,
+		DoctrineFailures:         doctrineFails,
+		DataMissingFailures:      dataMissingFails,
+		PlaybookReasons:          pbHistorical.Reasons,
+		PlaybookWarnings:         pbHistorical.Warnings,
+		MechanicalNetR:           roundTo(mechOut.NetR, 3),
+		PolicyWaveNetR:           roundTo(waveRes.NetR(), 3),
+		UserPlanNetR:             userNetR,
+		MFE:                      roundTo(userOut.MFE, 2),
+		MAE:                      roundTo(userOut.MAE, 2),
+		MaxRealizableR:           roundTo(userOut.MaxRealizableR, 2),
+		StopHitFirst:             userOut.StopHitFirst,
+		TargetHitFirst:           userOut.TargetHitFirst,
+		MachineFalseNegative:     machineFN,
 	}
 
 	// Hide single-drill NetR until block end (iron-clad anti-outcome-bias rule),

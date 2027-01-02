@@ -286,10 +286,13 @@ func TestFullStageGatedFlowDualLedgerAndToxicWinFreeze(t *testing.T) {
 		t.Fatalf("expected GATE_STOP_WIDENED in P0 codes: %+v", committed.ProcessPreReveal.P0Codes)
 	}
 
-	// Reveal: verify FutureBars populated.
+	// Reveal: verify LegacyClimateDisplayOnly=true and FutureBars populated.
 	rev, err := svc.Reveal(ctx, d1.AttemptID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if !rev.GroundTruth.LegacyClimateDisplayOnly {
+		t.Fatalf("LegacyClimateDisplayOnly MUST be true")
 	}
 	if len(rev.FutureBars5m) == 0 {
 		t.Fatalf("expected future bars on reveal")
@@ -372,6 +375,7 @@ func TestWrongSideStopTargetRiskGatesAndRevealConsistency(t *testing.T) {
 		Bucket:       BucketChopPass,
 		ATR15mPct:    1.0,
 		FutureBars5m: fwd,
+		LegacySeason: "WINTER",
 	}
 
 	preBadStop, prevBadStop := EvaluatePreReveal(DrillModeNaked, sc, p, nil, nil, CommitRequest{

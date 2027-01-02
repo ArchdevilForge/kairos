@@ -219,49 +219,18 @@ func TestBybitStockPerpBarsBootstrapAndStatsBySymbol(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ws read ack: %v", err)
 	}
-	var rawMap map[string]any
-	if err := json.Unmarshal(rawAck, &rawMap); err != nil {
-		t.Fatalf("decode ws ack map: %v", err)
-	}
-	if _, hasSymbol := rawMap["symbol"]; hasSymbol {
-		t.Fatalf("ws ack must not echo legacy top-level symbol: %s", string(rawAck))
-	}
-	if _, hasTFs := rawMap["tfs"]; hasTFs {
-		t.Fatalf("ws ack must not echo legacy top-level tfs: %s", string(rawAck))
-	}
 	var ack struct {
-		Type string `json:"type"`
-		Subs []struct {
+		Type   string `json:"type"`
+		Symbol string `json:"symbol"`
+		Subs   []struct {
 			Symbol string `json:"symbol"`
 		} `json:"subs"`
 	}
 	if err := json.Unmarshal(rawAck, &ack); err != nil {
 		t.Fatalf("decode ws ack: %v", err)
 	}
-	if ack.Type != "subscribed" || len(ack.Subs) != 2 || ack.Subs[0].Symbol != "NVDA/USDT:USDT" || ack.Subs[1].Symbol != "AMDSTOCK/USDT:USDT" {
+	if ack.Type != "subscribed" || ack.Symbol != "NVDA/USDT:USDT" || len(ack.Subs) != 2 || ack.Subs[1].Symbol != "AMDSTOCK/USDT:USDT" {
 		t.Fatalf("expected WS alias resolution to NVDA & AMDSTOCK, got %+v (raw=%s)", ack, string(rawAck))
-	}
-
-	// Legacy top-level {symbol, tfs} payload without subs must not subscribe.
-	legacyPayload := `{"type":"subscribe","symbol":"NVDA/USDT:USDT","tfs":["5m"]}`
-	if err := wsConn.Write(wsCtx, websocket.MessageText, []byte(legacyPayload)); err != nil {
-		t.Fatalf("ws write legacy subscribe: %v", err)
-	}
-	_, rawLegacyAck, err := wsConn.Read(wsCtx)
-	if err != nil {
-		t.Fatalf("ws read legacy ack: %v", err)
-	}
-	ack = struct {
-		Type string `json:"type"`
-		Subs []struct {
-			Symbol string `json:"symbol"`
-		} `json:"subs"`
-	}{}
-	if err := json.Unmarshal(rawLegacyAck, &ack); err != nil {
-		t.Fatalf("decode legacy ws ack: %v", err)
-	}
-	if ack.Type != "subscribed" || len(ack.Subs) != 0 {
-		t.Fatalf("expected legacy subscribe payload to result in empty subs, got %+v (raw=%s)", ack, string(rawLegacyAck))
 	}
 }
 

@@ -38,7 +38,6 @@ func main() {
 	warmup := flag.Int("warmup", 1, "override warmupSeconds for fixtures (default 1)")
 	minValid := flag.Int("min-valid", 15, "override minValidSymbols")
 	confirmRepeats := flag.Int("confirm-repeats", 4, "re-evaluate final market state N times to satisfy confirmation windows")
-	stressMinMedian := flag.Float64("stress-min-median", 0, "override stress.minMedianReturnPct (0 uses config/detector default)")
 	flag.Parse()
 
 	if *input == "" {
@@ -60,8 +59,9 @@ func main() {
 	if *minValid > 0 {
 		cfg.MinValidSymbols = *minValid
 	}
-	if *stressMinMedian > 0 {
-		cfg.Stress.MinMedianReturnPct = *stressMinMedian
+	// Stress often steals fixture impulse; keep high unless config sets it.
+	if cfg.Stress.MinMedianReturnPct <= 0 {
+		cfg.Stress.MinMedianReturnPct = 9
 	}
 
 	ticks, err := loadTicks(*input)

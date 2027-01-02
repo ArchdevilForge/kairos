@@ -65,12 +65,12 @@ func (c *Classifier) ClassifyNode(symbol string, s Series) types.CycleNode {
 }
 
 // ClassifyMap classifies each series and builds hierarchy.
-func (c *Classifier) ClassifyMap(symbol string, asOfUnix int64, series []Series) types.CycleMap {
+func (c *Classifier) ClassifyMap(symbol string, asOfUnix int64, legacy types.MarketPhase, series []Series) types.CycleMap {
 	nodes := make(map[string]types.CycleNode, len(series))
 	for _, s := range series {
 		nodes[s.Timeframe] = c.ClassifyNode(symbol, s)
 	}
-	return BuildMap(asOfUnix, nodes)
+	return BuildMap(asOfUnix, legacy, nodes)
 }
 
 func classifyRaw(s Series) types.CycleNode {

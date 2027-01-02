@@ -9,6 +9,7 @@ func TestCycleMap_JSONRoundTrip_SchemaVersion(t *testing.T) {
 	orig := CycleMap{
 		SchemaVersion: CycleMapSchemaVersion,
 		AsOfUnix:      1_700_000_000,
+		LegacyClimate: MarketPhaseWinter,
 		Nodes: map[string]CycleNode{
 			"1d": {
 				SchemaVersion: CycleNodeSchemaVersion,
@@ -47,11 +48,18 @@ func TestCycleMap_JSONRoundTrip_SchemaVersion(t *testing.T) {
 	if decoded.SchemaVersion != CycleMapSchemaVersion {
 		t.Fatalf("schema_version=%q", decoded.SchemaVersion)
 	}
+	if decoded.LegacyClimate != MarketPhaseWinter {
+		t.Fatalf("legacy_climate=%q", decoded.LegacyClimate)
+	}
 	if decoded.Nodes["1d"].Direction != CycleDirectionDown || decoded.Nodes["1d"].Phase != WavePhaseSummer {
 		t.Fatalf("1d node=%+v", decoded.Nodes["1d"])
 	}
 	if decoded.TradeClass != TradeClassCounterTrendLong {
 		t.Fatalf("trade_class=%q", decoded.TradeClass)
+	}
+	// ponytail: freeze — winter climate must not imply short trade class by itself
+	if decoded.TradeClass == TradeClassAlignedShort && decoded.LegacyClimate == MarketPhaseWinter {
+		t.Fatal("winter climate alone must not encode aligned short")
 	}
 }
 

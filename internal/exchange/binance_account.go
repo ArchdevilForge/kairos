@@ -466,6 +466,7 @@ func (c *BinanceAccountClient) SyncToCache(
 	for _, fetchErr := range []error{acctErr, risksErr, incomeErr} {
 		if fetchErr != nil {
 			_ = store.SetExchangeMeta(ctx, ex, "sync_error", fetchErr.Error())
+			_ = store.SetAccountMeta(ctx, "sync_error", fetchErr.Error())
 			return nil, fetchErr
 		}
 	}

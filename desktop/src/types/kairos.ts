@@ -120,6 +120,7 @@ export interface CycleNode {
 export interface CycleMap {
   schema_version: string;
   as_of_unix: number;
+  legacy_climate: string;
   nodes: Record<string, CycleNode>;
   primary_direction: CycleDirection;
   alignment: CycleAlignment;
@@ -853,7 +854,8 @@ export type WsEvent =
     }
   | {
       type: 'subscribed';
-      subs: Array<{ symbol: string; tfs: Timeframe[] }>;
+      symbol: string;
+      tfs: Timeframe[];
     }
   | {
       type: 'error';
@@ -1078,6 +1080,8 @@ export interface TrainMachineGroundTruth {
   own_trade_note?: string;
   market_cycle: CycleMap;
   symbol_cycle: CycleMap;
+  legacy_climate: string;
+  legacy_climate_display_only: boolean;
   playbook_grade: string;
   playbook_matched: boolean;
   playbook_direction: CycleDirection;

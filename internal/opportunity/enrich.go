@@ -320,10 +320,12 @@ func (s *Service) buildSymbolCycle(ctx context.Context, fetch OHLCVFetcher, symb
 			Volumes:          vols,
 		})
 	}
+	// legacy climate unknown — do not invent summer
+	var legacy types.MarketPhase
 	if s != nil && s.cycles != nil {
-		return s.cycles.Map(symbol, asOf, series), nil
+		return s.cycles.Map(symbol, asOf, legacy, series), nil
 	}
-	return cycle.MapStateless(symbol, asOf, series), nil
+	return cycle.MapStateless(symbol, asOf, legacy, series), nil
 }
 
 // barCloseUnix assumes exchange timestamps are bar *open* times.

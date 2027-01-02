@@ -147,9 +147,13 @@ type CycleNode struct {
 }
 
 // CycleMap is the multi-TF market or symbol cycle snapshot.
+// LegacyClimate is display/shadow only and must not grant short permission alone.
 type CycleMap struct {
 	SchemaVersion string `json:"schema_version" yaml:"schema_version"`
 	AsOfUnix      int64  `json:"as_of_unix" yaml:"as_of_unix"`
+
+	// LegacyClimate mirrors MarketPhase for human/UI compare; not trade authority.
+	LegacyClimate MarketPhase `json:"legacy_climate" yaml:"legacy_climate"`
 
 	// Nodes keyed by timeframe string (e.g. "1d", "4h", "15m", "5m").
 	Nodes map[string]CycleNode `json:"nodes" yaml:"nodes"`

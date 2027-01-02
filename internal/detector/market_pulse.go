@@ -230,7 +230,7 @@ func normalizeMarketPulseConfig(cfg types.MarketPulseConfig) types.MarketPulseCo
 		cfg.Stress.MinBreadth = 0.80
 	}
 	if cfg.Stress.MinMedianReturnPct <= 0 {
-		cfg.Stress.MinMedianReturnPct = 0.85
+		cfg.Stress.MinMedianReturnPct = 0.35
 	}
 	if cfg.Stress.MinMedianZ <= 0 {
 		cfg.Stress.MinMedianZ = 2.5

@@ -77,8 +77,10 @@ func LoadEnvOverrides(cfg *types.Config) {
 	}
 }
 
-// setDefaults populates viper defaults. Exchange authorities (exchanges.primary,
-// dataManager.exchanges) are resolved in Normalize after unmarshal.
+// setDefaults populates viper defaults. Exchange authorities (exchange,
+// exchanges.primary, dataManager.exchanges) intentionally have no defaults
+// here: Normalize resolves them after unmarshal so the legacy top-level
+// `exchange` alias still works.
 func setDefaults(v *viper.Viper) {
 	v.SetDefault("telegram", map[string]any{
 		"enabled": true,

@@ -1491,6 +1491,9 @@ func (s *Server) applyReadonlyKeySettings(ctx context.Context, req UpdateSetting
 		updated = true
 		if s.cache != nil {
 			_ = s.cache.SetExchangeMeta(ctx, sp.exName, "sync_error", "")
+			if sp.exName == "binance" {
+				_ = s.cache.SetAccountMeta(ctx, "sync_error", "")
+			}
 		}
 	}
 	return updated, 0, "", ""
@@ -1778,7 +1781,7 @@ func (s *Server) computeCycleMap(ctx context.Context, symbol string, asOfUnix in
 	if maxClose == 0 {
 		maxClose = asOfUnix
 	}
-	return cycle.MapStateless(symbol, maxClose, series), true
+	return cycle.MapStateless(symbol, maxClose, "", series), true
 }
 
 func roleForTimeframe(tf string) types.TimeframeRole {

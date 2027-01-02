@@ -247,6 +247,9 @@ func applyDesktopDaemonProfileWithExplicit(cfg *types.Config, explicitGateQuiet,
 	if !explicitGateQuiet {
 		cfg.MarketPulse.GateIndividualAlertsWhenQuiet = true
 	}
+	if cfg.MarketPulse.Stress.MinMedianReturnPct < 0.85 {
+		cfg.MarketPulse.Stress.MinMedianReturnPct = 0.85
+	}
 	if cfg.MarketPulse.Leaders.Limit > 3 || cfg.MarketPulse.Leaders.Limit <= 0 {
 		cfg.MarketPulse.Leaders.Limit = 3
 	}

@@ -145,6 +145,7 @@ func TestJournal_SeasonRegimeAndWinterDefenseHint(t *testing.T) {
 		Symbol:        "SOL/USDT:USDT",
 		Status:        types.TicketStatusOpen,
 		MarketCycle: types.CycleMap{
+			LegacyClimate: types.MarketPhaseWinter,
 			Nodes: map[string]types.CycleNode{
 				"15m": {Timeframe: "15m", Phase: types.WavePhaseWinter},
 			},

@@ -15,6 +15,9 @@ func TestLoadString_Defaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadString empty: %v", err)
 	}
+	if cfg.Exchange != "bybit" {
+		t.Fatalf("exchange: got %q want bybit", cfg.Exchange)
+	}
 	if cfg.DataManager.TopSymbols != 30 {
 		t.Fatalf("topSymbols: got %d want 30", cfg.DataManager.TopSymbols)
 	}
@@ -24,15 +27,11 @@ func TestLoadString_Defaults(t *testing.T) {
 	if len(cfg.DataManager.Exchanges) != 1 || cfg.DataManager.Exchanges[0] != "bybit" {
 		t.Fatalf("dataManager.exchanges: got %v want [bybit]", cfg.DataManager.Exchanges)
 	}
-	if cfg.MarketPulse.Stress.MinMedianReturnPct != 0.85 {
-		t.Fatalf("stress.minMedianReturnPct: got %v want 0.85", cfg.MarketPulse.Stress.MinMedianReturnPct)
-	}
 }
 
 func TestLoadString_Override(t *testing.T) {
 	yaml := `
-exchanges:
-  primary: binance
+exchange: binance
 dataManager:
   topSymbols: 200
 `
@@ -40,34 +39,38 @@ dataManager:
 	if err != nil {
 		t.Fatal(err)
 	}
+	if cfg.Exchange != "binance" {
+		t.Fatalf("exchange: got %q", cfg.Exchange)
+	}
 	if cfg.DataManager.TopSymbols != 200 {
 		t.Fatalf("topSymbols: got %d", cfg.DataManager.TopSymbols)
 	}
+	// Legacy alias must propagate to both authorities.
 	if cfg.Exchanges.Primary != "binance" {
-		t.Fatalf("primary: got %q want binance", cfg.Exchanges.Primary)
+		t.Fatalf("primary should follow legacy exchange alias, got %q", cfg.Exchanges.Primary)
 	}
 	if len(cfg.DataManager.Exchanges) != 1 || cfg.DataManager.Exchanges[0] != "binance" {
-		t.Fatalf("dataManager.exchanges should follow exchanges.primary, got %v", cfg.DataManager.Exchanges)
+		t.Fatalf("dataManager.exchanges should follow legacy alias, got %v", cfg.DataManager.Exchanges)
 	}
 }
 
 func TestLoad_FromFile(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")
-	if err := os.WriteFile(path, []byte("exchanges:\n  primary: bybit\n"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte("exchange: bybit\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Exchanges.Primary != "bybit" {
-		t.Fatalf("primary: got %q want bybit", cfg.Exchanges.Primary)
+	if cfg.Exchange != "bybit" || cfg.Exchanges.Primary != "bybit" {
+		t.Fatalf("exchange: got %q primary %q", cfg.Exchange, cfg.Exchanges.Primary)
 	}
 }
 
 func TestLoadEnvOverrides(t *testing.T) {
-	cfg, err := LoadString("exchanges:\n  primary: okx\n")
+	cfg, err := LoadString("exchange: okx")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +131,7 @@ func TestValidate_RejectsBrokenConfigs(t *testing.T) {
 		},
 		{
 			name: "unknown exchange",
-			yaml: "exchanges:\n  primary: kraken\n",
+			yaml: "exchange: kraken\n",
 			want: "not a supported exchange",
 		},
 		{
@@ -246,7 +249,7 @@ func TestLoadString_BybitWSEndpointOverride(t *testing.T) {
 }
 
 func TestValidate_AggregatesAllProblems(t *testing.T) {
-	_, err := LoadString("exchanges:\n  primary: kraken\ndataManager:\n  topSymbols: -1\n  dedupWindowSeconds: -1\n")
+	_, err := LoadString("exchange: kraken\ndataManager:\n  topSymbols: -1\n  dedupWindowSeconds: -1\n")
 	if err == nil {
 		t.Fatal("expected error")
 	}

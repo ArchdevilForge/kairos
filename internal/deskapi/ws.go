@@ -534,8 +534,10 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		var req struct {
-			Type string      `json:"type"`
-			Subs []wsSubSpec `json:"subs"`
+			Type   string      `json:"type"`
+			Symbol string      `json:"symbol"`
+			TFs    []string    `json:"tfs"`
+			Subs   []wsSubSpec `json:"subs"`
 		}
 		if err := json.Unmarshal(msg, &req); err != nil {
 			client.enqueueDiscrete(map[string]any{
@@ -545,10 +547,22 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		if req.Type == "subscribe" {
-			applied := s.wsHub.setClientSubscriptions(client, req.Subs)
+			specs := req.Subs
+			if len(specs) == 0 && strings.TrimSpace(req.Symbol) != "" {
+				specs = []wsSubSpec{{Symbol: req.Symbol, TFs: req.TFs}}
+			}
+			applied := s.wsHub.setClientSubscriptions(client, specs)
+			firstSym := ""
+			var firstTFs []string
+			if len(applied) > 0 {
+				firstSym = applied[0].Symbol
+				firstTFs = applied[0].TFs
+			}
 			client.enqueueDiscrete(map[string]any{
-				"type": "subscribed",
-				"subs": applied,
+				"type":   "subscribed",
+				"symbol": firstSym,
+				"tfs":    firstTFs,
+				"subs":   applied,
 			})
 		}
 	}

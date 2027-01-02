@@ -202,7 +202,7 @@ marketPulse:
     confirmationWindowSamples: 6
   stress:
     minBreadth: 0.80
-    minMedianReturnPct: 0.85
+    minMedianReturnPct: 0.35
     minMedianZ: 2.5
   decay:
     enabled: true

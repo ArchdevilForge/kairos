@@ -15,15 +15,23 @@ var knownExchanges = map[string]bool{
 	"bybit":   true,
 }
 
-// Normalize resolves default exchange authorities into exchanges.primary
-// (MarketPulse/provenance) and dataManager.exchanges (realtime adapter set).
+// Normalize resolves the legacy top-level `exchange` alias into
+// exchanges.primary and dataManager.exchanges so the rest of the codebase has
+// exactly two authorities: exchanges.primary (MarketPulse/provenance)
+// and dataManager.exchanges (realtime adapter set).
 func Normalize(cfg *types.Config) {
 	if cfg.Exchanges.Primary == "" {
-		cfg.Exchanges.Primary = "bybit"
+		if cfg.Exchange != "" {
+			cfg.Exchanges.Primary = cfg.Exchange
+		} else {
+			cfg.Exchanges.Primary = "bybit"
+		}
 	}
 	if len(cfg.DataManager.Exchanges) == 0 {
 		cfg.DataManager.Exchanges = []string{cfg.Exchanges.Primary}
 	}
+	// Keep the legacy field readable for old call sites and logs.
+	cfg.Exchange = cfg.Exchanges.Primary
 	// Viper lowercases every config key, which would leak into the raw
 	// riskBudgets map; restore canonical camelCase keys so callers and docs
 	// agree on naming.
