@@ -44,6 +44,7 @@ import type {
 } from '../types/kairos';
 import { sameSymbol } from '../utils/doctrine';
 import { fmtPctPoints, fmtPrice, fmtUsd } from '../utils/format';
+import { useScopedShortcuts } from '../utils/useScopedShortcuts';
 import {
   BUILTIN_TRAIN_EVENTS,
   KEY_EVENTS_CHANGED_EVENT,
@@ -226,12 +227,6 @@ function fmtCursorClock(epochSec: number): string {
   const d = new Date(epochSec * 1000);
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
 }
 
 function mergeBarsSorted(a: readonly Bar[], b: readonly Bar[]): Bar[] {
@@ -2152,7 +2147,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     [markPrice, updateOpenSl, updateOpenTp],
   );
 
-  // Keyboard shortcuts: Space / Right (+step), Left (-step), L (Long), S (Short), C (Close), R (Random), Escape (close popover)
+  // Local Escape handling for Train pick mode, popovers, and blotter (after top-level modals).
   useEffect(() => {
     if (!active) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -2176,88 +2171,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
       if (e.key === 'Escape' && eventsPanelOpen) {
         e.preventDefault();
         setEventsPanelOpen(false);
-        return;
-      }
-      if (e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(e.target)) return;
-      const key = e.key.toLowerCase();
-      if (e.shiftKey && key === 'b') {
-        e.preventDefault();
-        resumeBlotterAfterPickRef.current = false;
-        setBlotterOpen((v) => !v);
-        return;
-      }
-      if (e.shiftKey || blotterOpen || traderPanelOpen || eventsPanelOpen) return;
-      if (key === ' ') {
-        e.preventDefault();
-        void stepForward(1);
-      } else if (key === 'arrowright') {
-        e.preventDefault();
-        void stepForward(stepBars);
-      } else if (key === 'arrowleft') {
-        e.preventDefault();
-        void stepBackward(stepBars);
-      } else if (key === 'p') {
-        e.preventDefault();
-        if (!loading) {
-          ++playbackRevisionRef.current;
-          setPlaying((v) => !v);
-        }
-      } else if (key === 'b') {
-        e.preventDefault();
-        setDockToggleSignal((v) => v + 1);
-      } else if (key === 't') {
-        e.preventDefault();
-        setSharedDrawMode('none');
-        setPickTarget((prev) => (prev === 'tp' ? 'none' : 'tp'));
-      } else if ((key === '1' || key === '2' || key === '3') && !position) {
-        e.preventDefault();
-        handleSelectTrancheRef.current(Number(key) as TranchePreset);
-      } else if (key === 'l' && !position) {
-        e.preventDefault();
-        openPaperPosition('long');
-      } else if (key === 's' && !position) {
-        e.preventDefault();
-        openPaperPosition('short');
-      } else if (key === 'h' && position && markPrice > 0 && cursorTs > 0) {
-        e.preventDefault();
-        closePartialPosition(0.5);
-      } else if (key === 'e' && position) {
-        e.preventDefault();
-        handleSetBreakevenSl();
-      } else if (key === 'f' && position && (position.sl > 0 || position.tp > 0)) {
-        e.preventDefault();
-        void stepForward(0, true);
-      } else if (key === 'c' && position && markPrice > 0 && cursorTs > 0) {
-        e.preventDefault();
-        const barTime = visible5mBars[visible5mBars.length - 1]?.time ?? cursorTs - 300;
-        settleActivePosition(markPrice, barTime, 'manual', position);
-      } else if (key === 'r') {
-        e.preventDefault();
-        handleRandomSession();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    active,
-    blotterOpen,
-    closePartialPosition,
-    cursorTs,
-    eventsPanelOpen,
-    handleRandomSession,
-    handleSetBreakevenSl,
-    loading,
-    markPrice,
-    openPaperPosition,
-    pickTarget,
-    position,
-    settleActivePosition,
-    stepBackward,
-    stepBars,
-    stepForward,
-    traderPanelOpen,
-    visible5mBars,
-  ]);
+  }, [active, blotterOpen, eventsPanelOpen, pickTarget, traderPanelOpen]);
 
   const allKeyEvents = useMemo<TrainKeyEvent[]>(
     () => [...customEvents, ...BUILTIN_TRAIN_EVENTS].sort((a, b) => b.time - a.time),
@@ -2588,6 +2506,113 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
   const forwardLoading = forwardInFlight > 0;
   const canStep = hasFutureBars || canExtendForward;
   const canStepBack = cursorTs > 0 && dataset !== null && dataset.bars5m.length > 0;
+
+  // Declarative Train workspace shortcuts (Space/P Play/Pause, Left -N, Right +N, Shift+Right +1, order & blotter keys)
+  useScopedShortcuts(
+    'train',
+    {
+      'train.toggleBlotter': () => {
+        resumeBlotterAfterPickRef.current = false;
+        setBlotterOpen((v) => !v);
+      },
+      'train.playPause': () => {
+        if (blotterOpen || traderPanelOpen || eventsPanelOpen) return false;
+        if (!loading && (playing || canStep)) {
+          ++playbackRevisionRef.current;
+          setPlaying((v) => !v);
+        }
+      },
+      'train.stepBack': () => {
+        if (blotterOpen || traderPanelOpen || eventsPanelOpen) return false;
+        void stepBackward(stepBars);
+      },
+      'train.stepN': () => {
+        if (blotterOpen || traderPanelOpen || eventsPanelOpen) return false;
+        void stepForward(stepBars);
+      },
+      'train.stepOne': () => {
+        if (blotterOpen || traderPanelOpen || eventsPanelOpen) return false;
+        void stepForward(1);
+      },
+      'train.toggleDock': () => {
+        if (blotterOpen || traderPanelOpen || eventsPanelOpen) return false;
+        setDockToggleSignal((v) => v + 1);
+      },
+      'train.toggleTpClick': () => {
+        if (blotterOpen || traderPanelOpen || eventsPanelOpen) return false;
+        setSharedDrawMode('none');
+        setPickTarget((prev) => (prev === 'tp' ? 'none' : 'tp'));
+      },
+      'train.size1': () => {
+        if (blotterOpen || traderPanelOpen || eventsPanelOpen || position) return false;
+        handleSelectTrancheRef.current(1);
+      },
+      'train.size2': () => {
+        if (blotterOpen || traderPanelOpen || eventsPanelOpen || position) return false;
+        handleSelectTrancheRef.current(2);
+      },
+      'train.size3': () => {
+        if (blotterOpen || traderPanelOpen || eventsPanelOpen || position) return false;
+        handleSelectTrancheRef.current(3);
+      },
+      'train.openLong': () => {
+        if (blotterOpen || traderPanelOpen || eventsPanelOpen || position) return false;
+        openPaperPosition('long');
+      },
+      'train.openShort': () => {
+        if (blotterOpen || traderPanelOpen || eventsPanelOpen || position) return false;
+        openPaperPosition('short');
+      },
+      'train.trimHalf': () => {
+        if (
+          blotterOpen ||
+          traderPanelOpen ||
+          eventsPanelOpen ||
+          !position ||
+          markPrice <= 0 ||
+          cursorTs <= 0
+        ) {
+          return false;
+        }
+        closePartialPosition(0.5);
+      },
+      'train.breakevenSl': () => {
+        if (blotterOpen || traderPanelOpen || eventsPanelOpen || !position) return false;
+        handleSetBreakevenSl();
+      },
+      'train.fastForward': () => {
+        if (
+          blotterOpen ||
+          traderPanelOpen ||
+          eventsPanelOpen ||
+          !position ||
+          (position.sl <= 0 && position.tp <= 0)
+        ) {
+          return false;
+        }
+        void stepForward(0, true);
+      },
+      'train.closeAll': () => {
+        if (
+          blotterOpen ||
+          traderPanelOpen ||
+          eventsPanelOpen ||
+          !position ||
+          markPrice <= 0 ||
+          cursorTs <= 0
+        ) {
+          return false;
+        }
+        const barTime = visible5mBars[visible5mBars.length - 1]?.time ?? cursorTs - 300;
+        settleActivePosition(markPrice, barTime, 'manual', position);
+      },
+      'train.randomSession': () => {
+        if (blotterOpen || traderPanelOpen || eventsPanelOpen) return false;
+        handleRandomSession();
+      },
+    },
+    { enabled: active },
+  );
 
   const isSlPickActive = sharedDrawMode === 'none' && pickTarget === 'sl';
   const isTpPickActive = sharedDrawMode === 'none' && pickTarget === 'tp';

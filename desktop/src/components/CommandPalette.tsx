@@ -19,6 +19,7 @@ import {
 import { useI18n } from '../i18n';
 import type { BootstrapPayload, SymbolCatalogItem } from '../types/kairos';
 import { formatExchangeLabel, resolveAccountExchange } from '../utils/doctrine';
+import { getShortcutBadge } from '../utils/shortcutRegistry';
 import type { WorkspaceTab } from './TopStatusBar';
 
 export interface CommandPaletteProps {
@@ -193,9 +194,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         group: actionsGroup,
         label: t('palette.action.splitLabel'),
         hint: t('palette.action.splitHint'),
-        shortcut: 'S',
+        shortcut: getShortcutBadge('watch.split'),
         icon: <Columns2 className="h-3.5 w-3.5" />,
         run: () => {
+          onChangeView('watch');
           onToggleSplit();
           onClose();
         },
@@ -252,7 +254,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         group: actionsGroup,
         label: t('palette.action.shortcutsLabel'),
         hint: t('palette.action.shortcutsHint'),
-        shortcut: '?',
+        shortcut: getShortcutBadge('global.help'),
         icon: <Keyboard className="h-3.5 w-3.5" />,
         run: () => {
           onClose();

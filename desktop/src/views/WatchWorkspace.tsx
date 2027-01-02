@@ -34,6 +34,7 @@ import { TraderOverlayPanel } from '../components/TraderOverlayPanel';
 import { WatchMultiSymbolGrid } from '../components/WatchMultiSymbolGrid';
 import { WatchScreenerPanel } from '../components/WatchScreenerPanel';
 import { WatchSymbolTabs, type SymbolLeaderBadge, type SymbolTabMeta } from '../components/WatchSymbolTabs';
+import { useScopedShortcuts } from '../utils/useScopedShortcuts';
 import {
   TIMEFRAMES,
   type AnomalyItem,
@@ -332,13 +333,6 @@ interface HistoryLoadGuard {
   key: string;
   inFlight: boolean;
   exhausted: boolean;
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 }
 
 function cleanSymbol(sym: string, marketLabel: string): string {
@@ -2713,7 +2707,7 @@ export function WatchWorkspace({
     screenerOpen,
   };
 
-  // Keyboard shortcuts (1-5 TFs, s split, m multi-TF, j/k nav, Esc close drawers)
+  // Local Escape handling for Watch drawers/panels (after top-level modals).
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -2727,50 +2721,42 @@ export function WatchWorkspace({
         e.preventDefault();
         e.stopImmediatePropagation();
         setDrawerOpen(false);
-        return;
-      }
-      if (isEditableTarget(e.target) || e.shiftKey) return;
-
-      const h = hotkeyRef.current;
-
-      if (e.key >= '1' && e.key <= '5') {
-        if (h.multiTfMode) return;
-        const tf = HOTKEY_TFS[Number(e.key) - 1];
-        if (tf) {
-          e.preventDefault();
-          h.onSelectTf(tf);
-        }
-        return;
-      }
-
-      const lower = e.key.toLowerCase();
-      if (lower === 's') {
-        e.preventDefault();
-        h.onToggleSplit();
-        return;
-      }
-      if (lower === 'm') {
-        e.preventDefault();
-        h.onToggleMultiTf();
-        return;
-      }
-      if ((lower === 'j' || lower === 'k') && h.drawerOpen && h.queueItems.length > 0) {
-        e.preventDefault();
-        const idx = h.queueItems.findIndex((q) => q.id === h.selectedQueueId);
-        const nextIdx =
-          lower === 'j'
-            ? idx < 0
-              ? 0
-              : Math.min(h.queueItems.length - 1, idx + 1)
-            : idx < 0
-              ? 0
-              : Math.max(0, idx - 1);
-        h.selectQueueItem(h.queueItems[nextIdx]);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  // Keyboard shortcuts (1-5 TFs, s split, m multi-TF, j/k queue nav)
+  useScopedShortcuts('watch', {
+    'watch.timeframe': (e) => {
+      const h = hotkeyRef.current;
+      if (h.multiTfMode) return false;
+      const tf = HOTKEY_TFS[Number(e.key) - 1];
+      if (!tf) return false;
+      h.onSelectTf(tf);
+    },
+    'watch.split': () => {
+      hotkeyRef.current.onToggleSplit();
+    },
+    'watch.multiTf': () => {
+      hotkeyRef.current.onToggleMultiTf();
+    },
+    'watch.queueNext': () => {
+      const h = hotkeyRef.current;
+      if (!h.drawerOpen || h.queueItems.length === 0) return false;
+      const idx = h.queueItems.findIndex((q) => q.id === h.selectedQueueId);
+      const nextIdx = idx < 0 ? 0 : Math.min(h.queueItems.length - 1, idx + 1);
+      h.selectQueueItem(h.queueItems[nextIdx]);
+    },
+    'watch.queuePrev': () => {
+      const h = hotkeyRef.current;
+      if (!h.drawerOpen || h.queueItems.length === 0) return false;
+      const idx = h.queueItems.findIndex((q) => q.id === h.selectedQueueId);
+      const nextIdx = idx < 0 ? 0 : Math.max(0, idx - 1);
+      h.selectQueueItem(h.queueItems[nextIdx]);
+    },
+  });
 
   // Filtered overlays for activeSymbol (only drawn when 异动 drawer is open)
   const symbolAnomalies = useMemo(
