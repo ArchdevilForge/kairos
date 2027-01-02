@@ -146,11 +146,12 @@ export function SegmentedControl<T extends string>({
       {pill.ready ? (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-[4px]"
+          className="pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-[4px] border"
           style={{
             width: `${pill.width}px`,
             transform: `translate3d(${pill.left}px, 0, 0)`,
             backgroundColor: 'var(--bg-elevated)',
+            borderColor: 'var(--border-strong)',
             boxShadow: 'var(--shadow-pill)',
             transition: animatePill
               ? 'transform var(--dur-fast) var(--ease-out-expo), width var(--dur-fast) var(--ease-out-expo)'
