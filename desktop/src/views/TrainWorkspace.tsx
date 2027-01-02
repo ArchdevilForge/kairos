@@ -26,6 +26,7 @@ import KairosChart, {
 import { syncChartGroup, type SyncChartHandle } from '../chart/syncCharts';
 import { KeyEventsPopover } from '../components/KeyEventsPopover';
 import { ModalShell } from '../components/ModalShell';
+import { OrderProtectionFields } from '../components/OrderProtectionFields';
 import { PaginationBar } from '../components/PaginationBar';
 import { CandlestickLoader } from '../components/Skeleton';
 import { ToolbarDropdown } from '../components/ToolbarDropdown';
@@ -3507,120 +3508,17 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                 )}
               </div>
 
-              <div
-                className="grid grid-cols-2 gap-2 border-t pt-3"
-                style={{ borderColor: 'var(--border-hairline)' }}
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[10px]">
-                    <span style={{ color: 'var(--pnl-neg)' }}>{t('train.stopLoss')}</span>
-                    <button
-                      type="button"
-                      aria-pressed={isSlPickActive}
-                      onClick={() => togglePickMode('sl')}
-                      className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
-                      style={{
-                        backgroundColor:
-                          isSlPickActive ? 'var(--candle-bear-soft)' : 'transparent',
-                        color: isSlPickActive ? 'var(--pnl-neg)' : 'var(--text-muted)',
-                      }}
-                    >
-                      <Crosshair className="h-2.5 w-2.5" />
-                      <span>{t('train.pickOnChart')}</span>
-                    </button>
-                  </div>
-                  <input
-                    type="text"
-                    value={slInput}
-                    onChange={(e) => updateOpenSl(e.target.value)}
-                    placeholder={isSlPickActive ? t('train.pickingPrice') : '--'}
-                    className="w-full rounded-[4px] border px-2 py-1 font-mono text-[11px] tabular-nums"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor:
-                        isSlPickActive ? 'var(--candle-bear)' : 'var(--border-hairline)',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                  {slTpDistance.slDistPct != null ? (
-                    <div
-                      className="flex flex-wrap items-center gap-x-1 font-mono text-[10px] tabular-nums"
-                      style={{ color: slTpDistance.slIsWide ? 'var(--state-warn)' : 'var(--text-muted)' }}
-                      title={
-                        slTpDistance.slEntryDistPct != null
-                          ? t('train.distFromEntry', { pct: fmtPctPoints(slTpDistance.slEntryDistPct) })
-                          : undefined
-                      }
-                    >
-                      <span>{t('train.distFromMark', { pct: fmtPctPoints(slTpDistance.slDistPct) })}</span>
-                      {slTpDistance.slEstPnlUsd != null ? (
-                        <span>· {t('train.slEstLoss', { pnl: fmtUsd(slTpDistance.slEstPnlUsd, true) })}</span>
-                      ) : null}
-                      {slTpDistance.slIsWide ? (
-                        <span className="font-sans font-medium">{t('train.slWideHint')}</span>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[10px]">
-                    <span style={{ color: 'var(--pnl-pos)' }}>{t('train.takeProfit')}</span>
-                    <button
-                      type="button"
-                      aria-pressed={isTpPickActive}
-                      onClick={() => togglePickMode('tp')}
-                      className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
-                      style={{
-                        backgroundColor:
-                          isTpPickActive ? 'var(--candle-bull-soft)' : 'transparent',
-                        color: isTpPickActive ? 'var(--pnl-pos)' : 'var(--text-muted)',
-                      }}
-                    >
-                      <Crosshair className="h-2.5 w-2.5" />
-                      <span>{t('train.pickOnChart')}</span>
-                    </button>
-                  </div>
-                  <input
-                    type="text"
-                    value={tpInput}
-                    onChange={(e) => updateOpenTp(e.target.value)}
-                    placeholder={isTpPickActive ? t('train.pickingPrice') : '--'}
-                    className="w-full rounded-[4px] border px-2 py-1 font-mono text-[11px] tabular-nums"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor:
-                        isTpPickActive ? 'var(--candle-bull)' : 'var(--border-hairline)',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                  {slTpDistance.tpDistPct != null ? (
-                    <div
-                      className="flex flex-wrap items-center gap-x-1 font-mono text-[10px] tabular-nums"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      <span>{t('train.distFromMark', { pct: fmtPctPoints(slTpDistance.tpDistPct) })}</span>
-                      {slTpDistance.tpRMultiple != null ? (
-                        <span style={{ color: 'var(--pnl-pos)' }}>
-                          · {t('train.tpRMultiple', { r: slTpDistance.tpRMultiple.toFixed(2) })}
-                        </span>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-
-              {slBeyondLiqWarn ? (
-                <div
-                  className="rounded-[4px] border px-2 py-1 text-[10px]"
-                  style={{
-                    backgroundColor: 'var(--state-warn-soft)',
-                    borderColor: 'var(--state-warn)',
-                    color: 'var(--state-warn)',
-                  }}
-                >
-                  {t('train.slBeyondLiq')}
-                </div>
-              ) : null}
+              <OrderProtectionFields
+                slInput={slInput}
+                tpInput={tpInput}
+                onSlChange={updateOpenSl}
+                onTpChange={updateOpenTp}
+                isSlPickActive={isSlPickActive}
+                isTpPickActive={isTpPickActive}
+                onTogglePickMode={togglePickMode}
+                distance={slTpDistance}
+                slBeyondLiqWarn={slBeyondLiqWarn}
+              />
 
               <div className="grid grid-cols-2 gap-2 pt-0.5">
                 <button
@@ -3849,117 +3747,19 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
               </div>
 
               {/* Optional SL & TP (Opt-in chart pick) */}
-              <div
-                className="grid grid-cols-2 gap-2 border-t pt-3"
-                style={{ borderColor: 'var(--border-hairline)' }}
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[10px]">
-                    <span style={{ color: 'var(--pnl-neg)' }}>{t('train.stopLoss')}</span>
-                    <button
-                      type="button"
-                      aria-pressed={isSlPickActive}
-                      onClick={() => togglePickMode('sl')}
-                      className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
-                      style={{
-                        backgroundColor:
-                          isSlPickActive ? 'var(--candle-bear-soft)' : 'transparent',
-                        color: isSlPickActive ? 'var(--pnl-neg)' : 'var(--text-muted)',
-                      }}
-                    >
-                      <Crosshair className="h-2.5 w-2.5" />
-                      <span>{t('train.pickOnChart')}</span>
-                    </button>
-                  </div>
-                  <input
-                    type="text"
-                    aria-label={t('train.stopLoss')}
-                    value={slInput}
-                    onChange={(e) => setSlInput(e.target.value)}
-                    placeholder={isSlPickActive ? t('train.pickingPrice') : '--'}
-                    className="w-full rounded-[4px] border px-2 py-1 font-mono text-[11px] tabular-nums"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor:
-                        isSlPickActive ? 'var(--candle-bear)' : 'var(--border-hairline)',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                  {slTpDistance.slDistPct != null ? (
-                    <div
-                      className="flex flex-wrap items-center gap-x-1 font-mono text-[10px] tabular-nums"
-                      style={{ color: slTpDistance.slIsWide ? 'var(--state-warn)' : 'var(--text-muted)' }}
-                    >
-                      <span>{t('train.distFromMark', { pct: fmtPctPoints(slTpDistance.slDistPct) })}</span>
-                      {slTpDistance.slEstPnlUsd != null ? (
-                        <span>· {t('train.slEstLoss', { pnl: fmtUsd(slTpDistance.slEstPnlUsd, true) })}</span>
-                      ) : null}
-                      {slTpDistance.slIsWide ? (
-                        <span className="font-sans font-medium">{t('train.slWideHint')}</span>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[10px]">
-                    <span style={{ color: 'var(--pnl-pos)' }}>{t('train.takeProfit')}</span>
-                    <button
-                      type="button"
-                      aria-pressed={isTpPickActive}
-                      onClick={() => togglePickMode('tp')}
-                      className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
-                      style={{
-                        backgroundColor:
-                          isTpPickActive ? 'var(--candle-bull-soft)' : 'transparent',
-                        color: isTpPickActive ? 'var(--pnl-pos)' : 'var(--text-muted)',
-                      }}
-                    >
-                      <Crosshair className="h-2.5 w-2.5" />
-                      <span>{t('train.pickOnChart')}</span>
-                    </button>
-                  </div>
-                  <input
-                    type="text"
-                    aria-label={t('train.takeProfit')}
-                    value={tpInput}
-                    onChange={(e) => setTpInput(e.target.value)}
-                    placeholder={isTpPickActive ? t('train.pickingPrice') : '--'}
-                    className="w-full rounded-[4px] border px-2 py-1 font-mono text-[11px] tabular-nums"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor:
-                        isTpPickActive ? 'var(--candle-bull)' : 'var(--border-hairline)',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                  {slTpDistance.tpDistPct != null ? (
-                    <div
-                      className="flex flex-wrap items-center gap-x-1 font-mono text-[10px] tabular-nums"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      <span>{t('train.distFromMark', { pct: fmtPctPoints(slTpDistance.tpDistPct) })}</span>
-                      {slTpDistance.tpRMultiple != null ? (
-                        <span style={{ color: 'var(--pnl-pos)' }}>
-                          · {t('train.tpRMultiple', { r: slTpDistance.tpRMultiple.toFixed(2) })}
-                        </span>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-
-              {slBeyondLiqWarn ? (
-                <div
-                  className="rounded-[4px] border px-2 py-1 text-[10px]"
-                  style={{
-                    backgroundColor: 'var(--state-warn-soft)',
-                    borderColor: 'var(--state-warn)',
-                    color: 'var(--state-warn)',
-                  }}
-                >
-                  {t('train.slBeyondLiq')}
-                </div>
-              ) : null}
+              <OrderProtectionFields
+                slInput={slInput}
+                tpInput={tpInput}
+                onSlChange={setSlInput}
+                onTpChange={setTpInput}
+                isSlPickActive={isSlPickActive}
+                isTpPickActive={isTpPickActive}
+                onTogglePickMode={togglePickMode}
+                distance={slTpDistance}
+                slBeyondLiqWarn={slBeyondLiqWarn}
+                slAriaLabel={t('train.stopLoss')}
+                tpAriaLabel={t('train.takeProfit')}
+              />
 
               <div className="text-[10px] leading-snug" style={{ color: 'var(--text-muted)' }}>
                 {t('train.chartClickHint')}

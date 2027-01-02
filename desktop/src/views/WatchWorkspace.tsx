@@ -34,16 +34,26 @@ import { TraderOverlayPanel } from '../components/TraderOverlayPanel';
 import { WatchMultiSymbolGrid } from '../components/WatchMultiSymbolGrid';
 import { WatchScreenerPanel } from '../components/WatchScreenerPanel';
 import { WatchSymbolTabs, type SymbolLeaderBadge, type SymbolTabMeta } from '../components/WatchSymbolTabs';
+import { useChartDrawings, type ChartDrawingAction } from '../hooks/useChartDrawings';
+import {
+  BACKFILL_LIMIT,
+  EMPTY_SLICE,
+  FAST_PAINT_LIMIT,
+  FULL_BARS_THRESHOLD,
+  MULTI_BACKFILL_LIMIT,
+  mergeBarsAscending,
+  mergeLatestBars,
+  useMarketBarStream,
+  type ChartSliceState,
+  type HistoryLoadGuard,
+  type SliceUpdater,
+} from '../hooks/useMarketBarStream';
 import {
   TIMEFRAMES,
   type AnomalyItem,
   type Bar,
-  type ChartDrawingItem,
-  type ChartDrawingPoint,
   type CycleMap,
   type CycleNode,
-  type DrawingKind,
-  type MetricsPoint,
   type Notice,
   type ScreenerItem,
   type SymbolCatalogItem,
@@ -70,11 +80,6 @@ const HOTKEY_TFS: readonly Timeframe[] = ['1m', '5m', '15m', '1h', '4h'];
 const ALL_WATCH_TFS: readonly Timeframe[] = TIMEFRAMES;
 const EMPTY_ANOMALIES: AnomalyItem[] = [];
 const EMPTY_NOTICES: Notice[] = [];
-const FRESH_CACHE_MS = 90_000;
-const FAST_PAINT_LIMIT = 240;
-const BACKFILL_LIMIT = 560;
-const MULTI_BACKFILL_LIMIT = 260;
-const FULL_BARS_THRESHOLD = 500;
 const PREFETCH_TFS: readonly Timeframe[] = ['15m', '5m', '1h', '4h', '1m', '1d'];
 const PREFETCH_FRESH_MS = 180_000;
 const PREFETCH_DELAY_MS = 300;
@@ -266,28 +271,6 @@ function extractInPlayTags(
   return { dir, tags };
 }
 
-interface ChartSliceState {
-  bars: Bar[];
-  metrics: MetricsPoint[];
-  marketCycle: CycleMap | null;
-  symbolCycle: CycleMap | null;
-  loading: boolean;
-  loadingMore?: boolean;
-  error: string | null;
-  errorKey?: 'watch.error.loadBars' | 'watch.error.loadCompareBars' | null;
-}
-
-const EMPTY_SLICE: ChartSliceState = {
-  bars: [],
-  metrics: [],
-  marketCycle: null,
-  symbolCycle: null,
-  loading: false,
-  loadingMore: false,
-  error: null,
-  errorKey: null,
-};
-
 function barsEqual(a: Bar[], b: Bar[]): boolean {
   if (a === b) return true;
   if (a.length !== b.length) return false;
@@ -306,32 +289,6 @@ function barsEqual(a: Bar[], b: Bar[]): boolean {
     }
   }
   return true;
-}
-
-function mergeBarsAscending(older: Bar[], current: Bar[]): Bar[] {
-  const byTime = new Map<number, Bar>();
-  for (const b of older) byTime.set(b.time, b);
-  for (const b of current) byTime.set(b.time, b);
-  return Array.from(byTime.values()).sort((a, b) => a.time - b.time);
-}
-
-function mergeLatestBars(
-  prev: Bar[] | undefined,
-  loaded: Bar[],
-  tfSec: number,
-): Bar[] {
-  if (!prev || prev.length === 0 || loaded.length === 0) return loaded;
-  const prevLast = prev[prev.length - 1];
-  if (tfSec > 0 && loaded[0].time - prevLast.time > tfSec * 1.5) {
-    return loaded;
-  }
-  return mergeBarsAscending(prev, loaded);
-}
-
-interface HistoryLoadGuard {
-  key: string;
-  inFlight: boolean;
-  exhausted: boolean;
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -1128,25 +1085,111 @@ export function WatchWorkspace({
   const uniqueMultiTfs = useMemo(() => Array.from(new Set(multiTfs)), [multiTfs]);
   const uniqueMultiTfsKey = uniqueMultiTfs.join(',');
 
-  // Chart data slices (paired with live refs so WS events never read stale React state)
-  const [primarySlice, setPrimarySlice] = useState<ChartSliceState>(EMPTY_SLICE);
-  const primarySliceRef = useRef<ChartSliceState>(primarySlice);
-  primarySliceRef.current = primarySlice;
-  const [compareSlice, setCompareSlice] = useState<ChartSliceState>(EMPTY_SLICE);
-  const compareSliceRef = useRef<ChartSliceState>(compareSlice);
-  compareSliceRef.current = compareSlice;
-  const [multiSlices, setMultiSlices] = useState<Partial<Record<Timeframe, ChartSliceState>>>({});
-  const multiSlicesRef = useRef<Partial<Record<Timeframe, ChartSliceState>>>(multiSlices);
-  multiSlicesRef.current = multiSlices;
+  // Chart data slices & per-pane history guards (0ms instant from shared cache)
   const pendingJumpRef = useRef<{ symbol: string; tf: Timeframe } | null>(null);
   const jumpGuardRef = useRef(createLatestRequestGuard());
-  const [drawings, setDrawings] = useState<ChartDrawingItem[]>([]);
-  const [compareDrawings, setCompareDrawings] = useState<ChartDrawingItem[]>([]);
 
-  // Per-pane infinite scroll guards & in-memory K-line slice cache
-  const primaryHistoryRef = useRef<HistoryLoadGuard>({ key: '', inFlight: false, exhausted: false });
-  const compareHistoryRef = useRef<HistoryLoadGuard>({ key: '', inFlight: false, exhausted: false });
-  const multiHistoryMapRef = useRef<Map<string, HistoryLoadGuard>>(new Map());
+  const {
+    slice: primarySlice,
+    updateSlice: updatePrimarySlice,
+    historyRef: primaryHistoryRef,
+  } = useMarketBarStream({
+    mode: 'single',
+    client,
+    enabled: !multiTfMode,
+    symbol: activeSymbol,
+    tf: activeTf,
+    includeCycle: true,
+    backfillLimit: BACKFILL_LIMIT,
+    errorKey: 'watch.error.loadBars',
+    onCanonicalSymbol: onSelectSymbol,
+    shouldSkip: () => {
+      const pendingJump = pendingJumpRef.current;
+      if (
+        pendingJump &&
+        sameSymbol(pendingJump.symbol, activeSymbol) &&
+        pendingJump.tf === activeTf
+      ) {
+        pendingJumpRef.current = null;
+        return true;
+      }
+      return false;
+    },
+  });
+
+  const {
+    slices: multiSlices,
+    makeSliceUpdater: makeMultiSetter,
+    historyMapRef: multiHistoryMapRef,
+  } = useMarketBarStream({
+    mode: 'multi',
+    client,
+    enabled: multiTfMode,
+    symbol: activeSymbol,
+    timeframes: uniqueMultiTfs,
+    timeframesKey: uniqueMultiTfsKey,
+    backfillLimit: MULTI_BACKFILL_LIMIT,
+    errorKey: 'watch.error.loadBars',
+    onCanonicalSymbol: onSelectSymbol,
+  });
+
+  const {
+    slice: compareSlice,
+    updateSlice: updateCompareSlice,
+    historyRef: compareHistoryRef,
+  } = useMarketBarStream({
+    mode: 'single',
+    client,
+    enabled: splitMode,
+    symbol: compareSymbol,
+    tf: compareTf,
+    includeCycle: false,
+    backfillLimit: BACKFILL_LIMIT,
+    errorKey: 'watch.error.loadCompareBars',
+    onCanonicalSymbol: setCompareSymbol,
+  });
+
+  const handleDrawingError = useCallback((action: ChartDrawingAction, err: unknown) => {
+    const label: Record<ChartDrawingAction, string> = {
+      create: '保存画线失败',
+      delete: '删除画线失败',
+      update: '更新画线失败',
+      erase: '清空画线失败',
+    };
+    console.warn(label[action], err);
+  }, []);
+
+  const handleDrawingsClearedToast = useCallback(() => {
+    pushToast({ tone: 'info', title: t('toast.drawingsCleared'), durationMs: 2200 });
+  }, [pushToast, t]);
+
+  const {
+    drawings,
+    handleUserDrawing,
+    handleDeleteDrawing,
+    handleUpdateDrawing,
+    handleEraseDrawings,
+  } = useChartDrawings({
+    client,
+    symbol: activeSymbol,
+    onErased: handleDrawingsClearedToast,
+    onError: handleDrawingError,
+  });
+
+  const {
+    drawings: compareDrawings,
+    handleUserDrawing: handleCompareDrawing,
+    handleDeleteDrawing: handleDeleteCompareDrawing,
+    handleUpdateDrawing: handleUpdateCompareDrawing,
+    handleEraseDrawings: handleEraseCompareDrawings,
+  } = useChartDrawings({
+    client,
+    symbol: compareSymbol,
+    enabled: splitMode,
+    onErased: handleDrawingsClearedToast,
+    onError: handleDrawingError,
+  });
+
   const primaryLastTimeRef = useRef<number>(0);
   primaryLastTimeRef.current = primarySlice.bars[primarySlice.bars.length - 1]?.time ?? 0;
   const compareLastTimeRef = useRef<number>(0);
@@ -1301,175 +1344,6 @@ export function WatchWorkspace({
     return out;
   }, [queueTab, bootstrap.notices, bootstrap.anomalies]);
 
-  // Load primary chart bars whenever activeSymbol or activeTf changes (0ms instant from shared cache)
-  useEffect(() => {
-    if (multiTfMode) return;
-    const pendingJump = pendingJumpRef.current;
-    if (
-      pendingJump &&
-      sameSymbol(pendingJump.symbol, activeSymbol) &&
-      pendingJump.tf === activeTf
-    ) {
-      pendingJumpRef.current = null;
-      return;
-    }
-    let cancelled = false;
-    const ac = new AbortController();
-    const key = `${activeSymbol}|${activeTf}`;
-    primaryHistoryRef.current = { key, inFlight: false, exhausted: false };
-
-    const cached = getCachedSlice(activeSymbol, activeTf);
-    const hasCached = Boolean(cached && cached.bars.length > 0);
-    if (cached && cached.bars.length > 0) {
-      const nextSlice: ChartSliceState = {
-        bars: cached.bars,
-        metrics: [],
-        marketCycle: cached.marketCycle,
-        symbolCycle: cached.symbolCycle,
-        loading: false,
-        loadingMore: false,
-        error: null,
-        errorKey: null,
-      };
-      primarySliceRef.current = nextSlice;
-      setPrimarySlice(nextSlice);
-    } else {
-      const nextSlice: ChartSliceState = { ...EMPTY_SLICE, loading: true };
-      primarySliceRef.current = nextSlice;
-      setPrimarySlice(nextSlice);
-    }
-
-    const isFreshFull = Boolean(
-      cached &&
-        hasCached &&
-        Date.now() - cached.updatedAt < FRESH_CACHE_MS &&
-        (cached.fullLoaded || cached.bars.length >= FULL_BARS_THRESHOLD),
-    );
-    if (isFreshFull) {
-      return () => {
-        cancelled = true;
-        ac.abort();
-      };
-    }
-
-    const tfSec = TIMEFRAME_SECONDS[activeTf] ?? 300;
-    const silentBackfill = (sym: string, oldestTime: number) => {
-      if (oldestTime <= 0 || primaryHistoryRef.current.exhausted) return;
-      client
-        .getMarketBars({
-          symbol: sym,
-          tf: activeTf,
-          limit: BACKFILL_LIMIT,
-          beforeTs: oldestTime,
-          includeCycle: false,
-          signal: ac.signal,
-        })
-        .then((histRes) => {
-          if (cancelled) return;
-          const older = (histRes.bars ?? []).filter((b) => b.time < oldestTime);
-          if (older.length < 2) {
-            primaryHistoryRef.current.exhausted = true;
-          }
-          const latestCached = getCachedSlice(sym, activeTf) ?? getCachedSlice(activeSymbol, activeTf);
-          const mergedAll =
-            older.length > 0 && latestCached
-              ? mergeBarsAscending(older, latestCached.bars)
-              : latestCached?.bars ?? older;
-          if (mergedAll.length === 0) return;
-          const nextEntry = {
-            bars: mergedAll,
-            marketCycle: latestCached?.marketCycle ?? null,
-            symbolCycle: latestCached?.symbolCycle ?? null,
-            fullLoaded: true,
-          };
-          setCachedSlice(activeSymbol, activeTf, nextEntry);
-          if (!sameSymbol(sym, activeSymbol)) {
-            setCachedSlice(sym, activeTf, nextEntry);
-          }
-          const nextBackfillSlice: ChartSliceState = {
-            ...primarySliceRef.current,
-            bars: mergedAll,
-          };
-          primarySliceRef.current = nextBackfillSlice;
-          setPrimarySlice(nextBackfillSlice);
-        })
-        .catch(() => {
-          // Non-fatal: first-paint bars remain visible.
-        });
-    };
-
-    client
-      .getMarketBars({
-        symbol: activeSymbol,
-        tf: activeTf,
-        limit: FAST_PAINT_LIMIT,
-        signal: ac.signal,
-      })
-      .then((res) => {
-        if (cancelled) return;
-        const loaded = res.bars ?? [];
-        const resolvedSym = res.symbol?.trim();
-        const canonicalChanged = Boolean(resolvedSym && !sameSymbol(resolvedSym, activeSymbol));
-        const targetSym = canonicalChanged && resolvedSym ? resolvedSym : activeSymbol;
-        if (loaded.length < 2) {
-          primaryHistoryRef.current.exhausted = true;
-        }
-        const prevCached = getCachedSlice(activeSymbol, activeTf);
-        const mergedBars = mergeLatestBars(prevCached?.bars, loaded, tfSec);
-        const marketCycle = res.market_cycle ?? prevCached?.marketCycle ?? null;
-        const symbolCycle = res.symbol_cycle ?? prevCached?.symbolCycle ?? null;
-        const needBackfill =
-          loaded.length >= FAST_PAINT_LIMIT - 2 &&
-          !primaryHistoryRef.current.exhausted &&
-          !prevCached?.fullLoaded &&
-          mergedBars.length < FULL_BARS_THRESHOLD;
-
-        const cacheEntry = {
-          bars: mergedBars,
-          marketCycle,
-          symbolCycle,
-          fullLoaded:
-            prevCached?.fullLoaded || mergedBars.length >= FULL_BARS_THRESHOLD || !needBackfill,
-        };
-        setCachedSlice(activeSymbol, activeTf, cacheEntry);
-        if (canonicalChanged && resolvedSym) {
-          setCachedSlice(resolvedSym, activeTf, cacheEntry);
-          onSelectSymbol(resolvedSym);
-        }
-        const nextSlice: ChartSliceState = {
-          bars: mergedBars,
-          metrics: res.metrics ?? [],
-          marketCycle,
-          symbolCycle,
-          loading: false,
-          loadingMore: false,
-          error: null,
-          errorKey: null,
-        };
-        primarySliceRef.current = nextSlice;
-        setPrimarySlice(nextSlice);
-        if (needBackfill && loaded.length > 0) {
-          silentBackfill(targetSym, loaded[0].time);
-        }
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        const nextSlice: ChartSliceState = {
-          ...primarySliceRef.current,
-          loading: false,
-          error: err instanceof Error ? err.message : null,
-          errorKey: err instanceof Error ? null : 'watch.error.loadBars',
-        };
-        primarySliceRef.current = nextSlice;
-        setPrimarySlice(nextSlice);
-      });
-
-    return () => {
-      cancelled = true;
-      ac.abort();
-    };
-  }, [client, activeSymbol, activeTf, multiTfMode, getCachedSlice, setCachedSlice, onSelectSymbol]);
-
   const hasPrimaryBars = primarySlice.bars.length > 0;
   // Silently warm up to 4 inactive open symbol tabs so switching tabs is 0ms instant.
   useEffect(() => {
@@ -1515,406 +1389,6 @@ export function WatchWorkspace({
       ac.abort();
     };
   }, [client, symbolTabs, activeSymbol, activeTf, hasPrimaryBars, getCachedSlice, setCachedSlice]);
-
-  // Load all unique multi-timeframe slices when multiTfMode is active
-  useEffect(() => {
-    if (!multiTfMode) return;
-    let cancelled = false;
-    let canonicalNotified = false;
-    const ac = new AbortController();
-
-    const initial: Partial<Record<Timeframe, ChartSliceState>> = {};
-    const skipFetch = new Set<Timeframe>();
-    uniqueMultiTfs.forEach((tf, idx) => {
-      const key = `${activeSymbol}|${tf}`;
-      multiHistoryMapRef.current.set(key, { key, inFlight: false, exhausted: false });
-      const cached = getCachedSlice(activeSymbol, tf);
-      if (cached && cached.bars.length > 0) {
-        initial[tf] = {
-          bars: cached.bars,
-          metrics: [],
-          marketCycle: cached.marketCycle,
-          symbolCycle: cached.symbolCycle,
-          loading: false,
-          loadingMore: false,
-          error: null,
-          errorKey: null,
-        };
-        const hasCycle = idx > 0 || Boolean(cached.marketCycle || cached.symbolCycle);
-        if (
-          hasCycle &&
-          Date.now() - cached.updatedAt < FRESH_CACHE_MS &&
-          (cached.fullLoaded || cached.bars.length >= FULL_BARS_THRESHOLD)
-        ) {
-          skipFetch.add(tf);
-        }
-      } else {
-        initial[tf] = { ...EMPTY_SLICE, loading: true };
-      }
-    });
-    multiSlicesRef.current = { ...multiSlicesRef.current, ...initial };
-    setMultiSlices((prev) => ({ ...prev, ...initial }));
-
-    const silentBackfillMulti = (sym: string, tf: Timeframe, oldestTime: number) => {
-      const key = `${activeSymbol}|${tf}`;
-      const guard = multiHistoryMapRef.current.get(key);
-      if (oldestTime <= 0 || guard?.exhausted) return;
-      client
-        .getMarketBars({
-          symbol: sym,
-          tf,
-          limit: MULTI_BACKFILL_LIMIT,
-          beforeTs: oldestTime,
-          includeCycle: false,
-          signal: ac.signal,
-        })
-        .then((histRes) => {
-          if (cancelled) return;
-          const older = (histRes.bars ?? []).filter((b) => b.time < oldestTime);
-          if (guard && older.length < 2) {
-            guard.exhausted = true;
-          }
-          const latestCached = getCachedSlice(sym, tf) ?? getCachedSlice(activeSymbol, tf);
-          const mergedAll =
-            older.length > 0 && latestCached
-              ? mergeBarsAscending(older, latestCached.bars)
-              : latestCached?.bars ?? older;
-          if (mergedAll.length === 0) return;
-          const nextEntry = {
-            bars: mergedAll,
-            marketCycle: latestCached?.marketCycle ?? null,
-            symbolCycle: latestCached?.symbolCycle ?? null,
-            fullLoaded: true,
-          };
-          setCachedSlice(activeSymbol, tf, nextEntry);
-          if (!sameSymbol(sym, activeSymbol)) {
-            setCachedSlice(sym, tf, nextEntry);
-          }
-          const nextMultiSlice: ChartSliceState = {
-            ...(multiSlicesRef.current[tf] ?? EMPTY_SLICE),
-            bars: mergedAll,
-          };
-          multiSlicesRef.current = { ...multiSlicesRef.current, [tf]: nextMultiSlice };
-          setMultiSlices((prev) => ({
-            ...prev,
-            [tf]: nextMultiSlice,
-          }));
-        })
-        .catch(() => {
-          // Non-fatal: first-paint bars remain visible.
-        });
-    };
-
-    uniqueMultiTfs.forEach((tf, idx) => {
-      if (skipFetch.has(tf)) return;
-      const key = `${activeSymbol}|${tf}`;
-      client
-        .getMarketBars({
-          symbol: activeSymbol,
-          tf,
-          limit: FAST_PAINT_LIMIT,
-          includeCycle: idx === 0,
-          signal: ac.signal,
-        })
-        .then((res) => {
-          if (cancelled) return;
-          const loaded = res.bars ?? [];
-          const resolvedSym = res.symbol?.trim();
-          const canonicalChanged = Boolean(resolvedSym && !sameSymbol(resolvedSym, activeSymbol));
-          const targetSym = canonicalChanged && resolvedSym ? resolvedSym : activeSymbol;
-          const guard = multiHistoryMapRef.current.get(key);
-          if (guard && loaded.length < 2) {
-            guard.exhausted = true;
-          }
-          const prevCached = getCachedSlice(activeSymbol, tf);
-          const mergedBars = mergeLatestBars(
-            prevCached?.bars,
-            loaded,
-            TIMEFRAME_SECONDS[tf] ?? 300,
-          );
-          const marketCycle = res.market_cycle ?? prevCached?.marketCycle ?? null;
-          const symbolCycle = res.symbol_cycle ?? prevCached?.symbolCycle ?? null;
-          const needBackfill =
-            loaded.length >= FAST_PAINT_LIMIT - 2 &&
-            !guard?.exhausted &&
-            !prevCached?.fullLoaded &&
-            mergedBars.length < FULL_BARS_THRESHOLD;
-          const cacheEntry = {
-            bars: mergedBars,
-            marketCycle,
-            symbolCycle,
-            fullLoaded:
-              prevCached?.fullLoaded || mergedBars.length >= FULL_BARS_THRESHOLD || !needBackfill,
-          };
-          setCachedSlice(activeSymbol, tf, cacheEntry);
-          if (canonicalChanged && resolvedSym) {
-            setCachedSlice(resolvedSym, tf, cacheEntry);
-            if (!canonicalNotified) {
-              canonicalNotified = true;
-              onSelectSymbol(resolvedSym);
-            }
-          }
-          const nextSlice: ChartSliceState = {
-            bars: mergedBars,
-            metrics: res.metrics ?? [],
-            marketCycle,
-            symbolCycle,
-            loading: false,
-            loadingMore: false,
-            error: null,
-            errorKey: null,
-          };
-          multiSlicesRef.current = { ...multiSlicesRef.current, [tf]: nextSlice };
-          setMultiSlices((prev) => ({ ...prev, [tf]: nextSlice }));
-          if (needBackfill && loaded.length > 0) {
-            silentBackfillMulti(targetSym, tf, loaded[0].time);
-          }
-        })
-        .catch((err) => {
-          if (cancelled) return;
-          const nextSlice: ChartSliceState = {
-            ...(multiSlicesRef.current[tf] ?? EMPTY_SLICE),
-            loading: false,
-            error: err instanceof Error ? err.message : null,
-            errorKey: err instanceof Error ? null : 'watch.error.loadBars',
-          };
-          multiSlicesRef.current = { ...multiSlicesRef.current, [tf]: nextSlice };
-          setMultiSlices((prev) => ({ ...prev, [tf]: nextSlice }));
-        });
-    });
-
-    return () => {
-      cancelled = true;
-      ac.abort();
-    };
-  }, [client, activeSymbol, multiTfMode, uniqueMultiTfsKey, getCachedSlice, setCachedSlice, onSelectSymbol]);
-
-  // Load primary symbol drawings only when activeSymbol changes (never on timeframe switch)
-  useEffect(() => {
-    let cancelled = false;
-    const ac = new AbortController();
-    client
-      .getDrawings(activeSymbol, ac.signal)
-      .then((list) => {
-        if (!cancelled) setDrawings(list);
-      })
-      .catch(() => {
-        if (!cancelled) setDrawings([]);
-      });
-    return () => {
-      cancelled = true;
-      ac.abort();
-    };
-  }, [client, activeSymbol]);
-
-  // Load bottom comparison chart bars when splitMode is ON (0ms instant from shared cache)
-  useEffect(() => {
-    if (!splitMode) return;
-    let cancelled = false;
-    const ac = new AbortController();
-    const key = `${compareSymbol}|${compareTf}`;
-    compareHistoryRef.current = { key, inFlight: false, exhausted: false };
-
-    const cached = getCachedSlice(compareSymbol, compareTf);
-    const hasCached = Boolean(cached && cached.bars.length > 0);
-    if (cached && cached.bars.length > 0) {
-      const nextSlice: ChartSliceState = {
-        bars: cached.bars,
-        metrics: [],
-        marketCycle: cached.marketCycle,
-        symbolCycle: cached.symbolCycle,
-        loading: false,
-        loadingMore: false,
-        error: null,
-        errorKey: null,
-      };
-      compareSliceRef.current = nextSlice;
-      setCompareSlice(nextSlice);
-    } else {
-      const nextSlice: ChartSliceState = { ...EMPTY_SLICE, loading: true };
-      compareSliceRef.current = nextSlice;
-      setCompareSlice(nextSlice);
-    }
-
-    const isFreshFull = Boolean(
-      cached &&
-        hasCached &&
-        Date.now() - cached.updatedAt < FRESH_CACHE_MS &&
-        (cached.fullLoaded || cached.bars.length >= FULL_BARS_THRESHOLD),
-    );
-    if (isFreshFull) {
-      return () => {
-        cancelled = true;
-        ac.abort();
-      };
-    }
-
-    const silentBackfillCompare = (sym: string, oldestTime: number) => {
-      if (oldestTime <= 0 || compareHistoryRef.current.exhausted) return;
-      client
-        .getMarketBars({
-          symbol: sym,
-          tf: compareTf,
-          limit: BACKFILL_LIMIT,
-          beforeTs: oldestTime,
-          includeCycle: false,
-          signal: ac.signal,
-        })
-        .then((histRes) => {
-          if (cancelled) return;
-          const older = (histRes.bars ?? []).filter((b) => b.time < oldestTime);
-          if (older.length < 2) {
-            compareHistoryRef.current.exhausted = true;
-          }
-          const latestCached = getCachedSlice(sym, compareTf) ?? getCachedSlice(compareSymbol, compareTf);
-          const mergedAll =
-            older.length > 0 && latestCached
-              ? mergeBarsAscending(older, latestCached.bars)
-              : latestCached?.bars ?? older;
-          if (mergedAll.length === 0) return;
-          const nextEntry = {
-            bars: mergedAll,
-            marketCycle: latestCached?.marketCycle ?? null,
-            symbolCycle: latestCached?.symbolCycle ?? null,
-            fullLoaded: true,
-          };
-          setCachedSlice(compareSymbol, compareTf, nextEntry);
-          if (!sameSymbol(sym, compareSymbol)) {
-            setCachedSlice(sym, compareTf, nextEntry);
-          }
-          const nextBackfillSlice: ChartSliceState = {
-            ...compareSliceRef.current,
-            bars: mergedAll,
-          };
-          compareSliceRef.current = nextBackfillSlice;
-          setCompareSlice(nextBackfillSlice);
-        })
-        .catch(() => {
-          // Non-fatal: first-paint bars remain visible.
-        });
-    };
-
-    client
-      .getMarketBars({
-        symbol: compareSymbol,
-        tf: compareTf,
-        limit: FAST_PAINT_LIMIT,
-        includeCycle: false,
-        signal: ac.signal,
-      })
-      .then((res) => {
-        if (cancelled) return;
-        const loaded = res.bars ?? [];
-        const resolvedSym = res.symbol?.trim();
-        const canonicalChanged = Boolean(resolvedSym && !sameSymbol(resolvedSym, compareSymbol));
-        const targetSym = canonicalChanged && resolvedSym ? resolvedSym : compareSymbol;
-        if (loaded.length < 2) {
-          compareHistoryRef.current.exhausted = true;
-        }
-        const prevCached = getCachedSlice(compareSymbol, compareTf);
-        const mergedBars = mergeLatestBars(
-          prevCached?.bars,
-          loaded,
-          TIMEFRAME_SECONDS[compareTf] ?? 300,
-        );
-        const marketCycle = res.market_cycle ?? prevCached?.marketCycle ?? null;
-        const symbolCycle = res.symbol_cycle ?? prevCached?.symbolCycle ?? null;
-        const needBackfill =
-          loaded.length >= FAST_PAINT_LIMIT - 2 &&
-          !compareHistoryRef.current.exhausted &&
-          !prevCached?.fullLoaded &&
-          mergedBars.length < FULL_BARS_THRESHOLD;
-        const cacheEntry = {
-          bars: mergedBars,
-          marketCycle,
-          symbolCycle,
-          fullLoaded:
-            prevCached?.fullLoaded || mergedBars.length >= FULL_BARS_THRESHOLD || !needBackfill,
-        };
-        setCachedSlice(compareSymbol, compareTf, cacheEntry);
-        if (canonicalChanged && resolvedSym) {
-          setCachedSlice(resolvedSym, compareTf, cacheEntry);
-          setCompareSymbol(resolvedSym);
-        }
-        const nextSlice: ChartSliceState = {
-          bars: mergedBars,
-          metrics: res.metrics ?? [],
-          marketCycle,
-          symbolCycle,
-          loading: false,
-          loadingMore: false,
-          error: null,
-          errorKey: null,
-        };
-        compareSliceRef.current = nextSlice;
-        setCompareSlice(nextSlice);
-        if (needBackfill && loaded.length > 0) {
-          silentBackfillCompare(targetSym, loaded[0].time);
-        }
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        const nextSlice: ChartSliceState = {
-          ...compareSliceRef.current,
-          loading: false,
-          error: err instanceof Error ? err.message : null,
-          errorKey: err instanceof Error ? null : 'watch.error.loadCompareBars',
-        };
-        compareSliceRef.current = nextSlice;
-        setCompareSlice(nextSlice);
-      });
-
-    return () => {
-      cancelled = true;
-      ac.abort();
-    };
-  }, [client, splitMode, compareSymbol, compareTf, getCachedSlice, setCachedSlice]);
-
-  // Load comparison symbol drawings only when compareSymbol changes
-  useEffect(() => {
-    if (!splitMode) return;
-    let cancelled = false;
-    const ac = new AbortController();
-    client
-      .getDrawings(compareSymbol, ac.signal)
-      .then((list) => {
-        if (!cancelled) setCompareDrawings(list);
-      })
-      .catch(() => {
-        if (!cancelled) setCompareDrawings([]);
-      });
-    return () => {
-      cancelled = true;
-      ac.abort();
-    };
-  }, [client, splitMode, compareSymbol]);
-
-  type SliceUpdater = (updater: (prev: ChartSliceState) => ChartSliceState) => void;
-
-  const updatePrimarySlice = useCallback<SliceUpdater>((updater) => {
-    const next = updater(primarySliceRef.current);
-    primarySliceRef.current = next;
-    setPrimarySlice(next);
-  }, []);
-
-  const updateCompareSlice = useCallback<SliceUpdater>((updater) => {
-    const next = updater(compareSliceRef.current);
-    compareSliceRef.current = next;
-    setCompareSlice(next);
-  }, []);
-
-  const makeMultiSetter = useCallback(
-    (tf: Timeframe): SliceUpdater =>
-      (updater) => {
-        const next = updater(multiSlicesRef.current[tf] ?? EMPTY_SLICE);
-        multiSlicesRef.current = { ...multiSlicesRef.current, [tf]: next };
-        setMultiSlices((prev) => ({
-          ...prev,
-          [tf]: next,
-        }));
-      },
-    [],
-  );
 
   const loadOlderWithGuard = useCallback(
     (
@@ -2539,139 +2013,6 @@ export function WatchWorkspace({
     if (handles.length < 2) return;
     return syncChartGroup(handles, { syncRange: true, syncRangeMode: 'exact' });
   }, [multiTfMode, timeSync, multiHandleRev, uniqueMultiTfsKey, multiHasBarsKey]);
-
-  // Drawing persistence handlers (0ms optimistic updates)
-  const handleUserDrawing = useCallback(
-    async (kind: DrawingKind, points: ChartDrawingPoint[]) => {
-      const nowSec = Math.floor(Date.now() / 1000);
-      const tempId = -Date.now() - Math.floor(Math.random() * 1000);
-      const optimistic: ChartDrawingItem = {
-        id: tempId,
-        symbol: activeSymbol,
-        kind,
-        points,
-        created_at: nowSec,
-        updated_at: nowSec,
-      };
-      setDrawings((prev) => [...prev, optimistic]);
-      try {
-        const created = await client.createDrawing({
-          symbol: activeSymbol,
-          kind,
-          points,
-        });
-        setDrawings((prev) =>
-          prev.map((d) => (d.id === tempId ? { ...created, points: d.points } : d)),
-        );
-      } catch (err) {
-        console.warn('保存画线失败', err);
-      }
-    },
-    [client, activeSymbol],
-  );
-
-  const handleDeleteDrawing = useCallback(
-    async (id: number) => {
-      setDrawings((prev) => prev.filter((d) => d.id !== id));
-      if (id <= 0) return;
-      try {
-        await client.deleteDrawing(id);
-      } catch (err) {
-        console.warn('删除画线失败', err);
-      }
-    },
-    [client],
-  );
-
-  const handleUpdateDrawing = useCallback(
-    async (id: number, points: ChartDrawingPoint[]) => {
-      setDrawings((prev) => prev.map((d) => (d.id === id ? { ...d, points } : d)));
-      if (id <= 0) return;
-      try {
-        const updated = await client.updateDrawing(id, { points });
-        setDrawings((prev) => prev.map((d) => (d.id === id ? updated : d)));
-      } catch (err) {
-        console.warn('更新画线失败', err);
-      }
-    },
-    [client],
-  );
-
-  const handleEraseDrawings = useCallback(async () => {
-    setDrawings([]);
-    try {
-      await client.deleteDrawingsForSymbol(activeSymbol);
-      pushToast({ tone: 'info', title: t('toast.drawingsCleared'), durationMs: 2200 });
-    } catch (err) {
-      console.warn('清空画线失败', err);
-    }
-  }, [client, activeSymbol, pushToast, t]);
-
-  const handleCompareDrawing = useCallback(
-    async (kind: DrawingKind, points: ChartDrawingPoint[]) => {
-      const nowSec = Math.floor(Date.now() / 1000);
-      const tempId = -Date.now() - Math.floor(Math.random() * 1000);
-      const optimistic: ChartDrawingItem = {
-        id: tempId,
-        symbol: compareSymbol,
-        kind,
-        points,
-        created_at: nowSec,
-        updated_at: nowSec,
-      };
-      setCompareDrawings((prev) => [...prev, optimistic]);
-      try {
-        const created = await client.createDrawing({
-          symbol: compareSymbol,
-          kind,
-          points,
-        });
-        setCompareDrawings((prev) =>
-          prev.map((d) => (d.id === tempId ? { ...created, points: d.points } : d)),
-        );
-      } catch (err) {
-        console.warn('保存画线失败', err);
-      }
-    },
-    [client, compareSymbol],
-  );
-
-  const handleDeleteCompareDrawing = useCallback(
-    async (id: number) => {
-      setCompareDrawings((prev) => prev.filter((d) => d.id !== id));
-      if (id <= 0) return;
-      try {
-        await client.deleteDrawing(id);
-      } catch (err) {
-        console.warn('删除画线失败', err);
-      }
-    },
-    [client],
-  );
-
-  const handleUpdateCompareDrawing = useCallback(
-    async (id: number, points: ChartDrawingPoint[]) => {
-      setCompareDrawings((prev) => prev.map((d) => (d.id === id ? { ...d, points } : d)));
-      if (id <= 0) return;
-      try {
-        const updated = await client.updateDrawing(id, { points });
-        setCompareDrawings((prev) => prev.map((d) => (d.id === id ? updated : d)));
-      } catch (err) {
-        console.warn('更新画线失败', err);
-      }
-    },
-    [client],
-  );
-
-  const handleEraseCompareDrawings = useCallback(async () => {
-    setCompareDrawings([]);
-    try {
-      await client.deleteDrawingsForSymbol(compareSymbol);
-      pushToast({ tone: 'info', title: t('toast.drawingsCleared'), durationMs: 2200 });
-    } catch (err) {
-      console.warn('清空画线失败', err);
-    }
-  }, [client, compareSymbol, pushToast, t]);
 
   const selectQueueItem = useCallback(
     (item: QueueItem) => {

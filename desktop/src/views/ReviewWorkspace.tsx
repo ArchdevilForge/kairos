@@ -44,6 +44,7 @@ import { ReviewFloatingHud } from '../components/ReviewFloatingHud';
 import { ToolbarDropdown } from '../components/ToolbarDropdown';
 import { TraderImportModal } from '../components/TraderImportModal';
 import { useToast } from '../components/ToastViewport';
+import { useChartDrawings } from '../hooks/useChartDrawings';
 import { filterBlindReviewDrawings } from '../utils/blindReviewDrawings';
 import { isShortPosition } from '../utils/positionDirection';
 import {
@@ -78,8 +79,6 @@ import {
   type Bar,
   type BootstrapPayload,
   type ChartDrawingItem,
-  type ChartDrawingPoint,
-  type DrawingKind,
   type ImportTraderResponse,
   type MetricsPoint,
   type PositionSnapshot,
@@ -522,10 +521,36 @@ export function ReviewWorkspace({
     bars: [],
   });
   const [fullMetrics, setFullMetrics] = useState<MetricsPoint[]>([]);
-  const [fullDrawings, setFullDrawings] = useState<ChartDrawingItem[]>([]);
   const [sessionDrawingIds, setSessionDrawingIds] = useState<ReadonlySet<number>>(
     () => new Set(),
   );
+  const {
+    drawings: fullDrawings,
+    handleUserDrawing,
+    handleDeleteDrawing: deleteDrawing,
+    handleUpdateDrawing,
+    handleEraseDrawings: eraseDrawings,
+  } = useChartDrawings({
+    client,
+    symbol,
+    onOptimisticCreate: (tempId) => {
+      if (!hideFutureRef.current) return;
+      setSessionDrawingIds((prev) => {
+        const next = new Set(prev);
+        next.add(tempId);
+        return next;
+      });
+    },
+    onCreatePersisted: (tempId, created) => {
+      setSessionDrawingIds((prev) => {
+        if (!prev.has(tempId)) return prev;
+        const next = new Set(prev);
+        next.delete(tempId);
+        next.add(created.id);
+        return next;
+      });
+    },
+  });
   const [barsLoading, setBarsLoading] = useState(false);
   const [loadingMoreBars, setLoadingMoreBars] = useState(false);
   const [barsErrorState, setBarsErrorState] = useState<{ raw: string | null } | null>(null);
@@ -1541,23 +1566,9 @@ export function ReviewWorkspace({
     };
   }, [client, sourceMode, filteredDeliveries, deliveries, activeDelivery, activeTrader]);
 
-  // Load drawings only when symbol changes (never on timeframe switch)
+  // Reset blind-review session drawing tracking when symbol changes
   useEffect(() => {
-    let cancelled = false;
-    const ac = new AbortController();
     setSessionDrawingIds((prev) => (prev.size === 0 ? prev : new Set()));
-    client
-      .getDrawings(symbol, ac.signal)
-      .then((drawList) => {
-        if (!cancelled) setFullDrawings(drawList);
-      })
-      .catch(() => {
-        if (!cancelled) setFullDrawings([]);
-      });
-    return () => {
-      cancelled = true;
-      ac.abort();
-    };
   }, [client, symbol]);
 
   const handleLoadMoreHistory = useCallback(
@@ -2641,94 +2652,23 @@ export function ReviewWorkspace({
     tfStepSec,
   ]);
 
-  const handleUserDrawing = useCallback(
-    async (kind: DrawingKind, points: ChartDrawingPoint[]) => {
-      const nowSec = Math.floor(Date.now() / 1000);
-      const tempId = -Date.now() - Math.floor(Math.random() * 1000);
-      const trackInBlindSession = hideFutureRef.current;
-      const optimistic: ChartDrawingItem = {
-        id: tempId,
-        symbol,
-        kind,
-        points,
-        created_at: nowSec,
-        updated_at: nowSec,
-      };
-      setFullDrawings((prev) => [...prev, optimistic]);
-      if (trackInBlindSession) {
-        setSessionDrawingIds((prev) => {
-          const next = new Set(prev);
-          next.add(tempId);
-          return next;
-        });
-      }
-      try {
-        const created = await client.createDrawing({ symbol, kind, points });
-        const replaceTemp = (list: ChartDrawingItem[]) =>
-          list.map((d) => (d.id === tempId ? { ...created, points: d.points } : d));
-        setFullDrawings(replaceTemp);
-        if (trackInBlindSession) {
-          setSessionDrawingIds((prev) => {
-            if (!prev.has(tempId)) return prev;
-            const next = new Set(prev);
-            next.delete(tempId);
-            next.add(created.id);
-            return next;
-          });
-        }
-      } catch {
-        // Ignore transient failure.
-      }
-    },
-    [client, symbol],
-  );
-
   const handleDeleteDrawing = useCallback(
     async (id: number) => {
-      setFullDrawings((prev) => prev.filter((d) => d.id !== id));
       setSessionDrawingIds((prev) => {
         if (!prev.has(id)) return prev;
         const next = new Set(prev);
         next.delete(id);
         return next;
       });
-      if (id <= 0) return;
-      try {
-        await client.deleteDrawing(id);
-      } catch {
-        // Ignore.
-      }
+      await deleteDrawing(id);
     },
-    [client],
-  );
-
-  const handleUpdateDrawing = useCallback(
-    async (id: number, points: ChartDrawingPoint[]) => {
-      const patch = (list: ChartDrawingItem[]) =>
-        list.map((d) => (d.id === id ? { ...d, points } : d));
-      setFullDrawings(patch);
-      if (id <= 0) return;
-      try {
-        const updated = await client.updateDrawing(id, { points });
-        const apply = (list: ChartDrawingItem[]) =>
-          list.map((d) => (d.id === id ? updated : d));
-        setFullDrawings(apply);
-      } catch {
-        // Ignore transient failure.
-      }
-    },
-    [client],
+    [deleteDrawing],
   );
 
   const handleEraseDrawings = useCallback(async () => {
-    setFullDrawings([]);
     setSessionDrawingIds((prev) => (prev.size === 0 ? prev : new Set()));
-    try {
-      await client.deleteDrawingsForSymbol(symbol);
-    } catch {
-      // Ignore.
-    }
-  }, [client, symbol]);
+    await eraseDrawings();
+  }, [eraseDrawings]);
 
   const activeTicket =
     selectedSubject?.kind === 'ticket' ? selectedSubject.bundle : null;
