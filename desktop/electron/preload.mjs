@@ -5,6 +5,9 @@ contextBridge.exposeInMainWorld('kairosDesktop', {
   syncNow: () => ipcRenderer.invoke('kairos:sync-now'),
   notify: (payload) => ipcRenderer.send('kairos:notify', payload),
   setZoomFactor: (factor) => ipcRenderer.send('kairos:set-zoom', factor),
+  copyImageToClipboard: (dataUrl) => ipcRenderer.invoke('kairos:copy-image', dataUrl),
+  saveFile: (options) => ipcRenderer.invoke('kairos:save-file', options),
+  openJsonFile: (options) => ipcRenderer.invoke('kairos:open-json-file', options),
   onTriggerSync: (cb) => {
     const handler = () => cb();
     ipcRenderer.on('kairos:trigger-sync', handler);

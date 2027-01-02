@@ -1,6 +1,8 @@
 import {
   app,
   BrowserWindow,
+  clipboard,
+  dialog,
   Menu,
   Notification,
   Tray,
@@ -8,6 +10,11 @@ import {
   nativeImage,
   powerMonitor,
 } from 'electron';
+import {
+  handleCopyImageToClipboard,
+  handleOpenJsonFile,
+  handleSaveFile,
+} from './exportHandlers.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -605,6 +612,21 @@ ipcMain.on('kairos:set-zoom', (_evt, rawFactor) => {
     mainWindow.webContents.setZoomFactor(clamped);
   }
 });
+ipcMain.handle('kairos:copy-image', async (_evt, dataUrl) =>
+  handleCopyImageToClipboard(dataUrl, { clipboard, nativeImage }),
+);
+ipcMain.handle('kairos:save-file', async (_evt, options) =>
+  handleSaveFile(options, {
+    dialog,
+    browserWindow: mainWindow && !mainWindow.isDestroyed() ? mainWindow : null,
+  }),
+);
+ipcMain.handle('kairos:open-json-file', async (_evt, options) =>
+  handleOpenJsonFile(options, {
+    dialog,
+    browserWindow: mainWindow && !mainWindow.isDestroyed() ? mainWindow : null,
+  }),
+);
 
 const singleLock = app.requestSingleInstanceLock();
 if (!singleLock) {

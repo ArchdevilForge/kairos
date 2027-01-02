@@ -771,6 +771,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/account/sync", s.handleAccountSync)
 	mux.HandleFunc("GET /api/v1/stats", s.handleStats)
 	mux.HandleFunc("PUT /api/v1/settings", s.handleUpdateSettings)
+	mux.HandleFunc("GET /api/v1/backup/export", s.handleBackupExport)
+	mux.HandleFunc("POST /api/v1/backup/import", s.handleBackupImport)
 	mux.HandleFunc("POST /api/v1/system/wake", s.handleSystemWake)
 	mux.HandleFunc("GET /api/v1/ws", s.handleWS)
 	s.registerTrainRoutes(mux)

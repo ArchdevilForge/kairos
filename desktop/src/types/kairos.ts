@@ -1368,11 +1368,129 @@ export interface ScreenerResponse {
   error?: string;
 }
 
+export interface FileDialogFilter {
+  name: string;
+  extensions: string[];
+}
+
+export interface SaveFileOptions {
+  defaultName: string;
+  content: string;
+  encoding?: 'utf8' | 'base64';
+  mimeType?: string;
+  title?: string;
+  filters?: FileDialogFilter[];
+}
+
+export interface SaveFileResult {
+  saved: boolean;
+  canceled: boolean;
+  filePath?: string;
+  error?: string;
+}
+
+export interface OpenJsonFileOptions {
+  title?: string;
+  filters?: FileDialogFilter[];
+}
+
+export interface OpenJsonFileResult {
+  canceled: boolean;
+  filePath?: string;
+  content?: string;
+  error?: string;
+}
+
+export interface CopyImageResult {
+  ok: boolean;
+  error?: string;
+}
+
+export interface BackupImportedTraderRow {
+  id: string;
+  nickname: string;
+  profile_json: string;
+  deliveries_json: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface BackupTrainerSessionRow {
+  id: string;
+  pack_id: string;
+  mode: string;
+  focus_bucket: string;
+  batch_size: number;
+  bankroll_usd: number;
+  default_risk_usd: number;
+  consecutive_a_miss: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface BackupTrainerAttemptRow {
+  id: string;
+  session_id: string;
+  seq_no: number;
+  scenario_id: string;
+  bucket: string;
+  stage: string;
+  blind_profile_json: string;
+  stage1_json: string;
+  stage2_json: string;
+  commit_json: string;
+  process_json: string;
+  reveal_json: string;
+  contaminated: boolean;
+  started_at_ms: number;
+  committed_at_ms: number;
+  revealed_at_ms: number;
+}
+
+export interface BackupSqliteTables {
+  chart_drawings: ChartDrawingItem[];
+  imported_traders: BackupImportedTraderRow[];
+  trainer_sessions: BackupTrainerSessionRow[];
+  trainer_attempts: BackupTrainerAttemptRow[];
+}
+
+export interface BackupTableCounts {
+  chart_drawings: number;
+  imported_traders: number;
+  trainer_sessions: number;
+  trainer_attempts: number;
+}
+
+export interface BackupExportResponse {
+  schema_version: number;
+  exported_at: string;
+  tables: BackupSqliteTables;
+  counts: BackupTableCounts;
+}
+
+export type BackupImportMode = 'merge' | 'replace';
+
+export interface BackupImportRequest {
+  schema_version: number;
+  mode: BackupImportMode;
+  tables: BackupSqliteTables;
+}
+
+export interface BackupImportResponse {
+  ok: boolean;
+  schema_version: number;
+  mode: BackupImportMode;
+  counts: BackupTableCounts;
+}
+
 export interface KairosDesktopBridge {
   getConfig: () => Promise<{ url: string; wsUrl: string; token: string }>;
   syncNow: () => Promise<void>;
   notify: (payload: { id?: string; title: string; body: string; symbol?: string }) => void;
   setZoomFactor?: (factor: number) => void;
+  copyImageToClipboard?: (dataUrl: string) => Promise<CopyImageResult>;
+  saveFile?: (options: SaveFileOptions) => Promise<SaveFileResult>;
+  openJsonFile?: (options?: OpenJsonFileOptions) => Promise<OpenJsonFileResult>;
   onTriggerSync?: (cb: () => void) => () => void;
   onFocusSymbol?: (cb: (symbol: string) => void) => () => void;
 }
