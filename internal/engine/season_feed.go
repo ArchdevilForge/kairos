@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"log/slog"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -45,10 +46,21 @@ const (
 type seasonFeed struct {
 	mu            sync.RWMutex
 	barsBySym     map[string][]cycle.SeasonBar5m
+	version       uint64
 	nowFn         func() time.Time
 	perSymTimeout time.Duration
 	onCandles     func(ctx context.Context, source, sym string, candles []types.Candle)
 	log           *slog.Logger
+}
+
+func (f *seasonFeed) feedVersion() uint64 {
+	if f == nil {
+		return 0
+	}
+	f.mu.RLock()
+	v := f.version
+	f.mu.RUnlock()
+	return v
 }
 
 func (f *seasonFeed) setCandleSink(fn func(ctx context.Context, source, sym string, candles []types.Candle)) {
@@ -118,11 +130,16 @@ func (f *seasonFeed) pruneUniverse(universe []string) {
 	for _, s := range universe {
 		keep[s] = struct{}{}
 	}
+	changed := false
 	f.mu.Lock()
 	for sym := range f.barsBySym {
 		if _, ok := keep[sym]; !ok {
 			delete(f.barsBySym, sym)
+			changed = true
 		}
+	}
+	if changed {
+		f.version++
 	}
 	f.mu.Unlock()
 }
@@ -209,7 +226,12 @@ func (f *seasonFeed) pollSymbol(ctx context.Context, fetch opportunity.OHLCVFetc
 	f.mu.RUnlock()
 
 	f.mu.Lock()
-	f.barsBySym[sym] = mergeBoundedSeasonBars(f.barsBySym[sym], incoming, seasonWindowBars)
+	existing := f.barsBySym[sym]
+	merged := mergeBoundedSeasonBars(existing, incoming, seasonWindowBars)
+	if !seasonBarsEqual(existing, merged) {
+		f.barsBySym[sym] = merged
+		f.version++
+	}
 	f.mu.Unlock()
 
 	if sink != nil {
@@ -265,6 +287,18 @@ func mergeBoundedSeasonBars(existing, incoming []cycle.SeasonBar5m, maxBars int)
 	return out
 }
 
+func seasonBarsEqual(a, b []cycle.SeasonBar5m) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // snapshot returns a concurrency-safe copy of the cross-sectional 5m window at f.now().
 // If allowed is non-nil, only symbols in allowed are considered (evaluation-time universe).
 func (f *seasonFeed) snapshot(allowed []string) map[string][]cycle.SeasonBar5m {
@@ -280,8 +314,17 @@ func (f *seasonFeed) snapshot(allowed []string) map[string][]cycle.SeasonBar5m {
 //   - Latest closed bar must satisfy asOf.Unix() - latest.CloseTS <= 600s (10m).
 //   - Fewer than 4 valid symbols -> returns nil so ticket fields stay absent.
 func (f *seasonFeed) snapshotAt(asOf time.Time, allowed []string) map[string][]cycle.SeasonBar5m {
+	bars, _, _ := f.snapshotAtWithMeta(asOf, allowed)
+	return bars
+}
+
+// snapshotAtWithMeta evaluates the cross-sectional window at asOf and also
+// returns the feed version observed under f.mu.RLock() and the latest Unix
+// timestamp (inclusive) until which the snapshot remains valid without a feed
+// or universe change.
+func (f *seasonFeed) snapshotAtWithMeta(asOf time.Time, allowed []string) (map[string][]cycle.SeasonBar5m, uint64, int64) {
 	if f == nil {
-		return nil
+		return nil, 0, math.MaxInt64
 	}
 	evalUnix := asOf.Unix()
 	maxStaleSec := int64(seasonMaxBarStaleness / time.Second)
@@ -297,6 +340,9 @@ func (f *seasonFeed) snapshotAt(asOf time.Time, allowed []string) map[string][]c
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 
+	version := f.version
+	validUntilUnix := int64(math.MaxInt64)
+
 	out := make(map[string][]cycle.SeasonBar5m, len(f.barsBySym))
 	for sym, bars := range f.barsBySym {
 		if allowSet != nil {
@@ -304,13 +350,16 @@ func (f *seasonFeed) snapshotAt(asOf time.Time, allowed []string) map[string][]c
 				continue
 			}
 		}
-		if len(bars) < seasonWindowBars {
-			continue
-		}
 		// Causality guard: exclude any bar with CloseTS > evalUnix.
 		end := len(bars)
 		for end > 0 && bars[end-1].CloseTS > evalUnix {
 			end--
+		}
+		if end < len(bars) {
+			nextFutureClose := bars[end].CloseTS
+			if nextFutureClose-1 < validUntilUnix {
+				validUntilUnix = nextFutureClose - 1
+			}
 		}
 		if end < seasonWindowBars {
 			continue
@@ -320,15 +369,19 @@ func (f *seasonFeed) snapshotAt(asOf time.Time, allowed []string) map[string][]c
 		if evalUnix-latestClose > maxStaleSec {
 			continue
 		}
+		expiry := latestClose + maxStaleSec
+		if expiry < validUntilUnix {
+			validUntilUnix = expiry
+		}
 		cp := make([]cycle.SeasonBar5m, seasonWindowBars)
 		copy(cp, win)
 		out[sym] = cp
 	}
 
 	if len(out) < seasonMinValidSymbols {
-		return nil
+		return nil, version, validUntilUnix
 	}
-	return out
+	return out, version, validUntilUnix
 }
 
 // ── Pipeline integration ───────────────────────────────────────

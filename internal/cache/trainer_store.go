@@ -195,7 +195,7 @@ func (s *Store) RecentTrainerScenarioIDs(ctx context.Context, days int) (map[str
 	}
 	cutoffMs := (sqlNowUnix() - int64(days)*86400) * 1000
 	rows, err := s.readDB.QueryContext(ctx, `
-		SELECT DISTINCT scenario_id FROM trainer_attempts WHERE started_at_ms >= ?
+		SELECT scenario_id FROM trainer_attempts WHERE started_at_ms >= ?
 	`, cutoffMs)
 	if err != nil {
 		return out, err

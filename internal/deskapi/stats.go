@@ -14,11 +14,30 @@ import (
 	"github.com/ArchdevilForge/kairos/internal/types"
 )
 
+const (
+	defaultStatsTradesLimit = 500
+	maxStatsTradesLimit     = 5000
+)
+
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	cfg := s.activeConfig()
 	gcfg := decision.BehaviorGateConfigFrom(cfg.RiskGate)
 	loc := decision.ResolveLocation(gcfg.Timezone)
+
+	q := r.URL.Query()
+	limitRaw := q.Get("limit")
+	if limitRaw == "" {
+		limitRaw = q.Get("trades_limit")
+	}
+	tradesLimit := parseLimit(limitRaw, defaultStatsTradesLimit, maxStatsTradesLimit)
+	cursorRaw := q.Get("cursor")
+	if cursorRaw == "" {
+		cursorRaw = q.Get("trades_cursor")
+	}
+	beforeMs, beforeID := parseHistoryCursor(cursorRaw)
+	sinceMs := parsePositiveInt64(q.Get("since_ms"))
+	untilMs := parsePositiveInt64(q.Get("until_ms"))
 
 	bankroll := gcfg.TradingBankrollUSD
 	if bankroll <= 0 {
@@ -47,8 +66,32 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	exName := s.activeAccountExchange()
 	var trades []cache.SyncedTrade
 	var openPositions []cache.OpenPosition
+	var tradesPage *HistoryPageMeta
 	if s.cache != nil {
-		trades, _ = s.cache.ListSyncedTradesForExchange(ctx, exName, "")
+		if st, err := s.cache.ListSyncedTradesForExchange(ctx, exName, "", cache.SyncedTradeQuery{
+			MinEntryTimeMs: sinceMs,
+			MaxEntryTimeMs: untilMs,
+			BeforeTimeMs:   beforeMs,
+			BeforeID:       beforeID,
+			Limit:          tradesLimit + 1,
+		}); err == nil {
+			hasMore := len(st) > tradesLimit
+			if hasMore {
+				st = st[:tradesLimit]
+			}
+			trades = st
+			nextCur := ""
+			if hasMore && len(trades) > 0 {
+				last := trades[len(trades)-1]
+				nextCur = formatHistoryCursor(last.EntryTimeMs, last.ID)
+			}
+			tradesPage = &HistoryPageMeta{
+				Limit:      tradesLimit,
+				Returned:   len(trades),
+				HasMore:    hasMore,
+				NextCursor: nextCur,
+			}
+		}
 		openPositions, _ = s.cache.ListOpenPositionsForExchange(ctx, exName)
 	}
 
@@ -510,6 +553,7 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 		HourlyUTC8:           hourly,
 		TagBreakdown:         tagBreakdown,
 		BySymbol:             bySymbol,
+		TradesPage:           tradesPage,
 	})
 }
 
