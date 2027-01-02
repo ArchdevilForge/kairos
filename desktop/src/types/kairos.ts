@@ -1368,13 +1368,40 @@ export interface ScreenerResponse {
   error?: string;
 }
 
+export type DaemonLifecycleStatus =
+  | 'starting'
+  | 'running'
+  | 'restarting'
+  | 'failed'
+  | 'stopped';
+
+export interface DaemonCredentials {
+  url: string;
+  wsUrl: string;
+  token: string;
+}
+
+export interface DaemonHealth {
+  status: DaemonLifecycleStatus;
+  attempt: number;
+  maxAttempts: number;
+  nextRetryMs?: number | null;
+  lastError: string | null;
+  config?: DaemonCredentials | null;
+  managed: boolean;
+  updatedAt: number;
+}
+
 export interface KairosDesktopBridge {
-  getConfig: () => Promise<{ url: string; wsUrl: string; token: string }>;
+  getConfig: () => Promise<DaemonCredentials>;
+  getDaemonHealth?: () => Promise<DaemonHealth>;
+  restartDaemon?: () => Promise<DaemonHealth>;
   syncNow: () => Promise<void>;
   notify: (payload: { id?: string; title: string; body: string; symbol?: string }) => void;
   setZoomFactor?: (factor: number) => void;
   onTriggerSync?: (cb: () => void) => () => void;
   onFocusSymbol?: (cb: (symbol: string) => void) => () => void;
+  onDaemonHealthChange?: (cb: (health: DaemonHealth) => void) => () => void;
 }
 
 declare global {

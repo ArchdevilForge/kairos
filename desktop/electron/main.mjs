@@ -4,16 +4,15 @@ import {
   Menu,
   Notification,
   Tray,
+  dialog,
   ipcMain,
   nativeImage,
   powerMonitor,
 } from 'electron';
-import { execFileSync, spawn } from 'node:child_process';
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { createDaemonSupervisor } from './daemonSupervisor.mjs';
+import { attachWindowRecoveryHandlers } from './windowRecovery.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,8 +26,6 @@ if (process.platform === 'linux') {
 
 let mainWindow = null;
 let tray = null;
-let daemonProc = null;
-let tempBuiltBin = null;
 let isQuitting = false;
 let deskConfig = null;
 let wsClient = null;
@@ -36,6 +33,8 @@ let wsReconnectTimer = null;
 let cleanupDone = false;
 let lastPulseState = '';
 let lastPulseDir = '';
+let lastNotificationWsKey = '';
+const daemonSupervisor = createDaemonSupervisor({ repoRoot: REPO_ROOT });
 const notifiedIds = new Set();
 const anomalyCooldownByKey = new Map();
 const IN_PLAY_NOTIFY_COOLDOWN_MS = 15 * 60 * 1000;
@@ -126,149 +125,46 @@ function createTrayIcon() {
   return icon.resize({ width: 20, height: 20 });
 }
 
-function findInPath(exeName) {
-  const pathEnv = process.env.PATH || '';
-  for (const dir of pathEnv.split(path.delimiter)) {
-    if (!dir) continue;
-    const candidate = path.join(dir, exeName);
+function disconnectDaemonNotifications() {
+  if (wsReconnectTimer) {
+    clearTimeout(wsReconnectTimer);
+    wsReconnectTimer = null;
+  }
+  if (wsClient) {
+    const prev = wsClient;
+    wsClient = null;
     try {
-      fs.accessSync(candidate, fs.constants.X_OK);
-      return candidate;
+      prev.close();
     } catch {
-      // continue
+      // ignore
     }
   }
-  return null;
+  lastNotificationWsKey = '';
 }
 
-function resolveConfigPath() {
-  if (process.env.KAIROS_CONFIG) {
-    return process.env.KAIROS_CONFIG;
+function broadcastDaemonHealth(health) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('kairos:daemon-health', health);
   }
-  const candidates = [
-    path.join(REPO_ROOT, 'config', 'config.yaml'),
-    path.join(os.homedir(), '.config', 'kairos', 'config.yaml'),
-  ];
-  for (const c of candidates) {
-    if (fs.existsSync(c)) return c;
-  }
-  return path.join(os.homedir(), '.config', 'kairos', 'config.yaml');
 }
 
-function resolveKairosdBinary() {
-  const exeName = process.platform === 'win32' ? 'kairosd.exe' : 'kairosd';
-  const candidates = [
-    process.env.KAIROSD_BIN,
-    process.resourcesPath ? path.join(process.resourcesPath, exeName) : null,
-    path.join(REPO_ROOT, exeName),
-    path.join(REPO_ROOT, 'bin', exeName),
-    findInPath(exeName),
-  ].filter(Boolean);
-
-  for (const c of candidates) {
-    try {
-      fs.accessSync(c, fs.constants.X_OK);
-      return c;
-    } catch {
-      // continue
+daemonSupervisor.onHealthChange((health) => {
+  if (health.status === 'running' && health.config?.url) {
+    deskConfig = health.config;
+    const nextWsKey = `${health.config.wsUrl}|${health.config.token}`;
+    if (!wsClient || lastNotificationWsKey !== nextWsKey) {
+      disconnectDaemonNotifications();
+      connectDaemonNotifications();
     }
+  } else if (
+    health.status === 'restarting' ||
+    health.status === 'failed' ||
+    health.status === 'stopped'
+  ) {
+    disconnectDaemonNotifications();
   }
-
-  const goMod = path.join(REPO_ROOT, 'go.mod');
-  const goBin = findInPath(process.platform === 'win32' ? 'go.exe' : 'go');
-  if (fs.existsSync(goMod) && goBin) {
-    const outBin = path.join(
-      os.tmpdir(),
-      `kairosd-desk-${process.pid}${process.platform === 'win32' ? '.exe' : ''}`,
-    );
-    execFileSync(goBin, ['build', '-o', outBin, './cmd/kairosd'], {
-      cwd: REPO_ROOT,
-      stdio: 'inherit',
-    });
-    tempBuiltBin = outBin;
-    return outBin;
-  }
-
-  throw new Error(
-    'Unable to locate kairosd binary. Build it with `go build -o kairosd ./cmd/kairosd` or set KAIROSD_BIN.',
-  );
-}
-
-function startDaemon() {
-  if (process.env.KAIROS_DESK_URL && process.env.KAIROS_DESK_TOKEN) {
-    const url = process.env.KAIROS_DESK_URL.replace(/\/+$/, '');
-    const wsUrl =
-      process.env.KAIROS_DESK_WS_URL ||
-      `${url.replace(/^http/i, 'ws')}/api/v1/ws`;
-    return Promise.resolve({
-      url,
-      wsUrl,
-      token: process.env.KAIROS_DESK_TOKEN,
-    });
-  }
-
-  const binPath = resolveKairosdBinary();
-  const cfgPath = resolveConfigPath();
-
-  return new Promise((resolve, reject) => {
-    const proc = spawn(
-      binPath,
-      ['--desk-listen', '127.0.0.1:0', '--config', cfgPath],
-      {
-        cwd: REPO_ROOT,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      },
-    );
-    daemonProc = proc;
-
-    let settled = false;
-    const timeout = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        reject(new Error('Timed out waiting for KAIROSD_DESK_READY'));
-      }
-    }, 20_000);
-
-    const rl = readline.createInterface({ input: proc.stdout });
-    rl.on('line', (line) => {
-      const trimmed = line.trim();
-      if (!settled && trimmed.startsWith('KAIROSD_DESK_READY ')) {
-        try {
-          const raw = trimmed.slice('KAIROSD_DESK_READY '.length);
-          const parsed = JSON.parse(raw);
-          settled = true;
-          clearTimeout(timeout);
-          resolve({
-            url: String(parsed.url || '').replace(/\/+$/, ''),
-            wsUrl: String(parsed.ws_url || parsed.wsUrl || ''),
-            token: String(parsed.token || ''),
-          });
-        } catch (err) {
-          settled = true;
-          clearTimeout(timeout);
-          reject(new Error(`Invalid KAIROSD_DESK_READY JSON: ${err.message}`));
-        }
-      } else {
-        console.log(`[kairosd] ${line}`);
-      }
-    });
-
-    proc.stderr.on('data', (chunk) => {
-      process.stderr.write(`[kairosd] ${chunk}`);
-    });
-
-    proc.on('exit', (code, signal) => {
-      daemonProc = null;
-      if (!settled) {
-        settled = true;
-        clearTimeout(timeout);
-        reject(new Error(`kairosd exited early (code=${code}, signal=${signal})`));
-      } else if (!isQuitting) {
-        console.error(`kairosd terminated unexpectedly (code=${code}, signal=${signal})`);
-      }
-    });
-  });
-}
+  broadcastDaemonHealth(health);
+});
 
 async function callDaemon(pathname, method = 'POST') {
   if (!deskConfig?.url || !deskConfig?.token) return;
@@ -320,6 +216,7 @@ function connectDaemonNotifications() {
   try {
     const ws = new WebSocket(url);
     wsClient = ws;
+    lastNotificationWsKey = `${deskConfig.wsUrl}|${deskConfig.token}`;
 
     ws.onopen = () => {
       ws.send(JSON.stringify({ type: 'subscribe', symbol: '', tfs: [] }));
@@ -440,8 +337,13 @@ function connectDaemonNotifications() {
     };
 
     ws.onclose = () => {
+      if (wsClient !== ws) return;
       wsClient = null;
-      if (!isQuitting && !wsReconnectTimer) {
+      if (
+        !isQuitting &&
+        !wsReconnectTimer &&
+        daemonSupervisor.getHealth().status === 'running'
+      ) {
         wsReconnectTimer = setTimeout(() => {
           wsReconnectTimer = null;
           connectDaemonNotifications();
@@ -469,6 +371,31 @@ function showMainWindow() {
   mainWindow.focus();
 }
 
+function loadMainWindowContent(win) {
+  if (!win || win.isDestroyed()) return;
+  const devUrl = process.env.KAIROS_UI_DEV_URL;
+  if (devUrl) {
+    void win.loadURL(devUrl);
+  } else {
+    void win.loadFile(path.join(DESKTOP_ROOT, 'dist', 'index.html'));
+  }
+}
+
+async function showRecoveryDialog({ title, message, detail }) {
+  const parent = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  const res = await dialog.showMessageBox(parent, {
+    type: 'error',
+    title,
+    message,
+    detail,
+    buttons: ['Retry', 'Quit'],
+    defaultId: 0,
+    cancelId: 1,
+    noLink: true,
+  });
+  return res.response === 0 ? 'retry' : 'quit';
+}
+
 function createMainWindow() {
   mainWindow = new BrowserWindow({
     width: 1480,
@@ -493,6 +420,17 @@ function createMainWindow() {
     mainWindow?.show();
   });
 
+  attachWindowRecoveryHandlers({
+    win: mainWindow,
+    loadContent: () => loadMainWindowContent(mainWindow),
+    showRecoveryDialog,
+    onQuit: () => {
+      isQuitting = true;
+      app.quit();
+    },
+    isQuitting: () => isQuitting,
+  });
+
   mainWindow.on('close', (event) => {
     if (!isQuitting) {
       event.preventDefault();
@@ -500,12 +438,7 @@ function createMainWindow() {
     }
   });
 
-  const devUrl = process.env.KAIROS_UI_DEV_URL;
-  if (devUrl) {
-    mainWindow.loadURL(devUrl);
-  } else {
-    mainWindow.loadFile(path.join(DESKTOP_ROOT, 'dist', 'index.html'));
-  }
+  loadMainWindowContent(mainWindow);
 }
 
 function createTray() {
@@ -543,53 +476,13 @@ function createTray() {
 }
 
 async function stopDaemonGracefully() {
-  if (wsReconnectTimer) {
-    clearTimeout(wsReconnectTimer);
-    wsReconnectTimer = null;
-  }
-  if (wsClient) {
-    try {
-      wsClient.close();
-    } catch {
-      // ignore
-    }
-    wsClient = null;
-  }
-  if (daemonProc) {
-    const proc = daemonProc;
-    daemonProc = null;
-    await new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        try {
-          proc.kill('SIGKILL');
-        } catch {
-          // ignore
-        }
-        resolve();
-      }, 3_000);
-      proc.once('exit', () => {
-        clearTimeout(timer);
-        resolve();
-      });
-      try {
-        proc.kill('SIGTERM');
-      } catch {
-        clearTimeout(timer);
-        resolve();
-      }
-    });
-  }
-  if (tempBuiltBin && fs.existsSync(tempBuiltBin)) {
-    try {
-      fs.unlinkSync(tempBuiltBin);
-    } catch {
-      // ignore
-    }
-    tempBuiltBin = null;
-  }
+  disconnectDaemonNotifications();
+  await daemonSupervisor.stop();
 }
 
-ipcMain.handle('kairos:get-config', () => deskConfig);
+ipcMain.handle('kairos:get-config', () => daemonSupervisor.getConfig() ?? deskConfig);
+ipcMain.handle('kairos:get-daemon-health', () => daemonSupervisor.getHealth());
+ipcMain.handle('kairos:restart-daemon', async () => daemonSupervisor.restart());
 ipcMain.handle('kairos:sync-now', async () => {
   await callDaemon('/api/v1/account/sync', 'POST');
 });
@@ -613,12 +506,30 @@ if (!singleLock) {
   app.on('second-instance', () => showMainWindow());
 
   app.whenReady().then(async () => {
-    try {
-      deskConfig = await startDaemon();
-    } catch (err) {
-      console.error('[kairos-desk] failed to start kairosd:', err);
-      app.exit(1);
-      return;
+    while (!isQuitting) {
+      try {
+        deskConfig = await daemonSupervisor.start();
+        break;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error('[kairos-desk] failed to start kairosd:', err);
+        const res = await dialog.showMessageBox({
+          type: 'error',
+          title: 'Kairos Failed to Start',
+          message: 'Unable to start the Kairos background daemon (kairosd).',
+          detail: message,
+          buttons: ['Retry', 'Quit'],
+          defaultId: 0,
+          cancelId: 1,
+          noLink: true,
+        });
+        if (res.response !== 0) {
+          isQuitting = true;
+          await stopDaemonGracefully();
+          app.exit(1);
+          return;
+        }
+      }
     }
 
     Menu.setApplicationMenu(null);

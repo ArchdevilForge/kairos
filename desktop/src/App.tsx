@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, RotateCcw } from 'lucide-react';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { AppShellSkeleton, WorkspaceFallback } from './components/Skeleton';
 import { ToastProvider, useToast } from './components/ToastViewport';
 import { TopStatusBar, type WorkspaceTab } from './components/TopStatusBar';
@@ -9,6 +10,7 @@ import type {
   AccountSyncResponse,
   AnomalyItem,
   BootstrapPayload,
+  DaemonHealth,
   MarketState,
   ReviewSubjectType,
   Timeframe,
@@ -161,6 +163,15 @@ export function App() {
   );
 }
 
+type SurfaceKey =
+  | 'watch'
+  | 'review'
+  | 'stats'
+  | 'train'
+  | 'palette'
+  | 'settings'
+  | 'shortcuts';
+
 function AppShell() {
   const { t, locale } = useI18n();
   const { pushToast } = useToast();
@@ -169,6 +180,17 @@ function AppShell() {
   const [loading, setLoading] = useState(true);
   const [connError, setConnError] = useState<string | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
+  const [daemonHealth, setDaemonHealth] = useState<DaemonHealth | null>(null);
+  const [restartingDaemon, setRestartingDaemon] = useState(false);
+  const [surfaceResetCounts, setSurfaceResetCounts] = useState<Record<SurfaceKey, number>>({
+    watch: 0,
+    review: 0,
+    stats: 0,
+    train: 0,
+    palette: 0,
+    settings: 0,
+    shortcuts: 0,
+  });
 
   const [activeView, setActiveView] = useState<WorkspaceTab>('watch');
   const [activeSymbol, setActiveSymbol] = useState<string>(() => {
@@ -219,6 +241,10 @@ function AppShell() {
   const tRef = useRef(t);
   tRef.current = t;
   const mountedRef = useRef(true);
+  const clientRef = useRef<DeskClient | null>(null);
+  clientRef.current = client;
+  const appliedDaemonCredsRef = useRef<string | null>(null);
+  const wasDaemonDownRef = useRef(false);
   const bootstrapRunnerRef = useRef<CoalescedRunner<DeskClient> | null>(null);
   const lastSyncAtRef = useRef<number>(0);
   const lastAccountWsMsRef = useRef<number>(0);
@@ -268,6 +294,17 @@ function AppShell() {
 
   const selectTradeableSymbol = useCallback((sym: string) => {
     setActiveSymbol((prev) => sanitizeSymbol(sym, prev || 'BTC/USDT:USDT'));
+  }, []);
+
+  const bumpSurfaceReset = useCallback((surface: SurfaceKey) => {
+    setSurfaceResetCounts((prev) => ({
+      ...prev,
+      [surface]: prev[surface] + 1,
+    }));
+  }, []);
+
+  const switchToWatchView = useCallback(() => {
+    setActiveView('watch');
   }, []);
 
   if (!bootstrapRunnerRef.current) {
@@ -334,6 +371,7 @@ function AppShell() {
         const c = await DeskClient.createFromEnvironment();
         if (cancelled) return;
         currentClient = c;
+        clientRef.current = c;
         setClient(c);
 
         unsubConn = c.onConnectionChange((connected) => {
@@ -631,6 +669,96 @@ function AppShell() {
   }, [activeView, bootstrap?.status?.account?.configured, triggerAutoSync]);
 
   useEffect(() => {
+    const bridge = window.kairosDesktop;
+    if (!bridge) return;
+
+    let cancelled = false;
+
+    const applyDaemonHealth = (health: DaemonHealth | null | undefined, isInitial = false) => {
+      if (cancelled || !health) return;
+      setDaemonHealth(health);
+
+      if (
+        health.status === 'restarting' ||
+        health.status === 'failed' ||
+        health.status === 'stopped'
+      ) {
+        wasDaemonDownRef.current = true;
+        return;
+      }
+
+      if (health.status === 'running') {
+        setRestartingDaemon(false);
+        const cfg = health.config;
+        if (!cfg?.url) return;
+        const nextCredsKey = `${cfg.url}|${cfg.wsUrl}|${cfg.token}`;
+        const prevCredsKey = appliedDaemonCredsRef.current;
+        appliedDaemonCredsRef.current = nextCredsKey;
+
+        const credsChanged = prevCredsKey !== null && prevCredsKey !== nextCredsKey;
+        const recoveredFromDown = wasDaemonDownRef.current;
+        wasDaemonDownRef.current = false;
+
+        if (!isInitial && (credsChanged || recoveredFromDown)) {
+          const activeClient = clientRef.current;
+          if (activeClient) {
+            activeClient.updateCredentials({
+              baseUrl: cfg.url,
+              wsUrl: cfg.wsUrl,
+              token: cfg.token,
+            });
+            activeClient.disconnectWs();
+            activeClient.connectWs();
+            void refreshBootstrapRef.current(activeClient);
+          }
+        }
+      }
+    };
+
+    if (bridge.getDaemonHealth) {
+      void bridge
+        .getDaemonHealth()
+        .then((initialHealth) => {
+          applyDaemonHealth(initialHealth, true);
+        })
+        .catch(() => {
+          // ignore IPC query failure
+        });
+    }
+
+    const unsubHealth = bridge.onDaemonHealthChange?.((nextHealth) => {
+      applyDaemonHealth(nextHealth, false);
+    });
+
+    return () => {
+      cancelled = true;
+      unsubHealth?.();
+    };
+  }, []);
+
+  const handleRestartDaemon = useCallback(async () => {
+    const restartFn = window.kairosDesktop?.restartDaemon;
+    if (!restartFn || restartingDaemon) return;
+    setRestartingDaemon(true);
+    try {
+      const nextHealth = await restartFn();
+      if (mountedRef.current && nextHealth) {
+        setDaemonHealth(nextHealth);
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setConnError(
+          err instanceof Error ? err.message : tRef.current('app.err.unreachable'),
+        );
+      }
+    } finally {
+      if (mountedRef.current) {
+        setRestartingDaemon(false);
+      }
+    }
+  }, [restartingDaemon]);
+
+  useEffect(() => {
     const unsubSync = window.kairosDesktop?.onTriggerSync?.(() => {
       void handleSyncAccount();
     });
@@ -907,6 +1035,23 @@ function AppShell() {
               }}
             />
             <div className="flex justify-end gap-2 pt-1">
+              {window.kairosDesktop?.restartDaemon ? (
+                <button
+                  type="button"
+                  disabled={restartingDaemon}
+                  onClick={() => void handleRestartDaemon()}
+                  className="kairos-press inline-flex items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-[12px] font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:opacity-60"
+                  style={{
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <RotateCcw className={`h-3.5 w-3.5 ${restartingDaemon ? 'animate-spin' : ''}`} />
+                  <span>
+                    {restartingDaemon ? t('app.daemonRestartingBtn') : t('app.daemonRestartBtn')}
+                  </span>
+                </button>
+              ) : null}
               <button
                 type="submit"
                 className="kairos-press rounded-[6px] px-3 py-1.5 text-[12px] font-medium hover:brightness-105"
@@ -950,6 +1095,70 @@ function AppShell() {
           onSelectSymbol={selectTradeableSymbol}
         />
 
+        {daemonHealth &&
+        (daemonHealth.status === 'restarting' ||
+          daemonHealth.status === 'failed' ||
+          daemonHealth.status === 'starting') ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="kairos-animate-view flex shrink-0 items-center justify-between gap-3 border-b px-3 py-1.5 text-[11px]"
+            style={{
+              backgroundColor:
+                daemonHealth.status === 'failed'
+                  ? 'var(--candle-bear-soft)'
+                  : 'var(--state-warn-soft)',
+              borderColor: 'var(--border-hairline)',
+              color:
+                daemonHealth.status === 'failed'
+                  ? 'var(--candle-bear)'
+                  : 'var(--state-warn)',
+            }}
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              {daemonHealth.status === 'failed' ? (
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <RotateCcw className="h-3.5 w-3.5 shrink-0 animate-spin" />
+              )}
+              <span className="tabular-nums truncate font-medium">
+                {daemonHealth.status === 'failed'
+                  ? t('app.daemonFailed', {
+                      attempt: daemonHealth.attempt,
+                      max: daemonHealth.maxAttempts,
+                    })
+                  : daemonHealth.status === 'restarting'
+                    ? t('app.daemonRestarting', {
+                        attempt: Math.max(1, daemonHealth.attempt),
+                        max: daemonHealth.maxAttempts,
+                      })
+                    : t('app.daemonStarting')}
+              </span>
+              {daemonHealth.lastError ? (
+                <span
+                  className="hidden truncate font-mono text-[10.5px] opacity-85 sm:inline"
+                  title={daemonHealth.lastError}
+                >
+                  {daemonHealth.lastError}
+                </span>
+              ) : null}
+            </div>
+            {window.kairosDesktop?.restartDaemon ? (
+              <button
+                type="button"
+                disabled={restartingDaemon}
+                onClick={() => void handleRestartDaemon()}
+                className="kairos-press shrink-0 rounded-[5px] border px-2 py-0.5 text-[11px] font-medium transition-colors hover:brightness-110 disabled:opacity-60"
+                style={{
+                  borderColor: 'currentColor',
+                }}
+              >
+                {restartingDaemon ? t('app.daemonRestartingBtn') : t('app.daemonRestartBtn')}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
         {connError ? (
           <div
             className="kairos-animate-view flex shrink-0 items-center justify-between border-b px-3 py-1.5 text-[11px]"
@@ -973,108 +1182,174 @@ function AppShell() {
         <main className="min-h-0 flex-1 overflow-hidden">
           {activeView === 'watch' ? (
             <div key="view-watch" className="kairos-animate-view h-full w-full">
-              <WatchWorkspace
-                key={`watch-${bootstrap.status.exchange}`}
-                client={client}
-                bootstrap={bootstrap}
-                activeSymbol={activeSymbol}
-                onSelectSymbol={selectTradeableSymbol}
-                splitMode={splitMode}
-                onToggleSplit={handleToggleSplit}
-                multiTfMode={multiTfMode}
-                onToggleMultiTf={handleToggleMultiTf}
-                activeTf={activeTf}
-                onSelectTf={setActiveTf}
-              />
+              <ErrorBoundary
+                variant="workspace"
+                surfaceName={t('boundary.surface.watch')}
+                resetKey={`watch-${bootstrap.status.exchange}-${surfaceResetCounts.watch}`}
+                onReset={() => bumpSurfaceReset('watch')}
+              >
+                <WatchWorkspace
+                  key={`watch-${bootstrap.status.exchange}-${surfaceResetCounts.watch}`}
+                  client={client}
+                  bootstrap={bootstrap}
+                  activeSymbol={activeSymbol}
+                  onSelectSymbol={selectTradeableSymbol}
+                  splitMode={splitMode}
+                  onToggleSplit={handleToggleSplit}
+                  multiTfMode={multiTfMode}
+                  onToggleMultiTf={handleToggleMultiTf}
+                  activeTf={activeTf}
+                  onSelectTf={setActiveTf}
+                />
+              </ErrorBoundary>
             </div>
           ) : null}
 
           {activeView === 'review' ? (
             <div key="view-review" className="kairos-animate-view h-full w-full">
-              <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
-                <ReviewWorkspace
-                  key={`review-${bootstrap.status.exchange}`}
-                  client={client}
-                  bootstrap={bootstrap}
-                  initialSymbol={reviewTarget.symbol || activeSymbol}
-                  initialCursorTs={reviewTarget.cursorTs}
-                  initialTicketId={reviewTarget.ticketId}
-                  initialSubjectKind={reviewTarget.subjectKind}
-                  initialSubjectId={reviewTarget.subjectId}
-                  onSelectSymbol={selectTradeableSymbol}
-                  onActiveSymbolChange={setReviewDisplaySymbol}
-                  onRefreshBootstrap={() => refreshBootstrap()}
-                  syncingAccount={syncingAccount}
-                  onSyncAccount={handleSyncAccount}
-                />
-              </Suspense>
+              <ErrorBoundary
+                variant="workspace"
+                surfaceName={t('boundary.surface.review')}
+                resetKey={`review-${bootstrap.status.exchange}-${surfaceResetCounts.review}`}
+                onReset={() => bumpSurfaceReset('review')}
+                onSwitchToWatch={switchToWatchView}
+              >
+                <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
+                  <ReviewWorkspace
+                    key={`review-${bootstrap.status.exchange}-${surfaceResetCounts.review}`}
+                    client={client}
+                    bootstrap={bootstrap}
+                    initialSymbol={reviewTarget.symbol || activeSymbol}
+                    initialCursorTs={reviewTarget.cursorTs}
+                    initialTicketId={reviewTarget.ticketId}
+                    initialSubjectKind={reviewTarget.subjectKind}
+                    initialSubjectId={reviewTarget.subjectId}
+                    onSelectSymbol={selectTradeableSymbol}
+                    onActiveSymbolChange={setReviewDisplaySymbol}
+                    onRefreshBootstrap={() => refreshBootstrap()}
+                    syncingAccount={syncingAccount}
+                    onSyncAccount={handleSyncAccount}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             </div>
           ) : null}
 
           {activeView === 'stats' ? (
             <div key="view-stats" className="kairos-animate-view h-full w-full">
-              <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
-                <StatsWorkspace
-                  client={client}
-                  bootstrap={bootstrap}
-                  onDrillDownReview={handleOpenInReview}
-                  syncingAccount={syncingAccount}
-                  onSyncAccount={handleSyncAccount}
-                />
-              </Suspense>
+              <ErrorBoundary
+                variant="workspace"
+                surfaceName={t('boundary.surface.stats')}
+                resetKey={`stats-${surfaceResetCounts.stats}`}
+                onReset={() => bumpSurfaceReset('stats')}
+                onSwitchToWatch={switchToWatchView}
+              >
+                <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
+                  <StatsWorkspace
+                    key={`stats-${surfaceResetCounts.stats}`}
+                    client={client}
+                    bootstrap={bootstrap}
+                    onDrillDownReview={handleOpenInReview}
+                    syncingAccount={syncingAccount}
+                    onSyncAccount={handleSyncAccount}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             </div>
           ) : null}
 
           {activeView === 'train' ? (
             <div key="view-train" className="kairos-animate-view h-full w-full">
-              <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
-                <TrainWorkspace key={`train-${bootstrap.status.exchange}`} client={client} bootstrap={bootstrap} />
-              </Suspense>
+              <ErrorBoundary
+                variant="workspace"
+                surfaceName={t('boundary.surface.train')}
+                resetKey={`train-${bootstrap.status.exchange}-${surfaceResetCounts.train}`}
+                onReset={() => bumpSurfaceReset('train')}
+                onSwitchToWatch={switchToWatchView}
+              >
+                <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
+                  <TrainWorkspace
+                    key={`train-${bootstrap.status.exchange}-${surfaceResetCounts.train}`}
+                    client={client}
+                    bootstrap={bootstrap}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             </div>
           ) : null}
         </main>
       </div>
 
       {paletteOpen ? (
-        <Suspense fallback={null}>
-          <CommandPalette
-            open={paletteOpen}
-            onClose={handleClosePalette}
-            bootstrap={bootstrap}
-            activeSymbol={activeSymbol}
-            onSelectSymbol={selectTradeableSymbol}
-            onChangeView={setActiveView}
-            onOpenTicketInReview={handleOpenInReview}
-            onToggleSplit={handleToggleSplit}
-            onToggleTheme={handleToggleTheme}
-            onSyncAccount={handleTriggerSync}
-            onOpenSettings={handleOpenSettings}
-            onOpenShortcuts={handleOpenShortcuts}
-          />
-        </Suspense>
+        <ErrorBoundary
+          variant="modal"
+          surfaceName={t('boundary.surface.palette')}
+          resetKey={`palette-${surfaceResetCounts.palette}-${paletteOpen}`}
+          onReset={() => bumpSurfaceReset('palette')}
+          onClose={handleClosePalette}
+        >
+          <Suspense fallback={null}>
+            <CommandPalette
+              key={`palette-${surfaceResetCounts.palette}`}
+              open={paletteOpen}
+              onClose={handleClosePalette}
+              bootstrap={bootstrap}
+              activeSymbol={activeSymbol}
+              onSelectSymbol={selectTradeableSymbol}
+              onChangeView={setActiveView}
+              onOpenTicketInReview={handleOpenInReview}
+              onToggleSplit={handleToggleSplit}
+              onToggleTheme={handleToggleTheme}
+              onSyncAccount={handleTriggerSync}
+              onOpenSettings={handleOpenSettings}
+              onOpenShortcuts={handleOpenShortcuts}
+            />
+          </Suspense>
+        </ErrorBoundary>
       ) : null}
 
       {settingsOpen ? (
-        <Suspense fallback={null}>
-          <SettingsModal
-            open={settingsOpen}
-            onClose={handleCloseSettings}
-            status={bootstrap.status}
-            chimeEnabled={chimeEnabled}
-            onToggleChime={handleToggleChime}
-            theme={theme}
-            onChangeTheme={handleChangeTheme}
-            syncingAccount={syncingAccount}
-            onSyncAccount={handleSyncAccount}
-            onSaveSettings={handleSaveSettings}
-          />
-        </Suspense>
+        <ErrorBoundary
+          variant="modal"
+          surfaceName={t('boundary.surface.settings')}
+          resetKey={`settings-${surfaceResetCounts.settings}-${settingsOpen}`}
+          onReset={() => bumpSurfaceReset('settings')}
+          onClose={handleCloseSettings}
+        >
+          <Suspense fallback={null}>
+            <SettingsModal
+              key={`settings-${surfaceResetCounts.settings}`}
+              open={settingsOpen}
+              onClose={handleCloseSettings}
+              status={bootstrap.status}
+              chimeEnabled={chimeEnabled}
+              onToggleChime={handleToggleChime}
+              theme={theme}
+              onChangeTheme={handleChangeTheme}
+              syncingAccount={syncingAccount}
+              onSyncAccount={handleSyncAccount}
+              onSaveSettings={handleSaveSettings}
+            />
+          </Suspense>
+        </ErrorBoundary>
       ) : null}
 
       {shortcutsOpen ? (
-        <Suspense fallback={null}>
-          <ShortcutsModal open={shortcutsOpen} onClose={handleCloseShortcuts} />
-        </Suspense>
+        <ErrorBoundary
+          variant="modal"
+          surfaceName={t('boundary.surface.shortcuts')}
+          resetKey={`shortcuts-${surfaceResetCounts.shortcuts}-${shortcutsOpen}`}
+          onReset={() => bumpSurfaceReset('shortcuts')}
+          onClose={handleCloseShortcuts}
+        >
+          <Suspense fallback={null}>
+            <ShortcutsModal
+              key={`shortcuts-${surfaceResetCounts.shortcuts}`}
+              open={shortcutsOpen}
+              onClose={handleCloseShortcuts}
+            />
+          </Suspense>
+        </ErrorBoundary>
       ) : null}
     </div>
   );
