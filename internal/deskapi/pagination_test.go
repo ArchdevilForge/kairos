@@ -127,10 +127,11 @@ func TestBootstrapStatsReplayPaginationAndEnrichment(t *testing.T) {
 		ts := int64(1700000000000 + int64(i)*10_000)
 		sym := "BTC/USDT:USDT"
 		tradeID := fmt.Sprintf("tr-%03d", 3+(i%(totalTrades-3)))
-		if i == 0 {
+		switch i {
+		case 0:
 			sym = "OLDOPEN/USDT:USDT"
 			tradeID = "tr-000"
-		} else if i == 1 {
+		case 1:
 			sym = "OLDCLOSED/USDT:USDT"
 			tradeID = "tr-001"
 		}
