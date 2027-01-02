@@ -45,6 +45,7 @@ export const THEME_OPTIONS: ReadonlyArray<ThemeOption> = [
 ];
 
 export const DEFAULT_THEME: ThemeId = 'dark';
+export const DEFAULT_LIGHT_THEME: ThemeId = 'light';
 
 const THEME_IDS: ReadonlySet<string> = new Set(THEME_OPTIONS.map((option) => option.id));
 
@@ -59,4 +60,17 @@ export function normalizeThemeId(raw: unknown): ThemeId {
 export function isLightTheme(id: ThemeId): boolean {
   const option = THEME_OPTIONS.find((entry) => entry.id === id);
   return option ? option.light : false;
+}
+
+/** Coerce unknown input into a known dark theme id, falling back to DEFAULT_THEME. */
+export function resolveDarkThemeId(raw: unknown): ThemeId {
+  const id = normalizeThemeId(raw);
+  return isLightTheme(id) ? DEFAULT_THEME : id;
+}
+
+/** Coerce unknown input into a known light theme id, falling back to DEFAULT_LIGHT_THEME. */
+export function resolveLightThemeId(raw: unknown): ThemeId {
+  if (typeof raw !== 'string') return DEFAULT_LIGHT_THEME;
+  const id = normalizeThemeId(raw);
+  return isLightTheme(id) ? id : DEFAULT_LIGHT_THEME;
 }
