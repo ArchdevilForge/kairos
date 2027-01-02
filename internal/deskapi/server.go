@@ -1516,6 +1516,19 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request payload", "INVALID_JSON")
 		return
 	}
+	var validatedTimezone *string
+	if req.Timezone != nil {
+		tz := strings.TrimSpace(*req.Timezone)
+		if tz == "" {
+			writeError(w, http.StatusBadRequest, "timezone must be a valid IANA identifier", "INVALID_TIMEZONE")
+			return
+		}
+		if _, err := time.LoadLocation(tz); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid IANA timezone: "+tz, "INVALID_TIMEZONE")
+			return
+		}
+		validatedTimezone = &tz
+	}
 	proxyChanged := false
 	if req.ProxyURL != nil {
 		submitted := strings.TrimSpace(*req.ProxyURL)
@@ -1577,7 +1590,7 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if s.pipeline != nil {
-		s.pipeline.UpdateRiskGateConfig(req.TradingBankrollUSD, req.MaxLossUSD, req.Timezone)
+		s.pipeline.UpdateRiskGateConfig(req.TradingBankrollUSD, req.MaxLossUSD, validatedTimezone)
 	}
 	if s.cache != nil {
 		if req.TradingBankrollUSD != nil && *req.TradingBankrollUSD > 0 {
@@ -1586,8 +1599,8 @@ func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 		if req.MaxLossUSD != nil && *req.MaxLossUSD > 0 {
 			_ = s.cache.SetAccountMeta(r.Context(), "setting_max_loss_usd", strconv.FormatFloat(*req.MaxLossUSD, 'f', 4, 64))
 		}
-		if req.Timezone != nil && strings.TrimSpace(*req.Timezone) != "" {
-			_ = s.cache.SetAccountMeta(r.Context(), "setting_timezone", strings.TrimSpace(*req.Timezone))
+		if validatedTimezone != nil {
+			_ = s.cache.SetAccountMeta(r.Context(), "setting_timezone", *validatedTimezone)
 		}
 	}
 	if marketChanged || proxyChanged {

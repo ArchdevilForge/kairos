@@ -91,6 +91,7 @@ import {
   type TraderSource,
 } from '../types/kairos';
 import { useI18n } from '../i18n';
+import { useTimezone } from '../utils/useTimezone';
 import { sameSymbol } from '../utils/doctrine';
 import {
   TIMEFRAME_SECONDS,
@@ -467,6 +468,7 @@ export function ReviewWorkspace({
   syncingAccount = false,
 }: ReviewWorkspaceProps) {
   const { t, locale } = useI18n();
+  const timezone = useTimezone();
   const { pushToast } = useToast();
   const traderOverlay = useTraderOverlay(client);
 
@@ -2589,8 +2591,8 @@ export function ReviewWorkspace({
       selectedBounds.entrySec > lastFullBarTime + tfStepSec
     ) {
       return t('review.coverage.missingWindow', {
-        from: fmtDateTimeSec(firstFullBarTime),
-        to: fmtDateTimeSec(lastFullBarTime),
+        from: fmtDateTimeSec(firstFullBarTime, timezone),
+        to: fmtDateTimeSec(lastFullBarTime, timezone),
       });
     }
     return null;
@@ -2604,6 +2606,7 @@ export function ReviewWorkspace({
     lastFullBarTime,
     tfStepSec,
     t,
+    timezone,
   ]);
 
   // Explicit one-shot viewport request keyed solely by resetRangeNonce so

@@ -87,6 +87,7 @@ import {
   fmtPrice,
   fmtQty,
 } from '../utils/format';
+import { useTimezone } from '../utils/useTimezone';
 import {
   RIGHT_PRICE_SCALE_MIN_WIDTH,
   logicalToTimestamp,
@@ -581,6 +582,7 @@ function buildChartMarkers(
 function toChartOptions(
   theme: ChartTheme,
   locale: Locale,
+  timezone: string,
   includeInitialViewport = true,
   displayPrefs?: Pick<DisplayPrefs, 'chartFontSize' | 'showChartGrid'>,
 ) {
@@ -625,12 +627,12 @@ function toChartOptions(
       minBarSpacing: 0.5,
       shiftVisibleRangeOnNewBar: true,
       tickMarkFormatter: (time: Time, tickMarkType: TickMarkType) =>
-        fmtChartTickUtc8(time, tickMarkType),
+        fmtChartTickUtc8(time, tickMarkType, timezone),
     },
     localization: {
       locale: locale === 'en' ? 'en-US' : 'zh-CN',
       priceFormatter: (price: number) => fmtPrice(price),
-      timeFormatter: (time: Time) => fmtChartCrosshairUtc8(time),
+      timeFormatter: (time: Time) => fmtChartCrosshairUtc8(time, timezone),
     },
   };
 }
@@ -687,9 +689,12 @@ const KairosChart = memo(function KairosChart({
   onChartReady,
 }: KairosChartProps) {
   const { t, locale } = useI18n();
+  const timezone = useTimezone();
   const displayPrefs = useDisplayPrefs();
   const localeRef = useRef<Locale>(locale);
   localeRef.current = locale;
+  const timezoneRef = useRef<string>(timezone);
+  timezoneRef.current = timezone;
 
   const onChartPriceClickRef = useRef(onChartPriceClick);
   onChartPriceClickRef.current = onChartPriceClick;
@@ -1318,7 +1323,7 @@ const KairosChart = memo(function KairosChart({
 
     const currentTheme = themeRef.current;
     const chart = createChart(el, {
-      ...toChartOptions(currentTheme, localeRef.current),
+      ...toChartOptions(currentTheme, localeRef.current, timezoneRef.current),
       width: Math.max(1, el.clientWidth),
       height: Math.max(1, el.clientHeight),
     });
@@ -1526,7 +1531,7 @@ const KairosChart = memo(function KairosChart({
 
     isRestoringPrependRef.current = true;
     try {
-      bundle.chart.applyOptions(toChartOptions(theme, locale, false, displayPrefs));
+      bundle.chart.applyOptions(toChartOptions(theme, locale, timezone, false, displayPrefs));
       bundle.candleSeries.applyOptions({
         upColor: theme.candleBull,
         downColor: theme.candleBear,
@@ -1559,7 +1564,7 @@ const KairosChart = memo(function KairosChart({
       isRestoringPrependRef.current = false;
     }
     paintOverlayRef.current();
-  }, [theme, locale, displayPrefs.chartFontSize, displayPrefs.showChartGrid]);
+  }, [theme, locale, timezone, displayPrefs.chartFontSize, displayPrefs.showChartGrid]);
 
   // Refresh OHLC legend immediately when locale changes
   useEffect(() => {
@@ -1862,7 +1867,7 @@ const KairosChart = memo(function KairosChart({
         ? { timeSec: prev.timeSec, items: nextItems }
         : null;
     });
-  }, [markerBarKey, anomalies, notices, fills, ticketSignalAt, timeAnnotations, traderDeliveries, suppressTraderDeliveryMarkers, theme, t, chartEpoch]);
+  }, [markerBarKey, anomalies, notices, fills, ticketSignalAt, timeAnnotations, traderDeliveries, suppressTraderDeliveryMarkers, theme, t, timezone, chartEpoch]);
 
   const smcOverlay = useMemo(
     () => (smcOpen && smcBarKey ? computeSmcOverlay(bars) : null),

@@ -12,7 +12,8 @@ import type {
   WatchlistItem,
 } from '../types/kairos';
 import { normalizeSymbolKey, sameSymbol } from '../utils/doctrine';
-import { fmtPctPoints, fmtPrice } from '../utils/format';
+import { fmtPctPoints, fmtPrice, fmtTimeHm } from '../utils/format';
+import { useTimezone } from '../utils/useTimezone';
 
 export interface WatchScreenerPanelProps {
   open: boolean;
@@ -40,19 +41,6 @@ interface BadgeSpec {
 
 const MAX_POLL_RETRIES = 20;
 const POLL_DELAY_MS = 3_000;
-
-const dtfHmUtc8 = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Shanghai',
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-});
-
-function fmtTimeHm(epochSec: number | null | undefined): string {
-  if (epochSec == null || !Number.isFinite(epochSec) || epochSec <= 0) return '—';
-  const ms = epochSec > 1e12 ? epochSec : epochSec * 1000;
-  return dtfHmUtc8.format(ms);
-}
 
 function baseTicker(sym: string): string {
   const clean = sym.trim().replace(/\/USDT(:USDT)?$/i, '').replace(/:USDT$/i, '');
@@ -148,6 +136,7 @@ export function WatchScreenerPanel({
   closeBtnRef,
 }: WatchScreenerPanelProps) {
   const { t, locale } = useI18n();
+  useTimezone();
   const [screener, setScreener] = useState<ScreenerResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [manualRefreshing, setManualRefreshing] = useState(false);

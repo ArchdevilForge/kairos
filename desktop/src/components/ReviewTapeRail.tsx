@@ -15,6 +15,7 @@ import { ModalShell } from './ModalShell';
 import { ListRowSkeleton } from './Skeleton';
 import { SegmentedControl, type SegmentedOption } from './SegmentedControl';
 import { useI18n } from '../i18n';
+import { useTimezone } from '../utils/useTimezone';
 import type {
   PositionSnapshot,
   SyncedTrade,
@@ -248,6 +249,7 @@ export function ReviewTapeRail({
   onFilteredDeliveriesChange,
 }: ReviewTapeRailProps) {
   const { t } = useI18n();
+  useTimezone();
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deliverySort, setDeliverySort] = useState<DeliverySortMode>('time');

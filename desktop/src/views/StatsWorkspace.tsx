@@ -4,6 +4,7 @@ import EquityCurve from '../chart/EquityCurve';
 import { PaginationBar } from '../components/PaginationBar';
 import { StatsSkeleton } from '../components/Skeleton';
 import { useI18n } from '../i18n';
+import { useTimezone } from '../utils/useTimezone';
 import type {
   PositionSnapshot,
   ReviewSubjectType,
@@ -82,6 +83,7 @@ export function StatsWorkspace({
   onSyncAccount,
 }: StatsWorkspaceProps) {
   const { t, locale } = useI18n();
+  useTimezone();
   const activeExchange = resolveAccountExchange(bootstrap.status);
   const exchangeLabel = formatExchangeLabel(activeExchange, locale);
   const [stats, setStats] = useState<StatsPayload | null>(null);

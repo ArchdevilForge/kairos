@@ -55,6 +55,7 @@ import { useI18n } from '../i18n';
 import { createLatestRequestGuard } from '../utils/asyncGuards';
 import { normalizeSymbolKey, PHASE_LABEL, sameSymbol } from '../utils/doctrine';
 import { TIMEFRAME_SECONDS, fmtDateTimeSec, fmtIsoUtc8, fmtPctPoints } from '../utils/format';
+import { useTimezone } from '../utils/useTimezone';
 import {
   BUILTIN_TRAIN_EVENTS,
   KEY_EVENTS_CHANGED_EVENT,
@@ -543,6 +544,7 @@ export function WatchWorkspace({
   onSelectTf,
 }: WatchWorkspaceProps) {
   const { t, locale } = useI18n();
+  useTimezone();
   const { pushToast } = useToast();
 
   // Queue drawer closed by default for 100% chart breathing room

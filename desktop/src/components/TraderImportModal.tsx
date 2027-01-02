@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { ModalShell } from './ModalShell';
 import { useI18n } from '../i18n';
+import { useTimezone } from '../utils/useTimezone';
 import type { DeskClient } from '../services/deskClient';
 import type { ImportTraderResponse } from '../types/kairos';
 import { fmtDateTimeSec, fmtPrice, fmtUsd } from '../utils/format';
@@ -80,6 +81,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
   onImported,
 }) => {
   const { t } = useI18n();
+  useTimezone();
   const [dragging, setDragging] = useState(false);
   const [filename, setFilename] = useState('');
   const [parsed, setParsed] = useState<ParsedTraderImport | null>(null);

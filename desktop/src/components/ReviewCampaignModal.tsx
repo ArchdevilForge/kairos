@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Activity, BarChart3, Layers, ListOrdered, Play, TrendingUp } from 'lucide-react';
 import { ModalShell } from './ModalShell';
 import { useI18n } from '../i18n';
+import { useTimezone } from '../utils/useTimezone';
 import type { Bar, TraderDelivery } from '../types/kairos';
 import {
   classifyBtcMarketCycle,
@@ -73,6 +74,7 @@ export function ReviewCampaignModal({
   onJumpTrade,
 }: ReviewCampaignModalProps) {
   const { t } = useI18n();
+  useTimezone();
   const [tab, setTab] = useState<ModalTab>('density');
   const [sort, setSort] = useState<CampaignSort>('time');
   const [densitySort, setDensitySort] = useState<DensitySort>('dense');
