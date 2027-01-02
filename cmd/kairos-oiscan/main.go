@@ -330,11 +330,11 @@ func writeEvents(outDir string, evs []event) (int, error) {
 	if len(evs) == 0 {
 		return 0, nil
 	}
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
+	if err := os.MkdirAll(outDir, 0o750); err != nil {
 		return 0, err
 	}
 	name := filepath.Join(outDir, time.Now().UTC().Format("2006-01-02")+".jsonl")
-	f, err := os.OpenFile(name, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(name, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600) //nolint:gosec // G304: outDir is explicit CLI output directory
 	if err != nil {
 		return 0, err
 	}

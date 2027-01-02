@@ -21,10 +21,10 @@ const (
 	envBinanceReadonlyKey    = "BINANCE_READONLY_API_KEY"
 	envBinanceReadonlySecret = "BINANCE_READONLY_API_SECRET"
 	envBybitReadonlyKey      = "BYBIT_READONLY_API_KEY"
-	envBybitReadonlySecret   = "BYBIT_READONLY_API_SECRET"
+	envBybitReadonlySecret   = "BYBIT_READONLY_API_SECRET" //nolint:gosec // G101: env var name, not a credential
 	envOKXReadonlyKey        = "OKX_READONLY_API_KEY"
-	envOKXReadonlySecret     = "OKX_READONLY_API_SECRET"
-	envOKXReadonlyPassphrase = "OKX_READONLY_API_PASSPHRASE"
+	envOKXReadonlySecret     = "OKX_READONLY_API_SECRET"     //nolint:gosec // G101: env var name, not a credential
+	envOKXReadonlyPassphrase = "OKX_READONLY_API_PASSPHRASE" //nolint:gosec // G101: env var name, not a credential
 )
 
 // AccountClient is the shared read-only perpetual account sync interface
@@ -233,7 +233,7 @@ func MaskAPIKey(key string) string {
 
 func parseEnvFile(path string) map[string]string {
 	out := make(map[string]string)
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) //nolint:gosec // G304: explicit local .env file path
 	if err != nil {
 		return out
 	}

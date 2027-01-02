@@ -166,11 +166,12 @@ func (d *LiquidationDetector) emitLiquidation(symbol string, ts, totalUSD, longU
 	totalM := totalUSD / 1_000_000
 
 	var severity types.Severity
-	if totalUSD >= d.absThresholdUsd*5 || (zs != 0 && math.Abs(zs) >= 4.0) {
+	switch {
+	case totalUSD >= d.absThresholdUsd*5 || (zs != 0 && math.Abs(zs) >= 4.0):
 		severity = types.SeverityHigh
-	} else if totalUSD >= d.absThresholdUsd*2 || (zs != 0 && math.Abs(zs) >= 3.2) {
+	case totalUSD >= d.absThresholdUsd*2 || (zs != 0 && math.Abs(zs) >= 3.2):
 		severity = types.SeverityMedium
-	} else {
+	default:
 		severity = types.SeverityLow
 	}
 

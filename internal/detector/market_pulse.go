@@ -343,14 +343,15 @@ func (d *MarketPulseDetector) OnTicker(_ context.Context, ticker types.Ticker) {
 	}
 
 	sec := int64(now)
-	if len(ser.points) > 0 && now < ser.points[len(ser.points)-1].ts {
+	switch {
+	case len(ser.points) > 0 && now < ser.points[len(ser.points)-1].ts:
 		// Out-of-order tick (tests / rare WS reorder): upsert by timestamp order.
 		upsertPricePoint(ser, now, price)
-	} else if ser.lastRecordedSec == sec && len(ser.points) > 0 {
+	case ser.lastRecordedSec == sec && len(ser.points) > 0:
 		// Update last point in the same second.
 		ser.points[len(ser.points)-1].price = price
 		ser.points[len(ser.points)-1].ts = now
-	} else {
+	default:
 		ser.points = append(ser.points, mpPricePoint{ts: now, price: price})
 		ser.lastRecordedSec = sec
 	}

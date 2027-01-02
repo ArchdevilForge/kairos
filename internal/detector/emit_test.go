@@ -8,6 +8,7 @@ import (
 )
 
 func TestVolumeSpikeDetector_Emits(t *testing.T) {
+	t.Parallel()
 	d := NewVolumeSpikeDetector(types.VolumeSpikeConfig{
 		Enabled:           true,
 		Multiplier:        2.0,
@@ -42,6 +43,7 @@ func TestVolumeSpikeDetector_Emits(t *testing.T) {
 }
 
 func TestPriceVelocityDetector_Emits(t *testing.T) {
+	t.Parallel()
 	d := NewPriceVelocityDetector(types.PriceVelocityConfig{
 		Enabled:         true,
 		Windows:         []types.PriceWindow{{Seconds: 30, Threshold: 0.5}},
@@ -71,6 +73,7 @@ func TestPriceVelocityDetector_Emits(t *testing.T) {
 }
 
 func TestParseDuration(t *testing.T) {
+	t.Parallel()
 	if parseDuration("30s") != 30*time.Second {
 		t.Fatal("30s")
 	}

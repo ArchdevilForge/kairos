@@ -24,6 +24,7 @@ import (
 // at cursor_ts = c, mutating every bar with open + period > c to ±1e9 MUST produce
 // byte-identical /api/v1/replay/state responses across boundary points.
 func TestReplayStateZeroLookaheadSentinel(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	const (
 		sym       = "BTC/USDT:USDT"
@@ -177,6 +178,7 @@ func TestReplayStateZeroLookaheadSentinel(t *testing.T) {
 // TestReplayStatePrefixMonotonicityAndLeftGap checks that closed bars form an exact prefix
 // as cursor advances and that missing bucket-head 1m bars never synthesize a corrupted forming bar.
 func TestReplayStatePrefixMonotonicityAndLeftGap(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	store, err := cache.Open(filepath.Join(t.TempDir(), "replay-prefix.db"))
 	if err != nil {
@@ -246,6 +248,7 @@ func TestReplayStatePrefixMonotonicityAndLeftGap(t *testing.T) {
 // TestReplayStateLinkedTradeSpanningCursorRedactsExit verifies that a LinkedTrade whose
 // entry <= cursor_ts < exit has its future exit fields redacted and matches an open-trade sentinel.
 func TestReplayStateLinkedTradeSpanningCursorRedactsExit(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	const (
 		sym      = "BTC/USDT:USDT"

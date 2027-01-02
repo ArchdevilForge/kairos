@@ -32,6 +32,7 @@ func captureStdout(t *testing.T, fn func() error) (string, error) {
 }
 
 func TestOpenJournalAndRejectFlow(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	j, err := storage.NewJournal(types.StorageConfig{DatabasePath: filepath.Join(dir, "kairos.db")})
 	if err != nil {
@@ -81,6 +82,7 @@ func TestOpenJournalAndRejectFlow(t *testing.T) {
 // TestAcceptGateFlow: §9b gate 拦截 accept(cross margin+无 stop 等多重违规),
 // --override 放行但必须留 annotation。
 func TestAcceptGateFlow(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	j, err := storage.NewJournal(types.StorageConfig{DatabasePath: filepath.Join(dir, "kairos.db")})
 	if err != nil {
@@ -129,6 +131,7 @@ func TestAcceptGateFlow(t *testing.T) {
 }
 
 func TestCloseWithSingleKeyExitReasonAndFunding(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	j, err := storage.NewJournal(types.StorageConfig{DatabasePath: filepath.Join(dir, "kairos.db")})
 	if err != nil {

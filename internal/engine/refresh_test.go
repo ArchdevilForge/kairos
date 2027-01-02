@@ -14,13 +14,17 @@ import (
 // refreshMockExchange serves a mutable ticker set and records every WS
 // subscription's symbol list.
 type refreshMockExchange struct {
-	mu      sync.Mutex
-	tickers map[string]*types.Ticker
-	subs    [][]string
+	mu        sync.Mutex
+	tickers   map[string]*types.Ticker
+	subs      [][]string
+	subNotify chan struct{}
 }
 
 func newRefreshMock(symbols ...string) *refreshMockExchange {
-	m := &refreshMockExchange{tickers: map[string]*types.Ticker{}}
+	m := &refreshMockExchange{
+		tickers:   map[string]*types.Ticker{},
+		subNotify: make(chan struct{}, 16),
+	}
 	m.setUniverse(symbols...)
 	return m
 }
@@ -53,6 +57,10 @@ func (m *refreshMockExchange) SubscribeTickers(ctx context.Context, symbols []st
 	copy(cp, symbols)
 	m.subs = append(m.subs, cp)
 	m.mu.Unlock()
+	select {
+	case m.subNotify <- struct{}{}:
+	default:
+	}
 	<-ctx.Done()
 	return ctx.Err()
 }
@@ -110,16 +118,18 @@ func TestRefresh_ResubscribesWSWithNewUniverse(t *testing.T) {
 
 	waitFor := func(cond func() bool, msg string) {
 		t.Helper()
-		// Generous: this polls and returns as soon as the condition holds, so a
-		// long ceiling only matters when the whole suite is competing for CPU.
-		deadline := time.Now().Add(15 * time.Second)
-		for time.Now().Before(deadline) {
+		timer := time.NewTimer(15 * time.Second)
+		defer timer.Stop()
+		for {
 			if cond() {
 				return
 			}
-			time.Sleep(10 * time.Millisecond)
+			select {
+			case <-mock.subNotify:
+			case <-timer.C:
+				t.Fatalf("timeout waiting for %s", msg)
+			}
 		}
-		t.Fatalf("timeout waiting for %s", msg)
 	}
 
 	waitFor(func() bool { return len(mock.subscriptions()) >= 1 }, "initial subscription")
@@ -194,14 +204,27 @@ func TestRefresh_ConcurrentSnapshotReadsAreRaceFree(t *testing.T) {
 		}()
 	}
 
-	// Keep mutating the universe so refreshes publish new snapshots.
-	for i := 0; i < 20; i++ {
+	// Wait for the initial subscription before mutating the universe so every toggle produces a real change.
+	mutateTimeout := time.NewTimer(10 * time.Second)
+	defer mutateTimeout.Stop()
+	select {
+	case <-mock.subNotify:
+	case <-mutateTimeout.C:
+		t.Fatal("timeout waiting for initial subscription")
+	}
+
+	// Keep mutating the universe and wait for each refresh cycle to publish a new snapshot.
+	for i := 0; i < 6; i++ {
 		if i%2 == 0 {
 			mock.setUniverse("AAA/USDT:USDT", "CCC/USDT:USDT")
 		} else {
 			mock.setUniverse("AAA/USDT:USDT", "BBB/USDT:USDT")
 		}
-		time.Sleep(5 * time.Millisecond)
+		select {
+		case <-mock.subNotify:
+		case <-mutateTimeout.C:
+			t.Fatalf("timeout waiting for refresh subscription %d", i)
+		}
 	}
 
 	close(stop)

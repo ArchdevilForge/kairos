@@ -12,6 +12,7 @@ import (
 )
 
 func TestPipeline_NoticeHook_LogsIndependentNoticeJournal(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	cfg := &types.Config{
 		Storage: types.StorageConfig{DatabasePath: dir + "/kairos.db"},
@@ -126,6 +127,7 @@ func (m *noticeFetchMockExchange) callCount(symbol string) int {
 }
 
 func TestDeliverNotice_ParallelColdFetchCacheAndDirectObserverPush(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	cfg := &types.Config{
 		Storage: types.StorageConfig{DatabasePath: dir + "/kairos.db"},

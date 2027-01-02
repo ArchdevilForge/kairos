@@ -51,6 +51,7 @@ func bar(c, h, l float64) types.Candle {
 }
 
 func TestDetectPullbackTrigger_Long(t *testing.T) {
+	t.Parallel()
 	r := DetectPullbackTrigger(types.CycleDirectionUp, synthLongPullback(), TriggerOpts{})
 	if !r.OK {
 		t.Fatalf("want OK, failures=%v", r.Failures)
@@ -64,6 +65,7 @@ func TestDetectPullbackTrigger_Long(t *testing.T) {
 }
 
 func TestDetectPullbackTrigger_NoImpulse(t *testing.T) {
+	t.Parallel()
 	var flat []types.Candle
 	for i := 0; i < 40; i++ {
 		flat = append(flat, bar(100, 100.1, 99.9))
@@ -75,6 +77,7 @@ func TestDetectPullbackTrigger_NoImpulse(t *testing.T) {
 }
 
 func TestDetectPullbackTrigger_ShortMirror(t *testing.T) {
+	t.Parallel()
 	// mirror of long path
 	long := synthLongPullback()
 	base := long[0].Close
@@ -99,6 +102,7 @@ func TestDetectPullbackTrigger_ShortMirror(t *testing.T) {
 }
 
 func TestDetectPullbackTrigger_RejectsPrePulseRestart(t *testing.T) {
+	t.Parallel()
 	c := synthLongPullback()
 	for i := range c {
 		// bar open times; close = open+300

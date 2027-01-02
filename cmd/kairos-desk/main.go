@@ -659,7 +659,7 @@ func openJournal(cfgPath, override string) (*storage.Journal, error) {
 	if err != nil {
 		j, jerr := storage.NewJournal(types.StorageConfig{DatabasePath: "data/kairos.db"})
 		if jerr != nil {
-			return nil, fmt.Errorf("load config: %w (and default journal: %v)", err, jerr)
+			return nil, fmt.Errorf("load config: %w (and default journal: %w)", err, jerr)
 		}
 		return j, nil
 	}

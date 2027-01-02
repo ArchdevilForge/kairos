@@ -174,7 +174,7 @@ func (s *Service) EnrichAndEvaluate(ctx context.Context, req EnrichRequest) (Eva
 
 		pulseAt := int64(req.Event.Timestamp)
 		if pulseAt > 1_000_000_000_000 {
-			pulseAt = pulseAt / 1000
+			pulseAt /= 1000
 		}
 		trig := DetectPullbackTrigger(dir, candles5m, TriggerOpts{
 			MinRestartAt:             pulseAt,

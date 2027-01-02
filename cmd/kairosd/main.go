@@ -89,9 +89,15 @@ func main() {
 	deskToken := flag.String("desk-token", "", "bearer token for Kairos Desk API (32-char hex generated if omitted)")
 	flag.Parse()
 
-	cfg, err := loadDaemonConfig(*cfgPath, strings.TrimSpace(*deskListen) != "")
+	if err := runMain(*cfgPath, *deskListen, *deskToken); err != nil {
+		log.Fatalf("%v", err)
+	}
+}
+
+func runMain(cfgPath, deskListen, deskToken string) error {
+	cfg, err := loadDaemonConfig(cfgPath, strings.TrimSpace(deskListen) != "")
 	if err != nil {
-		log.Fatalf("config load: %v", err)
+		return fmt.Errorf("config load: %w", err)
 	}
 
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
@@ -137,22 +143,22 @@ func main() {
 		deskSrv    *deskapi.Server
 		httpSrv    *http.Server
 	)
-	if listenAddr := strings.TrimSpace(*deskListen); listenAddr != "" {
+	if listenAddr := strings.TrimSpace(deskListen); listenAddr != "" {
 		if err := pipeline.EnsureDeskStorage(); err != nil {
-			log.Fatalf("desk storage init: %v", err)
+			return fmt.Errorf("desk storage init: %w", err)
 		}
 		cacheStore, err = cache.OpenFromStorageConfig(cfg.Storage)
 		if err != nil {
-			log.Fatalf("desk cache init: %v", err)
+			return fmt.Errorf("desk cache init: %w", err)
 		}
 		defer func() { _ = cacheStore.Close() }()
 		pipeline.SetCacheStore(cacheStore)
 
-		token := strings.TrimSpace(*deskToken)
+		token := strings.TrimSpace(deskToken)
 		if token == "" {
 			token, err = randomHexToken(16)
 			if err != nil {
-				log.Fatalf("generate desk token: %v", err)
+				return fmt.Errorf("generate desk token: %w", err)
 			}
 		}
 
@@ -162,7 +168,7 @@ func main() {
 
 		ln, err := net.Listen("tcp", listenAddr)
 		if err != nil {
-			log.Fatalf("desk listen %s: %v", listenAddr, err)
+			return fmt.Errorf("desk listen %s: %w", listenAddr, err)
 		}
 		httpSrv = &http.Server{
 			Handler:           deskSrv.Handler(),
@@ -181,7 +187,7 @@ func main() {
 			"token":  token,
 		})
 		if err != nil {
-			log.Fatalf("marshal KAIROSD_DESK_READY: %v", err)
+			return fmt.Errorf("marshal KAIROSD_DESK_READY: %w", err)
 		}
 		fmt.Printf("KAIROSD_DESK_READY %s\n", readyJSON)
 		_ = os.Stdout.Sync()
@@ -223,9 +229,10 @@ func main() {
 
 	if runErr != nil {
 		slog.Error("kairosd exit", "error", runErr)
-		os.Exit(1)
+		return runErr
 	}
 	slog.Info("shutdown complete")
+	return nil
 }
 
 func parseChatID(s string) (int64, error) {
@@ -261,7 +268,7 @@ func applyDesktopDaemonProfileWithExplicit(cfg *types.Config, explicitGateQuiet,
 }
 
 func detectExplicitDesktopKeys(cfgPath string) (explicitGateQuiet, explicitInPlay bool) {
-	raw, err := os.ReadFile(cfgPath)
+	raw, err := os.ReadFile(cfgPath) //nolint:gosec // G304: explicit CLI config file path
 	if err != nil {
 		return false, false
 	}

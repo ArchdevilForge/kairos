@@ -20,7 +20,7 @@ type replayTick struct {
 func loadReplay(t *testing.T, name string) []replayTick {
 	t.Helper()
 	path := filepath.Join("testdata", name)
-	f, err := os.Open(path)
+	f, err := os.Open(path) //nolint:gosec // G304: fixed testdata fixture path
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,6 +127,7 @@ func runReplayFixture(t *testing.T, name string) (types.MarketState, []types.Ano
 // Every acceptance fixture runs; each pins the expected end state and
 // (optionally) an expected event with direction.
 func TestReplay_AllFixtures(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		fixture   string
 		wantState types.MarketState

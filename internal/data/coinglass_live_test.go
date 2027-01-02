@@ -8,6 +8,7 @@ import (
 )
 
 func TestFetchMarketCapMap_LiveGo(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("KAIROS_LIVE") == "" {
 		t.Skip("set KAIROS_LIVE=1 to run")
 	}

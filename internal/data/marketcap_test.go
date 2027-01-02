@@ -38,6 +38,7 @@ func withMockDefaultTransport(t *testing.T, srv *httptest.Server) {
 }
 
 func TestCanonicalMarketCapBase(t *testing.T) {
+	t.Parallel()
 	cases := map[string]string{
 		"":                     "",
 		"   ":                  "",
@@ -57,6 +58,7 @@ func TestCanonicalMarketCapBase(t *testing.T) {
 }
 
 func TestParseMarketCapRankMap(t *testing.T) {
+	t.Parallel()
 	payload := []any{
 		map[string]any{"code": "BTC", "marketCap": "1700000000000"},
 		map[string]any{"code": "DOGE", "marketCap": 25000000000.0},
@@ -74,6 +76,7 @@ func TestParseMarketCapRankMap(t *testing.T) {
 }
 
 func TestParseMarketCapRankEntries_FiltersStablecoinsAndSorts(t *testing.T) {
+	t.Parallel()
 	payload := map[string]any{
 		"list": []any{
 			map[string]any{"code": "USDT", "marketCap": 140_000_000_000.0},
@@ -209,6 +212,7 @@ func TestFetchMarketCapRankEntries_FailurePaths(t *testing.T) {
 }
 
 func TestFetchMarketCapMap_Live(t *testing.T) {
+	t.Parallel()
 	if os.Getenv("KAIROS_LIVE_COINGLASS") == "" {
 		t.Skip("set KAIROS_LIVE_COINGLASS=1 to probe live CoinGlass")
 	}

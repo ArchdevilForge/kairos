@@ -7,6 +7,7 @@ import (
 )
 
 func TestSortCandlesAscending(t *testing.T) {
+	t.Parallel()
 	candles := []types.Candle{
 		{Timestamp: 300, Close: 3},
 		{Timestamp: 100, Close: 1},
@@ -19,6 +20,7 @@ func TestSortCandlesAscending(t *testing.T) {
 }
 
 func TestParseOKXCandleRows(t *testing.T) {
+	t.Parallel()
 	rows := [][]string{
 		// 6-col legacy fixture: QuoteVol stays 0, Volume = row[5].
 		{"1704067200000", "1", "2", "0.5", "1.5", "10"},
@@ -44,6 +46,7 @@ func TestParseOKXCandleRows(t *testing.T) {
 }
 
 func TestParseBinanceKlines_ErrorObject(t *testing.T) {
+	t.Parallel()
 	body := []byte(`{"code":0,"msg":"Service unavailable from a restricted location"}`)
 	_, err := parseBinanceKlines(body)
 	if err == nil {
@@ -52,6 +55,7 @@ func TestParseBinanceKlines_ErrorObject(t *testing.T) {
 }
 
 func TestParseBinanceKlines_Array(t *testing.T) {
+	t.Parallel()
 	body := []byte(`[
 		[1704067200000,"1","2","0.5","1.5","10"],
 		[1704067500000,"100","102","99","101","50",1704067799999,"5045.25",120,"25","2520.0","0"]

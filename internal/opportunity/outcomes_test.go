@@ -2,6 +2,7 @@ package opportunity
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ func (f ohlcvFunc) FetchOHLCV(ctx context.Context, symbol, timeframe string, lim
 }
 
 func TestForwardBars_StartsAtNextBarOpen(t *testing.T) {
+	t.Parallel()
 	triggerClose := int64(1000) // trigger bar 700–1000 closed at 1000
 	candles := []types.Candle{
 		{Timestamp: 700, Open: 99, High: 100, Low: 98, Close: 100},   // trigger bar open — exclude
@@ -34,6 +36,7 @@ func TestForwardBars_StartsAtNextBarOpen(t *testing.T) {
 }
 
 func TestTrackOutcomes_UsesSignalTimeAndHighLow(t *testing.T) {
+	t.Parallel()
 	j := testJournal(t)
 	s := NewService(j, DefaultConfig())
 	signal := time.Now().Add(-30 * time.Minute).Unix()
@@ -75,6 +78,7 @@ func TestTrackOutcomes_UsesSignalTimeAndHighLow(t *testing.T) {
 }
 
 func TestTrackOutcomes_MaxAge(t *testing.T) {
+	t.Parallel()
 	j := testJournal(t)
 	s := NewService(j, DefaultConfig())
 	old := time.Now().Add(-48 * time.Hour).Unix()
@@ -92,16 +96,31 @@ func TestTrackOutcomes_MaxAge(t *testing.T) {
 }
 
 func TestRunOutcomeLoop_Cancels(t *testing.T) {
-	s := NewService(testJournal(t), DefaultConfig())
+	t.Parallel()
+	j := testJournal(t)
+	now := time.Now().Unix()
+	_ = j.SaveTicket(types.DecisionTicket{
+		ID: "loop-1", Symbol: "X/USDT:USDT", Direction: types.CycleDirectionUp,
+		CreatedAt: now, SignalAt: now, RiskPlan: types.RiskPlan{EntryPrice: 1, StopPrice: 0.9},
+	})
+	s := NewService(j, DefaultConfig())
 	ctx, cancel := context.WithCancel(context.Background())
+	fetched := make(chan struct{})
+	var fetchedOnce sync.Once
 	done := make(chan struct{})
 	go func() {
 		s.RunOutcomeLoop(ctx, ohlcvFunc(func(context.Context, string, string, int, int64) ([]types.Candle, error) {
+			fetchedOnce.Do(func() { close(fetched) })
 			return nil, nil
 		}), OutcomeTrackConfig{Interval: 50 * time.Millisecond, Timeout: time.Second, MaxAge: time.Hour})
 		close(done)
 	}()
-	time.Sleep(20 * time.Millisecond)
+	select {
+	case <-fetched:
+	case <-time.After(2 * time.Second):
+		cancel()
+		t.Fatal("loop did not invoke fetcher")
+	}
 	cancel()
 	select {
 	case <-done:

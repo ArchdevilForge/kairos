@@ -8,6 +8,7 @@ import (
 )
 
 func TestFormatEvent_HumanDecisionOnly(t *testing.T) {
+	t.Parallel()
 	text := formatEvent(types.AlertEvent{
 		Event:     "open_interest_change",
 		Symbol:    "ETH/USDT:USDT",
@@ -32,6 +33,7 @@ func TestFormatEvent_HumanDecisionOnly(t *testing.T) {
 }
 
 func TestNewTelegramClient_MissingToken(t *testing.T) {
+	t.Parallel()
 	_, err := NewTelegramClient("", 123)
 	if err == nil {
 		t.Fatal("expected error for empty token")
@@ -39,6 +41,7 @@ func TestNewTelegramClient_MissingToken(t *testing.T) {
 }
 
 func TestNewTelegramClient_MissingChatID(t *testing.T) {
+	t.Parallel()
 	_, err := NewTelegramClient("token", 0)
 	if err == nil {
 		t.Fatal("expected error for zero chat id")

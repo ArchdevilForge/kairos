@@ -241,7 +241,10 @@ func (m *bybitKlineMux) runLoop(loopCtx context.Context) {
 		}
 		m.mu.Unlock()
 
-		conn, _, err := websocket.Dial(loopCtx, m.endpoint, newWSDialOptions())
+		conn, resp, err := websocket.Dial(loopCtx, m.endpoint, newWSDialOptions())
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
 		if err != nil {
 			if loopCtx.Err() != nil {
 				continue

@@ -45,6 +45,7 @@ func testHTTPClient(srv *httptest.Server) *http.Client {
 }
 
 func TestBinanceFetchTickersAndOHLCV_Mock(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.Contains(r.URL.Path, "ticker/24hr"):
@@ -87,6 +88,7 @@ func TestBinanceFetchTickersAndOHLCV_Mock(t *testing.T) {
 }
 
 func TestOKXFetchTickersAndOHLCV_Mock(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.Contains(r.URL.Path, "/public/instruments"):
@@ -163,6 +165,7 @@ func TestOKXFetchTickersAndOHLCV_Mock(t *testing.T) {
 }
 
 func TestBybitFetchTickersAndOHLCV_Mock(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.Contains(r.URL.Path, "/v5/market/tickers"):
@@ -205,6 +208,7 @@ func TestBybitFetchTickersAndOHLCV_Mock(t *testing.T) {
 }
 
 func TestBinanceClose_Idempotent(t *testing.T) {
+	t.Parallel()
 	b := newBinance()
 	if err := b.Close(); err != nil {
 		t.Fatal(err)
@@ -215,6 +219,7 @@ func TestBinanceClose_Idempotent(t *testing.T) {
 }
 
 func TestMapBinanceTimeframe(t *testing.T) {
+	t.Parallel()
 	if mapBinanceTimeframe("unknown") != "4h" {
 		t.Fatal("default tf")
 	}
@@ -436,7 +441,7 @@ func TestBinanceReadonlyKeys_SaveLoadMask(t *testing.T) {
 	if info.Mode().Perm() != 0o600 {
 		t.Fatalf("expected 0600 perms, got %o", info.Mode().Perm())
 	}
-	raw, err := os.ReadFile(p)
+	raw, err := os.ReadFile(p) //nolint:gosec // G304: test temp file path
 	if err != nil || !strings.Contains(string(raw), "OTHER_KEY=keep_me") {
 		t.Fatalf("expected unrelated key preserved, got %q err=%v", string(raw), err)
 	}
@@ -594,6 +599,7 @@ func TestBinanceAccountClient_SyncToCache_Mock(t *testing.T) {
 }
 
 func TestAggregateBinanceTrades_And_Windows(t *testing.T) {
+	t.Parallel()
 	baseMs := time.Date(2026, 11, 10, 10, 0, 0, 0, time.UTC).UnixMilli()
 	rawFills := []cache.TradeFill{
 		{FillID: "BTC/USDT:USDT:1", Symbol: "BTC/USDT:USDT", Side: "BUY", PositionSide: "BOTH", Price: 100, Qty: 2, Commission: 0.01, CommissionAsset: "BNB", TimeMs: baseMs},
@@ -743,9 +749,10 @@ func TestAccountClientFactory_And_BybitReadonlyKeys(t *testing.T) {
 }
 
 func TestBybitAccountClient_SigningTimeSyncCursorAndErrors(t *testing.T) {
+	t.Parallel()
 	const (
-		apiKey    = "byb_test_key_0001"
-		apiSecret = "byb_test_sec_0001"
+		apiKey    = "byb_test_key_0001" //nolint:gosec // G101: dummy test fixture
+		apiSecret = "byb_test_sec_0001" //nolint:gosec // G101: dummy test fixture
 	)
 	var timeSyncCalled atomic.Int32
 	var infoCalls atomic.Int32
@@ -922,9 +929,10 @@ func TestBybitAccountClient_SigningTimeSyncCursorAndErrors(t *testing.T) {
 }
 
 func TestBybitAccountClient_ClassicFallback(t *testing.T) {
+	t.Parallel()
 	const (
-		apiKey    = "byb_classic_key_1"
-		apiSecret = "byb_classic_sec_1"
+		apiKey    = "byb_classic_key_1" //nolint:gosec // G101: dummy test fixture
+		apiSecret = "byb_classic_sec_1" //nolint:gosec // G101: dummy test fixture
 	)
 	nowMs := time.Now().UnixMilli()
 	var sawContractWallet atomic.Bool
@@ -1085,9 +1093,10 @@ func TestBybitAccountClient_ClassicFallback(t *testing.T) {
 }
 
 func TestBybitAccountClient_SyncToCache_EndToEnd_And_Coexistence(t *testing.T) {
+	t.Parallel()
 	const (
-		apiKey    = "byb_uta_key_0001"
-		apiSecret = "byb_uta_sec_0001"
+		apiKey    = "byb_uta_key_0001" //nolint:gosec // G101: dummy test fixture
+		apiSecret = "byb_uta_sec_0001" //nolint:gosec // G101: dummy test fixture
 	)
 
 	// 1. Seed a legacy Binance desktop-cache.db with OLD schema (pre-migration).
@@ -1446,11 +1455,12 @@ func TestBybitAccountClient_SyncToCache_EndToEnd_And_Coexistence(t *testing.T) {
 	var btcClosed, ethClosed, btcOpen *cache.SyncedTrade
 	for i := range bybTrades {
 		tr := &bybTrades[i]
-		if tr.Symbol == "BTC/USDT:USDT" && tr.Status == "closed" {
+		switch {
+		case tr.Symbol == "BTC/USDT:USDT" && tr.Status == "closed":
 			btcClosed = tr
-		} else if tr.Symbol == "ETH/USDT:USDT" && tr.Status == "closed" {
+		case tr.Symbol == "ETH/USDT:USDT" && tr.Status == "closed":
 			ethClosed = tr
-		} else if tr.Symbol == "BTC/USDT:USDT" && tr.Status == "open" {
+		case tr.Symbol == "BTC/USDT:USDT" && tr.Status == "open":
 			btcOpen = tr
 		}
 	}
@@ -1523,9 +1533,10 @@ func TestBybitAccountClient_SyncToCache_EndToEnd_And_Coexistence(t *testing.T) {
 }
 
 func TestBybitAccountClient_UTACrossMargin_And_OneWayFlip(t *testing.T) {
+	t.Parallel()
 	const (
-		apiKey    = "byb_cross_key_1"
-		apiSecret = "byb_cross_sec_1"
+		apiKey    = "byb_cross_key_1" //nolint:gosec // G101: dummy test fixture
+		apiSecret = "byb_cross_sec_1" //nolint:gosec // G101: dummy test fixture
 	)
 	nowMs := time.Now().UnixMilli()
 	entryMs := nowMs - 3600*1000
@@ -1643,6 +1654,7 @@ func TestBybitAccountClient_UTACrossMargin_And_OneWayFlip(t *testing.T) {
 }
 
 func TestDeribitOptions_MockAndHelpers(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.Contains(r.URL.Path, "get_volatility_index_data"):
@@ -1714,6 +1726,7 @@ func TestDeribitOptions_MockAndHelpers(t *testing.T) {
 }
 
 func TestOIHistory_MockAndSort(t *testing.T) {
+	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.Contains(r.URL.Path, "bybit"):

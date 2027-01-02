@@ -10,6 +10,7 @@ import (
 )
 
 func TestHintStore_RecordAndBoost(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	cfg := types.StorageConfig{
 		DatabasePath:            filepath.Join(dir, "kairos.db"),
@@ -30,10 +31,11 @@ func TestHintStore_RecordAndBoost(t *testing.T) {
 }
 
 func TestHintStore_ExpiredHintIgnored(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "watch-hints.jsonl")
 	old := time.Now().UTC().Add(-48 * time.Hour).Format(time.RFC3339Nano)
-	if err := os.WriteFile(path, []byte(`{"symbol":"BTC/USDT:USDT","event_type":"price_velocity","exchange":"okx","at":"`+old+`"}`+"\n"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(`{"symbol":"BTC/USDT:USDT","event_type":"price_velocity","exchange":"okx","at":"`+old+`"}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	store := &HintStore{path: path, retention: 24 * time.Hour, boost: 0.5}

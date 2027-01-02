@@ -23,6 +23,7 @@ func (fn funcOHLCVFetcher) FetchOHLCV(ctx context.Context, symbol, timeframe str
 }
 
 func TestBuildSeasonUniverse_AlwaysUnionsBTCAndDedups(t *testing.T) {
+	t.Parallel()
 	u1 := buildSeasonUniverse([]string{"SOL/USDT:USDT", "ETH/USDT:USDT", "SOL/USDT:USDT", "  "})
 	want1 := []string{"BTC/USDT:USDT", "ETH/USDT:USDT", "SOL/USDT:USDT"}
 	if strings.Join(u1, ",") != strings.Join(want1, ",") {
@@ -36,6 +37,7 @@ func TestBuildSeasonUniverse_AlwaysUnionsBTCAndDedups(t *testing.T) {
 }
 
 func TestSeasonFeed_WindowRules(t *testing.T) {
+	t.Parallel()
 	baseOpen := int64(1_710_000_000) // aligned to 300s
 	lastClosedIdx := 23
 	lastClosedOpen := baseOpen + int64(lastClosedIdx*300)
@@ -175,6 +177,7 @@ func TestSeasonFeed_WindowRules(t *testing.T) {
 }
 
 func TestSeasonFeed_ConcurrentPollSnapshotPrune_RaceFree(t *testing.T) {
+	t.Parallel()
 	feed := newSeasonFeed(nil)
 	baseOpen := int64(1_710_000_000)
 	lastClosedOpen := baseOpen + int64(23*300)
@@ -430,6 +433,7 @@ func buildPeerCrossSection5m(lastClosedOpen int64, winter bool) []types.Candle {
 }
 
 func TestPipeline_EndToEnd_SeasonFeedToTicketAndJournal(t *testing.T) {
+	t.Parallel()
 	lastClosedOpen := int64(1_710_030_000)
 	lastClosedCloseTS := lastClosedOpen + 300
 	// Pulse occurred right before the in-session pullback low (~8 bars before restart).
@@ -505,27 +509,20 @@ func TestPipeline_EndToEnd_SeasonFeedToTicketAndJournal(t *testing.T) {
 			t.Fatal(err)
 		}
 		var tickets []types.DecisionTicket
-		deadline := time.Now().Add(5 * time.Second)
-		for time.Now().Before(deadline) {
+		waitUntil(t, 5*time.Second, 10*time.Millisecond, func() bool {
 			tickets, err = j.ListTickets("")
-			if err == nil && len(tickets) > 0 {
-				break
-			}
-			time.Sleep(15 * time.Millisecond)
-		}
+			return err == nil && len(tickets) > 0
+		})
 		if len(tickets) != 1 {
 			t.Fatalf("expected 1 ticket for %s, got %d (err=%v)", eventID, len(tickets), err)
 		}
 		// Wait briefly for outcome seed in enrichOpportunityAsync to settle.
 		var out storage.CounterfactualOutcome
 		var ok bool
-		for time.Now().Before(deadline) {
+		waitUntil(t, 5*time.Second, 10*time.Millisecond, func() bool {
 			out, ok, err = j.GetOutcome(tickets[0].ID)
-			if err == nil && ok {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
+			return err == nil && ok
+		})
 		if !ok {
 			t.Fatalf("expected seeded outcome for ticket %s", tickets[0].ID)
 		}
@@ -629,13 +626,9 @@ func TestPipeline_Start_RunsSeasonFeedAndPrunesOnRefresh(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- p.Start(ctx) }()
 
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if snap := p.seasonBarsSnapshot(); len(snap) == 5 { // 4 tracked + BTC
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitUntil(t, 5*time.Second, 10*time.Millisecond, func() bool {
+		return len(p.seasonBarsSnapshot()) == 5 // 4 tracked + BTC
+	})
 	if snap := p.seasonBarsSnapshot(); len(snap) != 5 {
 		cancel()
 		<-done
@@ -644,12 +637,9 @@ func TestPipeline_Start_RunsSeasonFeedAndPrunesOnRefresh(t *testing.T) {
 
 	// Shrink tracked universe to 2 symbols ("ETH", "SOL"); union with BTC = 3 (<4) -> nil snapshot & window count = 3.
 	mock.setUniverse("ETH/USDT:USDT", "SOL/USDT:USDT")
-	for time.Now().Before(deadline) {
-		if p.seasonFeed.windowCount() == 3 && p.seasonBarsSnapshot() == nil {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitUntil(t, 5*time.Second, 10*time.Millisecond, func() bool {
+		return p.seasonFeed.windowCount() == 3 && p.seasonBarsSnapshot() == nil
+	})
 	if wc := p.seasonFeed.windowCount(); wc != 3 {
 		cancel()
 		<-done

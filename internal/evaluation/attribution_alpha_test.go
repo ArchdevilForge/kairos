@@ -9,6 +9,7 @@ import (
 )
 
 func TestFullFrictionNetRAndBreakevenCost(t *testing.T) {
+	t.Parallel()
 	// A "breakeven" stop exit at EntryPrice on an altcoin is charged taker fee + dynamic slippage
 	// and realistically lands around -0.08R to -0.15R (Work Item 2 & 12).
 	res := ComputeFullFrictionNetR(FullFrictionInput{
@@ -35,6 +36,7 @@ func TestFullFrictionNetRAndBreakevenCost(t *testing.T) {
 }
 
 func TestOrthogonalHumanAlphaZeroResidual(t *testing.T) {
+	t.Parallel()
 	// Multi-candidate wave cluster with accepted & rejected tickets.
 	// Every accepted trade must satisfy NetR_actual = PoolMean_mech + SelectionAlpha + TimingAlpha + ManagementAlpha
 	// with Residual == 0.000R (Work Item 13).
@@ -110,6 +112,7 @@ func TestOrthogonalHumanAlphaZeroResidual(t *testing.T) {
 }
 
 func TestSimulateHoldingPolicyHorizonsAndWaveTrail(t *testing.T) {
+	t.Parallel()
 	// Build a 120-minute 1m bar series with a 15m higher-low pivot and breakeven activation,
 	// plus a second path for short direction, gap-stop, and intra-bar stop-first.
 	baseTS := int64(1_700_000_000)
@@ -267,6 +270,7 @@ func TestSimulateHoldingPolicyHorizonsAndWaveTrail(t *testing.T) {
 }
 
 func TestFrictionFundingLimitAndClusterStats(t *testing.T) {
+	t.Parallel()
 	// Maker limit order fills only if price trades through by >= 1 tick
 	if LimitOrderFills(true, 100.0, 100.0, 101.0, 0.01) {
 		t.Fatal("buy limit touched but not traded through by 1 tick must not fill")
@@ -325,6 +329,7 @@ func TestFrictionFundingLimitAndClusterStats(t *testing.T) {
 }
 
 func TestComputeOutcomeFullFrictionAndHumanEntryReanchor(t *testing.T) {
+	t.Parallel()
 	baseTS := int64(1_700_000_000)
 	bars := []Bar{
 		{TS: baseTS + 300, Open: 100.0, High: 101.0, Low: 99.5, Close: 100.8},

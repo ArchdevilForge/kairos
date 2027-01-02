@@ -8,6 +8,7 @@ import (
 )
 
 func TestFormatDefaultEvent_Parity(t *testing.T) {
+	t.Parallel()
 	ev := types.AlertEvent{
 		Event:     "price_velocity",
 		Symbol:    "BTC/USDT:USDT",
@@ -66,6 +67,7 @@ func TestFormatDefaultEvent_Parity(t *testing.T) {
 }
 
 func TestFormatResonance_AllDimensions(t *testing.T) {
+	t.Parallel()
 	ev := types.AlertEvent{
 		Event:     "resonance",
 		Symbol:    "BTC/USDT:USDT",
@@ -110,6 +112,7 @@ func TestFormatResonance_AllDimensions(t *testing.T) {
 }
 
 func TestFormatLiquidationAndLongShort(t *testing.T) {
+	t.Parallel()
 	liqEv := types.AlertEvent{
 		Event:     "liquidation",
 		Symbol:    "ETH/USDT:USDT",
@@ -157,6 +160,7 @@ func TestFormatLiquidationAndLongShort(t *testing.T) {
 }
 
 func TestFormatTimestampAndField(t *testing.T) {
+	t.Parallel()
 	if got := formatTimestamp("2026-06-27T01:02:03+00:00"); got != "01:02" {
 		t.Fatalf("iso ts: %q", got)
 	}
@@ -173,6 +177,7 @@ func TestFormatTimestampAndField(t *testing.T) {
 }
 
 func TestEventNameAndSeverityZh(t *testing.T) {
+	t.Parallel()
 	if eventNameZh("resonance") != "多维度共振" {
 		t.Fatal("eventNameZh")
 	}
@@ -185,6 +190,7 @@ func TestEventNameAndSeverityZh(t *testing.T) {
 }
 
 func TestFormatResonance_NilData(t *testing.T) {
+	t.Parallel()
 	ev := types.AlertEvent{
 		Event:     "resonance",
 		Symbol:    "BTC",
@@ -201,6 +207,7 @@ func TestFormatResonance_NilData(t *testing.T) {
 }
 
 func TestFormatLiquidation_NilReason(t *testing.T) {
+	t.Parallel()
 	for _, data := range []map[string]any{nil, {}, {"zscore": nil}} {
 		ev := types.AlertEvent{
 			Event:     "liquidation",
@@ -223,6 +230,7 @@ func TestFormatLiquidation_NilReason(t *testing.T) {
 }
 
 func TestFormatMarketPulse_ImpulseAndDegradedCoverage(t *testing.T) {
+	t.Parallel()
 	btc := 0.31
 	eth := 0.37
 	ev := types.AlertEvent{
@@ -296,6 +304,7 @@ func TestFormatMarketPulse_ImpulseAndDegradedCoverage(t *testing.T) {
 }
 
 func TestFormatMarketPulse_TrendStressDecay(t *testing.T) {
+	t.Parallel()
 	trendEv := types.AlertEvent{
 		Event:     "market_trend",
 		Severity:  types.SeverityMedium,
@@ -359,6 +368,7 @@ func TestFormatMarketPulse_TrendStressDecay(t *testing.T) {
 }
 
 func TestFormatDataHealth_StaleAndRecovered(t *testing.T) {
+	t.Parallel()
 	staleEv := types.AlertEvent{
 		Event:     "market_data_stale",
 		Timestamp: "2026-07-25T08:15:00Z",
@@ -434,6 +444,7 @@ func TestFormatDataHealth_StaleAndRecovered(t *testing.T) {
 }
 
 func TestFormatHTMLEscaping_SinglePassAndNoLeakToDingTalk(t *testing.T) {
+	t.Parallel()
 	// 1. Special characters in Severity on market_pulse must be escaped once
 	//    in Telegram (not double-escaped) and unescaped in DingTalk.
 	mpEv := types.AlertEvent{

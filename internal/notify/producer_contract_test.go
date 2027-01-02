@@ -100,6 +100,7 @@ func realDownMarketEvent(t *testing.T) types.AlertEvent {
 }
 
 func TestDownMarketAlert_UsesRealDetectorPayload(t *testing.T) {
+	t.Parallel()
 	alert := realDownMarketEvent(t)
 
 	tgBody := formatEvent(alert)
@@ -137,6 +138,7 @@ func TestDownMarketAlert_UsesRealDetectorPayload(t *testing.T) {
 }
 
 func TestResonanceFormatter_AcceptsRealStringSliceDimensions(t *testing.T) {
+	t.Parallel()
 	// Real in-process producers build []string; a JSON round-trip yields
 	// []any. Both must render the per-dimension lines.
 	for name, dims := range map[string]any{
@@ -167,6 +169,7 @@ func TestResonanceFormatter_AcceptsRealStringSliceDimensions(t *testing.T) {
 }
 
 func TestZScoreDisplay_NilAndNegative(t *testing.T) {
+	t.Parallel()
 	// A payload without z must not render "Z=?".
 	noZ := types.AlertEvent{
 		Event: "liquidation", Symbol: "PEPE/USDT:USDT", Severity: types.SeverityMedium,

@@ -9,6 +9,7 @@ import (
 )
 
 func TestBuildTicket_CounterTrendNoAddOn(t *testing.T) {
+	t.Parallel()
 	match := types.PlaybookMatch{
 		SchemaVersion: types.PlaybookMatchSchemaVersion,
 		PlaybookID:    types.PlaybookLeaderPullbackV1,
@@ -55,6 +56,7 @@ func TestBuildTicket_CounterTrendNoAddOn(t *testing.T) {
 }
 
 func TestBuildTicket_AlignedAllowsAddOn(t *testing.T) {
+	t.Parallel()
 	match := types.PlaybookMatch{
 		PlaybookID:   types.PlaybookLeaderPullbackV1,
 		SessionID:    "s1",
@@ -78,6 +80,7 @@ func TestBuildTicket_AlignedAllowsAddOn(t *testing.T) {
 }
 
 func TestFormatTicket_ContainsGrade(t *testing.T) {
+	t.Parallel()
 	s := FormatTicketWithWarnings(types.DecisionTicket{
 		ID: "t", Symbol: "X", Direction: types.CycleDirectionUp,
 		Grade: types.TicketGradeA, PlaybookID: "p", TradeClass: types.TradeClassAlignedLong,
@@ -89,6 +92,7 @@ func TestFormatTicket_ContainsGrade(t *testing.T) {
 }
 
 func TestRecordDecision_ReasonCodes(t *testing.T) {
+	t.Parallel()
 	r := RecordDecision("t1", types.DecisionRejected, []string{types.ReasonTooExtended}, "late", 9)
 	if r.Decision != types.DecisionRejected || r.ReasonCodes[0] != types.ReasonTooExtended {
 		t.Fatalf("%+v", r)
@@ -96,6 +100,7 @@ func TestRecordDecision_ReasonCodes(t *testing.T) {
 }
 
 func TestReasonCodeHelpers(t *testing.T) {
+	t.Parallel()
 	if !types.IsValidReasonCode(types.ReasonTooExtended) {
 		t.Fatal("too_extended must be valid")
 	}
@@ -114,6 +119,7 @@ func TestReasonCodeHelpers(t *testing.T) {
 }
 
 func TestMaxAssetLeverageAndSingleTicketSizing(t *testing.T) {
+	t.Parallel()
 	if got := MaxAssetLeverage("BTC/USDT:USDT", 10, 5); got != 10 {
 		t.Fatalf("BTC max lev=%v want 10", got)
 	}
@@ -139,6 +145,7 @@ func TestMaxAssetLeverageAndSingleTicketSizing(t *testing.T) {
 }
 
 func TestExitReasonSingleKeyParser(t *testing.T) {
+	t.Parallel()
 	cases := map[string]types.ExitReason{
 		"1":               types.ExitReasonProtectiveStop,
 		"p":               types.ExitReasonProtectiveStop,
@@ -164,6 +171,7 @@ func TestExitReasonSingleKeyParser(t *testing.T) {
 }
 
 func TestBuildTicket_WinterDefenseHintShadowOnly(t *testing.T) {
+	t.Parallel()
 	match := types.PlaybookMatch{
 		PlaybookID:   types.PlaybookLeaderPullbackV1,
 		SessionID:    "s-win",
@@ -260,6 +268,7 @@ func TestBuildTicket_WinterDefenseHintShadowOnly(t *testing.T) {
 }
 
 func TestPhase3b_SetupPointEnumAndTicketFormatting(t *testing.T) {
+	t.Parallel()
 	if len(types.ValidSetupPoints()) != 6 {
 		t.Fatalf("want 6 fixed §3 setup points, got %d", len(types.ValidSetupPoints()))
 	}
@@ -319,6 +328,7 @@ func TestPhase3b_SetupPointEnumAndTicketFormatting(t *testing.T) {
 // existing ticket stream without new Phase 3b fields produces byte-identical JSON
 // to the pre-Phase-3b baseline, and never fabricates setup_point or stop_basis.
 func TestDecisionTicket_ByteLevelStreamRegression(t *testing.T) {
+	t.Parallel()
 	match := types.PlaybookMatch{
 		PlaybookID:   types.PlaybookLeaderPullbackV1,
 		SessionID:    "sess-reg",

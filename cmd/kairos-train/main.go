@@ -70,8 +70,8 @@ func defaultCacheDBPath() string {
 		homeDB = filepath.Join(home, ".local", "share", "kairos", "desktop-cache.db")
 	}
 	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
-		xdgDB := filepath.Join(xdg, "kairos", "desktop-cache.db")
-		if _, statErr := os.Stat(xdgDB); statErr == nil || homeDB == "" {
+		xdgDB := filepath.Join(filepath.Clean(xdg), "kairos", "desktop-cache.db")
+		if _, statErr := os.Stat(xdgDB); statErr == nil || homeDB == "" { //nolint:gosec // G703: standard XDG_DATA_HOME lookup
 			return xdgDB
 		}
 		if _, statErr := os.Stat(homeDB); statErr != nil {

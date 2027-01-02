@@ -17,6 +17,7 @@ import (
 )
 
 func TestTrainAPIEndToEnd(t *testing.T) {
+	t.Parallel()
 	store, err := cache.Open(filepath.Join(t.TempDir(), "desk-train.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -234,6 +235,7 @@ func TestTrainAPIEndToEnd(t *testing.T) {
 }
 
 func TestTrainAPIPackIDValidationAndErrorSanitization(t *testing.T) {
+	t.Parallel()
 	store, err := cache.Open(filepath.Join(t.TempDir(), "desk-train-sec.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -315,7 +317,7 @@ func TestTrainAPIPackIDValidationAndErrorSanitization(t *testing.T) {
 
 	// ListPacks failure (BaseDir is a regular file, causing *fs.PathError) must not leak host paths.
 	notADir := filepath.Join(rootDir, "not-a-dir")
-	if err := os.WriteFile(notADir, []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(notADir, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	srv.SetTrainerService(trainer.NewService(trainer.NewPackStore(notADir), store))

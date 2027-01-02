@@ -308,7 +308,7 @@ func Validate(cfg *types.Config) error {
 func validateWSEndpoint(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return fmt.Errorf("is not a valid URL: %v", err)
+		return fmt.Errorf("is not a valid URL: %w", err)
 	}
 	if u.Scheme != "ws" && u.Scheme != "wss" {
 		return fmt.Errorf("must start with ws:// or wss://")

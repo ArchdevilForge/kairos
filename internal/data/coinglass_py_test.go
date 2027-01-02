@@ -17,7 +17,7 @@ func TestCoinGlassUsePython_Disabled(t *testing.T) {
 
 func TestResolveCoinGlassDecryptRoot_FromEnv(t *testing.T) {
 	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "decrypt.py"), []byte("# stub\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "decrypt.py"), []byte("# stub\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv(envCoinGlassDecrypt, root)
@@ -35,7 +35,7 @@ func TestFetchMarketCapMap_LivePython(t *testing.T) {
 	if decrypt == "" {
 		decrypt = filepath.Clean(filepath.Join(findKairosRoot(), "..", "coinglass-decrypt"))
 	}
-	if _, err := os.Stat(filepath.Join(decrypt, "decrypt.py")); err != nil {
+	if _, err := os.Stat(filepath.Join(filepath.Clean(decrypt), "decrypt.py")); err != nil { //nolint:gosec // G703: test checks local decrypt helper path
 		t.Skip("coinglass-decrypt not available; set KAIROS_COINGLASS_DECRYPT")
 	}
 	t.Setenv(envCoinGlassDecrypt, decrypt)

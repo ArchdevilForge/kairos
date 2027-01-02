@@ -163,11 +163,12 @@ func (d *LongShortRatioDetector) emitLS(symbol string, ts, longRate, shortRate f
 
 	absVal := math.Abs(value)
 	var severity types.Severity
-	if absVal >= 80.0 || (zs != 0 && math.Abs(zs) >= 4.0) {
+	switch {
+	case absVal >= 80.0 || (zs != 0 && math.Abs(zs) >= 4.0):
 		severity = types.SeverityHigh
-	} else if absVal >= 60.0 || (zs != 0 && math.Abs(zs) >= 3.0) {
+	case absVal >= 60.0 || (zs != 0 && math.Abs(zs) >= 3.0):
 		severity = types.SeverityMedium
-	} else {
+	default:
 		severity = types.SeverityLow
 	}
 

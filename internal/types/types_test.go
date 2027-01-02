@@ -7,6 +7,7 @@ import (
 )
 
 func TestAnomalyEvent_JSONRoundTrip(t *testing.T) {
+	t.Parallel()
 	orig := AnomalyEvent{
 		Symbol:    "BTC/USDT:USDT",
 		EventType: "price_velocity",
@@ -28,6 +29,7 @@ func TestAnomalyEvent_JSONRoundTrip(t *testing.T) {
 }
 
 func TestAlertEvent_JSONRoundTrip(t *testing.T) {
+	t.Parallel()
 	orig := AlertEvent{
 		Event:     "price_velocity",
 		Symbol:    "BTC/USDT:USDT",
@@ -52,6 +54,7 @@ func TestAlertEvent_JSONRoundTrip(t *testing.T) {
 }
 
 func TestSetup_JSONRoundTrip(t *testing.T) {
+	t.Parallel()
 	st := Setup{
 		Symbol:      "ETH/USDT:USDT",
 		Direction:   "long",
@@ -78,6 +81,7 @@ func TestSetup_JSONRoundTrip(t *testing.T) {
 }
 
 func TestBoxPattern_Methods(t *testing.T) {
+	t.Parallel()
 	b := BoxPattern{High: 110, Low: 100, SecondTestHigh: true, ConvergencePct: 0.8}
 	if b.Height() != 10 || b.HeightPct() != 10 {
 		t.Fatalf("geometry: h=%v pct=%v", b.Height(), b.HeightPct())
@@ -92,6 +96,7 @@ func TestBoxPattern_Methods(t *testing.T) {
 }
 
 func TestAnomalyEventSerializationRoundTrip(t *testing.T) {
+	t.Parallel()
 	evt := AnomalyEvent{
 		Symbol:    "BTC/USDT:USDT",
 		EventType: "price_velocity",
@@ -115,6 +120,7 @@ func TestAnomalyEventSerializationRoundTrip(t *testing.T) {
 }
 
 func TestMarketSnapshotJSONTags(t *testing.T) {
+	t.Parallel()
 	raw, err := json.Marshal(MarketSnapshot{Timestamp: 1, ValidSymbols: 2, DataOK: true})
 	if err != nil {
 		t.Fatal(err)
@@ -131,6 +137,7 @@ func TestMarketSnapshotJSONTags(t *testing.T) {
 }
 
 func TestCandle_JSONRoundTrip(t *testing.T) {
+	t.Parallel()
 	orig := Candle{
 		Timestamp: 1704067200,
 		Open:      65000.5,

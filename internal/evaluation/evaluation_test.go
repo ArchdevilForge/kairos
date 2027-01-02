@@ -9,6 +9,7 @@ import (
 )
 
 func TestComputeOutcome_LongStopFirst(t *testing.T) {
+	t.Parallel()
 	o := ComputeOutcome(PathInput{
 		TicketID: "t1", Direction: types.CycleDirectionUp,
 		Bars: []Bar{
@@ -30,6 +31,7 @@ func TestComputeOutcome_LongStopFirst(t *testing.T) {
 }
 
 func TestHorizonOffByOne(t *testing.T) {
+	t.Parallel()
 	// 12 bars after entry → Complete1h and Return1h at Bars[11]
 	bars := make([]Bar, 12)
 	for i := range bars {
@@ -57,6 +59,7 @@ func TestHorizonOffByOne(t *testing.T) {
 }
 
 func TestComputeOutcome_NetRUsesCost(t *testing.T) {
+	t.Parallel()
 	o := ComputeOutcome(PathInput{
 		Direction: types.CycleDirectionUp,
 		Bars: []Bar{
@@ -71,6 +74,7 @@ func TestComputeOutcome_NetRUsesCost(t *testing.T) {
 }
 
 func TestSummarize_SelectionAlphaOnNetR(t *testing.T) {
+	t.Parallel()
 	j, err := storage.NewJournal(types.StorageConfig{DatabasePath: filepath.Join(t.TempDir(), "k.db")})
 	if err != nil {
 		t.Fatal(err)

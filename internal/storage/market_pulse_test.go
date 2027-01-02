@@ -10,6 +10,7 @@ import (
 )
 
 func TestMarketPulseStore_Record(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	cfg := types.StorageConfig{DatabasePath: filepath.Join(dir, "kairos.db")}
 	s, err := NewMarketPulseStore(cfg)
@@ -45,6 +46,7 @@ func TestMarketPulseStore_Record(t *testing.T) {
 }
 
 func TestMarketPulseStore_NilSafe(t *testing.T) {
+	t.Parallel()
 	var s *MarketPulseStore
 	if err := s.Record(types.AnomalyEvent{}); err != nil {
 		t.Fatal(err)
@@ -58,6 +60,7 @@ func TestMarketPulseStore_NilSafe(t *testing.T) {
 }
 
 func TestMarketPulseStore_RecordSnapshotSkipsZeroTS(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	cfg := types.StorageConfig{DatabasePath: filepath.Join(dir, "kairos.db")}
 	s, err := NewMarketPulseStore(cfg)
@@ -80,6 +83,7 @@ func TestMarketPulseStore_RecordSnapshotSkipsZeroTS(t *testing.T) {
 }
 
 func TestMarketPulseStore_RecordSnapshotThrottle(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	cfg := types.StorageConfig{DatabasePath: filepath.Join(dir, "kairos.db")}
 	s, err := NewMarketPulseStore(cfg)
@@ -120,6 +124,7 @@ func TestMarketPulseStore_RecordSnapshotThrottle(t *testing.T) {
 }
 
 func TestMarketPulseStore_RecordOutcome(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	cfg := types.StorageConfig{DatabasePath: filepath.Join(dir, "kairos.db")}
 	s, err := NewMarketPulseStore(cfg)

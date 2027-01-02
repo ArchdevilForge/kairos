@@ -150,7 +150,8 @@ func (ps *PackStore) ReadManifest(packID string) (PackManifest, error) {
 	if err != nil {
 		return PackManifest{}, err
 	}
-	raw, err := os.ReadFile(filepath.Join(packDir, "manifest.json"))
+	manifestPath := filepath.Join(packDir, "manifest.json")
+	raw, err := os.ReadFile(manifestPath) //nolint:gosec // G304: packDir is validated by ps.packDir
 	if err != nil {
 		return PackManifest{}, err
 	}
@@ -167,13 +168,13 @@ func (ps *PackStore) SavePack(manifest PackManifest, scenarios []Scenario) (Pack
 	if err != nil {
 		return PackManifest{}, err
 	}
-	if err := os.MkdirAll(packDir, 0o755); err != nil {
+	if err := os.MkdirAll(packDir, 0o750); err != nil {
 		return PackManifest{}, err
 	}
 
 	scenPath := filepath.Join(packDir, "scenarios.jsonl.gz")
 	tmpPath := scenPath + ".tmp"
-	f, err := os.Create(tmpPath)
+	f, err := os.Create(tmpPath) //nolint:gosec // G304: packDir is validated by ps.packDir
 	if err != nil {
 		return PackManifest{}, err
 	}
@@ -217,7 +218,7 @@ func (ps *PackStore) SavePack(manifest PackManifest, scenarios []Scenario) (Pack
 	if err != nil {
 		return PackManifest{}, err
 	}
-	if err := os.WriteFile(filepath.Join(packDir, "manifest.json"), mBytes, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(packDir, "manifest.json"), mBytes, 0o600); err != nil {
 		return PackManifest{}, err
 	}
 	return manifest, nil
@@ -230,7 +231,7 @@ func (ps *PackStore) LoadScenarios(packID string) ([]Scenario, error) {
 		return nil, err
 	}
 	scenPath := filepath.Join(packDir, "scenarios.jsonl.gz")
-	f, err := os.Open(scenPath)
+	f, err := os.Open(scenPath) //nolint:gosec // G304: packDir is validated by ps.packDir
 	if err != nil {
 		return nil, err
 	}
@@ -312,7 +313,7 @@ func ParseBinanceVisionZip(rawZip []byte) ([]types.Candle, error) {
 		r.FieldsPerRecord = -1
 		for {
 			rec, err := r.Read()
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				break
 			}
 			if err != nil {
@@ -583,13 +584,14 @@ func buildScenarioSlice(
 
 	// Compute legacy climate label from market cycle (strictly display-only at reveal).
 	var season string
-	if bench.UpBreadth >= 0.65 {
+	switch {
+	case bench.UpBreadth >= 0.65:
 		season = "SPRING"
-	} else if bench.DownBreadth >= 0.65 {
+	case bench.DownBreadth >= 0.65:
 		season = "WINTER"
-	} else if math.Abs(bench.MedianReturn1h) < 0.35 {
+	case math.Abs(bench.MedianReturn1h) < 0.35:
 		season = "WINTER"
-	} else {
+	default:
 		season = "AUTUMN"
 	}
 

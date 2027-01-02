@@ -242,7 +242,10 @@ type bybitWSControl struct {
 // Returns (true, err) when msg was a control frame and requires no further data parsing.
 func handleBybitControlFrame(ctx context.Context, wconn *bybitWSConn, msg []byte) (bool, error) {
 	var ctrl bybitWSControl
-	if err := json.Unmarshal(msg, &ctrl); err != nil || ctrl.Op == "" {
+	if err := json.Unmarshal(msg, &ctrl); err != nil {
+		ctrl.Op = ""
+	}
+	if ctrl.Op == "" {
 		return false, nil
 	}
 	switch ctrl.Op {
@@ -331,7 +334,10 @@ func (b *bybitExchange) SubscribeTickers(ctx context.Context, symbols []string, 
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		conn, _, err := websocket.Dial(ctx, ep, newWSDialOptions())
+		conn, resp, err := websocket.Dial(ctx, ep, newWSDialOptions())
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
 		if err != nil {
 			flog.Warn("dial", "ws dial failed, retrying",
 				"endpoint", ep, "symbols", len(args), "error", err, "backoff", backoff)

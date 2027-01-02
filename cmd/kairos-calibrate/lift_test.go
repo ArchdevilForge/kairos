@@ -8,6 +8,7 @@ import (
 )
 
 func TestAlertContinuation(t *testing.T) {
+	t.Parallel()
 	up := 0.2
 	down := -0.1
 	flat := 0.0
@@ -25,6 +26,7 @@ func TestAlertContinuation(t *testing.T) {
 }
 
 func TestFilterOutcomesShadow(t *testing.T) {
+	t.Parallel()
 	in := []outcomeRecord{
 		{SourceEvent: "market_impulse", ShadowMode: true},
 		{SourceEvent: "market_impulse", ShadowMode: false},
@@ -36,6 +38,7 @@ func TestFilterOutcomesShadow(t *testing.T) {
 }
 
 func TestDedupeSnapshotsByMinute(t *testing.T) {
+	t.Parallel()
 	in := []snapshotRecord{
 		{Timestamp: 100, MedianReturn60s: 0.1},
 		{Timestamp: 130, MedianReturn60s: 0.2},  // same minute as 100 if floor/60: 100/60=1, 130/60=2
@@ -52,6 +55,7 @@ func TestDedupeSnapshotsByMinute(t *testing.T) {
 }
 
 func TestExcludeWindows(t *testing.T) {
+	t.Parallel()
 	events := []eventRecord{{Timestamp: 1000}}
 	wins := alertExcludeWindows(events, nil)
 	if len(wins) != 1 {
@@ -68,6 +72,7 @@ func TestExcludeWindows(t *testing.T) {
 
 // P1-1: baseline start outside exclude, but +5m end inside → must not enter control.
 func TestCollectBaselineExcludesForwardHorizonLeak(t *testing.T) {
+	t.Parallel()
 	// Alert @1000 → exclude [700, 1900].
 	// Start 650 is outside; forward ~950 is inside → whole sample is contaminated.
 	snaps := []snapshotRecord{
@@ -90,6 +95,7 @@ func TestCollectBaselineExcludesForwardHorizonLeak(t *testing.T) {
 }
 
 func TestCollectBaselineExcludesAlertWindow(t *testing.T) {
+	t.Parallel()
 	// Alert at t=1000. Snap at 1000 would be in window; snap at 0 is free.
 	snaps := []snapshotRecord{
 		{Timestamp: 0, DataOK: true, MedianReturn60s: 0.20, MedianReturn300s: 0.05},
@@ -113,6 +119,7 @@ func TestCollectBaselineExcludesAlertWindow(t *testing.T) {
 }
 
 func TestStratifiedHourLift(t *testing.T) {
+	t.Parallel()
 	// Hour 0 / up baseline: 1 cont / 2 → Laplace (1+1)/(2+2)=0.5
 	base := []baselineSample{
 		{ts: 0, hour: 0, bucket: 1, direction: "up", cont: true},
@@ -132,6 +139,7 @@ func TestStratifiedHourLift(t *testing.T) {
 
 // P1-2: up alerts must not match down baseline cells (and vice versa).
 func TestStratifiedLiftMatchesDirection(t *testing.T) {
+	t.Parallel()
 	base := []baselineSample{
 		{ts: 0, hour: 0, bucket: 1, direction: "down", cont: true},
 		{ts: 60, hour: 0, bucket: 1, direction: "down", cont: true},
@@ -151,6 +159,7 @@ func TestStratifiedLiftMatchesDirection(t *testing.T) {
 }
 
 func TestStratifiedHourMagRequiresEventMed(t *testing.T) {
+	t.Parallel()
 	base := []baselineSample{{ts: 0, hour: 0, bucket: 2, direction: "up", cont: true}}
 	up := 0.2
 	outcomes := []outcomeRecord{{EventTS: 10, Direction: "up", MedianReturn5m: &up}}
@@ -171,6 +180,7 @@ func TestStratifiedHourMagRequiresEventMed(t *testing.T) {
 }
 
 func TestEvidenceStatus(t *testing.T) {
+	t.Parallel()
 	if evidenceStatus(1) != "insufficient_evidence" {
 		t.Fatal(evidenceStatus(1))
 	}
@@ -183,6 +193,7 @@ func TestEvidenceStatus(t *testing.T) {
 }
 
 func TestWilsonAndRatioBounds(t *testing.T) {
+	t.Parallel()
 	lo, hi := wilsonCI(5, 10, 0.95)
 	if lo >= 0.5 || hi <= 0.5 || lo < 0 || hi > 1 {
 		t.Fatalf("wilson %v %v", lo, hi)
@@ -195,6 +206,7 @@ func TestWilsonAndRatioBounds(t *testing.T) {
 }
 
 func TestEffectiveBaselineN(t *testing.T) {
+	t.Parallel()
 	// 0,60,120,300 → anchors at 0 and 300 (gap≥300)
 	s := []baselineSample{{ts: 0}, {ts: 60}, {ts: 120}, {ts: 300}}
 	if n := effectiveBaselineN(s); n != 2 {
@@ -203,6 +215,7 @@ func TestEffectiveBaselineN(t *testing.T) {
 }
 
 func TestForwardSnapshot300(t *testing.T) {
+	t.Parallel()
 	snaps := []snapshotRecord{
 		{Timestamp: 0, DataOK: true, MedianReturn300s: 0.1},
 		{Timestamp: 290, DataOK: true, MedianReturn300s: 0.5},
@@ -218,6 +231,7 @@ func TestForwardSnapshot300(t *testing.T) {
 }
 
 func TestLoadSnapshotsDedupe(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "snaps.jsonl")
 	body := strings.Join([]string{
@@ -225,7 +239,7 @@ func TestLoadSnapshotsDedupe(t *testing.T) {
 		`{"timestamp":130,"data_ok":true,"median_return_60s":0.2,"median_return_300s":0.0}`,
 		`{"timestamp":50,"data_ok":false,"median_return_60s":0.0,"median_return_300s":0.0}`,
 	}, "\n") + "\n"
-	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	snaps, err := loadSnapshots(path)
@@ -242,6 +256,7 @@ func TestLoadSnapshotsDedupe(t *testing.T) {
 }
 
 func TestContinued(t *testing.T) {
+	t.Parallel()
 	if !continued("up", 0.1) || continued("up", -0.1) || continued("up", 0) {
 		t.Fatal("up")
 	}
@@ -251,6 +266,7 @@ func TestContinued(t *testing.T) {
 }
 
 func TestReportLiftSmoke(t *testing.T) {
+	t.Parallel()
 	reportLift(nil, nil, nil, 0.08)
 	up := 0.3
 	outcomes := []outcomeRecord{{EventTS: 10, Direction: "up", MedianReturn5m: &up, ShadowMode: false}}
@@ -268,12 +284,14 @@ func TestReportLiftSmoke(t *testing.T) {
 }
 
 func TestMagBucket(t *testing.T) {
+	t.Parallel()
 	if magBucket(0.1) != 0 || magBucket(0.25) != 1 || magBucket(0.4) != 2 || magBucket(0.6) != 3 {
 		t.Fatal("buckets")
 	}
 }
 
 func TestReportPolicyNetRSmoke(t *testing.T) {
+	t.Parallel()
 	r1 := 0.25
 	r5 := 0.65
 	r15 := 1.40

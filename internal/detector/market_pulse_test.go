@@ -110,6 +110,7 @@ func drainEvents(d *MarketPulseDetector) []types.AnomalyEvent {
 // ── Stats helpers ──────────────────────────────────────────────
 
 func TestMedian_OddEvenEmpty(t *testing.T) {
+	t.Parallel()
 	if median(nil) != 0 {
 		t.Fatal("empty")
 	}
@@ -131,6 +132,7 @@ func TestMedian_OddEvenEmpty(t *testing.T) {
 }
 
 func TestLookupPrice(t *testing.T) {
+	t.Parallel()
 	pts := []mpPricePoint{
 		{ts: 100, price: 10},
 		{ts: 110, price: 11},
@@ -155,6 +157,7 @@ func TestLookupPrice(t *testing.T) {
 }
 
 func TestSeriesReturnAndPrune(t *testing.T) {
+	t.Parallel()
 	d := NewMarketPulseDetector(testMPConfig())
 	var clock float64 = 1000
 	d.SetNowFunc(func() float64 { return clock })
@@ -194,6 +197,7 @@ func TestSeriesReturnAndPrune(t *testing.T) {
 // ── Snapshot / freshness ───────────────────────────────────────
 
 func TestSnapshot_FreshAndValidGates(t *testing.T) {
+	t.Parallel()
 	cfg := testMPConfig()
 	cfg.MinValidSymbols = 15
 	d := NewMarketPulseDetector(cfg)
@@ -227,6 +231,7 @@ func TestSnapshot_FreshAndValidGates(t *testing.T) {
 }
 
 func TestSnapshot_BreadthAndLeaders(t *testing.T) {
+	t.Parallel()
 	cfg := testMPConfig()
 	cfg.RequirePrimaryConfirmation = false
 	d := NewMarketPulseDetector(cfg)
@@ -267,6 +272,7 @@ func TestSnapshot_BreadthAndLeaders(t *testing.T) {
 // ── Impulse ────────────────────────────────────────────────────
 
 func TestImpulse_BroadRally3of4(t *testing.T) {
+	t.Parallel()
 	cfg := testMPConfig()
 	// Disable Z hard gate noise for deterministic unit test by using high returns.
 	d := NewMarketPulseDetector(cfg)
@@ -332,6 +338,7 @@ func TestImpulse_BroadRally3of4(t *testing.T) {
 }
 
 func TestImpulse_BelowBreadthNoTrigger(t *testing.T) {
+	t.Parallel()
 	cfg := testMPConfig()
 	d := NewMarketPulseDetector(cfg)
 	var clock float64 = 40_000
@@ -369,6 +376,7 @@ func TestImpulse_BelowBreadthNoTrigger(t *testing.T) {
 }
 
 func TestImpulse_NoPrimaryConfirmation(t *testing.T) {
+	t.Parallel()
 	cfg := testMPConfig()
 	cfg.RequirePrimaryConfirmation = true
 	d := NewMarketPulseDetector(cfg)
@@ -407,6 +415,7 @@ func TestImpulse_NoPrimaryConfirmation(t *testing.T) {
 }
 
 func TestImpulse_DownSymmetric(t *testing.T) {
+	t.Parallel()
 	cfg := testMPConfig()
 	d := NewMarketPulseDetector(cfg)
 	var clock float64 = 60_000
@@ -446,6 +455,7 @@ func TestImpulse_DownSymmetric(t *testing.T) {
 }
 
 func TestImpulse_TwoOfFourNotEnough(t *testing.T) {
+	t.Parallel()
 	cfg := testMPConfig()
 	cfg.Impulse.ConfirmationSamples = 3
 	cfg.Impulse.ConfirmationWindowSamples = 4
@@ -494,6 +504,7 @@ func TestImpulse_TwoOfFourNotEnough(t *testing.T) {
 // ── Trend / decay ──────────────────────────────────────────────
 
 func TestTrend_AfterImpulse(t *testing.T) {
+	t.Parallel()
 	cfg := testMPConfig()
 	cfg.Trend.MinPersistSeconds = 10
 	cfg.Trend.ConfirmationSamples = 3
@@ -588,6 +599,7 @@ func pushBroad(d *MarketPulseDetector, clock *float64, syms []string, retPct, fr
 }
 
 func TestDecay_FromTrending(t *testing.T) {
+	t.Parallel()
 	cfg := testMPConfig()
 	cfg.Decay.PersistSeconds = 5
 	cfg.Decay.QuietResetSeconds = 60
@@ -635,6 +647,7 @@ func TestDecay_FromTrending(t *testing.T) {
 }
 
 func TestNoDirectTrendFlip(t *testing.T) {
+	t.Parallel()
 	cfg := testMPConfig()
 	d := NewMarketPulseDetector(cfg)
 	var clock float64 = 100_000
@@ -691,6 +704,7 @@ func pushBroadDown(d *MarketPulseDetector, clock float64, syms []string, retPct,
 // ── Stress / cooldown / channel ────────────────────────────────
 
 func TestStress_ExtremeMove(t *testing.T) {
+	t.Parallel()
 	cfg := testMPConfig()
 	cfg.Volatility.Enabled = true
 	d := NewMarketPulseDetector(cfg)
@@ -729,6 +743,7 @@ func TestStress_ExtremeMove(t *testing.T) {
 }
 
 func TestChannelFullNoBlock(t *testing.T) {
+	t.Parallel()
 	cfg := testMPConfig()
 	d := NewMarketPulseDetector(cfg)
 	// Fill channel
@@ -751,6 +766,7 @@ func TestChannelFullNoBlock(t *testing.T) {
 }
 
 func TestWarmupExcludesNewSymbol(t *testing.T) {
+	t.Parallel()
 	cfg := testMPConfig()
 	cfg.WarmupSeconds = 300
 	cfg.MinValidSymbols = 2
@@ -787,6 +803,7 @@ func TestWarmupExcludesNewSymbol(t *testing.T) {
 }
 
 func TestSameSecondTickerUpdate(t *testing.T) {
+	t.Parallel()
 	d := NewMarketPulseDetector(testMPConfig())
 	clock := 130_000.2
 	d.SetNowFunc(func() float64 { return clock })
@@ -807,6 +824,7 @@ func TestSameSecondTickerUpdate(t *testing.T) {
 }
 
 func TestOutcome_TracksHorizonsAndPrecision(t *testing.T) {
+	t.Parallel()
 	cfg := testMPConfig()
 	cfg.Volatility.Enabled = false
 	// Make impulse easy so we can focus on outcome tracking.
@@ -903,6 +921,7 @@ func TestOutcome_TracksHorizonsAndPrecision(t *testing.T) {
 // last-known prices: missed horizons are reported as null, and precision is
 // false rather than fabricated from a flat return.
 func TestOutcome_DataOutageDoesNotFabricateHorizons(t *testing.T) {
+	t.Parallel()
 	cfg := testMPConfig()
 	cfg.Volatility.Enabled = false
 	cfg.CooldownSeconds = 0

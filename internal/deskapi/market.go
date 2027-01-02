@@ -918,17 +918,18 @@ func (s *Server) loadBarsWithFallbackFor(ctx context.Context, source, sym, tf st
 		bgFetchLim := 0
 		markGap := ""
 		markFill := ""
-		if len(cached) < limit && !s.isKeyFresh(fillKey, 2*time.Minute) {
+		switch {
+		case len(cached) < limit && !s.isKeyFresh(fillKey, 2*time.Minute):
 			bgFetchLim = limit
 			markFill = fillKey
-		} else if hasGap && !s.isKeyFresh(gapKey, 5*time.Minute) {
+		case hasGap && !s.isKeyFresh(gapKey, 5*time.Minute):
 			needed := int((nowUnix-gapPrevTS)/tfSec) + 2
 			bgFetchLim = minInt(limit, maxInt(4, needed))
 			markGap = gapKey
-		} else if !fresh && barAge >= tfSec {
+		case !fresh && barAge >= tfSec:
 			needed := int(barAge/tfSec) + 2
 			bgFetchLim = minInt(limit, maxInt(4, needed))
-		} else if !fresh && barAge < tfSec {
+		case !fresh && barAge < tfSec:
 			bgFetchLim = 2
 		}
 

@@ -13,6 +13,7 @@ import (
 // |z| within [0.91, 1.08]. A calm symbol that suddenly jumps must now score
 // far above 1, and a symbol that always moves that much must score near 1.
 func TestZScore_NoLongerCollapsesToOne(t *testing.T) {
+	t.Parallel()
 	calm := &mpSymbolSeries{}
 	for i := 0; i < volWindowSamples; i++ {
 		v := 0.05
@@ -56,6 +57,7 @@ func TestZScore_NoLongerCollapsesToOne(t *testing.T) {
 // Without enough history the detector must report z as unavailable rather than
 // inventing a value that gates would then act on.
 func TestZScore_UnavailableWithoutHistory(t *testing.T) {
+	t.Parallel()
 	vol := types.MarketPulseVolatilityConfig{Enabled: true, FloorPct: 0.03}
 	short := &mpSymbolSeries{volSamples: []float64{0.1, -0.1, 0.2}}
 	if _, ok := zScore(0.5, short, vol); ok {
@@ -69,6 +71,7 @@ func TestZScore_UnavailableWithoutHistory(t *testing.T) {
 // Volatility samples must be spaced so consecutive 60s windows do not overlap;
 // per-tick sampling was the root cause of the degenerate estimator.
 func TestVolSamples_AreNonOverlapping(t *testing.T) {
+	t.Parallel()
 	cfg := testMPConfig()
 	d := NewMarketPulseDetector(cfg)
 	clock := 500_000.0
@@ -96,6 +99,7 @@ func TestVolSamples_AreNonOverlapping(t *testing.T) {
 
 // A blind detector must announce the outage and the recovery.
 func TestDataHealth_AnnouncesOutageAndRecovery(t *testing.T) {
+	t.Parallel()
 	cfg := testMPConfig()
 	cfg.DataHealthAlertSeconds = 600
 	d := NewMarketPulseDetector(cfg)
@@ -161,6 +165,7 @@ func TestDataHealth_AnnouncesOutageAndRecovery(t *testing.T) {
 // One market move must produce one notification: entering stress from QUIET
 // previously emitted an impulse and a stress event bearing the same timestamp.
 func TestStress_DoesNotDoubleEmitWithImpulse(t *testing.T) {
+	t.Parallel()
 	cfg := testMPConfig()
 	cfg.RequirePrimaryConfirmation = false
 	cfg.Volatility.Enabled = false
@@ -207,6 +212,7 @@ func TestStress_DoesNotDoubleEmitWithImpulse(t *testing.T) {
 // Coverage must ride along with every event so a partial-outage reading is
 // visibly weaker rather than silently equivalent to full coverage.
 func TestEmit_CarriesCoverage(t *testing.T) {
+	t.Parallel()
 	cfg := testMPConfig()
 	cfg.RequirePrimaryConfirmation = false
 	cfg.Volatility.Enabled = false

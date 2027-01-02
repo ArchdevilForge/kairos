@@ -15,6 +15,7 @@ import (
 )
 
 func TestDingTalkSign(t *testing.T) {
+	t.Parallel()
 	// dingTalkSign must return RAW base64: signedURL percent-encodes it once
 	// via url.Values.Encode, so pre-escaping here would double-encode and the
 	// server would reject the signature.
@@ -36,6 +37,7 @@ func TestDingTalkSign(t *testing.T) {
 // base64 HMAC. This is the regression test for the double-encoding bug that
 // made every 加签 robot reject requests.
 func TestDingTalkSignedURL_ServerSideDecodeMatchesHMAC(t *testing.T) {
+	t.Parallel()
 	c, err := NewDingTalkClient("https://oapi.dingtalk.com/robot/send?access_token=tok", "SECtest")
 	if err != nil {
 		t.Fatal(err)
@@ -63,6 +65,7 @@ func TestDingTalkSignedURL_ServerSideDecodeMatchesHMAC(t *testing.T) {
 }
 
 func TestDingTalkClient_SendMarkdown(t *testing.T) {
+	t.Parallel()
 	var gotPath string
 	var gotBody string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -91,6 +94,7 @@ func TestDingTalkClient_SendMarkdown(t *testing.T) {
 }
 
 func TestFormatDingTalkMarketPulse(t *testing.T) {
+	t.Parallel()
 	title, body := formatDingTalkEvent(types.AlertEvent{
 		Event:     "market_impulse",
 		Symbol:    "MARKET",
@@ -123,6 +127,7 @@ func TestFormatDingTalkMarketPulse(t *testing.T) {
 }
 
 func TestFormatDingTalkAllEventTypes(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		event     types.AlertEvent
@@ -217,6 +222,7 @@ func TestFormatDingTalkAllEventTypes(t *testing.T) {
 }
 
 func TestNewDingTalkClient_RequiresURL(t *testing.T) {
+	t.Parallel()
 	if _, err := NewDingTalkClient("", ""); err == nil {
 		t.Fatal("expected error")
 	}

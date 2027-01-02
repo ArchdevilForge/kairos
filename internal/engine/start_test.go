@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -78,7 +79,7 @@ alertPolicy:
 	defer cancel()
 
 	err = p.Start(ctx)
-	if err != nil && err != context.Canceled && err != context.DeadlineExceeded {
+	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Start: %v", err)
 	}
 	p.Stop()
@@ -86,12 +87,14 @@ alertPolicy:
 }
 
 func TestPipeline_StopClose(t *testing.T) {
+	t.Parallel()
 	p := NewPipeline(&types.Config{}, nil)
 	p.Stop()
 	p.Close()
 }
 
 func TestRefreshLoop_Cancel(t *testing.T) {
+	t.Parallel()
 	cfg, _ := config.LoadString(`dataManager:
   refreshIntervalHours: 999`)
 	p := NewPipeline(cfg, nil)
@@ -101,6 +104,7 @@ func TestRefreshLoop_Cancel(t *testing.T) {
 }
 
 func TestTelegramDeliverer_Cancel(t *testing.T) {
+	t.Parallel()
 	p := NewPipeline(&types.Config{}, nil)
 	ch := make(chan types.AnomalyEvent)
 	close(ch)
@@ -110,6 +114,7 @@ func TestTelegramDeliverer_Cancel(t *testing.T) {
 }
 
 func TestResonanceDeliverer_Cancel(t *testing.T) {
+	t.Parallel()
 	cfg, err := config.LoadString(`resonanceScorer:
   enabled: true`)
 	if err != nil {
@@ -123,6 +128,7 @@ func TestResonanceDeliverer_Cancel(t *testing.T) {
 }
 
 func TestNewLongShortAndLiqDetector_Disabled(t *testing.T) {
+	t.Parallel()
 	p := NewPipeline(&types.Config{}, nil)
 	if p.newLongShortDetector() != nil || p.newLiquidationDetector() != nil {
 		t.Fatal("expected nil when disabled")
@@ -130,6 +136,7 @@ func TestNewLongShortAndLiqDetector_Disabled(t *testing.T) {
 }
 
 func TestMergeChannels_Empty(t *testing.T) {
+	t.Parallel()
 	p := NewPipeline(&types.Config{}, nil)
 	if ch := p.mergeChannels(context.Background(), nil); ch != nil {
 		t.Fatal("expected nil")
@@ -137,6 +144,7 @@ func TestMergeChannels_Empty(t *testing.T) {
 }
 
 func TestPipeline_DeskHelpers_And_CatchUpAndBackfill(t *testing.T) {
+	t.Parallel()
 	tmp := t.TempDir()
 	now := time.Now().Unix()
 	var bars []types.Candle

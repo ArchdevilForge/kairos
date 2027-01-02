@@ -47,7 +47,7 @@ func buildReadOnlyDSN(path string) string {
 // Open opens or creates the SQLite cache database at path with WAL mode enabled.
 func Open(path string) (*Store, error) {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("cache mkdir %s: %w", dir, err)
 	}
 	writeDB, err := sql.Open("sqlite", path)
@@ -634,7 +634,7 @@ func (s *Store) GetKlinesForSource(ctx context.Context, symbol, tf, source strin
 		clauses = append(clauses, "time_sec < ?")
 		args = append(args, beforeSec)
 	}
-	q := `SELECT time_sec, open, high, low, close, volume, quote_vol FROM klines WHERE ` + strings.Join(clauses, " AND ")
+	q := `SELECT time_sec, open, high, low, close, volume, quote_vol FROM klines WHERE ` + strings.Join(clauses, " AND ") //nolint:gosec // G202: static parameterized WHERE clauses
 	if source == "" {
 		q += ` GROUP BY time_sec`
 	}
@@ -664,7 +664,7 @@ func (s *Store) GetKlinesUpToForSource(ctx context.Context, symbol, tf, source s
 		clauses = append(clauses, "source = ?")
 		args = append(args, source)
 	}
-	q := `SELECT time_sec, open, high, low, close, volume, quote_vol FROM klines WHERE ` + strings.Join(clauses, " AND ")
+	q := `SELECT time_sec, open, high, low, close, volume, quote_vol FROM klines WHERE ` + strings.Join(clauses, " AND ") //nolint:gosec // G202: static parameterized WHERE clauses
 	if source == "" {
 		q += ` GROUP BY time_sec`
 	}
@@ -691,7 +691,7 @@ func (s *Store) GetKlinesRangeForSource(ctx context.Context, symbol, tf, source 
 		clauses = append(clauses, "source = ?")
 		args = append(args, source)
 	}
-	q := `SELECT time_sec, open, high, low, close, volume, quote_vol FROM klines WHERE ` + strings.Join(clauses, " AND ")
+	q := `SELECT time_sec, open, high, low, close, volume, quote_vol FROM klines WHERE ` + strings.Join(clauses, " AND ") //nolint:gosec // G202: static parameterized WHERE clauses
 	if source == "" {
 		q += ` GROUP BY time_sec`
 	}
@@ -915,7 +915,7 @@ func (s *Store) listTradeFills(ctx context.Context, exchange, symbol string, max
 		commission, commission_asset, realized_pnl, time_ms, trade_id
 		FROM trade_fills`
 	if len(clauses) > 0 {
-		q += " WHERE " + strings.Join(clauses, " AND ")
+		q += " WHERE " + strings.Join(clauses, " AND ") //nolint:gosec // G202: static parameterized WHERE clauses
 	}
 	q += " ORDER BY time_ms ASC, fill_id ASC"
 
@@ -1144,7 +1144,7 @@ func (s *Store) listSyncedTrades(ctx context.Context, exchange, symbol string) (
 		status, linked_ticket_id, gate_code
 		FROM synced_trades`
 	if len(clauses) > 0 {
-		q += " WHERE " + strings.Join(clauses, " AND ")
+		q += " WHERE " + strings.Join(clauses, " AND ") //nolint:gosec // G202: static parameterized WHERE clauses
 	}
 	q += " ORDER BY entry_time_ms DESC, id DESC"
 

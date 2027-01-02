@@ -205,7 +205,7 @@ func fetchDeribitOptionsLive(ctx context.Context, cur string, now time.Time) (De
 	wg.Wait()
 
 	if bookErr != nil && dvolErr != nil {
-		return DeribitOptionsPulse{}, true, fmt.Errorf("deribit %s: dvol=%v; book=%v", cur, dvolErr, bookErr)
+		return DeribitOptionsPulse{}, true, fmt.Errorf("deribit %s: dvol=%w; book=%w", cur, dvolErr, bookErr)
 	}
 	if dvolOK {
 		pulse.DVOL = roundOpt2(dvolRes.latest)
@@ -220,12 +220,13 @@ func fetchDeribitOptionsLive(ctx context.Context, cur string, now time.Time) (De
 			pulse.DVOLState = "normal"
 		}
 	}
-	if bookErr == nil && len(bookData) > 0 {
+	bookOK := bookErr == nil && len(bookData) > 0
+	if bookOK {
 		applyDeribitBookMetrics(&pulse, bookData, now)
 	}
 
 	pulse.VolExpansionHint = pulse.NearWall || (dvolOK && pulse.DVOLPctile30d <= 25)
-	partial := !dvolOK || bookErr != nil || pulse.ContractsCount == 0
+	partial := !dvolOK || !bookOK || pulse.ContractsCount == 0
 	return pulse, partial, nil
 }
 

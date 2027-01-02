@@ -153,19 +153,20 @@ func ComputeOutcome(in PathInput, hz HorizonBars) storage.CounterfactualOutcome 
 					hitTarget = true
 				}
 			}
-			if hitStop && hitTarget {
+			switch {
+			case hitStop && hitTarget:
 				stopFirst, exited, exitIdx = true, true, i
 				mechanicalR = -1
 				exitPx = in.Stop
-			} else if hitStop {
+			case hitStop:
 				stopFirst, exited, exitIdx = true, true, i
 				mechanicalR = -1
 				exitPx = in.Stop
-			} else if hitTarget {
+			case hitTarget:
 				targetFirst, exited, exitIdx = true, true, i
 				mechanicalR = sign * (in.Target - in.Entry) / risk
 				exitPx = in.Target
-			} else if i+1 >= timeExit {
+			case i+1 >= timeExit:
 				// fixed horizon time exit at this bar close
 				exited, exitIdx = true, i
 				mechanicalR = sign * (b.Close - in.Entry) / risk

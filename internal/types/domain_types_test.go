@@ -6,6 +6,7 @@ import (
 )
 
 func TestCycleMap_JSONRoundTrip_SchemaVersion(t *testing.T) {
+	t.Parallel()
 	orig := CycleMap{
 		SchemaVersion: CycleMapSchemaVersion,
 		AsOfUnix:      1_700_000_000,
@@ -64,6 +65,7 @@ func TestCycleMap_JSONRoundTrip_SchemaVersion(t *testing.T) {
 }
 
 func TestOpportunitySession_JSONRoundTrip(t *testing.T) {
+	t.Parallel()
 	orig := OpportunitySession{
 		SchemaVersion:  OpportunitySessionSchemaVersion,
 		ID:             "sess-1",
@@ -97,6 +99,7 @@ func TestOpportunitySession_JSONRoundTrip(t *testing.T) {
 }
 
 func TestPlaybookMatch_JSONRoundTrip(t *testing.T) {
+	t.Parallel()
 	orig := PlaybookMatch{
 		SchemaVersion: PlaybookMatchSchemaVersion,
 		PlaybookID:    PlaybookLeaderPullbackV1,
@@ -125,6 +128,7 @@ func TestPlaybookMatch_JSONRoundTrip(t *testing.T) {
 }
 
 func TestDecisionTicketAndRecord_JSONRoundTrip(t *testing.T) {
+	t.Parallel()
 	entry := 100.0
 	stop := 97.0
 	r := 1.0
@@ -201,6 +205,7 @@ func TestDecisionTicketAndRecord_JSONRoundTrip(t *testing.T) {
 }
 
 func TestMarketCycle_StillIntact(t *testing.T) {
+	t.Parallel()
 	// Legacy type must remain usable; PR2 must not delete or rename it.
 	c := MarketCycle{
 		Phase:      MarketPhaseSpring,
@@ -221,6 +226,7 @@ func TestMarketCycle_StillIntact(t *testing.T) {
 }
 
 func TestDirectionalCandidate_DualScores(t *testing.T) {
+	t.Parallel()
 	c := DirectionalCandidate{
 		SchemaVersion:    DirectionalCandidateSchemaVersion,
 		Symbol:           "BTC/USDT:USDT",

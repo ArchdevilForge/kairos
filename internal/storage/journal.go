@@ -57,7 +57,7 @@ func (j *Journal) SetMetadata(m ResearchMeta) {
 // NewJournal opens or creates the trading journal.
 func NewJournal(cfg types.StorageConfig) (*Journal, error) {
 	dir := Dir(cfg)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("journal mkdir: %w", err)
 	}
 	return &Journal{path: JournalPath(cfg)}, nil
@@ -907,7 +907,11 @@ func DetectGitSHA() string {
 	if !strings.HasPrefix(ref, "ref: ") {
 		return ref[:min(len(ref), 12)]
 	}
-	b, err := os.ReadFile(filepath.Join("..", ".git", strings.TrimPrefix(ref, "ref: ")))
+	refRel := filepath.Clean(strings.TrimPrefix(ref, "ref: "))
+	if strings.HasPrefix(refRel, "..") || filepath.IsAbs(refRel) {
+		return ""
+	}
+	b, err := os.ReadFile(filepath.Join("..", ".git", refRel)) //nolint:gosec // G703: refRel is cleaned and verified relative to .git
 	if err != nil {
 		return ""
 	}

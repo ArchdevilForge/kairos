@@ -11,6 +11,7 @@ import (
 )
 
 func TestNoticeJournal_PersistenceBudgetAndFeedback(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	cfg := types.StorageConfig{DatabasePath: dir + "/kairos.db"}
 
@@ -125,6 +126,7 @@ func TestNoticeJournal_PersistenceBudgetAndFeedback(t *testing.T) {
 // Dedup lookups must stay inside [since, until] and must ignore suppressed
 // records (a suppressed window never represents an event).
 func TestNoticeJournal_LastAcceptedEventWindow(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	nj, err := NewNoticeJournal(types.StorageConfig{DatabasePath: dir + "/kairos.db"})
 	if err != nil {
@@ -169,6 +171,7 @@ func TestNoticeJournal_LastAcceptedEventWindow(t *testing.T) {
 }
 
 func TestNoticeJournal_InMemoryCacheAvoidsRescans(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	cfg := types.StorageConfig{DatabasePath: dir + "/kairos.db"}
 	nj, err := NewNoticeJournal(cfg)

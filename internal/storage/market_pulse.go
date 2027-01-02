@@ -70,7 +70,7 @@ func NewMarketPulseStore(cfg types.StorageConfig) (*MarketPulseStore, error) {
 	path := MarketPulseEventsPath(cfg)
 	outcomePath := MarketPulseOutcomesPath(cfg)
 	snapshotPath := MarketPulseSnapshotsPath(cfg)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("market pulse store mkdir: %w", err)
 	}
 	return &MarketPulseStore{path: path, outcomePath: outcomePath, snapshotPath: snapshotPath}, nil

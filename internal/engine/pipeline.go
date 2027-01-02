@@ -20,6 +20,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -664,7 +665,7 @@ func (p *Pipeline) Start(ctx context.Context) error {
 
 	// Wait for all goroutines.
 	err := g.Wait()
-	if err != nil && err != context.Canceled {
+	if err != nil && !errors.Is(err, context.Canceled) {
 		return err
 	}
 	return nil
@@ -1791,7 +1792,7 @@ func (p *Pipeline) sendResonanceAlert(ctx context.Context, re detector.Resonance
 	if requiredScore <= 0 {
 		requiredScore = 55
 	}
-	requiredScore = requiredScore / weight
+	requiredScore /= weight
 	if re.SignalScore < requiredScore {
 		p.log.Debug("resonance liquidity drop",
 			"symbol", re.Symbol, "score", re.SignalScore, "required", requiredScore, "weight", weight)

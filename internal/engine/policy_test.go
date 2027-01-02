@@ -21,6 +21,7 @@ import (
 )
 
 func TestPassesAlertPolicy_AllTypes(t *testing.T) {
+	t.Parallel()
 	cfg, err := config.LoadString(`
 alertPolicy:
   enabled: true
@@ -69,6 +70,7 @@ alertPolicy:
 }
 
 func TestBuildAlertAndCondition(t *testing.T) {
+	t.Parallel()
 	p := NewPipeline(&types.Config{}, nil)
 	evt := types.AnomalyEvent{
 		EventType: "price_velocity",
@@ -100,6 +102,7 @@ func TestBuildAlertAndCondition(t *testing.T) {
 }
 
 func TestFloatFromMap_AllTypes(t *testing.T) {
+	t.Parallel()
 	m := map[string]any{
 		"f64": float64(1.5), "i": 2, "i64": int64(3), "u64": uint64(4),
 		"u": uint(5), "i32": int32(6), "u32": uint32(7), "f32": float32(8),
@@ -119,6 +122,7 @@ func TestFloatFromMap_AllTypes(t *testing.T) {
 }
 
 func TestExtractAvgLongRate(t *testing.T) {
+	t.Parallel()
 	payload := []any{
 		map[string]any{
 			"list": []any{
@@ -136,6 +140,7 @@ func TestExtractAvgLongRate(t *testing.T) {
 }
 
 func TestTotalSymbols(t *testing.T) {
+	t.Parallel()
 	p := NewPipeline(&types.Config{}, nil)
 	p.symbolsByExchange = map[string][]string{"okx": {"A", "B"}, "binance": {"C"}}
 	if p.totalSymbols() != 3 {
@@ -268,10 +273,10 @@ func TestDiscoverSymbols_BybitTop100(t *testing.T) {
 func TestDeliverEvent_BlacklistAndDedup(t *testing.T) {
 	home := t.TempDir()
 	cfgDir := filepath.Join(home, ".config", "kairos")
-	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+	if err := os.MkdirAll(cfgDir, 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(cfgDir, "blacklist.txt"), []byte("BTC/USDT:USDT\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(cfgDir, "blacklist.txt"), []byte("BTC/USDT:USDT\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
@@ -297,6 +302,7 @@ func TestDeliverEvent_BlacklistAndDedup(t *testing.T) {
 }
 
 func TestMergeChannelsAndEventAggregator(t *testing.T) {
+	t.Parallel()
 	p := NewPipeline(&types.Config{ResonanceScorer: types.ResonanceScorerConfig{Enabled: true}}, nil)
 	p.resonanceScorer = detector.NewResonanceScorer(p.cfg.ResonanceScorer)
 
@@ -334,6 +340,7 @@ func TestMergeChannelsAndEventAggregator(t *testing.T) {
 }
 
 func TestConsumeTickersAndPollMetrics(t *testing.T) {
+	t.Parallel()
 	cfg, _ := config.LoadString(`
 priceVelocity:
   enabled: true
@@ -366,6 +373,7 @@ futuresMetrics:
 }
 
 func TestPollLongShortAndLiquidations_NoSymbols(t *testing.T) {
+	t.Parallel()
 	p := NewPipeline(&types.Config{
 		LongShortRatio: types.LongShortRatioConfig{Enabled: true},
 		Liquidation:    types.LiquidationConfig{Enabled: true},
@@ -377,6 +385,7 @@ func TestPollLongShortAndLiquidations_NoSymbols(t *testing.T) {
 }
 
 func TestRegisterDetectors_Disabled(t *testing.T) {
+	t.Parallel()
 	p := NewPipeline(&types.Config{}, nil)
 	es := &exchangeState{name: "okx"}
 	p.registerDetectors(es)
@@ -402,6 +411,7 @@ func (m *mockPipelineExchange) FetchOHLCV(context.Context, string, string, int, 
 func (m *mockPipelineExchange) Close() error { return nil }
 
 func TestEventAggregator_DuplicatePulseEnrichesOnce(t *testing.T) {
+	t.Parallel()
 	cfg := &types.Config{
 		Opportunity: types.OpportunityConfig{Enabled: true},
 		Storage:     types.StorageConfig{DatabasePath: filepath.Join(t.TempDir(), "kairos.db")},

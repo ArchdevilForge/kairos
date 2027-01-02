@@ -55,6 +55,7 @@ func synthChop(n int, mid float64) (closes, highs, lows, vols []float64) {
 }
 
 func TestMirrorSymmetry_DirectionAndPhase(t *testing.T) {
+	t.Parallel()
 	closes, highs, lows, vols := synthUp(80, 100, 0.8)
 	upNode := classifyRaw(Series{Timeframe: "1d", Role: types.TimeframeRoleContext, Closes: closes, Highs: highs, Lows: lows, Volumes: vols})
 
@@ -95,6 +96,7 @@ func TestMirrorSymmetry_DirectionAndPhase(t *testing.T) {
 }
 
 func TestChopIsNeutralWinter(t *testing.T) {
+	t.Parallel()
 	closes, highs, lows, vols := synthChop(80, 100)
 	node := classifyRaw(Series{Timeframe: "1d", Role: types.TimeframeRoleContext, Closes: closes, Highs: highs, Lows: lows, Volumes: vols})
 	if node.Direction != types.CycleDirectionNeutral && node.Phase != types.WavePhaseWinter {
@@ -107,6 +109,7 @@ func TestChopIsNeutralWinter(t *testing.T) {
 }
 
 func TestNestedCounterTrend_Hierarchy(t *testing.T) {
+	t.Parallel()
 	nodes := map[string]types.CycleNode{
 		"1d": {
 			Timeframe: "1d", Role: types.TimeframeRoleContext,
@@ -145,6 +148,7 @@ func TestNestedCounterTrend_Hierarchy(t *testing.T) {
 }
 
 func TestContextWinter_NoTrade(t *testing.T) {
+	t.Parallel()
 	nodes := map[string]types.CycleNode{
 		"1d": {Timeframe: "1d", Role: types.TimeframeRoleContext, Direction: types.CycleDirectionNeutral, Phase: types.WavePhaseWinter},
 		"4h": {Timeframe: "4h", Role: types.TimeframeRoleContext, Direction: types.CycleDirectionNeutral, Phase: types.WavePhaseWinter},
@@ -157,6 +161,7 @@ func TestContextWinter_NoTrade(t *testing.T) {
 }
 
 func TestHysteresis_NoFlicker(t *testing.T) {
+	t.Parallel()
 	c := NewClassifier(types.TransitionPolicy{ConfirmBars: 3, MinStateBars: 3, MinConfidenceGain: 0.15})
 	closes, highs, lows, vols := synthUp(80, 100, 0.8)
 	base := Series{Timeframe: "15m", Role: types.TimeframeRoleSetup, Closes: closes, Highs: highs, Lows: lows, Volumes: vols}
@@ -189,6 +194,7 @@ func TestHysteresis_NoFlicker(t *testing.T) {
 }
 
 func TestClassifyMap_AlignedLong(t *testing.T) {
+	t.Parallel()
 	c := NewClassifier(DefaultTransitionPolicy())
 	// disable hysteresis stickiness for cold classify by using fresh classifier per TF via raw map
 	up, hi, lo, vo := synthUp(90, 100, 1.0)
@@ -216,6 +222,7 @@ func TestClassifyMap_AlignedLong(t *testing.T) {
 }
 
 func TestTransition_RequiresConfirm(t *testing.T) {
+	t.Parallel()
 	policy := types.TransitionPolicy{ConfirmBars: 3, MinStateBars: 3, MinConfidenceGain: 0.5}
 	prev := &stickyState{
 		node: types.CycleNode{
@@ -238,6 +245,7 @@ func TestTransition_RequiresConfirm(t *testing.T) {
 }
 
 func TestTransition_SameBarDoesNotAdvance(t *testing.T) {
+	t.Parallel()
 	policy := types.TransitionPolicy{ConfirmBars: 3, MinStateBars: 3, MinConfidenceGain: 0.5}
 	prev := &stickyState{
 		node:        types.CycleNode{Direction: types.CycleDirectionUp, Phase: types.WavePhaseSummer, Confidence: 0.7},

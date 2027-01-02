@@ -56,6 +56,7 @@ func TestFetchCoinGlassEndpoint_Encrypted(t *testing.T) {
 }
 
 func TestEncodeCoinGlassParams(t *testing.T) {
+	t.Parallel()
 	if encodeCoinGlassParams(nil) != "" {
 		t.Fatal("nil params")
 	}
@@ -66,6 +67,7 @@ func TestEncodeCoinGlassParams(t *testing.T) {
 }
 
 func TestUnwrapCoinGlassPayload(t *testing.T) {
+	t.Parallel()
 	inner := unwrapCoinGlassPayload(map[string]any{"data": map[string]any{"x": 1}, "code": "0"})
 	if m, ok := inner.(map[string]any); !ok || m["x"] != 1 {
 		t.Fatalf("unwrap: %+v", inner)

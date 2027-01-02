@@ -58,6 +58,7 @@ func alignedLongInput() LeaderPullbackInput {
 }
 
 func TestLeaderPullback_AlignedLong(t *testing.T) {
+	t.Parallel()
 	p := &LeaderPullback{}
 	m := p.MatchInput(alignedLongInput())
 	if !m.Matched || m.Grade == types.TicketGradeD {
@@ -75,6 +76,7 @@ func TestLeaderPullback_AlignedLong(t *testing.T) {
 }
 
 func TestLeaderPullback_AlignedShortMirror(t *testing.T) {
+	t.Parallel()
 	in := alignedLongInput()
 	// mirror maps
 	for k, n := range in.MarketCycle.Nodes {
@@ -107,6 +109,7 @@ func TestLeaderPullback_AlignedShortMirror(t *testing.T) {
 }
 
 func TestLeaderPullback_CounterTrendCap(t *testing.T) {
+	t.Parallel()
 	in := alignedLongInput()
 	// 1d/4h down summer, lower up
 	in.MarketCycle.Nodes["1d"] = node("1d", types.TimeframeRoleContext, types.CycleDirectionDown, types.WavePhaseSummer, 3, 10)
@@ -134,6 +137,7 @@ func TestLeaderPullback_CounterTrendCap(t *testing.T) {
 }
 
 func TestLeaderPullback_CounterTrendShortCap(t *testing.T) {
+	t.Parallel()
 	in := alignedLongInput()
 	// mirror maps: 1d/4h up summer, lower down; primary up, pulse down
 	for k, n := range in.MarketCycle.Nodes {
@@ -173,6 +177,7 @@ func TestLeaderPullback_CounterTrendShortCap(t *testing.T) {
 }
 
 func TestLeaderPullback_WinterNoTrade(t *testing.T) {
+	t.Parallel()
 	in := alignedLongInput()
 	in.MarketCycle.Nodes["1d"] = node("1d", types.TimeframeRoleContext, types.CycleDirectionNeutral, types.WavePhaseWinter, 0, 0)
 	in.MarketCycle.Nodes["4h"] = node("4h", types.TimeframeRoleContext, types.CycleDirectionNeutral, types.WavePhaseWinter, 0, 0)
@@ -187,6 +192,7 @@ func TestLeaderPullback_WinterNoTrade(t *testing.T) {
 }
 
 func TestLeaderPullback_MissingInvalidation(t *testing.T) {
+	t.Parallel()
 	in := alignedLongInput()
 	in.Invalidations = nil
 	m := (&LeaderPullback{}).MatchInput(in)
@@ -205,6 +211,7 @@ func TestLeaderPullback_MissingInvalidation(t *testing.T) {
 }
 
 func TestLeaderPullback_BareMatchFailClosed(t *testing.T) {
+	t.Parallel()
 	m := (&LeaderPullback{}).MatchInput(LeaderPullbackInput{
 		PlaybookContext: alignedLongInput().PlaybookContext,
 	})
@@ -214,6 +221,7 @@ func TestLeaderPullback_BareMatchFailClosed(t *testing.T) {
 }
 
 func TestRegistry_DefaultHasLeaderPullback(t *testing.T) {
+	t.Parallel()
 	r := DefaultRegistry()
 	p, ok := r.Get(types.PlaybookLeaderPullbackV1)
 	if !ok || p.ID() != types.PlaybookLeaderPullbackV1 {

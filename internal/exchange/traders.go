@@ -119,6 +119,8 @@ type TraderRecordsResult struct {
 }
 
 var (
+	traderHTTPClient = newHTTPClient
+
 	traderListCacheMu sync.Mutex
 	traderListCache   = make(map[string]cachedTraderList)
 
@@ -518,7 +520,7 @@ func doTraderHTTP(ctx context.Context, method, url string, body any) ([]byte, er
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	cli := newHTTPClient()
+	cli := traderHTTPClient()
 	resp, err := cli.Do(req)
 	if err != nil {
 		return nil, err
@@ -1091,7 +1093,7 @@ func fetchHyperliquidTraders(ctx context.Context) ([]TraderProfile, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", traderBrowserUA)
-	cli := newHTTPClient()
+	cli := traderHTTPClient()
 	resp, err := cli.Do(req)
 	if err != nil {
 		return nil, err

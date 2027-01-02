@@ -68,6 +68,7 @@ func highVelocityEvent(symbol string) types.AnomalyEvent {
 // The long symbol cooldown must commit only after a successful delivery: a
 // transient channel outage must not suppress the next event for 45 minutes.
 func TestDeliverEvent_CooldownCommitsOnlyOnSuccess(t *testing.T) {
+	t.Parallel()
 	p, ding := newDeliveryPipeline(t, &types.Config{})
 	p.dedupWindowSeconds = 0 // isolate cooldown semantics
 	p.symbolCooldownSeconds = 3600
@@ -98,6 +99,7 @@ func TestDeliverEvent_CooldownCommitsOnlyOnSuccess(t *testing.T) {
 // The short dedup window commits on every attempt so a flapping channel is
 // rate-limited even before any success.
 func TestDeliverEvent_DedupWindowCommitsOnAttempt(t *testing.T) {
+	t.Parallel()
 	p, ding := newDeliveryPipeline(t, &types.Config{})
 	p.dedupWindowSeconds = 3600
 	p.symbolCooldownSeconds = 7200
@@ -115,6 +117,7 @@ func TestDeliverEvent_DedupWindowCommitsOnAttempt(t *testing.T) {
 // own direction/state cooldowns, and an up-impulse must not silence a
 // legitimate down-impulse minutes later.
 func TestDeliverEvent_MarketEventsBypassSymbolCooldown(t *testing.T) {
+	t.Parallel()
 	p, ding := newDeliveryPipeline(t, &types.Config{})
 	p.dedupWindowSeconds = 0
 	p.symbolCooldownSeconds = 3600
@@ -139,6 +142,7 @@ func TestDeliverEvent_MarketEventsBypassSymbolCooldown(t *testing.T) {
 // Resonance is delivered through the same policy gate as everything else: an
 // allow-list without "resonance" must block it.
 func TestResonance_GoesThroughAlertPolicy(t *testing.T) {
+	t.Parallel()
 	blockCfg := &types.Config{
 		AlertPolicy: types.AlertPolicyConfig{
 			Enabled:           true,
@@ -181,6 +185,7 @@ func TestResonance_GoesThroughAlertPolicy(t *testing.T) {
 
 // buildAlert must preserve provenance end to end.
 func TestBuildAlert_CarriesTimestampExchangeEventID(t *testing.T) {
+	t.Parallel()
 	p := NewPipeline(&types.Config{}, nil)
 	evt := annotateEvent(types.AnomalyEvent{
 		Symbol:    "BTC/USDT:USDT",
@@ -217,6 +222,7 @@ func TestBuildAlert_CarriesTimestampExchangeEventID(t *testing.T) {
 
 // MARKET-level events and outcomes must not become resonance dimensions.
 func TestIsResonanceInput_ExcludesMarketAndOutcome(t *testing.T) {
+	t.Parallel()
 	for _, typ := range []string{"market_impulse", "market_trend", "market_stress", "market_decay", "market_outcome", "resonance"} {
 		if isResonanceInput(typ) {
 			t.Fatalf("%s must not feed the resonance scorer", typ)
@@ -232,6 +238,7 @@ func TestIsResonanceInput_ExcludesMarketAndOutcome(t *testing.T) {
 // Beyond the daily budget routine market chatter is suppressed, but stress —
 // the extreme tail the budget exists to protect — still gets through.
 func TestAttentionBudget_CapsRoutineMarketAlerts(t *testing.T) {
+	t.Parallel()
 	cfg := &types.Config{
 		MarketPulse: types.MarketPulseConfig{MaxAlertsPerDay: 2},
 	}
@@ -273,6 +280,7 @@ func TestAttentionBudget_CapsRoutineMarketAlerts(t *testing.T) {
 
 // A quota of 0 disables the budget entirely.
 func TestAttentionBudget_DisabledByZero(t *testing.T) {
+	t.Parallel()
 	p, ding := newDeliveryPipeline(t, &types.Config{
 		MarketPulse: types.MarketPulseConfig{MaxAlertsPerDay: 0},
 	})
@@ -297,6 +305,7 @@ func TestAttentionBudget_DisabledByZero(t *testing.T) {
 // never have named them: forgetting to allow-list them would reproduce exactly
 // the silent blindness they exist to reveal.
 func TestOperationalAlerts_BypassAllowList(t *testing.T) {
+	t.Parallel()
 	cfg := &types.Config{
 		AlertPolicy: types.AlertPolicyConfig{
 			Enabled:           true,
@@ -363,6 +372,7 @@ func (f *fakeAlertChannel) SendText(ctx context.Context, _ string) error {
 }
 
 func TestSendToChannels_ParallelFanOutAndBoundedTimeout(t *testing.T) {
+	t.Parallel()
 	p := NewPipeline(&types.Config{}, nil)
 	p.hints = nil
 	tg := &fakeAlertChannel{delay: 150 * time.Millisecond}
@@ -398,6 +408,7 @@ func TestSendToChannels_ParallelFanOutAndBoundedTimeout(t *testing.T) {
 }
 
 func TestDeliverEvent_ConcurrentWorkersEnforceDedupCooldownAndBudget(t *testing.T) {
+	t.Parallel()
 	cfg := &types.Config{
 		MarketPulse: types.MarketPulseConfig{MaxAlertsPerDay: 1},
 	}
@@ -459,6 +470,7 @@ func TestDeliverEvent_ConcurrentWorkersEnforceDedupCooldownAndBudget(t *testing.
 }
 
 func TestDeliveryQueue_PriorityAndOverflow(t *testing.T) {
+	t.Parallel()
 	p := NewPipeline(&types.Config{}, nil)
 	buf := &syncTestLogBuffer{}
 	p.log = slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
@@ -494,12 +506,18 @@ func TestDeliveryQueue_PriorityAndOverflow(t *testing.T) {
 	ch := &fakeAlertChannel{}
 	var orderMu sync.Mutex
 	var order []string
+	fourDelivered := make(chan struct{})
+	var fourOnce sync.Once
 	p.dingTalk = &orderCapturingChannel{
 		fakeAlertChannel: ch,
 		onEvent: func(e types.AlertEvent) {
 			orderMu.Lock()
 			order = append(order, e.Event)
+			doneNow := len(order) >= 4
 			orderMu.Unlock()
+			if doneNow {
+				fourOnce.Do(func() { close(fourDelivered) })
+			}
 		},
 	}
 	p.cfg.DataManager.DeliveryWorkers = 1
@@ -509,15 +527,9 @@ func TestDeliveryQueue_PriorityAndOverflow(t *testing.T) {
 		defer close(done)
 		p.runDeliveryPool(ctx, q)
 	}()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		orderMu.Lock()
-		n := len(order)
-		orderMu.Unlock()
-		if n >= 4 {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
+	select {
+	case <-fourDelivered:
+	case <-time.After(2 * time.Second):
 	}
 	cancel()
 	<-done
@@ -539,6 +551,7 @@ func (o *orderCapturingChannel) SendEvent(ctx context.Context, evt types.AlertEv
 }
 
 func TestDeliveryBurst_NoAggregatorStallOrDetectorDrops(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	cfg := &types.Config{
 		Storage: types.StorageConfig{DatabasePath: dir + "/kairos.db"},
@@ -591,12 +604,34 @@ func TestDeliveryBurst_NoAggregatorStallOrDetectorDrops(t *testing.T) {
 		p.runDeliveryPool(ctx, q)
 	}()
 
-	// Let mergeChannels start reading before bursting 200 events.
-	time.Sleep(20 * time.Millisecond)
+	// Wait for mergeChannels/eventAggregatorQueue to start draining before bursting 200 events.
+	warmup := types.AnomalyEvent{
+		Symbol:    "WARMUP/USDT:USDT",
+		EventType: "volume_spike",
+		Severity:  types.SeverityHigh,
+		EventID:   "burst-warmup",
+		Timestamp: float64(time.Now().Unix()),
+		Data:      map[string]any{"price": 100.0, "price_to": 100.0, "ratio": 7.0, "change_pct": 2.5},
+	}
+	volCh <- warmup
+	waitTick := time.NewTicker(time.Millisecond)
+	waitTimer := time.NewTimer(time.Second)
+	for len(volCh) > 0 {
+		select {
+		case <-waitTick.C:
+		case <-waitTimer.C:
+			waitTick.Stop()
+			t.Fatal("eventAggregator did not start draining volCh")
+		}
+	}
+	waitTick.Stop()
+	waitTimer.Stop()
 
 	// Emit 200 anomaly events rapidly while external endpoints are stalled for 2s.
 	droppedOnDetector := 0
 	start := time.Now()
+	paceTick := time.NewTicker(time.Millisecond)
+	defer paceTick.Stop()
 	for i := 0; i < 200; i++ {
 		et := "volume_spike"
 		dst := volCh
@@ -618,7 +653,7 @@ func TestDeliveryBurst_NoAggregatorStallOrDetectorDrops(t *testing.T) {
 			droppedOnDetector++
 		}
 		if i%16 == 15 {
-			time.Sleep(time.Millisecond)
+			<-paceTick.C
 		}
 	}
 	close(volCh)
