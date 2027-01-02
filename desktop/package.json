@@ -1,7 +1,7 @@
 {
   "name": "kairos-desk-desktop",
   "private": true,
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "All-in-one charting terminal focused on short-term crypto perpetuals",
   "author": "Xeron <xeronsh@gmail.com>",
   "license": "MIT",
@@ -22,19 +22,19 @@
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.1.18",
-    "lightweight-charts": "^5.1.0",
+    "lightweight-charts": "^5.4.0",
     "lucide-react": "^0.562.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "tailwindcss": "^4.1.18"
   },
   "devDependencies": {
-    "@types/node": "^24.10.1",
-    "@types/react": "^19.2.5",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.1.1",
-    "electron": "^35.1.5",
-    "electron-builder": "^26.18.0",
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.1",
     "typescript": "~5.9.3",
     "vite": "^7.2.4"
   }

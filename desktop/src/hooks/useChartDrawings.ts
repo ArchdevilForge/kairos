@@ -8,6 +8,8 @@ export interface UseChartDrawingsOptions {
   client: DeskClient;
   symbol: string;
   enabled?: boolean;
+  onOptimisticCreate?: (tempId: number) => void;
+  onCreatePersisted?: (tempId: number, created: ChartDrawingItem) => void;
   onErased?: () => void;
   onError?: (action: ChartDrawingAction, err: unknown) => void;
 }
@@ -24,10 +26,18 @@ export function useChartDrawings({
   client,
   symbol,
   enabled = true,
+  onOptimisticCreate,
+  onCreatePersisted,
   onErased,
   onError,
 }: UseChartDrawingsOptions): UseChartDrawingsResult {
   const [drawings, setDrawings] = useState<ChartDrawingItem[]>([]);
+
+  const onOptimisticCreateRef = useRef(onOptimisticCreate);
+  onOptimisticCreateRef.current = onOptimisticCreate;
+
+  const onCreatePersistedRef = useRef(onCreatePersisted);
+  onCreatePersistedRef.current = onCreatePersisted;
 
   const onErasedRef = useRef(onErased);
   onErasedRef.current = onErased;
@@ -67,6 +77,7 @@ export function useChartDrawings({
         updated_at: nowSec,
       };
       setDrawings((prev) => [...prev, optimistic]);
+      onOptimisticCreateRef.current?.(tempId);
       try {
         const created = await client.createDrawing({
           symbol,
@@ -76,6 +87,7 @@ export function useChartDrawings({
         setDrawings((prev) =>
           prev.map((d) => (d.id === tempId ? { ...created, points: d.points } : d)),
         );
+        onCreatePersistedRef.current?.(tempId, created);
       } catch (err) {
         onErrorRef.current?.('create', err);
       }

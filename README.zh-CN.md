@@ -110,13 +110,27 @@ Kairos 会在本地 SQLite 缓存多交易所深度历史 K 线，支持按币�
 
 ## 下载安装
 
-前往 [GitHub Releases](https://github.com/ArchdevilForge/kairos/releases) 下载对应平台的 **Kairos Desk** 预编译包（均内置 `kairosd` 后端与 `SHA256SUMS.txt` 校验文件）：
+前往 [GitHub Releases](https://github.com/ArchdevilForge/kairos/releases) 下载对应平台的 **Kairos Desk** 预编译包（均内置 `kairosd` 后端，并附带 GitHub Artifact Attestations、SPDX SBOM 与 `SHA256SUMS.txt` 校验文件）：
 
 | 平台 | 架构 | 安装包格式 |
 | --- | --- | --- |
 | Linux | x64 | `.AppImage` / `.tar.gz` |
 | macOS | arm64 | `.dmg` / `.zip` |
 | Windows | x64 | `.exe` / `.zip` |
+
+### 校验安装包
+
+每个发行版安装包均附带无密钥 GitHub Artifact Attestations（SLSA 构建溯源与 SPDX SBOM）。下载安装包后，可在 Linux、macOS 或 Windows 上使用 [GitHub CLI](https://cli.github.com/) 进行校验：
+
+```bash
+# 校验 SLSA 构建溯源
+gh attestation verify <installer-file> --owner ArchdevilForge
+
+# 校验 SPDX SBOM 证明
+gh attestation verify <installer-file> --owner ArchdevilForge --predicate-type https://spdx.dev/Document
+```
+
+你也可以直接查看随发行版发布的 `kairos-<tag>.spdx.json` SBOM 文件，或使用 `SHA256SUMS.txt` 校验文件哈希。
 
 ---
 

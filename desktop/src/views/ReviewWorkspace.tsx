@@ -45,6 +45,7 @@ import { ToolbarDropdown } from '../components/ToolbarDropdown';
 import { TraderImportModal } from '../components/TraderImportModal';
 import { useToast } from '../components/ToastViewport';
 import { useChartDrawings } from '../hooks/useChartDrawings';
+import { filterBlindReviewDrawings } from '../utils/blindReviewDrawings';
 import { isShortPosition } from '../utils/positionDirection';
 import {
   buildDensityBuckets,
@@ -520,13 +521,36 @@ export function ReviewWorkspace({
     bars: [],
   });
   const [fullMetrics, setFullMetrics] = useState<MetricsPoint[]>([]);
+  const [sessionDrawingIds, setSessionDrawingIds] = useState<ReadonlySet<number>>(
+    () => new Set(),
+  );
   const {
     drawings: fullDrawings,
     handleUserDrawing,
-    handleDeleteDrawing,
+    handleDeleteDrawing: deleteDrawing,
     handleUpdateDrawing,
-    handleEraseDrawings,
-  } = useChartDrawings({ client, symbol });
+    handleEraseDrawings: eraseDrawings,
+  } = useChartDrawings({
+    client,
+    symbol,
+    onOptimisticCreate: (tempId) => {
+      if (!hideFutureRef.current) return;
+      setSessionDrawingIds((prev) => {
+        const next = new Set(prev);
+        next.add(tempId);
+        return next;
+      });
+    },
+    onCreatePersisted: (tempId, created) => {
+      setSessionDrawingIds((prev) => {
+        if (!prev.has(tempId)) return prev;
+        const next = new Set(prev);
+        next.delete(tempId);
+        next.add(created.id);
+        return next;
+      });
+    },
+  });
   const [barsLoading, setBarsLoading] = useState(false);
   const [loadingMoreBars, setLoadingMoreBars] = useState(false);
   const [barsErrorState, setBarsErrorState] = useState<{ raw: string | null } | null>(null);
@@ -1542,6 +1566,11 @@ export function ReviewWorkspace({
     };
   }, [client, sourceMode, filteredDeliveries, deliveries, activeDelivery, activeTrader]);
 
+  // Reset blind-review session drawing tracking when symbol changes
+  useEffect(() => {
+    setSessionDrawingIds((prev) => (prev.size === 0 ? prev : new Set()));
+  }, [client, symbol]);
+
   const handleLoadMoreHistory = useCallback(
     (oldestTimeSec: number) => {
       if (hideFuture || oldestTimeSec <= 0) return;
@@ -2031,8 +2060,8 @@ export function ReviewWorkspace({
 
   const chartDrawings = useMemo<ChartDrawingItem[]>(() => {
     if (!hideFuture) return fullDrawings;
-    return fullDrawings.filter((d) => !d.created_at || d.created_at <= cursorTs);
-  }, [hideFuture, fullDrawings, cursorTs]);
+    return filterBlindReviewDrawings(fullDrawings, cursorTs, sessionDrawingIds);
+  }, [hideFuture, fullDrawings, cursorTs, sessionDrawingIds]);
 
   const activeFills = useMemo<TradeFillItem[]>(() => {
     if (!subjectMatchesSymbol || chartBars.length === 0 || isDeliverySubject) return [];
@@ -2622,6 +2651,24 @@ export function ReviewWorkspace({
     selectedBounds.exitSec,
     tfStepSec,
   ]);
+
+  const handleDeleteDrawing = useCallback(
+    async (id: number) => {
+      setSessionDrawingIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      await deleteDrawing(id);
+    },
+    [deleteDrawing],
+  );
+
+  const handleEraseDrawings = useCallback(async () => {
+    setSessionDrawingIds((prev) => (prev.size === 0 ? prev : new Set()));
+    await eraseDrawings();
+  }, [eraseDrawings]);
 
   const activeTicket =
     selectedSubject?.kind === 'ticket' ? selectedSubject.bundle : null;
