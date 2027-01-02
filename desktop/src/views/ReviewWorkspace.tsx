@@ -44,6 +44,7 @@ import { ReviewFloatingHud } from '../components/ReviewFloatingHud';
 import { ToolbarDropdown } from '../components/ToolbarDropdown';
 import { TraderImportModal } from '../components/TraderImportModal';
 import { useToast } from '../components/ToastViewport';
+import { filterBlindReviewDrawings } from '../utils/blindReviewDrawings';
 import { isShortPosition } from '../utils/positionDirection';
 import {
   buildDensityBuckets,
@@ -526,6 +527,11 @@ export function ReviewWorkspace({
   symbolRef.current = symbol;
   const fullDrawingsRef = useRef(fullDrawings);
   fullDrawingsRef.current = fullDrawings;
+  const [sessionDrawingIds, setSessionDrawingIds] = useState<ReadonlySet<number>>(
+    () => new Set(),
+  );
+  const sessionDrawingIdsRef = useRef(sessionDrawingIds);
+  sessionDrawingIdsRef.current = sessionDrawingIds;
   const [barsLoading, setBarsLoading] = useState(false);
   const barsLoadingRef = useRef(barsLoading);
   barsLoadingRef.current = barsLoading;
@@ -1556,6 +1562,7 @@ export function ReviewWorkspace({
   useEffect(() => {
     let cancelled = false;
     const ac = new AbortController();
+    setSessionDrawingIds((prev) => (prev.size === 0 ? prev : new Set()));
     client
       .getDrawings(symbol, ac.signal)
       .then((drawList) => {
@@ -2059,8 +2066,8 @@ export function ReviewWorkspace({
 
   const chartDrawings = useMemo<ChartDrawingItem[]>(() => {
     if (!hideFuture) return fullDrawings;
-    return fullDrawings.filter((d) => !d.created_at || d.created_at <= cursorTs);
-  }, [hideFuture, fullDrawings, cursorTs]);
+    return filterBlindReviewDrawings(fullDrawings, cursorTs, sessionDrawingIds);
+  }, [hideFuture, fullDrawings, cursorTs, sessionDrawingIds]);
 
   const activeFills = useMemo<TradeFillItem[]>(() => {
     if (!subjectMatchesSymbol || chartBars.length === 0 || isDeliverySubject) return [];
@@ -2656,6 +2663,7 @@ export function ReviewWorkspace({
       const targetSymbol = symbol;
       const nowSec = Math.floor(Date.now() / 1000);
       const tempId = -Date.now() - Math.floor(Math.random() * 1000);
+      const trackInBlindSession = hideFutureRef.current;
       const optimistic: ChartDrawingItem = {
         id: tempId,
         symbol: targetSymbol,
@@ -2665,16 +2673,40 @@ export function ReviewWorkspace({
         updated_at: nowSec,
       };
       setFullDrawings((prev) => [...prev, optimistic]);
+      if (trackInBlindSession) {
+        setSessionDrawingIds((prev) => {
+          const next = new Set(prev);
+          next.add(tempId);
+          return next;
+        });
+      }
       try {
         const created = await client.createDrawing({ symbol: targetSymbol, kind, points });
         if (sameSymbol(symbolRef.current, targetSymbol)) {
           const replaceTemp = (list: ChartDrawingItem[]) =>
             list.map((d) => (d.id === tempId ? { ...created, points: d.points } : d));
           setFullDrawings(replaceTemp);
+          if (trackInBlindSession) {
+            setSessionDrawingIds((prev) => {
+              if (!prev.has(tempId)) return prev;
+              const next = new Set(prev);
+              next.delete(tempId);
+              next.add(created.id);
+              return next;
+            });
+          }
         }
       } catch (err) {
         if (sameSymbol(symbolRef.current, targetSymbol)) {
           setFullDrawings((prev) => prev.filter((d) => d.id !== tempId));
+          if (trackInBlindSession) {
+            setSessionDrawingIds((prev) => {
+              if (!prev.has(tempId)) return prev;
+              const next = new Set(prev);
+              next.delete(tempId);
+              return next;
+            });
+          }
         }
         pushToast({
           tone: 'error',
@@ -2692,7 +2724,14 @@ export function ReviewWorkspace({
       const snapshot = fullDrawingsRef.current;
       const removedIdx = snapshot.findIndex((d) => d.id === id);
       const removed = removedIdx >= 0 ? snapshot[removedIdx] : null;
+      const wasInBlindSession = sessionDrawingIdsRef.current.has(id);
       setFullDrawings((prev) => prev.filter((d) => d.id !== id));
+      setSessionDrawingIds((prev) => {
+        if (!prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
       if (id <= 0) return;
       try {
         await client.deleteDrawing(id);
@@ -2704,6 +2743,14 @@ export function ReviewWorkspace({
             next.splice(Math.min(removedIdx, next.length), 0, removed);
             return next;
           });
+          if (wasInBlindSession) {
+            setSessionDrawingIds((prev) => {
+              if (prev.has(removed.id)) return prev;
+              const next = new Set(prev);
+              next.add(removed.id);
+              return next;
+            });
+          }
         }
         pushToast({
           tone: 'error',
@@ -2747,12 +2794,21 @@ export function ReviewWorkspace({
   const handleEraseDrawings = useCallback(async () => {
     const targetSymbol = symbol;
     const previous = fullDrawingsRef.current;
+    const previousSessionIds = sessionDrawingIdsRef.current;
     setFullDrawings([]);
+    setSessionDrawingIds((prev) => (prev.size === 0 ? prev : new Set()));
     try {
       await client.deleteDrawingsForSymbol(targetSymbol);
     } catch (err) {
       if (sameSymbol(symbolRef.current, targetSymbol)) {
         setFullDrawings((prev) => (prev.length === 0 ? previous : [...previous, ...prev]));
+        if (previousSessionIds.size > 0) {
+          setSessionDrawingIds((prev) => {
+            const next = new Set(previousSessionIds);
+            for (const id of prev) next.add(id);
+            return next;
+          });
+        }
       }
       pushToast({
         tone: 'error',
