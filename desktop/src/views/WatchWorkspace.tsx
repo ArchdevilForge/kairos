@@ -3247,6 +3247,8 @@ export function WatchWorkspace({
         <button
           ref={queueToggleBtnRef}
           type="button"
+          aria-pressed={drawerOpen}
+          aria-expanded={drawerOpen}
           onClick={() => {
             setDrawerOpen((prev) => {
               const next = !prev;
@@ -3336,6 +3338,7 @@ export function WatchWorkspace({
       className="relative flex h-full min-h-0 w-full overflow-hidden"
       style={{ backgroundColor: 'var(--bg-canvas)' }}
     >
+      <h1 className="sr-only">{t('top.tab.watch')}</h1>
       {/* Queue Modal Popup (keeps chart 100% unobstructed, paginated) */}
       {drawerOpen ? (() => {
         const queuePageSize = 7;
@@ -3420,20 +3423,7 @@ export function WatchWorkspace({
               return (
                 <div
                   key={item.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    selectQueueItem(item);
-                    setDrawerOpen(false);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      selectQueueItem(item);
-                      setDrawerOpen(false);
-                    }
-                  }}
-                  className="kairos-list-item relative w-full cursor-pointer border-b py-3 pr-4 pl-5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                  className="kairos-list-item relative w-full border-b py-3 pr-4 pl-5 text-left transition-colors hover:bg-[var(--bg-hover)]"
                   style={{
                     backgroundColor: isSelected ? 'var(--bg-active)' : 'transparent',
                     borderColor: 'var(--border-hairline)',
@@ -3445,8 +3435,16 @@ export function WatchWorkspace({
                     style={{ backgroundColor: stripeColor }}
                   />
                   {item.kind === 'notice' ? (
-                    <>
-                      <div className="flex items-center justify-between gap-1">
+                    <button
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() => {
+                        selectQueueItem(item);
+                        setDrawerOpen(false);
+                      }}
+                      className="block w-full cursor-pointer text-left"
+                    >
+                      <span className="flex items-center justify-between gap-1">
                         <span
                           className="font-mono text-xs font-medium tabular-nums"
                           style={{ color: 'var(--text-primary)' }}
@@ -3462,21 +3460,21 @@ export function WatchWorkspace({
                         >
                           {t('watch.queue.noticeBadge')}
                         </span>
-                      </div>
-                      <div
-                        className="mt-1 line-clamp-2 text-[11px]"
+                      </span>
+                      <span
+                        className="mt-1 line-clamp-2 block text-[11px]"
                         style={{ color: 'var(--text-secondary)' }}
                       >
                         {item.notice.trigger_facts.fact_summary ||
                           anomalyTypeLabel(item.notice.trigger_facts.event_type, t)}
-                      </div>
-                      <div
-                        className="mt-1 font-mono text-[10px] tabular-nums"
+                      </span>
+                      <span
+                        className="mt-1 block font-mono text-[10px] tabular-nums"
                         style={{ color: 'var(--text-muted)' }}
                       >
                         {fmtIsoUtc8(item.notice.ts)}
-                      </div>
-                    </>
+                      </span>
+                    </button>
                   ) : marketMeta ? (
                     (() => {
                       const titleColor =
@@ -3489,71 +3487,80 @@ export function WatchWorkspace({
                               : 'var(--text-primary)';
                       return (
                         <>
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="text-xs font-medium" style={{ color: titleColor }}>
-                              {marketMeta.title}
-                            </span>
-                            <span
-                              className="font-mono text-[10px] tabular-nums"
-                              style={{ color: 'var(--text-muted)' }}
-                            >
-                              {fmtDateTimeSec(item.anomaly.timestamp)}
-                            </span>
-                          </div>
-                          {item.anomaly.event_type === 'market_data_stale' ||
-                          item.anomaly.event_type === 'market_data_recovered' ? (
-                            <div
-                              className="mt-1 flex items-center justify-between font-mono text-[11px] tabular-nums"
-                              style={{ color: 'var(--text-secondary)' }}
-                            >
-                              <span>
-                                {t('watch.queue.coverage')}{' '}
-                                {(() => {
-                                  const cov = asFiniteNumber(item.anomaly.data?.coverage);
-                                  return cov != null ? `${Math.round(cov * 100)}%` : '—';
-                                })()}
+                          <button
+                            type="button"
+                            aria-pressed={isSelected}
+                            onClick={() => {
+                              selectQueueItem(item);
+                              setDrawerOpen(false);
+                            }}
+                            className="block w-full cursor-pointer text-left"
+                          >
+                            <span className="flex items-center justify-between gap-1">
+                              <span className="text-xs font-medium" style={{ color: titleColor }}>
+                                {marketMeta.title}
                               </span>
-                              <span>
-                                {t('watch.queue.validSymbols')}{' '}
-                                {asFiniteNumber(item.anomaly.data?.valid_symbols) ?? '—'}
+                              <span
+                                className="font-mono text-[10px] tabular-nums"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                {fmtDateTimeSec(item.anomaly.timestamp)}
                               </span>
-                            </div>
-                          ) : (
-                            <div
-                              className="mt-1 flex items-center justify-between font-mono text-[11px] tabular-nums"
-                              style={{ color: 'var(--text-secondary)' }}
-                            >
-                              <span>
-                                {t('watch.queue.median60s')}{' '}
-                                <span
-                                  style={{
-                                    color:
-                                      marketMeta.med60 == null
-                                        ? 'var(--text-muted)'
-                                        : marketMeta.med60 >= 0
-                                          ? 'var(--pnl-pos)'
-                                          : 'var(--pnl-neg)',
-                                  }}
-                                >
-                                  {marketMeta.med60 != null ? fmtPctPoints(marketMeta.med60, 2, true) : '—'}
+                            </span>
+                            {item.anomaly.event_type === 'market_data_stale' ||
+                            item.anomaly.event_type === 'market_data_recovered' ? (
+                              <span
+                                className="mt-1 flex items-center justify-between font-mono text-[11px] tabular-nums"
+                                style={{ color: 'var(--text-secondary)' }}
+                              >
+                                <span>
+                                  {t('watch.queue.coverage')}{' '}
+                                  {(() => {
+                                    const cov = asFiniteNumber(item.anomaly.data?.coverage);
+                                    return cov != null ? `${Math.round(cov * 100)}%` : '—';
+                                  })()}
+                                </span>
+                                <span>
+                                  {t('watch.queue.validSymbols')}{' '}
+                                  {asFiniteNumber(item.anomaly.data?.valid_symbols) ?? '—'}
                                 </span>
                               </span>
-                              <span>
-                                {t('watch.queue.breadth')}{' '}
-                                {marketMeta.breadthRatio != null
-                                  ? `${Math.round(marketMeta.breadthRatio * 100)}%`
-                                  : '—'}
+                            ) : (
+                              <span
+                                className="mt-1 flex items-center justify-between font-mono text-[11px] tabular-nums"
+                                style={{ color: 'var(--text-secondary)' }}
+                              >
+                                <span>
+                                  {t('watch.queue.median60s')}{' '}
+                                  <span
+                                    style={{
+                                      color:
+                                        marketMeta.med60 == null
+                                          ? 'var(--text-muted)'
+                                          : marketMeta.med60 >= 0
+                                            ? 'var(--pnl-pos)'
+                                            : 'var(--pnl-neg)',
+                                    }}
+                                  >
+                                    {marketMeta.med60 != null ? fmtPctPoints(marketMeta.med60, 2, true) : '—'}
+                                  </span>
+                                </span>
+                                <span>
+                                  {t('watch.queue.breadth')}{' '}
+                                  {marketMeta.breadthRatio != null
+                                    ? `${Math.round(marketMeta.breadthRatio * 100)}%`
+                                    : '—'}
+                                </span>
                               </span>
-                            </div>
-                          )}
+                            )}
+                          </button>
                           {marketMeta.chips.length > 0 ? (
                             <div className="mt-1.5 flex flex-wrap gap-1">
                               {marketMeta.chips.map((chip) => (
                                 <button
                                   key={chip.symbol}
                                   type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
+                                  onClick={() => {
                                     setSelectedQueueId(item.id);
                                     onSelectSymbol(chip.symbol);
                                   }}
@@ -3599,8 +3606,16 @@ export function WatchWorkspace({
                         ? extractInPlayTags(item.anomaly.data, t)
                         : null;
                       return (
-                        <>
-                          <div className="flex items-center justify-between gap-1">
+                        <button
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() => {
+                            selectQueueItem(item);
+                            setDrawerOpen(false);
+                          }}
+                          className="block w-full cursor-pointer text-left"
+                        >
+                          <span className="flex items-center justify-between gap-1">
                             <span
                               className="flex items-center gap-1 font-mono text-xs font-medium tabular-nums"
                               style={{ color: 'var(--text-primary)' }}
@@ -3650,9 +3665,9 @@ export function WatchWorkspace({
                                 {item.anomaly.severity}
                               </span>
                             )}
-                          </div>
+                          </span>
                           {inPlayMeta && inPlayMeta.tags.length > 0 ? (
-                            <div className="mt-1 flex flex-wrap gap-1 font-mono text-[9.5px] tabular-nums">
+                            <span className="mt-1 flex flex-wrap gap-1 font-mono text-[9.5px] tabular-nums">
                               {inPlayMeta.tags.map((tag) => (
                                 <span
                                   key={tag}
@@ -3666,16 +3681,16 @@ export function WatchWorkspace({
                                   {tag}
                                 </span>
                               ))}
-                            </div>
+                            </span>
                           ) : null}
-                          <div
+                          <span
                             className="mt-0.5 flex items-center justify-between font-mono text-[10px] tabular-nums"
                             style={{ color: 'var(--text-muted)' }}
                           >
                             <span>{winSec != null ? `${label} · ${Math.round(winSec)}s` : label}</span>
                             <span>{fmtDateTimeSec(item.anomaly.timestamp)}</span>
-                          </div>
-                        </>
+                          </span>
+                        </button>
                       );
                     })()
                   )}
@@ -3688,7 +3703,14 @@ export function WatchWorkspace({
       })() : null}
 
       {/* Main 100% Full-Bleed Chart Stage */}
-      <section className="relative flex min-w-0 flex-1 flex-col">
+      <section
+        id="watch-chart-panel"
+        aria-labelledby="watch-chart-heading"
+        className="relative flex min-w-0 flex-1 flex-col"
+      >
+        <h2 id="watch-chart-heading" className="sr-only">
+          {t('watch.a11y.chartStage')}
+        </h2>
         <WatchSymbolTabs
           tabs={symbolTabs}
           pinnedKeys={pinnedTabKeys}
@@ -3861,6 +3883,7 @@ export function WatchWorkspace({
                       <button
                         key={preset.id}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => setMultiTfs([...preset.tfs])}
                         className="kairos-btn whitespace-nowrap rounded-[5px] border px-2 py-0.5 text-[11px] font-medium"
                         style={{

@@ -13,6 +13,11 @@ export const shellZh = {
   'app.err.initFailed': '初始化失败',
   'app.err.syncFailed': '账户同步失败',
   'app.err.timeout': '请求超时，请稍后重试',
+  'app.skipToMain': '跳到主内容',
+  'pagination.navAria': '分页导航',
+  'watch.a11y.chartStage': '看盘图表区',
+  'train.a11y.chartStage': '训练多周期图表区',
+  'review.a11y.replayStage': '复盘回放区',
 
   // TopStatusBar
   'top.workspaceSwitcherAria': '工作区切换',
@@ -239,6 +244,11 @@ export const shellEn: Record<keyof typeof shellZh, string> = {
   'app.err.initFailed': 'Initialization failed',
   'app.err.syncFailed': 'Account sync failed',
   'app.err.timeout': 'Request timed out, please try again later',
+  'app.skipToMain': 'Skip to main content',
+  'pagination.navAria': 'Pagination',
+  'watch.a11y.chartStage': 'Watch chart stage',
+  'train.a11y.chartStage': 'Training multi-timeframe charts',
+  'review.a11y.replayStage': 'Review replay stage',
 
   // TopStatusBar
   'top.workspaceSwitcherAria': 'Workspace switcher',

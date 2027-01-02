@@ -347,12 +347,12 @@ export default function EquityCurve({
 
   if (!hasEnoughPoints) {
     return (
-      <section className="flex flex-col">
+      <section aria-labelledby="stats-equity-heading" className="flex flex-col">
         <div
           className="mb-4 flex flex-col gap-1.5 border-b pb-3"
           style={{ borderColor: 'var(--border-hairline)' }}
         >
-          <h2 className="font-editorial text-[19px] font-medium tracking-[-0.015em]" style={{ color: 'var(--text-primary)' }}>
+          <h2 id="stats-equity-heading" className="font-editorial text-[19px] font-medium tracking-[-0.015em]" style={{ color: 'var(--text-primary)' }}>
             {t('equity.title')}
           </h2>
           {walletSummaryParts.length > 0 ? (
@@ -384,10 +384,10 @@ export default function EquityCurve({
   }
 
   return (
-    <section className="flex flex-col">
+    <section aria-labelledby="stats-equity-heading" className="flex flex-col">
       <div className="flex min-h-[30px] shrink-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-5 gap-y-1.5">
-          <h2 className="shrink-0 font-editorial text-[19px] font-medium tracking-[-0.015em]" style={{ color: 'var(--text-primary)' }}>
+          <h2 id="stats-equity-heading" className="shrink-0 font-editorial text-[19px] font-medium tracking-[-0.015em]" style={{ color: 'var(--text-primary)' }}>
             {t('equity.title')}
           </h2>
           {mode === 'equity' ? (

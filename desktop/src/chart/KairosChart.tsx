@@ -3314,7 +3314,6 @@ const KairosChart = memo(function KairosChart({
 
           {drawings.length > 0 && onEraseDrawings ? (
             <ToolButton
-              active={false}
               title={t('chart.clearDrawingsTitle', { count: drawings.length })}
               onClick={() => {
                 clearTransientRuler();
@@ -3328,7 +3327,6 @@ const KairosChart = memo(function KairosChart({
           ) : null}
           {onClosePane ? (
             <ToolButton
-              active={false}
               title={t('chart.closePaneTitle')}
               onClick={onClosePane}
             >
@@ -3444,7 +3442,7 @@ function ToolButton({
   onClick,
   children,
 }: {
-  active: boolean;
+  active?: boolean;
   title: string;
   onClick: () => void;
   children: ReactNode;

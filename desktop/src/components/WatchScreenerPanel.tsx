@@ -545,11 +545,13 @@ export function WatchScreenerPanel({
           {/* Section A: Deribit Options Volatility & Key Walls */}
           {panelTab === 'options' ? (
           <section
+            aria-labelledby="screener-options-heading"
             className="flex min-h-0 flex-1 flex-col px-5 py-4"
           >
             <div className="mb-2.5 flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
                 <h3
+                  id="screener-options-heading"
                   className="truncate text-[12px] font-medium"
                   style={{ color: 'var(--text-secondary)' }}
                 >
@@ -690,11 +692,13 @@ export function WatchScreenerPanel({
           {/* Section B: Tier-1 Watchlist */}
           {panelTab === 'watchlist' ? (
           <section
+            aria-labelledby="screener-watchlist-heading"
             className="flex min-h-0 flex-1 flex-col overflow-hidden px-5 pt-3"
           >
             <div className="mb-1.5 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <h3
+                  id="screener-watchlist-heading"
                   className="text-[12px] font-medium"
                   style={{ color: 'var(--text-secondary)' }}
                 >
@@ -729,72 +733,65 @@ export function WatchScreenerPanel({
                   return (
                     <div
                       key={item.symbol}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => {
-                        onSelectSymbol(live?.symbol ?? item.symbol);
-                        onClose();
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          onSelectSymbol(live?.symbol ?? item.symbol);
-                          onClose();
-                        }
-                      }}
-                      title={t('watch.screener.switchChartTitle', {
-                        symbol: baseTicker(item.symbol),
-                      })}
-                      className="kairos-row flex min-w-0 cursor-pointer items-center justify-between gap-3 border-b px-5 py-2 transition-colors hover:bg-[var(--bg-hover)]"
+                      className="kairos-row flex min-w-0 items-center justify-between gap-3 border-b px-5 py-2 transition-colors hover:bg-[var(--bg-hover)]"
                       style={{
                         backgroundColor: isActive ? 'var(--bg-active)' : 'transparent',
                         borderColor: 'var(--border-hairline)',
                       }}
                     >
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <span
-                          className="truncate font-mono text-[12.5px] font-semibold"
-                          style={{ color: 'var(--text-primary)' }}
-                        >
-                          {baseTicker(item.symbol)}
-                        </span>
-                        {live ? (
+                      <button
+                        type="button"
+                        aria-pressed={isActive}
+                        onClick={() => {
+                          onSelectSymbol(live?.symbol ?? item.symbol);
+                          onClose();
+                        }}
+                        title={t('watch.screener.switchChartTitle', {
+                          symbol: baseTicker(item.symbol),
+                        })}
+                        className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-3 text-left"
+                      >
+                        <span className="flex min-w-0 items-center gap-2.5">
                           <span
-                            className="font-mono text-[11px] tabular-nums"
-                            style={{ color: 'var(--text-muted)' }}
+                            className="truncate font-mono text-[12.5px] font-semibold"
+                            style={{ color: 'var(--text-primary)' }}
                           >
-                            {fmtPrice(live.price)}
+                            {baseTicker(item.symbol)}
                           </span>
-                        ) : null}
-                      </div>
+                          {live ? (
+                            <span
+                              className="font-mono text-[11px] tabular-nums"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              {fmtPrice(live.price)}
+                            </span>
+                          ) : null}
+                        </span>
 
-                      <div className="flex shrink-0 items-center gap-3 font-mono text-[11.5px] tabular-nums">
                         {live ? (
-                          <>
+                          <span className="flex shrink-0 items-center gap-3 font-mono text-[11.5px] tabular-nums">
                             <span style={{ color: toneForPct(live.change_24h_pct) }}>
                               {fmtPctPoints(live.change_24h_pct, 1, true)}
                             </span>
                             <span style={{ color: 'var(--accent-brand-text)' }} title={t('watch.screener.metricScore')}>
                               {fmtScore(live.seed_score)}
                             </span>
-                          </>
+                          </span>
                         ) : null}
-                        <button
-                          type="button"
-                          disabled={busy}
-                          aria-label={t('watch.screener.watchlistRemoveAria', {
-                            symbol: baseTicker(item.symbol),
-                          })}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onToggleWatchlist(item.symbol);
-                          }}
-                          className="kairos-btn grid h-6 w-6 place-items-center rounded-[5px] hover:bg-[var(--bg-hover)] disabled:opacity-40"
-                          style={{ color: 'var(--text-muted)' }}
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={busy}
+                        aria-label={t('watch.screener.watchlistRemoveAria', {
+                          symbol: baseTicker(item.symbol),
+                        })}
+                        onClick={() => onToggleWatchlist(item.symbol)}
+                        className="kairos-btn grid h-6 w-6 shrink-0 place-items-center rounded-[5px] hover:bg-[var(--bg-hover)] disabled:opacity-40"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
                     </div>
                   );
                 })}
@@ -814,10 +811,11 @@ export function WatchScreenerPanel({
 
           {/* Section C: Algorithmic Screener Radar */}
           {panelTab === 'radar' ? (
-          <section className="flex min-h-0 flex-1 flex-col overflow-hidden px-5 pt-3">
+          <section aria-labelledby="screener-radar-heading" className="flex min-h-0 flex-1 flex-col overflow-hidden px-5 pt-3">
             <div className="mb-2 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <h3
+                  id="screener-radar-heading"
                   className="text-[12px] font-medium"
                   style={{ color: 'var(--text-secondary)' }}
                 >
@@ -916,21 +914,7 @@ export function WatchScreenerPanel({
                   return (
                     <div
                       key={item.symbol}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => {
-                        onSelectSymbol(item.symbol);
-                        onClose();
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          onSelectSymbol(item.symbol);
-                          onClose();
-                        }
-                      }}
-                      title={t('watch.screener.switchChartTitle', { symbol: base })}
-                      className="kairos-list-item group relative min-w-0 cursor-pointer border-b px-3 py-2.5 transition-colors hover:bg-[var(--bg-hover)]"
+                      className="kairos-list-item group relative min-w-0 border-b px-3 py-2.5 transition-colors hover:bg-[var(--bg-hover)]"
                       style={{
                         backgroundColor: isActive ? 'var(--bg-active)' : 'transparent',
                         borderColor: 'var(--border-hairline)',
@@ -948,81 +932,89 @@ export function WatchScreenerPanel({
                           }}
                         />
                       ) : null}
-                      <div className="flex min-w-0 items-center justify-between gap-3">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={busy}
-                            aria-pressed={starred}
-                            aria-label={
-                              starred
-                                ? t('watch.screener.starRemoveAria', { symbol: base })
-                                : t('watch.screener.starAddAria', { symbol: base })
-                            }
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onToggleWatchlist(item.symbol);
-                            }}
-                            className="kairos-btn grid h-6 w-6 shrink-0 place-items-center rounded-[5px] disabled:opacity-40"
-                            style={{
-                              color: starred ? 'var(--accent-brand)' : 'var(--text-muted)',
-                            }}
-                          >
-                            <Star
-                              className="h-3.5 w-3.5"
-                              fill={starred ? 'currentColor' : 'none'}
-                            />
-                          </button>
-                          <span
-                            className="w-6 shrink-0 font-mono text-[10.5px] tabular-nums"
-                            style={{ color: 'var(--text-muted)' }}
-                          >
-                            {rank}
+                      <div className="flex min-w-0 items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          aria-pressed={starred}
+                          aria-label={
+                            starred
+                              ? t('watch.screener.starRemoveAria', { symbol: base })
+                              : t('watch.screener.starAddAria', { symbol: base })
+                          }
+                          onClick={() => onToggleWatchlist(item.symbol)}
+                          className="kairos-btn grid h-6 w-6 shrink-0 place-items-center rounded-[5px] disabled:opacity-40"
+                          style={{
+                            color: starred ? 'var(--accent-brand)' : 'var(--text-muted)',
+                          }}
+                        >
+                          <Star
+                            className="h-3.5 w-3.5"
+                            fill={starred ? 'currentColor' : 'none'}
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={isActive}
+                          onClick={() => {
+                            onSelectSymbol(item.symbol);
+                            onClose();
+                          }}
+                          title={t('watch.screener.switchChartTitle', { symbol: base })}
+                          className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-3 text-left"
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span
+                              className="w-6 shrink-0 font-mono text-[10.5px] tabular-nums"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              {rank}
+                            </span>
+                            <span
+                              className="font-mono text-[12.5px] font-semibold tracking-[-0.01em]"
+                              style={{ color: 'var(--text-primary)' }}
+                            >
+                              {base}
+                            </span>
+                            <span
+                              className="truncate text-[11px]"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              {[
+                                item.leader_tier === 'true_leader'
+                                  ? t('watch.screener.leaderTrue')
+                                  : item.leader_tier === 'emerging'
+                                    ? t('watch.screener.leaderEmerging')
+                                    : null,
+                                item.is_sector_leader && item.sector
+                                  ? t('watch.screener.leaderSectorFirst', { sector: item.sector })
+                                  : item.sector && item.sector !== 'Major'
+                                    ? item.sector
+                                    : null,
+                                item.is_new_listing ? t('watch.screener.newListing') : null,
+                                biasLabel,
+                                ...badges.slice(0, 2).map((b) => b.label),
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </span>
                           </span>
-                          <span
-                            className="font-mono text-[12.5px] font-semibold tracking-[-0.01em]"
-                            style={{ color: 'var(--text-primary)' }}
-                          >
-                            {base}
-                          </span>
-                          <span
-                            className="truncate text-[11px]"
-                            style={{ color: 'var(--text-muted)' }}
-                          >
-                            {[
-                              item.leader_tier === 'true_leader'
-                                ? t('watch.screener.leaderTrue')
-                                : item.leader_tier === 'emerging'
-                                  ? t('watch.screener.leaderEmerging')
-                                  : null,
-                              item.is_sector_leader && item.sector
-                                ? t('watch.screener.leaderSectorFirst', { sector: item.sector })
-                                : item.sector && item.sector !== 'Major'
-                                  ? item.sector
-                                  : null,
-                              item.is_new_listing ? t('watch.screener.newListing') : null,
-                              biasLabel,
-                              ...badges.slice(0, 2).map((b) => b.label),
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </span>
-                        </div>
 
-                        <div className="flex shrink-0 items-center gap-3 font-mono text-[11.5px] tabular-nums">
-                          <span
-                            title={scoreTip}
-                            style={{ color: tierFg, fontWeight: tier === 'top' ? 600 : 400 }}
-                          >
-                            {fmtScore(fitScore)}
+                          <span className="flex shrink-0 items-center gap-3 font-mono text-[11.5px] tabular-nums">
+                            <span
+                              title={scoreTip}
+                              style={{ color: tierFg, fontWeight: tier === 'top' ? 600 : 400 }}
+                            >
+                              {fmtScore(fitScore)}
+                            </span>
+                            <span
+                              className="w-[54px] text-right font-medium"
+                              style={{ color: toneForPct(item.change_24h_pct) }}
+                            >
+                              {fmtPctPoints(item.change_24h_pct, 1, true)}
+                            </span>
                           </span>
-                          <span
-                            className="w-[54px] text-right font-medium"
-                            style={{ color: toneForPct(item.change_24h_pct) }}
-                          >
-                            {fmtPctPoints(item.change_24h_pct, 1, true)}
-                          </span>
-                        </div>
+                        </button>
                       </div>
 
                       <div

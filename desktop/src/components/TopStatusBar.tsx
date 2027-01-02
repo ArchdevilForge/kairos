@@ -232,41 +232,48 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
         </div>
 
         <nav
-          role="tablist"
           aria-label={t('top.workspaceSwitcherAria')}
-          className="flex h-full shrink-0 items-stretch gap-1 sm:gap-3"
+          className="flex h-full shrink-0 items-stretch"
         >
-          {tabOptions.map((opt, idx) => {
-            const active = opt.value === activeView;
-            return (
-              <button
-                key={opt.value}
-                ref={(el) => {
-                  tabButtonRefs.current[idx] = el;
-                }}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                tabIndex={active ? 0 : -1}
-                onClick={() => onChangeView(opt.value)}
-                onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                className="relative inline-flex h-full shrink-0 items-center gap-1.5 px-1.5 text-[12px] whitespace-nowrap transition-colors duration-150 hover:text-[var(--text-primary)] sm:px-2"
-                style={{
-                  color: active ? 'var(--text-primary)' : 'var(--text-muted)',
-                  fontWeight: active ? 600 : 400,
-                }}
-              >
-                {opt.label}
-                {active ? (
-                  <span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute right-0.5 bottom-[-1px] left-0.5 h-[1.5px] rounded-full"
-                    style={{ backgroundColor: 'var(--accent-brand)' }}
-                  />
-                ) : null}
-              </button>
-            );
-          })}
+          <div
+            role="tablist"
+            aria-label={t('top.workspaceSwitcherAria')}
+            className="flex h-full shrink-0 items-stretch gap-1 sm:gap-3"
+          >
+            {tabOptions.map((opt, idx) => {
+              const active = opt.value === activeView;
+              return (
+                <button
+                  key={opt.value}
+                  id={`workspace-tab-${opt.value}`}
+                  ref={(el) => {
+                    tabButtonRefs.current[idx] = el;
+                  }}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  aria-controls="main-content"
+                  tabIndex={active ? 0 : -1}
+                  onClick={() => onChangeView(opt.value)}
+                  onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                  className="relative inline-flex h-full shrink-0 items-center gap-1.5 px-1.5 text-[12px] whitespace-nowrap transition-colors duration-150 hover:text-[var(--text-primary)] sm:px-2"
+                  style={{
+                    color: active ? 'var(--text-primary)' : 'var(--text-muted)',
+                    fontWeight: active ? 600 : 400,
+                  }}
+                >
+                  {opt.label}
+                  {active ? (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute right-0.5 bottom-[-1px] left-0.5 h-[1.5px] rounded-full"
+                      style={{ backgroundColor: 'var(--accent-brand)' }}
+                    />
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
         </nav>
 
         <span
@@ -378,6 +385,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
                 <button
                   key={chip.symbol}
                   type="button"
+                  aria-pressed={isSelected}
                   onClick={() => onSelectSymbol?.(chip.symbol)}
                   className="kairos-btn tabular-nums flex shrink-0 items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-[11px]"
                   style={{
@@ -444,6 +452,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
         <button
           type="button"
           onClick={onToggleTheme}
+          aria-pressed={isLightTheme(theme)}
           className="kairos-btn flex h-7 w-7 items-center justify-center rounded-[6px] border border-transparent"
           style={{ color: 'var(--text-secondary)' }}
           title={isLightTheme(theme) ? t('top.themeToDark') : t('top.themeToLight')}

@@ -106,7 +106,7 @@ export function WatchSymbolTabs({
   const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
 
   const stripRef = useRef<HTMLDivElement | null>(null);
-  const tabRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const tabRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const addBtnRef = useRef<HTMLButtonElement | null>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -382,16 +382,7 @@ export function WatchSymbolTabs({
           return (
             <div
               key={sym}
-              ref={(el) => {
-                if (el) tabRefs.current.set(norm, el);
-                else tabRefs.current.delete(norm);
-              }}
-              role="tab"
-              tabIndex={active ? 0 : -1}
-              aria-selected={active}
               draggable={Boolean(onReorderTabs)}
-              title={tooltipParts.join(' · ')}
-              onClick={() => onSelectTab(sym)}
               onContextMenu={(e) => openContextMenu(e, sym)}
               onMouseDown={(e) => {
                 if (e.button === 1 && canClose) {
@@ -427,23 +418,7 @@ export function WatchSymbolTabs({
                 setDragSymbol(null);
                 setDropTarget(null);
               }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onSelectTab(sym);
-                } else if (e.key === 'ArrowRight') {
-                  e.preventDefault();
-                  const next = tabs[(idx + 1) % tabs.length];
-                  onSelectTab(next);
-                  tabRefs.current.get(normalizeSymbolKey(next))?.focus();
-                } else if (e.key === 'ArrowLeft') {
-                  e.preventDefault();
-                  const prev = tabs[(idx - 1 + tabs.length) % tabs.length];
-                  onSelectTab(prev);
-                  tabRefs.current.get(normalizeSymbolKey(prev))?.focus();
-                }
-              }}
-              className="group relative flex h-[30px] shrink-0 cursor-pointer items-center gap-1.5 rounded-[7px] border pr-1 pl-2.5 font-mono transition-colors duration-150"
+              className="group relative flex h-[30px] shrink-0 items-center rounded-[7px] border font-mono transition-colors duration-150"
               style={{
                 backgroundColor: active ? 'var(--bg-elevated)' : 'var(--bg-surface)',
                 borderColor: isDragOver
@@ -459,59 +434,88 @@ export function WatchSymbolTabs({
               {active ? (
                 <span
                   aria-hidden="true"
-                  className="absolute right-2 bottom-0 left-2 h-[2px] rounded-full"
+                  className="pointer-events-none absolute right-2 bottom-0 left-2 h-[2px] rounded-full"
                   style={{ backgroundColor: 'var(--accent-brand)' }}
                 />
               ) : null}
 
-              {isPinned ? (
-                <Pin
-                  className="h-3 w-3 shrink-0 opacity-75"
-                  style={{ color: 'var(--accent-brand)' }}
-                  aria-label={t('watch.tabs.pinnedBadge')}
-                />
-              ) : null}
+              <button
+                ref={(el) => {
+                  if (el) tabRefs.current.set(norm, el);
+                  else tabRefs.current.delete(norm);
+                }}
+                type="button"
+                role="tab"
+                tabIndex={active ? 0 : -1}
+                aria-selected={active}
+                aria-controls="watch-chart-panel"
+                title={tooltipParts.join(' · ')}
+                onClick={() => onSelectTab(sym)}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowRight') {
+                    e.preventDefault();
+                    const next = tabs[(idx + 1) % tabs.length];
+                    onSelectTab(next);
+                    tabRefs.current.get(normalizeSymbolKey(next))?.focus();
+                  } else if (e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    const prev = tabs[(idx - 1 + tabs.length) % tabs.length];
+                    onSelectTab(prev);
+                    tabRefs.current.get(normalizeSymbolKey(prev))?.focus();
+                  }
+                }}
+                className="flex h-full cursor-pointer items-center gap-1.5 pl-2.5 text-left"
+                style={{ color: 'inherit' }}
+              >
+                {isPinned ? (
+                  <Pin
+                    className="h-3 w-3 shrink-0 opacity-75"
+                    style={{ color: 'var(--accent-brand)' }}
+                    aria-label={t('watch.tabs.pinnedBadge')}
+                  />
+                ) : null}
 
-              <span className="text-[12px] font-semibold tracking-[-0.01em] whitespace-nowrap">
-                {shortTicker(sym)}
-              </span>
+                <span className="text-[12px] font-semibold tracking-[-0.01em] whitespace-nowrap">
+                  {shortTicker(sym)}
+                </span>
 
-              {changeText ? (
-                <span
-                  className="text-[10.5px] font-medium tabular-nums whitespace-nowrap"
-                  style={{ color: changeUp ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
-                >
-                  {changeText}
-                </span>
-              ) : null}
+                {changeText ? (
+                  <span
+                    className="text-[10.5px] font-medium tabular-nums whitespace-nowrap"
+                    style={{ color: changeUp ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
+                  >
+                    {changeText}
+                  </span>
+                ) : null}
 
-              {badge && badge.tier !== 'follower' ? (
-                <span
-                  className="shrink-0 rounded px-1 font-sans text-[9px] font-semibold leading-[15px]"
-                  style={{
-                    backgroundColor:
-                      badge.tier === 'true_leader'
-                        ? 'var(--accent-brand-soft)'
-                        : 'var(--candle-bull-soft)',
-                    color:
-                      badge.tier === 'true_leader'
-                        ? 'var(--accent-brand-text)'
-                        : 'var(--pnl-pos)',
-                  }}
-                >
-                  {t('watch.screener.leaderShort')}
-                </span>
-              ) : isTopRec ? (
-                <span
-                  className="shrink-0 rounded px-1 font-sans text-[9px] font-semibold leading-[15px]"
-                  style={{
-                    backgroundColor: 'var(--accent-info-soft)',
-                    color: 'var(--accent-info)',
-                  }}
-                >
-                  {t('watch.tabs.recTop')}
-                </span>
-              ) : null}
+                {badge && badge.tier !== 'follower' ? (
+                  <span
+                    className="shrink-0 rounded px-1 font-sans text-[9px] font-semibold leading-[15px]"
+                    style={{
+                      backgroundColor:
+                        badge.tier === 'true_leader'
+                          ? 'var(--accent-brand-soft)'
+                          : 'var(--candle-bull-soft)',
+                      color:
+                        badge.tier === 'true_leader'
+                          ? 'var(--accent-brand-text)'
+                          : 'var(--pnl-pos)',
+                    }}
+                  >
+                    {t('watch.screener.leaderShort')}
+                  </span>
+                ) : isTopRec ? (
+                  <span
+                    className="shrink-0 rounded px-1 font-sans text-[9px] font-semibold leading-[15px]"
+                    style={{
+                      backgroundColor: 'var(--accent-info-soft)',
+                      color: 'var(--accent-info)',
+                    }}
+                  >
+                    {t('watch.tabs.recTop')}
+                  </span>
+                ) : null}
+              </button>
 
               {canClose ? (
                 <button
@@ -519,11 +523,8 @@ export function WatchSymbolTabs({
                   aria-label={t('watch.tabs.closeAria', { symbol: shortTicker(sym) })}
                   title={t('watch.tabs.closeTitle')}
                   onMouseDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onCloseTab(sym);
-                  }}
-                  className="ml-0.5 grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[5px] transition-colors duration-150 hover:bg-[var(--candle-bear-soft)] hover:text-[var(--pnl-neg)]"
+                  onClick={() => onCloseTab(sym)}
+                  className="ml-1 grid h-[22px] w-[22px] shrink-0 place-items-center rounded-[5px] transition-colors duration-150 hover:bg-[var(--candle-bear-soft)] hover:text-[var(--pnl-neg)]"
                   style={{
                     color: active ? 'var(--text-secondary)' : 'var(--text-muted)',
                   }}
