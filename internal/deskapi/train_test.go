@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ArchdevilForge/kairos/internal/cache"
@@ -228,5 +230,114 @@ func TestTrainAPIEndToEnd(t *testing.T) {
 	}, &ndCommitted)
 	if ndCommitted.ProcessPreReveal == nil || !ndCommitted.ProcessPreReveal.P0Failed {
 		t.Fatalf("expected P0Failed on negative risk + empty stop_basis, got %+v", ndCommitted.ProcessPreReveal)
+	}
+}
+
+func TestTrainAPIPackIDValidationAndErrorSanitization(t *testing.T) {
+	store, err := cache.Open(filepath.Join(t.TempDir(), "desk-train-sec.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	rootDir := t.TempDir()
+	packsDir := filepath.Join(rootDir, "packs")
+	ps := trainer.NewPackStore(packsDir)
+
+	srv := deskapi.NewServer(nil, store, "tok")
+	defer srv.Close()
+	svc := trainer.NewService(ps, store)
+	srv.SetTrainerService(svc)
+
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	postExpectError := func(path string, body any, wantStatus int) map[string]any {
+		t.Helper()
+		b, _ := json.Marshal(body)
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+path, bytes.NewReader(b))
+		req.Header.Set("Authorization", "Bearer tok")
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode != wantStatus {
+			t.Fatalf("POST %s -> status %d, want %d", path, resp.StatusCode, wantStatus)
+		}
+		var errBody map[string]any
+		if err := json.NewDecoder(resp.Body).Decode(&errBody); err != nil {
+			t.Fatal(err)
+		}
+		return errBody
+	}
+
+	traversalIDs := []string{"../escape", `..\escape`, "/tmp/abs", "nested/id", "..", ".hidden"}
+	for _, bad := range traversalIDs {
+		bootErr := postExpectError("/api/v1/train/packs/bootstrap", map[string]string{
+			"pack_id": bad,
+			"source":  "bybit",
+		}, http.StatusBadRequest)
+		msg, _ := bootErr["error"].(string)
+		if msg != "invalid pack_id" {
+			t.Fatalf("bootstrap(%q) error = %q, want %q", bad, msg, "invalid pack_id")
+		}
+		if strings.Contains(msg, rootDir) || strings.Contains(msg, packsDir) {
+			t.Fatalf("bootstrap(%q) leaked host path in error: %q", bad, msg)
+		}
+
+		sessErr := postExpectError("/api/v1/train/session", trainer.SessionConfig{
+			PackID: bad,
+			Mode:   trainer.DrillModeKairos,
+		}, http.StatusBadRequest)
+		sMsg, _ := sessErr["error"].(string)
+		if sMsg != "invalid pack_id" {
+			t.Fatalf("session(%q) error = %q, want %q", bad, sMsg, "invalid pack_id")
+		}
+		if strings.Contains(sMsg, rootDir) || strings.Contains(sMsg, packsDir) {
+			t.Fatalf("session(%q) leaked host path in error: %q", bad, sMsg)
+		}
+	}
+
+	// Missing valid pack must return HTTP 400 with a safe message that omits host paths.
+	missingErr := postExpectError("/api/v1/train/session", trainer.SessionConfig{
+		PackID: "nonexistent-pack-v1",
+		Mode:   trainer.DrillModeKairos,
+	}, http.StatusBadRequest)
+	mMsg, _ := missingErr["error"].(string)
+	if mMsg != "training pack not found" {
+		t.Fatalf("missing pack error = %q, want %q", mMsg, "training pack not found")
+	}
+	if strings.Contains(mMsg, rootDir) || strings.Contains(mMsg, packsDir) || strings.Contains(mMsg, "scenarios.jsonl.gz") {
+		t.Fatalf("missing pack error leaked filesystem details: %q", mMsg)
+	}
+
+	// ListPacks failure (BaseDir is a regular file, causing *fs.PathError) must not leak host paths.
+	notADir := filepath.Join(rootDir, "not-a-dir")
+	if err := os.WriteFile(notADir, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv.SetTrainerService(trainer.NewService(trainer.NewPackStore(notADir), store))
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/v1/train/packs", nil)
+	req.Header.Set("Authorization", "Bearer tok")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusInternalServerError {
+		t.Fatalf("GET /api/v1/train/packs -> status %d, want 500", resp.StatusCode)
+	}
+	var listErr map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&listErr); err != nil {
+		t.Fatal(err)
+	}
+	lMsg, _ := listErr["error"].(string)
+	if lMsg != "failed to list training packs" {
+		t.Fatalf("list packs error = %q, want %q", lMsg, "failed to list training packs")
+	}
+	if strings.Contains(lMsg, rootDir) || strings.Contains(lMsg, notADir) {
+		t.Fatalf("list packs error leaked host path: %q", lMsg)
 	}
 }
