@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,20 +26,79 @@ type DingTalkClient struct {
 	httpClient *http.Client
 }
 
-// NewDingTalkClient builds a client. webhookURL is required; secret enables 加签.
+// NewDingTalkClient builds a client. webhookURL is required and must be an
+// https:// URL with a non-empty host and no embedded userinfo; secret enables 加签.
 func NewDingTalkClient(webhookURL, secret string) (*DingTalkClient, error) {
 	webhookURL = strings.TrimSpace(webhookURL)
 	if webhookURL == "" {
 		return nil, fmt.Errorf("DINGTALK_WEBHOOK_URL is required")
 	}
-	if _, err := url.ParseRequestURI(webhookURL); err != nil {
-		return nil, fmt.Errorf("invalid DINGTALK_WEBHOOK_URL: %w", err)
+	u, err := url.Parse(webhookURL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid DINGTALK_WEBHOOK_URL: %w", sanitizeURLError(err))
+	}
+	if u.Scheme != "https" {
+		return nil, fmt.Errorf("invalid DINGTALK_WEBHOOK_URL: scheme must be https")
+	}
+	if u.Hostname() == "" {
+		return nil, fmt.Errorf("invalid DINGTALK_WEBHOOK_URL: host is required")
+	}
+	if u.User != nil {
+		return nil, fmt.Errorf("invalid DINGTALK_WEBHOOK_URL: userinfo is not allowed")
 	}
 	return &DingTalkClient{
 		webhookURL: webhookURL,
 		secret:     strings.TrimSpace(secret),
-		httpClient: &http.Client{Timeout: 10 * time.Second},
+		httpClient: &http.Client{
+			Timeout:       10 * time.Second,
+			CheckRedirect: noRedirect,
+		},
 	}, nil
+}
+
+// SetHTTPClient replaces the underlying HTTP client while preserving redirect
+// blocking so webhook credentials are never forwarded on 3xx responses.
+func (d *DingTalkClient) SetHTTPClient(client *http.Client) {
+	if d == nil || client == nil {
+		return
+	}
+	cloned := *client
+	if cloned.Timeout == 0 {
+		cloned.Timeout = 10 * time.Second
+	}
+	cloned.CheckRedirect = noRedirect
+	d.httpClient = &cloned
+}
+
+func noRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+func sanitizeWebhookURL(rawURL string) string {
+	if rawURL == "" {
+		return ""
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme == "" || u.Hostname() == "" {
+		return "[redacted]"
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	u.RawFragment = ""
+	return u.String()
+}
+
+func sanitizeURLError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return fmt.Errorf("%s %q: %w", urlErr.Op, sanitizeWebhookURL(urlErr.URL), sanitizeURLError(urlErr.Err))
+	}
+	return err
 }
 
 // IsConfigured reports whether a webhook is present.
@@ -83,16 +143,16 @@ func (d *DingTalkClient) sendMarkdown(ctx context.Context, title, text string) e
 	}
 	endpoint, err := d.signedURL()
 	if err != nil {
-		return err
+		return sanitizeURLError(err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return sanitizeURLError(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := d.httpClient.Do(req)
 	if err != nil {
-		return err
+		return sanitizeURLError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))

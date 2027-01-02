@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 	"net/url"
@@ -205,7 +204,11 @@ func (c *BinanceAccountClient) signedGet(ctx context.Context, path string, param
 		if err != nil {
 			return nil, fmt.Errorf("binance %s: %w", path, err)
 		}
-		body, readErr := io.ReadAll(resp.Body)
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			_ = resp.Body.Close()
+			return nil, fmt.Errorf("binance %s: http %d: unexpected redirect", path, resp.StatusCode)
+		}
+		body, readErr := readBoundedBody(resp.Body, defaultHTTPBodyLimitBytes)
 		_ = resp.Body.Close()
 		if readErr != nil {
 			return nil, fmt.Errorf("binance %s read: %w", path, readErr)
@@ -223,7 +226,10 @@ func (c *BinanceAccountClient) signedGet(ctx context.Context, path string, param
 				c.syncServerTime(ctx)
 				continue
 			}
-			return nil, fmt.Errorf("binance %s: code=%d msg=%s", path, apiErr.Code, apiErr.Msg)
+			return nil, fmt.Errorf("binance %s: code=%d msg=%s", path, apiErr.Code, truncateErrorSnippet(apiErr.Msg))
+		}
+		if snippet := truncateErrorSnippet(string(body)); snippet != "" {
+			return nil, fmt.Errorf("binance %s: http %d: %s", path, resp.StatusCode, snippet)
 		}
 		return nil, fmt.Errorf("binance %s: http %d", path, resp.StatusCode)
 	}
@@ -465,8 +471,9 @@ func (c *BinanceAccountClient) SyncToCache(
 
 	for _, fetchErr := range []error{acctErr, risksErr, incomeErr} {
 		if fetchErr != nil {
-			_ = store.SetExchangeMeta(ctx, ex, "sync_error", fetchErr.Error())
-			_ = store.SetAccountMeta(ctx, "sync_error", fetchErr.Error())
+			syncErr := truncateErrorSnippet(fetchErr.Error())
+			_ = store.SetExchangeMeta(ctx, ex, "sync_error", syncErr)
+			_ = store.SetAccountMeta(ctx, "sync_error", syncErr)
 			return nil, fetchErr
 		}
 	}
