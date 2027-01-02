@@ -666,7 +666,7 @@ func (s *Server) fetchOHLCVDedup(
 }
 
 func (s *Server) persistKlinesAsync(source, sym, tf string, candles []types.Candle) {
-	if s.cache == nil || len(candles) == 0 || s.bgCtx.Err() != nil {
+	if s.cache == nil || len(candles) == 0 || s.bgCtx == nil || s.bgCtx.Err() != nil {
 		return
 	}
 	cp := make([]types.Candle, len(candles))
@@ -674,9 +674,11 @@ func (s *Server) persistKlinesAsync(source, sym, tf string, candles []types.Cand
 	s.bgWG.Add(1)
 	go func() {
 		defer s.bgWG.Done()
-		bgCtx, cancel := context.WithTimeout(s.bgCtx, 5*time.Second)
+		// Preserve already-admitted writes across shutdown so Close()'s bgWG.Wait()
+		// drains pending SQLite persistence cleanly without aborting mid-write.
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(s.bgCtx), 5*time.Second)
 		defer cancel()
-		_ = s.cache.UpsertKlines(bgCtx, sym, tf, source, cp)
+		_ = s.cache.UpsertKlines(writeCtx, sym, tf, source, cp)
 	}()
 }
 
@@ -845,6 +847,9 @@ func (s *Server) loadHistWindowForSource(
 
 	var cached []types.Candle
 	if s.cache != nil {
+		if s.onHistGetKlines != nil {
+			s.onHistGetKlines()
+		}
 		cached, _ = s.cache.GetKlinesForSource(ctx, sym, tf, source, limit, beforeTS)
 		cached = copyCandlesBefore(cached, beforeTS)
 	}
@@ -878,24 +883,13 @@ func (s *Server) loadHistWindowForSource(
 			s.markKeyFetched(histKey)
 		}
 		if err == nil && len(fetched) > 0 {
-			if s.cache != nil {
-				_ = s.cache.UpsertKlines(ctx, sym, tf, source, fetched)
-				if reloaded, rErr := s.cache.GetKlinesForSource(ctx, sym, tf, source, limit, beforeTS); rErr == nil && len(reloaded) > 0 {
-					reloaded = copyCandlesBefore(reloaded, beforeTS)
-					if s.histMem != nil {
-						s.histMem.put(source, sym, tf, limit, beforeTS, reloaded)
-					}
-					return reloaded, true
-				}
+			fetchedBefore := copyCandlesBefore(fetched, beforeTS)
+			merged := mergeCandlesAscending(cached, fetchedBefore, limit)
+			if s.histMem != nil && len(merged) > 0 {
+				s.histMem.put(source, sym, tf, limit, beforeTS, merged)
 			}
-			filtered := copyCandlesBefore(fetched, beforeTS)
-			if limit > 0 && len(filtered) > limit {
-				filtered = filtered[len(filtered)-limit:]
-			}
-			if s.histMem != nil && len(filtered) > 0 {
-				s.histMem.put(source, sym, tf, limit, beforeTS, filtered)
-			}
-			return filtered, len(filtered) > 0
+			s.persistKlinesAsync(source, sym, tf, fetched)
+			return merged, len(merged) > 0
 		}
 	}
 

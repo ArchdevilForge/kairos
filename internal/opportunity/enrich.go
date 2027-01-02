@@ -8,7 +8,10 @@ import (
 	"github.com/ArchdevilForge/kairos/internal/cycle"
 	"github.com/ArchdevilForge/kairos/internal/ranker"
 	"github.com/ArchdevilForge/kairos/internal/types"
+	"golang.org/x/sync/errgroup"
 )
+
+const defaultEnrichMaxConcurrency = 6
 
 // OHLCVFetcher is the exchange surface needed for cycle enrichment.
 type OHLCVFetcher interface {
@@ -137,11 +140,129 @@ func (s *Service) EnrichAndEvaluate(ctx context.Context, req EnrichRequest) (Eva
 	fetchCtx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 	defer cancel()
 
-	marketCycle, err := s.buildSymbolCycle(fetchCtx, req.Fetcher, cfg.MarketSymbol, cfg)
+	// Cap total concurrent exchange REST requests across timeframes and candidates.
+	sem := make(chan struct{}, defaultEnrichMaxConcurrency)
+
+	marketCycle, _, err := s.buildSymbolCycleWithSem(fetchCtx, req.Fetcher, cfg.MarketSymbol, cfg, sem)
 	if err != nil {
 		s.log.Warn("market cycle fetch failed", "error", err, "symbol", cfg.MarketSymbol)
 		return empty, fmt.Errorf("market cycle: %w", err)
 	}
+
+	pulseAt := int64(req.Event.Timestamp)
+	if pulseAt > 1_000_000_000_000 {
+		pulseAt = pulseAt / 1000
+	}
+	median := 0.0
+	if len(softInputs) > 0 {
+		median = softInputs[0].MarketMedianChange
+	}
+
+	type candidateOutcome struct {
+		hasCycle  bool
+		symCycle  types.CycleMap
+		ready     bool
+		rankInput ranker.Input
+		entry     float64
+		stop      float64
+		inval     []string
+		trigAt    int64
+	}
+
+	outcomes := make([]candidateOutcome, len(orderedSyms))
+	var candGroup errgroup.Group
+	for idx, sym := range orderedSyms {
+		idx, sym := idx, sym
+		candGroup.Go(func() error {
+			base := bySoft[sym]
+			symCycle, candles5m, err := s.buildSymbolCycleWithSem(fetchCtx, req.Fetcher, sym, cfg, sem)
+			if err != nil {
+				s.log.Warn("symbol cycle fetch failed", "symbol", sym, "error", err)
+				return nil
+			}
+			out := candidateOutcome{
+				hasCycle: true,
+				symCycle: symCycle,
+			}
+
+			// Reuse already-fetched closed 5m bars from buildSymbolCycle when present;
+			// only fetch 5m separately if custom Timeframes omitted "5m".
+			if len(candles5m) == 0 {
+				raw5m, err := fetchOHLCVBounded(fetchCtx, req.Fetcher, sym, "5m", cfg.BarLimit, 0, sem)
+				if err != nil || len(raw5m) < 30 {
+					s.log.Warn("trigger bars missing", "symbol", sym, "error", err)
+					outcomes[idx] = out
+					return nil
+				}
+				candles5m = raw5m[:len(raw5m)-1]
+			} else if len(candles5m) < 29 {
+				s.log.Warn("trigger bars missing", "symbol", sym, "bars", len(candles5m))
+				outcomes[idx] = out
+				return nil
+			}
+
+			trig := DetectPullbackTrigger(dir, candles5m, TriggerOpts{
+				MinRestartAt:             pulseAt,
+				MinPullbackAt:            pulseAt,
+				RequireInSessionPullback: cfg.RequireInSessionPullback,
+			})
+			if !trig.OK {
+				s.log.Info("pullback trigger not matched", "symbol", sym, "failures", trig.Failures)
+				outcomes[idx] = out
+				return nil
+			}
+
+			// measure quote volume proxy from recent 5m notional
+			qVol := measureQuoteVolume(candles5m)
+			liqOK := qVol >= cfg.MinQuoteVol
+
+			in := ranker.Input{
+				Symbol:             sym,
+				ChangePct:          base.ChangePct,
+				MarketMedianChange: median,
+				BTCChange:          base.BTCChange,
+				BTCChangeSet:       base.BTCChangeSet,
+				QuoteVolume:        qVol,
+				MinLiquidity:       cfg.MinQuoteVol,
+				DataOK:             true,
+				LiquidityMeasured:  true,
+				LiquidityOK:        liqOK,
+				SpreadMeasured:     cfg.AssumeSpreadOK,
+				SpreadOK:           cfg.AssumeSpreadOK,
+				PullbackMeasured:   dir != types.CycleDirectionDown,
+				PullbackDepthPct:   trig.PullbackDepthPct,
+				ReboundMeasured:    dir == types.CycleDirectionDown,
+				ReboundPct:         trig.ReboundPct,
+				RoomMeasured:       true,
+				RoomUpPct:          0,
+				RoomDownPct:        0,
+			}
+			if n, ok := symCycle.Nodes["1d"]; ok {
+				in.RoomUpPct = n.RoomUpPct
+				in.RoomDownPct = n.RoomDownPct
+			}
+			if !liqOK {
+				s.log.Info("liquidity fail closed", "symbol", sym, "quote_vol", qVol)
+				outcomes[idx] = out
+				return nil
+			}
+			if !in.SpreadMeasured {
+				s.log.Info("spread unmeasured fail closed", "symbol", sym)
+				outcomes[idx] = out
+				return nil
+			}
+
+			out.ready = true
+			out.rankInput = in
+			out.entry = trig.Entry
+			out.stop = trig.Stop
+			out.inval = trig.Invalidations
+			out.trigAt = trig.EntryTriggeredAt
+			outcomes[idx] = out
+			return nil
+		})
+	}
+	_ = candGroup.Wait()
 
 	symbolCycles := map[string]types.CycleMap{}
 	invalidations := map[string][]string{}
@@ -150,86 +271,21 @@ func (s *Service) EnrichAndEvaluate(ctx context.Context, req EnrichRequest) (Eva
 	stopPx := map[string]float64{}
 	triggeredAt := map[string]int64{}
 	rankInputs := make([]ranker.Input, 0, len(orderedSyms))
-	median := 0.0
-	if len(softInputs) > 0 {
-		median = softInputs[0].MarketMedianChange
-	}
 
-	for _, sym := range orderedSyms {
-		base := bySoft[sym]
-		symCycle, err := s.buildSymbolCycle(fetchCtx, req.Fetcher, sym, cfg)
-		if err != nil {
-			s.log.Warn("symbol cycle fetch failed", "symbol", sym, "error", err)
+	for idx, sym := range orderedSyms {
+		out := outcomes[idx]
+		if out.hasCycle {
+			symbolCycles[sym] = out.symCycle
+		}
+		if !out.ready {
 			continue
 		}
-		symbolCycles[sym] = symCycle
-
-		candles5m, err := req.Fetcher.FetchOHLCV(fetchCtx, sym, "5m", cfg.BarLimit, 0)
-		if err != nil || len(candles5m) < 30 {
-			s.log.Warn("trigger bars missing", "symbol", sym, "error", err)
-			continue
-		}
-		// closed bars only
-		candles5m = candles5m[:len(candles5m)-1]
-
-		pulseAt := int64(req.Event.Timestamp)
-		if pulseAt > 1_000_000_000_000 {
-			pulseAt = pulseAt / 1000
-		}
-		trig := DetectPullbackTrigger(dir, candles5m, TriggerOpts{
-			MinRestartAt:             pulseAt,
-			MinPullbackAt:            pulseAt,
-			RequireInSessionPullback: cfg.RequireInSessionPullback,
-		})
-		if !trig.OK {
-			s.log.Info("pullback trigger not matched", "symbol", sym, "failures", trig.Failures)
-			continue
-		}
-
-		// measure quote volume proxy from recent 5m notional
-		qVol := measureQuoteVolume(candles5m)
-		liqOK := qVol >= cfg.MinQuoteVol
-
-		in := ranker.Input{
-			Symbol:             sym,
-			ChangePct:          base.ChangePct,
-			MarketMedianChange: median,
-			BTCChange:          base.BTCChange,
-			BTCChangeSet:       base.BTCChangeSet,
-			QuoteVolume:        qVol,
-			MinLiquidity:       cfg.MinQuoteVol,
-			DataOK:             true,
-			LiquidityMeasured:  true,
-			LiquidityOK:        liqOK,
-			SpreadMeasured:     cfg.AssumeSpreadOK,
-			SpreadOK:           cfg.AssumeSpreadOK,
-			PullbackMeasured:   dir != types.CycleDirectionDown,
-			PullbackDepthPct:   trig.PullbackDepthPct,
-			ReboundMeasured:    dir == types.CycleDirectionDown,
-			ReboundPct:         trig.ReboundPct,
-			RoomMeasured:       true,
-			RoomUpPct:          0,
-			RoomDownPct:        0,
-		}
-		if n, ok := symCycle.Nodes["1d"]; ok {
-			in.RoomUpPct = n.RoomUpPct
-			in.RoomDownPct = n.RoomDownPct
-		}
-		if !liqOK {
-			s.log.Info("liquidity fail closed", "symbol", sym, "quote_vol", qVol)
-			continue
-		}
-		if !in.SpreadMeasured {
-			s.log.Info("spread unmeasured fail closed", "symbol", sym)
-			continue
-		}
-
-		entryPx[sym] = trig.Entry
-		stopPx[sym] = trig.Stop
-		invalidations[sym] = trig.Invalidations
+		entryPx[sym] = out.entry
+		stopPx[sym] = out.stop
+		invalidations[sym] = out.inval
 		structureOK[sym] = true
-		triggeredAt[sym] = trig.EntryTriggeredAt
-		rankInputs = append(rankInputs, in)
+		triggeredAt[sym] = out.trigAt
+		rankInputs = append(rankInputs, out.rankInput)
 	}
 
 	if len(rankInputs) == 0 {
@@ -282,50 +338,103 @@ func measureQuoteVolume(candles []types.Candle) float64 {
 	return sum * (24.0 / (float64(n) * 5.0 / 60.0))
 }
 
+func fetchOHLCVBounded(
+	ctx context.Context,
+	fetch OHLCVFetcher,
+	symbol, tf string,
+	limit int,
+	beforeMs int64,
+	sem chan struct{},
+) ([]types.Candle, error) {
+	if sem != nil {
+		select {
+		case sem <- struct{}{}:
+			defer func() { <-sem }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return fetch.FetchOHLCV(ctx, symbol, tf, limit, beforeMs)
+}
+
 // buildSymbolCycle is a Service method so CycleService hysteresis is not shared via globals.
-func (s *Service) buildSymbolCycle(ctx context.Context, fetch OHLCVFetcher, symbol string, cfg EnrichConfig) (types.CycleMap, error) {
-	var series []cycle.Series
-	var asOf int64
-	for _, tf := range cfg.Timeframes {
-		candles, err := fetch.FetchOHLCV(ctx, symbol, tf, cfg.BarLimit, 0)
-		if err != nil {
-			return types.CycleMap{}, fmt.Errorf("%s %s: %w", symbol, tf, err)
-		}
-		if len(candles) < 41 {
-			return types.CycleMap{}, fmt.Errorf("%s %s: need >=41 bars got %d", symbol, tf, len(candles))
-		}
-		// drop potentially forming last bar
-		candles = candles[:len(candles)-1]
-		closes := make([]float64, len(candles))
-		highs := make([]float64, len(candles))
-		lows := make([]float64, len(candles))
-		vols := make([]float64, len(candles))
-		for i, c := range candles {
-			closes[i], highs[i], lows[i], vols[i] = c.Close, c.High, c.Low, c.Volume
-		}
-		last := candles[len(candles)-1]
-		openTS := normTS(last.Timestamp)
-		closeTS := barCloseUnix(openTS, tf)
-		if closeTS > asOf {
-			asOf = closeTS
-		}
-		series = append(series, cycle.Series{
-			Timeframe:        tf,
-			Role:             roleForTimeframe(tf),
-			LastBarUnix:      openTS,
-			LastBarCloseUnix: closeTS,
-			Closes:           closes,
-			Highs:            highs,
-			Lows:             lows,
-			Volumes:          vols,
+func (s *Service) buildSymbolCycle(ctx context.Context, fetch OHLCVFetcher, symbol string, cfg EnrichConfig) (types.CycleMap, []types.Candle, error) {
+	return s.buildSymbolCycleWithSem(ctx, fetch, symbol, cfg, nil)
+}
+
+func (s *Service) buildSymbolCycleWithSem(
+	ctx context.Context,
+	fetch OHLCVFetcher,
+	symbol string,
+	cfg EnrichConfig,
+	sem chan struct{},
+) (types.CycleMap, []types.Candle, error) {
+	series := make([]cycle.Series, len(cfg.Timeframes))
+	closeTSs := make([]int64, len(cfg.Timeframes))
+	closedByTF := make([][]types.Candle, len(cfg.Timeframes))
+
+	g, gctx := errgroup.WithContext(ctx)
+	if sem == nil {
+		g.SetLimit(defaultEnrichMaxConcurrency)
+	}
+	for i, tf := range cfg.Timeframes {
+		i, tf := i, tf
+		g.Go(func() error {
+			candles, err := fetchOHLCVBounded(gctx, fetch, symbol, tf, cfg.BarLimit, 0, sem)
+			if err != nil {
+				return fmt.Errorf("%s %s: %w", symbol, tf, err)
+			}
+			if len(candles) < 41 {
+				return fmt.Errorf("%s %s: need >=41 bars got %d", symbol, tf, len(candles))
+			}
+			// drop potentially forming last bar
+			candles = candles[:len(candles)-1]
+			closes := make([]float64, len(candles))
+			highs := make([]float64, len(candles))
+			lows := make([]float64, len(candles))
+			vols := make([]float64, len(candles))
+			for j, c := range candles {
+				closes[j], highs[j], lows[j], vols[j] = c.Close, c.High, c.Low, c.Volume
+			}
+			last := candles[len(candles)-1]
+			openTS := normTS(last.Timestamp)
+			closeTS := barCloseUnix(openTS, tf)
+			closeTSs[i] = closeTS
+			closedByTF[i] = candles
+			series[i] = cycle.Series{
+				Timeframe:        tf,
+				Role:             roleForTimeframe(tf),
+				LastBarUnix:      openTS,
+				LastBarCloseUnix: closeTS,
+				Closes:           closes,
+				Highs:            highs,
+				Lows:             lows,
+				Volumes:          vols,
+			}
+			return nil
 		})
 	}
+	if err := g.Wait(); err != nil {
+		return types.CycleMap{}, nil, err
+	}
+
+	var asOf int64
+	var closed5m []types.Candle
+	for i, tf := range cfg.Timeframes {
+		if closeTSs[i] > asOf {
+			asOf = closeTSs[i]
+		}
+		if tf == "5m" {
+			closed5m = closedByTF[i]
+		}
+	}
+
 	// legacy climate unknown — do not invent summer
 	var legacy types.MarketPhase
 	if s != nil && s.cycles != nil {
-		return s.cycles.Map(symbol, asOf, legacy, series), nil
+		return s.cycles.Map(symbol, asOf, legacy, series), closed5m, nil
 	}
-	return cycle.MapStateless(symbol, asOf, legacy, series), nil
+	return cycle.MapStateless(symbol, asOf, legacy, series), closed5m, nil
 }
 
 // barCloseUnix assumes exchange timestamps are bar *open* times.

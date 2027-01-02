@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -121,14 +123,40 @@ type TraderRecordsResult struct {
 var (
 	traderListCacheMu sync.Mutex
 	traderListCache   = make(map[string]cachedTraderList)
+	traderListSF      singleflight.Group
 
 	hlLeaderMu        sync.Mutex
 	hlLeaderRows      []TraderProfile
 	hlLeaderFetchedAt time.Time
+	hlLeaderSF        singleflight.Group
 
 	traderRecordsMu    sync.Mutex
 	traderRecordsCache = make(map[string]cachedTraderRecords)
+
+	traderHTTPClientMu       sync.RWMutex
+	traderHTTPClientOverride *http.Client
 )
+
+func traderHTTPClient() *http.Client {
+	traderHTTPClientMu.RLock()
+	cli := traderHTTPClientOverride
+	traderHTTPClientMu.RUnlock()
+	if cli != nil {
+		return cli
+	}
+	return newHTTPClient()
+}
+
+func cloneTraderListResult(res TraderListResult) TraderListResult {
+	out := res
+	if res.Traders != nil {
+		out.Traders = append([]TraderProfile(nil), res.Traders...)
+	}
+	if res.Warnings != nil {
+		out.Warnings = append([]string(nil), res.Warnings...)
+	}
+	return out
+}
 
 type cachedTraderList struct {
 	res       TraderListResult
@@ -161,6 +189,9 @@ func fetchPublicTraders(
 	limit int,
 	forceRefresh bool,
 ) (TraderListResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	normSrc := normalizeTraderSource(source)
 	if normSrc == "" {
 		normSrc = "all"
@@ -181,97 +212,129 @@ func fetchPublicTraders(
 	if !forceRefresh {
 		traderListCacheMu.Lock()
 		if ent, ok := traderListCache[cacheKey]; ok && time.Since(ent.fetchedAt) < traderListCacheTTL {
-			res := ent.res
+			res := cloneTraderListResult(ent.res)
 			traderListCacheMu.Unlock()
 			return res, nil
 		}
 		traderListCacheMu.Unlock()
 	}
 
-	var (
-		allTraders []TraderProfile
-		warnings   []string
-		mu         sync.Mutex
-		wg         sync.WaitGroup
-	)
+	sfKey := cacheKey
+	if forceRefresh {
+		sfKey = "fresh|" + cacheKey
+	}
 
-	addSource := func(srcName string, fn func() ([]TraderProfile, error)) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			list, err := fn()
-			mu.Lock()
-			defer mu.Unlock()
-			if err != nil {
-				warnings = append(warnings, fmt.Sprintf("%s: %v", srcName, err))
-				return
+	ch := traderListSF.DoChan(sfKey, func() (any, error) {
+		if !forceRefresh {
+			traderListCacheMu.Lock()
+			if ent, ok := traderListCache[cacheKey]; ok && time.Since(ent.fetchedAt) < traderListCacheTTL {
+				res := cloneTraderListResult(ent.res)
+				traderListCacheMu.Unlock()
+				return res, nil
 			}
-			allTraders = append(allTraders, list...)
-		}()
-	}
+			traderListCacheMu.Unlock()
+		}
 
-	if normSrc == "all" || normSrc == "binance" {
-		addSource("binance", func() ([]TraderProfile, error) {
-			c, cancel := context.WithTimeout(ctx, 10*time.Second)
-			defer cancel()
-			return fetchBinanceTraders(c, normSort, cleanQuery, page)
-		})
-	}
-	if normSrc == "all" || normSrc == "okx" {
-		addSource("okx", func() ([]TraderProfile, error) {
-			c, cancel := context.WithTimeout(ctx, 10*time.Second)
-			defer cancel()
-			return fetchOKXTraders(c, normSort, page)
-		})
-	}
-	if normSrc == "all" || normSrc == "hyperliquid" {
-		addSource("hyperliquid", func() ([]TraderProfile, error) {
-			c, cancel := context.WithTimeout(ctx, 14*time.Second)
-			defer cancel()
-			return fetchHyperliquidTraders(c)
-		})
-	}
-	wg.Wait()
+		// Detach shared fetch from any single caller's cancellation.
+		fetchCtx, cancel := context.WithTimeout(context.Background(), 16*time.Second)
+		defer cancel()
 
-	if cleanQuery != "" {
-		lq := strings.ToLower(cleanQuery)
-		filtered := make([]TraderProfile, 0, len(allTraders))
-		for _, t := range allTraders {
-			if strings.Contains(strings.ToLower(t.Nickname), lq) ||
-				strings.Contains(strings.ToLower(t.ExternalID), lq) {
-				filtered = append(filtered, t)
+		var (
+			allTraders []TraderProfile
+			warnings   []string
+			mu         sync.Mutex
+			wg         sync.WaitGroup
+		)
+
+		addSource := func(srcName string, fn func() ([]TraderProfile, error)) {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				list, err := fn()
+				mu.Lock()
+				defer mu.Unlock()
+				if err != nil {
+					warnings = append(warnings, fmt.Sprintf("%s: %v", srcName, err))
+					return
+				}
+				allTraders = append(allTraders, list...)
+			}()
+		}
+
+		if normSrc == "all" || normSrc == "binance" {
+			addSource("binance", func() ([]TraderProfile, error) {
+				c, cCancel := context.WithTimeout(fetchCtx, 10*time.Second)
+				defer cCancel()
+				return fetchBinanceTraders(c, normSort, cleanQuery, page)
+			})
+		}
+		if normSrc == "all" || normSrc == "okx" {
+			addSource("okx", func() ([]TraderProfile, error) {
+				c, cCancel := context.WithTimeout(fetchCtx, 10*time.Second)
+				defer cCancel()
+				return fetchOKXTraders(c, normSort, page)
+			})
+		}
+		if normSrc == "all" || normSrc == "hyperliquid" {
+			addSource("hyperliquid", func() ([]TraderProfile, error) {
+				c, cCancel := context.WithTimeout(fetchCtx, 14*time.Second)
+				defer cCancel()
+				return fetchHyperliquidTraders(c)
+			})
+		}
+		wg.Wait()
+
+		if cleanQuery != "" {
+			lq := strings.ToLower(cleanQuery)
+			filtered := make([]TraderProfile, 0, len(allTraders))
+			for _, t := range allTraders {
+				if strings.Contains(strings.ToLower(t.Nickname), lq) ||
+					strings.Contains(strings.ToLower(t.ExternalID), lq) {
+					filtered = append(filtered, t)
+				}
 			}
+			allTraders = filtered
 		}
-		allTraders = filtered
-	}
 
-	SortTraderProfiles(allTraders, normSort)
-	total := len(allTraders)
-	if len(allTraders) > limit {
-		allTraders = allTraders[:limit]
-	}
-
-	res := TraderListResult{
-		Traders:   allTraders,
-		Total:     total,
-		Source:    normSrc,
-		Warnings:  warnings,
-		FetchedAt: time.Now().Unix(),
-	}
-
-	if len(res.Traders) > 0 {
-		traderListCacheMu.Lock()
-		if len(traderListCache) > 32 {
-			clear(traderListCache)
+		SortTraderProfiles(allTraders, normSort)
+		total := len(allTraders)
+		if len(allTraders) > limit {
+			allTraders = allTraders[:limit]
 		}
-		traderListCache[cacheKey] = cachedTraderList{res: res, fetchedAt: time.Now()}
-		traderListCacheMu.Unlock()
-	}
 
-	if len(res.Traders) == 0 && len(warnings) > 0 && cleanQuery == "" {
-		return res, fmt.Errorf("%s", strings.Join(warnings, "; "))
+		res := TraderListResult{
+			Traders:   allTraders,
+			Total:     total,
+			Source:    normSrc,
+			Warnings:  warnings,
+			FetchedAt: time.Now().Unix(),
+		}
+
+		if len(res.Traders) > 0 {
+			traderListCacheMu.Lock()
+			if len(traderListCache) > 32 {
+				clear(traderListCache)
+			}
+			traderListCache[cacheKey] = cachedTraderList{res: cloneTraderListResult(res), fetchedAt: time.Now()}
+			traderListCacheMu.Unlock()
+		}
+
+		if len(res.Traders) == 0 && len(warnings) > 0 && cleanQuery == "" {
+			return res, fmt.Errorf("%s", strings.Join(warnings, "; "))
+		}
+		return res, nil
+	})
+
+	select {
+	case <-ctx.Done():
+		return TraderListResult{}, ctx.Err()
+	case r := <-ch:
+		var out TraderListResult
+		if val, ok := r.Val.(TraderListResult); ok {
+			out = cloneTraderListResult(val)
+		}
+		return out, r.Err
 	}
-	return res, nil
 }
 
 // FetchPublicTraderRecords loads closed/partial delivery orders and live positions for one public trader.
@@ -506,7 +569,7 @@ func doTraderHTTP(ctx context.Context, method, url string, body any) ([]byte, er
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	cli := newHTTPClient()
+	cli := traderHTTPClient()
 	resp, err := cli.Do(req)
 	if err != nil {
 		return nil, err
@@ -1069,6 +1132,9 @@ func fetchOKXTraderRecords(ctx context.Context, uniqueCode, traderName string) (
 // --- Hyperliquid On-Chain Perpetuals ---
 
 func fetchHyperliquidTraders(ctx context.Context) ([]TraderProfile, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	hlLeaderMu.Lock()
 	if len(hlLeaderRows) > 0 && time.Since(hlLeaderFetchedAt) < hlLeaderboardCacheTTL {
 		out := append([]TraderProfile(nil), hlLeaderRows...)
@@ -1077,130 +1143,155 @@ func fetchHyperliquidTraders(ctx context.Context) ([]TraderProfile, error) {
 	}
 	hlLeaderMu.Unlock()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, hyperliquidLeaderURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", traderBrowserUA)
-	cli := newHTTPClient()
-	resp, err := cli.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		return nil, fmt.Errorf("hyperliquid leaderboard http %d: unexpected redirect", resp.StatusCode)
-	}
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("hyperliquid leaderboard http %d", resp.StatusCode)
-	}
+	ch := hlLeaderSF.DoChan("hyperliquid_leaderboard", func() (any, error) {
+		hlLeaderMu.Lock()
+		if len(hlLeaderRows) > 0 && time.Since(hlLeaderFetchedAt) < hlLeaderboardCacheTTL {
+			out := append([]TraderProfile(nil), hlLeaderRows...)
+			hlLeaderMu.Unlock()
+			return out, nil
+		}
+		hlLeaderMu.Unlock()
 
-	// Stream leaderboardRows array lazily; closing after defaultHLCollectTarget avoids buffering 38MB+.
-	dec := json.NewDecoder(resp.Body)
-	tok, err := dec.Token()
-	if err != nil || tok != json.Delim('{') {
-		return nil, fmt.Errorf("hyperliquid leaderboard malformed root")
-	}
+		// Detach shared leaderboard stream from any single caller's cancellation.
+		fetchCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
 
-	foundArray := false
-	for dec.More() {
-		kTok, err := dec.Token()
+		req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, hyperliquidLeaderURL, nil)
 		if err != nil {
 			return nil, err
 		}
-		key, _ := kTok.(string)
-		if key == "leaderboardRows" {
-			openBracket, err := dec.Token()
-			if err != nil || openBracket != json.Delim('[') {
-				return nil, fmt.Errorf("hyperliquid leaderboardRows not array")
-			}
-			foundArray = true
-			break
-		}
-		var skip any
-		if err := dec.Decode(&skip); err != nil {
+		req.Header.Set("User-Agent", traderBrowserUA)
+		cli := traderHTTPClient()
+		resp, err := cli.Do(req)
+		if err != nil {
 			return nil, err
 		}
-	}
-	if !foundArray {
-		return nil, fmt.Errorf("hyperliquid leaderboardRows missing")
-	}
+		defer func() { _ = resp.Body.Close() }()
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			return nil, fmt.Errorf("hyperliquid leaderboard http %d: unexpected redirect", resp.StatusCode)
+		}
+		if resp.StatusCode >= 400 {
+			return nil, fmt.Errorf("hyperliquid leaderboard http %d", resp.StatusCode)
+		}
 
-	type rawHLRow struct {
-		EthAddress   string          `json:"ethAddress"`
-		DisplayName  string          `json:"displayName"`
-		AccountValue any             `json:"accountValue"`
-		Windows      json.RawMessage `json:"windowPerformances"`
-	}
+		// Stream leaderboardRows array lazily; closing after defaultHLCollectTarget avoids buffering 38MB+.
+		dec := json.NewDecoder(resp.Body)
+		tok, err := dec.Token()
+		if err != nil || tok != json.Delim('{') {
+			return nil, fmt.Errorf("hyperliquid leaderboard malformed root")
+		}
 
-	collected := make([]TraderProfile, 0, defaultHLCollectTarget)
-	scanned := 0
-	for dec.More() && len(collected) < defaultHLCollectTarget && scanned < defaultHLScanLimit {
-		scanned++
-		var row rawHLRow
-		if err := dec.Decode(&row); err != nil {
-			break
-		}
-		if row.EthAddress == "" {
-			continue
-		}
-		av := parseFlexFloat(row.AccountValue)
-		if av < 10000 {
-			continue
-		}
-		var wins [][]json.RawMessage
-		if json.Unmarshal(row.Windows, &wins) != nil {
-			continue
-		}
-		var monthPnL, monthROI, monthVlm float64
-		for _, pair := range wins {
-			if len(pair) != 2 {
-				continue
+		foundArray := false
+		for dec.More() {
+			kTok, err := dec.Token()
+			if err != nil {
+				return nil, err
 			}
-			var period string
-			if json.Unmarshal(pair[0], &period) != nil {
-				continue
-			}
-			if period == "month" {
-				var stats struct {
-					PnL any `json:"pnl"`
-					ROI any `json:"roi"`
-					Vlm any `json:"vlm"`
+			key, _ := kTok.(string)
+			if key == "leaderboardRows" {
+				openBracket, err := dec.Token()
+				if err != nil || openBracket != json.Delim('[') {
+					return nil, fmt.Errorf("hyperliquid leaderboardRows not array")
 				}
-				if json.Unmarshal(pair[1], &stats) == nil {
-					monthPnL = parseFlexFloat(stats.PnL)
-					monthROI = parseFlexFloat(stats.ROI) * 100.0
-					monthVlm = parseFlexFloat(stats.Vlm)
-				}
+				foundArray = true
 				break
 			}
+			var skip any
+			if err := dec.Decode(&skip); err != nil {
+				return nil, err
+			}
 		}
-		if monthVlm <= 10000 {
-			continue
+		if !foundArray {
+			return nil, fmt.Errorf("hyperliquid leaderboardRows missing")
 		}
-		nick := strings.TrimSpace(row.DisplayName)
-		if nick == "" {
-			nick = shortTraderName(row.EthAddress)
-		}
-		collected = append(collected, TraderProfile{
-			ID:           "hyperliquid:" + strings.ToLower(row.EthAddress),
-			Source:       "hyperliquid",
-			ExternalID:   strings.ToLower(row.EthAddress),
-			Nickname:     nick,
-			ROI30d:       monthROI,
-			PnL30d:       monthPnL,
-			AUM:          av,
-			AccountValue: av,
-		})
-	}
 
-	if len(collected) > 0 {
-		hlLeaderMu.Lock()
-		hlLeaderRows = collected
-		hlLeaderFetchedAt = time.Now()
-		hlLeaderMu.Unlock()
+		type rawHLRow struct {
+			EthAddress   string          `json:"ethAddress"`
+			DisplayName  string          `json:"displayName"`
+			AccountValue any             `json:"accountValue"`
+			Windows      json.RawMessage `json:"windowPerformances"`
+		}
+
+		collected := make([]TraderProfile, 0, defaultHLCollectTarget)
+		scanned := 0
+		for dec.More() && len(collected) < defaultHLCollectTarget && scanned < defaultHLScanLimit {
+			scanned++
+			var row rawHLRow
+			if err := dec.Decode(&row); err != nil {
+				break
+			}
+			if row.EthAddress == "" {
+				continue
+			}
+			av := parseFlexFloat(row.AccountValue)
+			if av < 10000 {
+				continue
+			}
+			var wins [][]json.RawMessage
+			if json.Unmarshal(row.Windows, &wins) != nil {
+				continue
+			}
+			var monthPnL, monthROI, monthVlm float64
+			for _, pair := range wins {
+				if len(pair) != 2 {
+					continue
+				}
+				var period string
+				if json.Unmarshal(pair[0], &period) != nil {
+					continue
+				}
+				if period == "month" {
+					var stats struct {
+						PnL any `json:"pnl"`
+						ROI any `json:"roi"`
+						Vlm any `json:"vlm"`
+					}
+					if json.Unmarshal(pair[1], &stats) == nil {
+						monthPnL = parseFlexFloat(stats.PnL)
+						monthROI = parseFlexFloat(stats.ROI) * 100.0
+						monthVlm = parseFlexFloat(stats.Vlm)
+					}
+					break
+				}
+			}
+			if monthVlm <= 10000 {
+				continue
+			}
+			nick := strings.TrimSpace(row.DisplayName)
+			if nick == "" {
+				nick = shortTraderName(row.EthAddress)
+			}
+			collected = append(collected, TraderProfile{
+				ID:           "hyperliquid:" + strings.ToLower(row.EthAddress),
+				Source:       "hyperliquid",
+				ExternalID:   strings.ToLower(row.EthAddress),
+				Nickname:     nick,
+				ROI30d:       monthROI,
+				PnL30d:       monthPnL,
+				AUM:          av,
+				AccountValue: av,
+			})
+		}
+
+		if len(collected) > 0 {
+			hlLeaderMu.Lock()
+			hlLeaderRows = append([]TraderProfile(nil), collected...)
+			hlLeaderFetchedAt = time.Now()
+			hlLeaderMu.Unlock()
+		}
+		return collected, nil
+	})
+
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case r := <-ch:
+		if r.Err != nil {
+			return nil, r.Err
+		}
+		rows, _ := r.Val.([]TraderProfile)
+		return append([]TraderProfile(nil), rows...), nil
 	}
-	return collected, nil
 }
 
 func fetchHyperliquidTraderRecords(ctx context.Context, addr, traderName string) (TraderRecordsResult, error) {

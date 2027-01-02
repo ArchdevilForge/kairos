@@ -12,6 +12,8 @@ import (
 
 	"github.com/ArchdevilForge/kairos/internal/types"
 	"github.com/coder/websocket"
+	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -28,6 +30,13 @@ var binanceCryptoCache = struct {
 	sorted     []string
 	refreshing bool
 }{}
+
+var binanceCryptoSF singleflight.Group
+
+type cryptoPerpResult struct {
+	sorted []string
+	allow  map[string]bool
+}
 
 var sharedBinanceTransport = func() *http.Transport {
 	if base, ok := http.DefaultTransport.(*http.Transport); ok {
@@ -186,22 +195,44 @@ func (b *binanceExchange) SubscribeTickers(ctx context.Context, symbols []string
 }
 
 func (b *binanceExchange) FetchTickers(ctx context.Context) (map[string]*types.Ticker, error) {
-	body, err := b.get(ctx, binanceRESTEndpoint+"/fapi/v1/ticker/24hr")
-	if err != nil {
-		return nil, err
-	}
-	var rows []struct {
+	type tickerRow struct {
 		Symbol             string `json:"symbol"`
 		LastPrice          string `json:"lastPrice"`
 		QuoteVolume        string `json:"quoteVolume"`
 		PriceChangePercent string `json:"priceChangePercent"`
 	}
-	if err := json.Unmarshal(body, &rows); err != nil {
-		return nil, fmt.Errorf("binance fetch tickers: decode: %w", err)
+
+	var (
+		rows         []tickerRow
+		allow        map[string]bool
+		allowErr     error
+		fundingRates map[string]*float64
+	)
+
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		body, err := b.get(gctx, binanceRESTEndpoint+"/fapi/v1/ticker/24hr")
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(body, &rows); err != nil {
+			return fmt.Errorf("binance fetch tickers: decode: %w", err)
+		}
+		return nil
+	})
+	g.Go(func() error {
+		allow, allowErr = b.cryptoPerpAllowlist(gctx)
+		return nil // allowlist optional on error
+	})
+	g.Go(func() error {
+		fundingRates, _ = b.fetchPremiumIndex(gctx)
+		return nil // funding optional on error
+	})
+	if err := g.Wait(); err != nil {
+		return nil, err
 	}
 
 	result := make(map[string]*types.Ticker, len(rows))
-	allow, allowErr := b.cryptoPerpAllowlist(ctx)
 	for _, row := range rows {
 		sym := toCanonicalBinance(row.Symbol)
 		if sym == "" {
@@ -220,11 +251,10 @@ func (b *binanceExchange) FetchTickers(ctx context.Context) (map[string]*types.T
 		if v := parseFloatPtr(row.PriceChangePercent); v != nil {
 			t.ChangePct = v
 		}
+		if fr, ok := fundingRates[sym]; ok && fr != nil {
+			t.FundingRate = fr
+		}
 		result[sym] = t
-	}
-
-	if err := b.mergePremiumIndex(ctx, result); err != nil {
-		return result, nil // funding optional
 	}
 	return result, nil
 }
@@ -260,29 +290,29 @@ func (b *binanceExchange) get(ctx context.Context, url string) ([]byte, error) {
 	return body, nil
 }
 
-func (b *binanceExchange) mergePremiumIndex(ctx context.Context, tickers map[string]*types.Ticker) error {
+func (b *binanceExchange) fetchPremiumIndex(ctx context.Context) (map[string]*float64, error) {
 	body, err := b.get(ctx, binanceRESTEndpoint+"/fapi/v1/premiumIndex")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var rows []struct {
 		Symbol          string `json:"symbol"`
 		LastFundingRate string `json:"lastFundingRate"`
 	}
 	if err := json.Unmarshal(body, &rows); err != nil {
-		return err
+		return nil, err
 	}
+	rates := make(map[string]*float64, len(rows))
 	for _, row := range rows {
 		sym := toCanonicalBinance(row.Symbol)
-		t, ok := tickers[sym]
-		if !ok || t == nil {
+		if sym == "" {
 			continue
 		}
 		if v := parseFloatPtr(row.LastFundingRate); v != nil {
-			t.FundingRate = v
+			rates[sym] = v
 		}
 	}
-	return nil
+	return rates, nil
 }
 
 func (b *binanceExchange) readTickers(ctx context.Context, conn *websocket.Conn, tickerCh chan<- types.Ticker, lookup map[string]string) error {
@@ -489,68 +519,117 @@ func resolveBinanceSymbolCached(ctx context.Context, sym string) (string, bool, 
 // FetchBinanceCryptoPerpSymbols returns active Binance USDT-M crypto perpetual symbols
 // sorted by 24h quote volume descending, along with an O(1) allowlist map (cached 1h).
 func FetchBinanceCryptoPerpSymbols(ctx context.Context) ([]string, map[string]bool, error) {
-	var cachedAllow map[string]bool
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	binanceCryptoCache.mu.Lock()
-	if len(binanceCryptoCache.allow) > 0 && time.Since(binanceCryptoCache.fetchedAt) < cryptoCacheTTL {
-		allowCopy := make(map[string]bool, len(binanceCryptoCache.allow))
-		for k, v := range binanceCryptoCache.allow {
-			allowCopy[k] = v
-		}
-		if len(binanceCryptoCache.sorted) > 0 {
-			sortedCopy := append([]string(nil), binanceCryptoCache.sorted...)
-			binanceCryptoCache.mu.Unlock()
-			return sortedCopy, allowCopy, nil
-		}
-		cachedAllow = allowCopy
+	if len(binanceCryptoCache.allow) > 0 && time.Since(binanceCryptoCache.fetchedAt) < cryptoCacheTTL && len(binanceCryptoCache.sorted) > 0 {
+		sortedCopy := append([]string(nil), binanceCryptoCache.sorted...)
+		allowCopy := cloneBoolMap(binanceCryptoCache.allow)
+		binanceCryptoCache.mu.Unlock()
+		return sortedCopy, allowCopy, nil
 	}
 	binanceCryptoCache.mu.Unlock()
 
-	cli := newPooledHTTPClient(15 * time.Second)
-	allow := cachedAllow
-	if len(allow) == 0 {
-		var err error
-		allow, err = fetchCryptoAllowlistFrom(ctx, cli, binanceRESTEndpoint)
-		if err != nil {
-			return nil, nil, err
+	ch := binanceCryptoSF.DoChan("binance_crypto_perp", func() (any, error) {
+		var cachedAllow map[string]bool
+		binanceCryptoCache.mu.Lock()
+		if len(binanceCryptoCache.allow) > 0 && time.Since(binanceCryptoCache.fetchedAt) < cryptoCacheTTL {
+			if len(binanceCryptoCache.sorted) > 0 {
+				res := cryptoPerpResult{
+					sorted: append([]string(nil), binanceCryptoCache.sorted...),
+					allow:  cloneBoolMap(binanceCryptoCache.allow),
+				}
+				binanceCryptoCache.mu.Unlock()
+				return res, nil
+			}
+			cachedAllow = cloneBoolMap(binanceCryptoCache.allow)
 		}
-	}
+		binanceCryptoCache.mu.Unlock()
 
-	vols := make(map[string]float64, len(allow))
-	if body, tErr := doHTTPGet(ctx, cli, binanceRESTEndpoint+"/fapi/v1/ticker/24hr"); tErr == nil {
-		var rows []struct {
+		// Detach from any single caller's cancellation so one aborted request
+		// does not fail other waiting callers.
+		fetchCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+
+		cli := newPooledHTTPClient(15 * time.Second)
+		type volRow struct {
 			Symbol      string `json:"symbol"`
 			QuoteVolume string `json:"quoteVolume"`
 		}
-		if json.Unmarshal(body, &rows) == nil {
-			for _, r := range rows {
-				if canon := toCanonicalBinance(r.Symbol); canon != "" && allow[canon] {
-					vols[canon] = parseFloat(r.QuoteVolume)
+
+		allow := cachedAllow
+		var volRows []volRow
+
+		g, gctx := errgroup.WithContext(fetchCtx)
+		if len(allow) == 0 {
+			g.Go(func() error {
+				fetchedAllow, err := fetchCryptoAllowlistFrom(gctx, cli, binanceRESTEndpoint)
+				if err != nil {
+					return err
 				}
+				allow = fetchedAllow
+				return nil
+			})
+		}
+		g.Go(func() error {
+			if body, tErr := doHTTPGet(gctx, cli, binanceRESTEndpoint+"/fapi/v1/ticker/24hr"); tErr == nil {
+				_ = json.Unmarshal(body, &volRows)
+			}
+			return nil // volume sorting is optional
+		})
+		if err := g.Wait(); err != nil {
+			return nil, err
+		}
+
+		vols := make(map[string]float64, len(allow))
+		for _, r := range volRows {
+			if canon := toCanonicalBinance(r.Symbol); canon != "" && allow[canon] {
+				vols[canon] = parseFloat(r.QuoteVolume)
 			}
 		}
-	}
 
-	sorted := make([]string, 0, len(allow))
-	for sym := range allow {
-		sorted = append(sorted, sym)
-	}
-	sort.Slice(sorted, func(i, j int) bool {
-		vi, vj := vols[sorted[i]], vols[sorted[j]]
-		if vi != vj {
-			return vi > vj
+		sorted := make([]string, 0, len(allow))
+		for sym := range allow {
+			sorted = append(sorted, sym)
 		}
-		return sorted[i] < sorted[j]
+		sort.Slice(sorted, func(i, j int) bool {
+			vi, vj := vols[sorted[i]], vols[sorted[j]]
+			if vi != vj {
+				return vi > vj
+			}
+			return sorted[i] < sorted[j]
+		})
+
+		binanceCryptoCache.mu.Lock()
+		binanceCryptoCache.allow = allow
+		binanceCryptoCache.sorted = sorted
+		binanceCryptoCache.fetchedAt = time.Now()
+		binanceCryptoCache.mu.Unlock()
+
+		return cryptoPerpResult{sorted: sorted, allow: allow}, nil
 	})
 
-	binanceCryptoCache.mu.Lock()
-	binanceCryptoCache.allow = allow
-	binanceCryptoCache.sorted = sorted
-	binanceCryptoCache.fetchedAt = time.Now()
-	binanceCryptoCache.mu.Unlock()
-
-	allowCopy := make(map[string]bool, len(allow))
-	for k, v := range allow {
-		allowCopy[k] = v
+	select {
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, nil, res.Err
+		}
+		val := res.Val.(cryptoPerpResult)
+		return append([]string(nil), val.sorted...), cloneBoolMap(val.allow), nil
 	}
-	return append([]string(nil), sorted...), allowCopy, nil
+}
+
+func cloneBoolMap(src map[string]bool) map[string]bool {
+	if src == nil {
+		return nil
+	}
+	cp := make(map[string]bool, len(src))
+	for k, v := range src {
+		cp[k] = v
+	}
+	return cp
 }

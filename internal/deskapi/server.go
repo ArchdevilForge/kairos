@@ -23,6 +23,7 @@ import (
 	"github.com/ArchdevilForge/kairos/internal/storage"
 	"github.com/ArchdevilForge/kairos/internal/trainer"
 	"github.com/ArchdevilForge/kairos/internal/types"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -75,15 +76,18 @@ type Server struct {
 	syncInFlight map[string]*accountSyncCall
 	lastSyncAt   map[string]time.Time
 
-	cycleCacheMu sync.Mutex
-	cycleCache   map[string]cachedCycle
+	cycleCacheMu   sync.Mutex
+	cycleCache     map[string]cachedCycle
+	cycleSF        singleflight.Group
+	computeCycleFn func(ctx context.Context, symbol string, asOfUnix int64, strictCacheOnly bool) (types.CycleMap, bool) // optional test hook
 
-	klineMem     *klineMemCache
-	histMem      *histMemCache
-	barsFetchMu  sync.Mutex
-	barsFetchAt  map[string]time.Time
-	barsWarming  map[string]bool
-	barsInFlight map[string]*barsFetchCall
+	klineMem        *klineMemCache
+	histMem         *histMemCache
+	onHistGetKlines func() // optional test hook
+	barsFetchMu     sync.Mutex
+	barsFetchAt     map[string]time.Time
+	barsWarming     map[string]bool
+	barsInFlight    map[string]*barsFetchCall
 
 	tradersMu          sync.Mutex
 	traderListMem      map[string]traderListMemEntry
@@ -1957,7 +1961,33 @@ func (s *Server) accountStatusFor(ctx context.Context, exName string) AccountSta
 	return view
 }
 
+type cycleFlightResult struct {
+	cm types.CycleMap
+	ok bool
+}
+
+func cloneCycleMap(cm types.CycleMap) types.CycleMap {
+	out := cm
+	if cm.Nodes != nil {
+		out.Nodes = make(map[string]types.CycleNode, len(cm.Nodes))
+		for k, node := range cm.Nodes {
+			if node.Evidence != nil {
+				node.Evidence = append([]types.Evidence(nil), node.Evidence...)
+			}
+			out.Nodes[k] = node
+		}
+	}
+	if cm.Summary != nil {
+		out.Summary = append([]string(nil), cm.Summary...)
+	}
+	return out
+}
+
 func (s *Server) getNonBlockingCycle(ctx context.Context, symbol string, nowUnix int64) (types.CycleMap, bool) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
 	s.cycleCacheMu.Lock()
 	cc, hasCached := s.cycleCache[symbol]
 	if hasCached {
@@ -1966,22 +1996,68 @@ func (s *Server) getNonBlockingCycle(ctx context.Context, symbol string, nowUnix
 			ttl = cyclePositiveCacheTTL
 		}
 		if time.Since(cc.at) < ttl {
+			out := cloneCycleMap(cc.cm)
 			s.cycleCacheMu.Unlock()
-			return cc.cm, cc.ok
+			return out, cc.ok
 		}
 	}
 	s.cycleCacheMu.Unlock()
 
-	if s.cache != nil || s.klineMem != nil {
-		cm, ok := s.computeCycleMap(ctx, symbol, nowUnix, true)
-		s.cycleCacheMu.Lock()
-		s.cycleCache[symbol] = cachedCycle{cm: cm, ok: ok, at: time.Now()}
-		s.cycleCacheMu.Unlock()
-		return cm, ok
+	if s.cache != nil || s.klineMem != nil || s.computeCycleFn != nil {
+		ch := s.cycleSF.DoChan(symbol, func() (any, error) {
+			s.cycleCacheMu.Lock()
+			if cur, ok := s.cycleCache[symbol]; ok {
+				ttl := cycleNegativeCacheTTL
+				if cur.ok {
+					ttl = cyclePositiveCacheTTL
+				}
+				if time.Since(cur.at) < ttl {
+					out := cloneCycleMap(cur.cm)
+					s.cycleCacheMu.Unlock()
+					return cycleFlightResult{cm: out, ok: cur.ok}, nil
+				}
+			}
+			s.cycleCacheMu.Unlock()
+
+			// Detach shared computation from any single caller's cancellation.
+			baseCtx := s.bgCtx
+			if baseCtx == nil {
+				baseCtx = context.Background()
+			}
+			computeCtx, cancel := context.WithTimeout(baseCtx, 10*time.Second)
+			defer cancel()
+
+			compute := s.computeCycleMap
+			if s.computeCycleFn != nil {
+				compute = s.computeCycleFn
+			}
+			cm, ok := compute(computeCtx, symbol, nowUnix, true)
+			s.cycleCacheMu.Lock()
+			if s.cycleCache == nil {
+				s.cycleCache = make(map[string]cachedCycle)
+			}
+			s.cycleCache[symbol] = cachedCycle{cm: cloneCycleMap(cm), ok: ok, at: time.Now()}
+			s.cycleCacheMu.Unlock()
+			return cycleFlightResult{cm: cm, ok: ok}, nil
+		})
+
+		select {
+		case <-ctx.Done():
+			if hasCached && cc.ok {
+				return cloneCycleMap(cc.cm), true
+			}
+			return types.CycleMap{}, false
+		case r := <-ch:
+			if r.Err == nil {
+				if val, ok := r.Val.(cycleFlightResult); ok {
+					return cloneCycleMap(val.cm), val.ok
+				}
+			}
+		}
 	}
 
 	if hasCached && cc.ok {
-		return cc.cm, true
+		return cloneCycleMap(cc.cm), true
 	}
 	return types.CycleMap{}, false
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/ArchdevilForge/kairos/internal/types"
 	"github.com/coder/websocket"
+	"golang.org/x/sync/errgroup"
 )
 
 // ---------------------------------------------------------------------------
@@ -129,24 +130,41 @@ func (o *okxExchange) SubscribeTickers(ctx context.Context, symbols []string, ti
 }
 
 func (o *okxExchange) FetchTickers(ctx context.Context) (map[string]*types.Ticker, error) {
-	url := okxRESTEndpoint + "/api/v5/market/tickers?instType=SWAP"
-	body, err := doHTTPGet(ctx, o.httpCli, url)
-	if err != nil {
-		return nil, fmt.Errorf("okx fetch tickers: %w", err)
-	}
+	var (
+		okxResp struct {
+			Code string            `json:"code"`
+			Data []json.RawMessage `json:"data"`
+		}
+		cryptoIDs map[string]struct{}
+		oiMap     map[string]*float64
+	)
 
-	var okxResp struct {
-		Code string            `json:"code"`
-		Data []json.RawMessage `json:"data"`
+	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		url := okxRESTEndpoint + "/api/v5/market/tickers?instType=SWAP"
+		body, err := doHTTPGet(gctx, o.httpCli, url)
+		if err != nil {
+			return fmt.Errorf("okx fetch tickers: %w", err)
+		}
+		if err := json.Unmarshal(body, &okxResp); err != nil {
+			return fmt.Errorf("okx fetch tickers: decode: %w", err)
+		}
+		if okxResp.Code != "0" {
+			return fmt.Errorf("okx fetch tickers: code=%s", okxResp.Code)
+		}
+		return nil
+	})
+	g.Go(func() error {
+		cryptoIDs = o.cryptoUSDTSwapIDs(gctx)
+		return nil // fail-open / stale fallback
+	})
+	g.Go(func() error {
+		oiMap = fetchOKXOpenInterest(gctx, o.httpCli)
+		return nil // open interest optional
+	})
+	if err := g.Wait(); err != nil {
+		return nil, err
 	}
-	if err := json.Unmarshal(body, &okxResp); err != nil {
-		return nil, fmt.Errorf("okx fetch tickers: decode: %w", err)
-	}
-	if okxResp.Code != "0" {
-		return nil, fmt.Errorf("okx fetch tickers: code=%s", okxResp.Code)
-	}
-
-	cryptoIDs := o.cryptoUSDTSwapIDs(ctx)
 
 	result := make(map[string]*types.Ticker, len(okxResp.Data))
 	for _, raw := range okxResp.Data {
@@ -179,9 +197,11 @@ func (o *okxExchange) FetchTickers(ctx context.Context) (map[string]*types.Ticke
 			pct := (l - o) / o * 100
 			t.ChangePct = &pct
 		}
+		if oi, ok := oiMap[sym]; ok && oi != nil {
+			t.OpenInterest = oi
+		}
 		result[sym] = t
 	}
-	enrichOKXOpenInterest(ctx, o.httpCli, result)
 	return result, nil
 }
 
@@ -431,10 +451,10 @@ func (o *okxExchange) EnrichFunding(ctx context.Context, tickers map[string]*typ
 	enrichOKXFunding(ctx, o.httpCli, tickers, symbols)
 }
 
-func enrichOKXOpenInterest(ctx context.Context, cli *http.Client, tickers map[string]*types.Ticker) {
+func fetchOKXOpenInterest(ctx context.Context, cli *http.Client) map[string]*float64 {
 	body, err := doHTTPGet(ctx, cli, okxRESTEndpoint+"/api/v5/public/open-interest?instType=SWAP")
 	if err != nil {
-		return
+		return nil
 	}
 	var resp struct {
 		Code string `json:"code"`
@@ -444,18 +464,19 @@ func enrichOKXOpenInterest(ctx context.Context, cli *http.Client, tickers map[st
 		} `json:"data"`
 	}
 	if json.Unmarshal(body, &resp) != nil || resp.Code != "0" {
-		return
+		return nil
 	}
+	out := make(map[string]*float64, len(resp.Data))
 	for _, row := range resp.Data {
 		sym := denormalizeSymbol(row.InstID)
-		t, ok := tickers[sym]
-		if !ok || t == nil {
+		if sym == "" {
 			continue
 		}
 		if v := parseFloatPtr(row.OI); v != nil {
-			t.OpenInterest = v
+			out[sym] = v
 		}
 	}
+	return out
 }
 
 func enrichOKXFunding(ctx context.Context, cli *http.Client, tickers map[string]*types.Ticker, symbols []string) {
