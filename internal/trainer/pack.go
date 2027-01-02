@@ -581,18 +581,6 @@ func buildScenarioSlice(
 		"1d":  sliceClosedUpTo(htfMap["1d"], 86400, cursorTS, 90),
 	}
 
-	// Compute legacy climate label from market cycle (strictly display-only at reveal).
-	var season string
-	if bench.UpBreadth >= 0.65 {
-		season = "SPRING"
-	} else if bench.DownBreadth >= 0.65 {
-		season = "WINTER"
-	} else if math.Abs(bench.MedianReturn1h) < 0.35 {
-		season = "WINTER"
-	} else {
-		season = "AUTUMN"
-	}
-
 	waveCluster := fmt.Sprintf("wave_%d", cursorTS/86400)
 	return Scenario{
 		ID:            fmt.Sprintf("%s_%d_%s", toBinanceVisionSymbol(sym), cursorTS, bucket),
@@ -608,7 +596,6 @@ func buildScenarioSlice(
 		Benchmark:     bench,
 		LongMechR:     roundTo(longR, 3),
 		ShortMechR:    roundTo(shortR, 3),
-		LegacySeason:  season,
 	}
 }
 
@@ -980,7 +967,7 @@ func maxInt(a, b int) int {
 }
 
 // BuildCycleMapWarmed runs a bar-by-bar hysteresis warmup over the tail bars so CycleMap matches live Service.
-func BuildCycleMapWarmed(symbol string, cursorTS int64, legacy types.MarketPhase, barsByTF map[string][]types.Candle) types.CycleMap {
+func BuildCycleMapWarmed(symbol string, cursorTS int64, barsByTF map[string][]types.Candle) types.CycleMap {
 	svc := cycle.NewService()
 	tfs := []string{"1d", "4h", "1h", "15m", "5m"}
 
@@ -1027,14 +1014,14 @@ func BuildCycleMapWarmed(symbol string, cursorTS int64, legacy types.MarketPhase
 	for step := 8; step >= 1; step-- {
 		tCut := cursorTS - int64(step)*300
 		if s := buildSeriesAt(tCut); len(s) > 0 {
-			_ = svc.Map(symbol, tCut, legacy, s)
+			_ = svc.Map(symbol, tCut, s)
 		}
 	}
 	finalSeries := buildSeriesAt(cursorTS)
 	if len(finalSeries) == 0 {
 		return types.CycleMap{SchemaVersion: types.CycleMapSchemaVersion, AsOfUnix: cursorTS, Alignment: types.AlignmentNoTrade, Nodes: map[string]types.CycleNode{}}
 	}
-	return svc.Map(symbol, cursorTS, legacy, finalSeries)
+	return svc.Map(symbol, cursorTS, finalSeries)
 }
 
 func roleForTF(tf string) types.TimeframeRole {

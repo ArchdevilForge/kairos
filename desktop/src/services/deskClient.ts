@@ -583,14 +583,7 @@ export class DeskClient {
   }
 
   async getDrawings(symbol: string, signal?: AbortSignal): Promise<ChartDrawingItem[]> {
-    const res = await this.request<
-      | ChartDrawingItem[]
-      | { drawings?: ChartDrawingItem[]; data?: ChartDrawingItem[] }
-    >('/api/v1/drawings', { params: { symbol }, signal });
-    if (Array.isArray(res)) return res;
-    if (Array.isArray(res.drawings)) return res.drawings;
-    if (Array.isArray(res.data)) return res.data;
-    return [];
+    return this.request<ChartDrawingItem[]>('/api/v1/drawings', { params: { symbol }, signal });
   }
 
   async createDrawing(req: CreateDrawingRequest): Promise<ChartDrawingItem> {

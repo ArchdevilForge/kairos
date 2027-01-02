@@ -141,7 +141,6 @@ type Scenario struct {
 	Benchmark     BenchmarkSnapshot         `json:"benchmark"`
 	LongMechR     float64                   `json:"long_mech_r"`
 	ShortMechR    float64                   `json:"short_mech_r"`
-	LegacySeason  string                    `json:"legacy_season"`
 }
 
 // BlindProfile defines per-attempt server-side anonymization parameters.
@@ -255,32 +254,30 @@ type ProcessScoreBreakdown struct {
 
 // MachineGroundTruth is revealed only AFTER commit to enable Human vs Machine comparison.
 type MachineGroundTruth struct {
-	ActualSymbol             string               `json:"actual_symbol"`
-	ActualCursorTS           int64                `json:"actual_cursor_ts"`
-	Bucket                   ScenarioBucket       `json:"bucket"`
-	IsOwnTrade               bool                 `json:"is_own_trade,omitempty"`
-	OwnTradeNote             string               `json:"own_trade_note,omitempty"`
-	MarketCycle              types.CycleMap       `json:"market_cycle"`
-	SymbolCycle              types.CycleMap       `json:"symbol_cycle"`
-	LegacyClimate            string               `json:"legacy_climate"`
-	LegacyClimateDisplayOnly bool                 `json:"legacy_climate_display_only"`
-	PlaybookGrade            string               `json:"playbook_grade"`
-	PlaybookMatched          bool                 `json:"playbook_matched"`
-	PlaybookDirection        types.CycleDirection `json:"playbook_direction"`
-	PlaybookTradeClass       types.TradeClass     `json:"playbook_trade_class"`
-	DoctrineFailures         []string             `json:"doctrine_failures"`
-	DataMissingFailures      []string             `json:"data_missing_failures"`
-	PlaybookReasons          []string             `json:"playbook_reasons"`
-	PlaybookWarnings         []string             `json:"playbook_warnings"`
-	MechanicalNetR           float64              `json:"mechanical_net_r"`
-	PolicyWaveNetR           float64              `json:"policy_wave_net_r"`
-	UserPlanNetR             float64              `json:"user_plan_net_r"`
-	MFE                      float64              `json:"mfe_pct"`
-	MAE                      float64              `json:"mae_pct"`
-	MaxRealizableR           float64              `json:"max_realizable_r"`
-	StopHitFirst             bool                 `json:"stop_hit_first"`
-	TargetHitFirst           bool                 `json:"target_hit_first"`
-	MachineFalseNegative     bool                 `json:"machine_false_negative"`
+	ActualSymbol         string               `json:"actual_symbol"`
+	ActualCursorTS       int64                `json:"actual_cursor_ts"`
+	Bucket               ScenarioBucket       `json:"bucket"`
+	IsOwnTrade           bool                 `json:"is_own_trade,omitempty"`
+	OwnTradeNote         string               `json:"own_trade_note,omitempty"`
+	MarketCycle          types.CycleMap       `json:"market_cycle"`
+	SymbolCycle          types.CycleMap       `json:"symbol_cycle"`
+	PlaybookGrade        string               `json:"playbook_grade"`
+	PlaybookMatched      bool                 `json:"playbook_matched"`
+	PlaybookDirection    types.CycleDirection `json:"playbook_direction"`
+	PlaybookTradeClass   types.TradeClass     `json:"playbook_trade_class"`
+	DoctrineFailures     []string             `json:"doctrine_failures"`
+	DataMissingFailures  []string             `json:"data_missing_failures"`
+	PlaybookReasons      []string             `json:"playbook_reasons"`
+	PlaybookWarnings     []string             `json:"playbook_warnings"`
+	MechanicalNetR       float64              `json:"mechanical_net_r"`
+	PolicyWaveNetR       float64              `json:"policy_wave_net_r"`
+	UserPlanNetR         float64              `json:"user_plan_net_r"`
+	MFE                  float64              `json:"mfe_pct"`
+	MAE                  float64              `json:"mae_pct"`
+	MaxRealizableR       float64              `json:"max_realizable_r"`
+	StopHitFirst         bool                 `json:"stop_hit_first"`
+	TargetHitFirst       bool                 `json:"target_hit_first"`
+	MachineFalseNegative bool                 `json:"machine_false_negative"`
 }
 
 // RevealResult is returned by POST /api/v1/train/reveal after Pre-reveal score lock.

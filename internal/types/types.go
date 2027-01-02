@@ -212,9 +212,6 @@ type OHLCVArrays struct {
 
 // Config is the top-level Kairos configuration, loaded from config.yaml.
 type Config struct {
-	// Exchange is a legacy alias for exchanges.primary / dataManager.exchanges.
-	// Load normalizes it into those fields; new configs should not set it.
-	Exchange        string                `mapstructure:"exchange" json:"exchange,omitempty" yaml:"exchange,omitempty"`
 	Telegram        TelegramConfig        `mapstructure:"telegram" json:"telegram" yaml:"telegram"`
 	DingTalk        DingTalkConfig        `mapstructure:"dingTalk" json:"dingTalk" yaml:"dingTalk"`
 	DataManager     DataManagerConfig     `mapstructure:"dataManager" json:"dataManager" yaml:"dataManager"`

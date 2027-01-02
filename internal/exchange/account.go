@@ -1030,13 +1030,6 @@ func persistAccountSync(
 	_ = store.SetExchangeMeta(ctx, exchange, "unrealized_pnl_usd", unrealStr)
 	_ = store.SetExchangeMeta(ctx, exchange, "last_sync_at", lastSyncStr)
 	_ = store.SetExchangeMeta(ctx, exchange, "sync_error", "")
-	if exchange == "binance" {
-		// Mirror legacy unprefixed keys while Wave A deskapi still reads GetAllAccountMeta.
-		_ = store.SetAccountMeta(ctx, "wallet_balance_usd", walletStr)
-		_ = store.SetAccountMeta(ctx, "unrealized_pnl_usd", unrealStr)
-		_ = store.SetAccountMeta(ctx, "last_sync_at", lastSyncStr)
-		_ = store.SetAccountMeta(ctx, "sync_error", "")
-	}
 	return nil
 }
 

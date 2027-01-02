@@ -713,15 +713,11 @@ func (p *Pipeline) setSymbols(name string, symbols []string) {
 	p.symMu.Unlock()
 }
 
-// primaryExchange resolves the primary authority (Normalize guarantees it is
-// set for loaded configs; the legacy field covers hand-built test configs).
+// primaryExchange resolves the primary exchange authority.
 func (p *Pipeline) primaryExchange() string {
 	p.cfgMu.RLock()
 	defer p.cfgMu.RUnlock()
-	if p.cfg.Exchanges.Primary != "" {
-		return p.cfg.Exchanges.Primary
-	}
-	return p.cfg.Exchange
+	return p.cfg.Exchanges.Primary
 }
 
 // enrichOpportunityAsync fetches multi-TF OHLCV and attaches up to 3 tickets.

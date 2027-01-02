@@ -11,7 +11,7 @@ import (
 var contextPreference = []string{"1d", "4h", "1D", "4H"}
 
 // BuildMap assembles a CycleMap from per-TF nodes and computes alignment.
-func BuildMap(asOfUnix int64, legacy types.MarketPhase, nodes map[string]types.CycleNode) types.CycleMap {
+func BuildMap(asOfUnix int64, nodes map[string]types.CycleNode) types.CycleMap {
 	if nodes == nil {
 		nodes = map[string]types.CycleNode{}
 	}
@@ -19,7 +19,6 @@ func BuildMap(asOfUnix int64, legacy types.MarketPhase, nodes map[string]types.C
 	return types.CycleMap{
 		SchemaVersion:    types.CycleMapSchemaVersion,
 		AsOfUnix:         asOfUnix,
-		LegacyClimate:    legacy,
 		Nodes:            nodes,
 		PrimaryDirection: primary,
 		Alignment:        alignment,

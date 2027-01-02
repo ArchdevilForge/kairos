@@ -125,7 +125,7 @@ func TestNestedCounterTrend_Hierarchy(t *testing.T) {
 			Direction: types.CycleDirectionUp, Phase: types.WavePhaseSpring, Confidence: 0.6,
 		},
 	}
-	m := BuildMap(1, types.MarketPhaseWinter, nodes)
+	m := BuildMap(1, nodes)
 	if m.Alignment != types.AlignmentCounterTrend {
 		t.Fatalf("alignment=%s summary=%v", m.Alignment, m.Summary)
 	}
@@ -150,7 +150,7 @@ func TestContextWinter_NoTrade(t *testing.T) {
 		"4h": {Timeframe: "4h", Role: types.TimeframeRoleContext, Direction: types.CycleDirectionNeutral, Phase: types.WavePhaseWinter},
 		"5m": {Timeframe: "5m", Role: types.TimeframeRoleTrigger, Direction: types.CycleDirectionUp, Phase: types.WavePhaseSpring},
 	}
-	m := BuildMap(1, types.MarketPhaseWinter, nodes)
+	m := BuildMap(1, nodes)
 	if m.Alignment != types.AlignmentNoTrade || m.TradeClass != types.TradeClassNoTrade {
 		t.Fatalf("want no_trade, got align=%s class=%s", m.Alignment, m.TradeClass)
 	}
@@ -198,7 +198,7 @@ func TestClassifyMap_AlignedLong(t *testing.T) {
 		{Timeframe: "15m", Role: types.TimeframeRoleSetup, Closes: up, Highs: hi, Lows: lo, Volumes: vo},
 		{Timeframe: "5m", Role: types.TimeframeRoleTrigger, Closes: up, Highs: hi, Lows: lo, Volumes: vo},
 	}
-	m := c.ClassifyMap("ETH", 100, types.MarketPhaseSummer, series)
+	m := c.ClassifyMap("ETH", 100, series)
 	if m.PrimaryDirection != types.CycleDirectionUp {
 		t.Fatalf("primary=%s nodes=%v", m.PrimaryDirection, m.Summary)
 	}

@@ -145,7 +145,6 @@ func TestJournal_SeasonRegimeAndWinterDefenseHint(t *testing.T) {
 		Symbol:        "SOL/USDT:USDT",
 		Status:        types.TicketStatusOpen,
 		MarketCycle: types.CycleMap{
-			LegacyClimate: types.MarketPhaseWinter,
 			Nodes: map[string]types.CycleNode{
 				"15m": {Timeframe: "15m", Phase: types.WavePhaseWinter},
 			},
@@ -243,5 +242,17 @@ func TestJournal_TrialBudgetAndRelapseHistoryStats(t *testing.T) {
 	}
 	if len(rel.RecentPersonalRiskUSD) != 3 {
 		t.Fatalf("RecentPersonalRiskUSD=%v, want 3 entries", rel.RecentPersonalRiskUSD)
+	}
+}
+
+func TestCounterfactualOutcome_IsFinalized(t *testing.T) {
+	if !(CounterfactualOutcome{Finalized: true}).IsFinalized() {
+		t.Fatal("expected Finalized=true to be finalized")
+	}
+	if !(CounterfactualOutcome{Complete: true}).IsFinalized() {
+		t.Fatal("expected legacy Complete=true to be finalized")
+	}
+	if (CounterfactualOutcome{}).IsFinalized() {
+		t.Fatal("expected zero-value outcome to not be finalized")
 	}
 }

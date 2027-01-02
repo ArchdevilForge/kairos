@@ -19,8 +19,7 @@ func NewService() *Service {
 
 // Map classifies multi-TF series for one symbol, reusing hysteresis state.
 // asOf should be last closed bar close-time; if 0, derived from series.
-// legacy may be empty when unknown — never invent summer.
-func (s *Service) Map(symbol string, asOf int64, legacy types.MarketPhase, series []Series) types.CycleMap {
+func (s *Service) Map(symbol string, asOf int64, series []Series) types.CycleMap {
 	if s == nil {
 		s = NewService()
 	}
@@ -32,16 +31,16 @@ func (s *Service) Map(symbol string, asOf int64, legacy types.MarketPhase, serie
 	if asOf <= 0 {
 		asOf = lastClosedUnix(series)
 	}
-	return s.classifier.ClassifyMap(symbol, asOf, legacy, series)
+	return s.classifier.ClassifyMap(symbol, asOf, series)
 }
 
 // MapStateless is for one-shot CLI/debug without shared hysteresis.
-func MapStateless(symbol string, asOf int64, legacy types.MarketPhase, series []Series) types.CycleMap {
+func MapStateless(symbol string, asOf int64, series []Series) types.CycleMap {
 	if asOf <= 0 {
 		asOf = lastClosedUnix(series)
 	}
 	c := NewClassifier(DefaultTransitionPolicy())
-	return c.ClassifyMap(symbol, asOf, legacy, series)
+	return c.ClassifyMap(symbol, asOf, series)
 }
 
 func lastClosedUnix(series []Series) int64 {

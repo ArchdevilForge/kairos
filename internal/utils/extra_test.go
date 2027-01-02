@@ -513,7 +513,6 @@ func TestDeskAPIServer_HTTP_And_WS_Integration(t *testing.T) {
 		PathStartUnix:     now - 3500,
 		PathEndUnix:       now - 1800,
 		Finalized:         true,
-		Complete:          true,
 		AsOfUnix:          now - 1800,
 	})
 	_ = j.SaveAnnotation(storage.GateAnnotation{
@@ -550,7 +549,6 @@ func TestDeskAPIServer_HTTP_And_WS_Integration(t *testing.T) {
 		PathStartUnix: now - 580,
 		PathEndUnix:   now - 300,
 		Finalized:     true,
-		Complete:      true,
 		AsOfUnix:      now - 300,
 	})
 
@@ -823,7 +821,7 @@ func TestDeskAPIServer_HTTP_And_WS_Integration(t *testing.T) {
 	// Invalid JSON yields error frame.
 	_ = wsConn.Write(wsCtx, websocket.MessageText, []byte(`{bad`))
 	// Subscribe to BTCUSDT 5m.
-	_ = wsConn.Write(wsCtx, websocket.MessageText, []byte(`{"type":"subscribe","symbol":"BTCUSDT","tfs":["5m"]}`))
+	_ = wsConn.Write(wsCtx, websocket.MessageText, []byte(`{"type":"subscribe","subs":[{"symbol":"BTCUSDT","tfs":["5m"]}]}`))
 
 	readFrame := func() map[string]any {
 		_, data, err := wsConn.Read(wsCtx)

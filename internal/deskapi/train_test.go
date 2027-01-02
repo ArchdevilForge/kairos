@@ -75,7 +75,6 @@ func TestTrainAPIEndToEnd(t *testing.T) {
 			RSSeries:        []float64{0, 0.1, -0.05},
 			Peers:           []trainer.PeerSnapshot{{Alias: "P1", Change1hPct: -0.2}},
 		},
-		LegacySeason: "WINTER",
 	}
 	// Fix timestamps of higher TFs so open + tfSec <= cursorTS.
 	for tf, sec := range map[string]int64{"15m": 900, "1h": 3600, "4h": 14400, "1d": 86400} {

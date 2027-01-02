@@ -182,7 +182,6 @@ func TestBuildTicket_WinterDefenseHintShadowOnly(t *testing.T) {
 		Match:    match,
 		Context: types.PlaybookContext{
 			MarketCycle: types.CycleMap{
-				LegacyClimate: types.MarketPhaseWinter,
 				Nodes: map[string]types.CycleNode{
 					"15m": {Timeframe: "15m", Phase: types.WavePhaseWinter},
 				},
@@ -346,7 +345,7 @@ func TestDecisionTicket_ByteLevelStreamRegression(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const wantBaselineJSON = `{"schema_version":"decision_ticket.v1","id":"tkt-sess-reg-1","session_id":"sess-reg","symbol":"ETH/USDT:USDT","playbook_id":"leader_pullback_v1","direction":"up","grade":"A","trade_class":"aligned_long","market_cycle":{"schema_version":"","as_of_unix":0,"legacy_climate":"","nodes":null,"primary_direction":"","alignment":"","trade_class":"","summary":null},"symbol_cycle":{"schema_version":"","as_of_unix":0,"legacy_climate":"","nodes":null,"primary_direction":"","alignment":"","trade_class":"","summary":null},"entry_plan":{"mode":"closed_bar","zone_low":0,"zone_high":0,"trigger":"leader_pullback restart"},"risk_plan":{"template_id":"aligned_spring","risk_budget_pct":0.75,"entry_price":2500,"stop_price":2450,"stop_distance_pct":2,"effective_stop_pct":2,"suggested_notional":3750,"max_notional":4687.5,"max_leverage":10,"tranche_base_usd":10000,"add_on_allowed":true},"reasons":["leader rank 1"],"warnings":[],"invalidations":["15m hl breaks"],"status":"open","created_at":1720000000,"signal_at":1720000000}`
+	const wantBaselineJSON = `{"schema_version":"decision_ticket.v1","id":"tkt-sess-reg-1","session_id":"sess-reg","symbol":"ETH/USDT:USDT","playbook_id":"leader_pullback_v1","direction":"up","grade":"A","trade_class":"aligned_long","market_cycle":{"schema_version":"","as_of_unix":0,"nodes":null,"primary_direction":"","alignment":"","trade_class":"","summary":null},"symbol_cycle":{"schema_version":"","as_of_unix":0,"nodes":null,"primary_direction":"","alignment":"","trade_class":"","summary":null},"entry_plan":{"mode":"closed_bar","zone_low":0,"zone_high":0,"trigger":"leader_pullback restart"},"risk_plan":{"template_id":"aligned_spring","risk_budget_pct":0.75,"entry_price":2500,"stop_price":2450,"stop_distance_pct":2,"effective_stop_pct":2,"suggested_notional":3750,"max_notional":4687.5,"max_leverage":10,"tranche_base_usd":10000,"add_on_allowed":true},"reasons":["leader rank 1"],"warnings":[],"invalidations":["15m hl breaks"],"status":"open","created_at":1720000000,"signal_at":1720000000}`
 	if string(gotBytes) != wantBaselineJSON {
 		t.Fatalf("ticket stream byte regression failed:\ngot:  %s\nwant: %s", string(gotBytes), wantBaselineJSON)
 	}
