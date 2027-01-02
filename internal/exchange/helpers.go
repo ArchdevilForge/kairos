@@ -15,14 +15,19 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ArchdevilForge/kairos/internal/types"
 	"github.com/coder/websocket"
 )
 
 const (
-	wsInitialBackoff = time.Second
-	wsMaxBackoff     = 30 * time.Second
+	wsInitialBackoff           = time.Second
+	wsMaxBackoff               = 30 * time.Second
+	defaultHTTPBodyLimitBytes  = 8 * 1024 * 1024
+	universeHTTPBodyLimitBytes = 16 * 1024 * 1024
+	maxErrorSnippetBytes       = 512
 )
 
 var (
@@ -77,7 +82,7 @@ func ParseProxyURL(raw string) (*url.URL, string, error) {
 		return nil, "", fmt.Errorf("unsupported proxy scheme %q (use http, https, or socks5)", u.Scheme)
 	}
 	if u.Host == "" {
-		return nil, "", fmt.Errorf("invalid proxy URL %q: missing host", raw)
+		return nil, "", fmt.Errorf("invalid proxy URL: missing host")
 	}
 	u.Scheme = scheme
 	return u, u.String(), nil
@@ -133,8 +138,9 @@ func NewEphemeralHTTPClient(timeout time.Duration, candidateProxy *string) (*htt
 		tr.Proxy = proxyFromConfigOrEnv
 	}
 	cli := &http.Client{
-		Transport: tr,
-		Timeout:   timeout,
+		Transport:     tr,
+		Timeout:       timeout,
+		CheckRedirect: noRedirect,
 	}
 	return cli, tr.CloseIdleConnections, nil
 }
@@ -183,6 +189,17 @@ func GetProxyURL() string {
 	return configuredProxyRaw
 }
 
+// GetRedactedProxyURL returns the configured explicit proxy URL with any embedded
+// password redacted via url.URL.Redacted(), or "" if using env/direct.
+func GetRedactedProxyURL() string {
+	proxyMu.RLock()
+	defer proxyMu.RUnlock()
+	if configuredProxyURL == nil {
+		return ""
+	}
+	return configuredProxyURL.Redacted()
+}
+
 func isLoopbackHost(host string) bool {
 	if host == "" {
 		return false
@@ -202,12 +219,6 @@ func proxyFromConfigOrEnv(req *http.Request) (*url.URL, error) {
 	if req != nil && req.URL != nil && isLoopbackHost(req.URL.Host) {
 		return nil, nil
 	}
-	proxyMu.RLock()
-	u := configuredProxyURL
-	proxyMu.RUnlock()
-	if u != nil {
-		return u, nil
-	}
 	if envProxy := strings.TrimSpace(os.Getenv("KAIROS_PROXY")); envProxy != "" {
 		if !strings.Contains(envProxy, "://") {
 			envProxy = "http://" + envProxy
@@ -216,19 +227,94 @@ func proxyFromConfigOrEnv(req *http.Request) (*url.URL, error) {
 			return parsed, nil
 		}
 	}
+	proxyMu.RLock()
+	u := configuredProxyURL
+	proxyMu.RUnlock()
+	if u != nil {
+		return u, nil
+	}
 	return http.ProxyFromEnvironment(req)
+}
+
+func noRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+func readBoundedBody(r io.Reader, maxBytes int64) ([]byte, error) {
+	if maxBytes <= 0 {
+		maxBytes = defaultHTTPBodyLimitBytes
+	}
+	data, err := io.ReadAll(io.LimitReader(r, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("response body exceeds %d byte limit", maxBytes)
+	}
+	return data, nil
+}
+
+func truncateErrorSnippet(s string) string {
+	const suffix = "..."
+	var b strings.Builder
+	b.Grow(min(len(s), maxErrorSnippetBytes))
+	pendingSpace := false
+	truncated := false
+	for _, r := range s {
+		if unicode.IsSpace(r) {
+			if b.Len() > 0 {
+				pendingSpace = true
+			}
+			continue
+		}
+		if unicode.IsControl(r) {
+			continue
+		}
+		runeLen := utf8.RuneLen(r)
+		if runeLen < 0 {
+			runeLen = 1
+		}
+		need := runeLen
+		if pendingSpace {
+			need++
+		}
+		if b.Len()+need > maxErrorSnippetBytes {
+			truncated = true
+			break
+		}
+		if pendingSpace {
+			b.WriteByte(' ')
+			pendingSpace = false
+		}
+		b.WriteRune(r)
+	}
+	out := b.String()
+	if !truncated {
+		return out
+	}
+	limit := maxErrorSnippetBytes - len(suffix)
+	for len(out) > limit {
+		_, size := utf8.DecodeLastRuneInString(out)
+		out = out[:len(out)-size]
+	}
+	out = strings.TrimRight(out, " ")
+	return out + suffix
 }
 
 func newWSDialOptions() *websocket.DialOptions {
 	return &websocket.DialOptions{
-		HTTPClient: &http.Client{Transport: sharedWSTransport},
+		HTTPClient: &http.Client{
+			Transport:     sharedWSTransport,
+			CheckRedirect: noRedirect,
+		},
 	}
 }
 
 func newHTTPClient() *http.Client {
 	return &http.Client{
-		Transport: sharedExchangeTransport,
-		Timeout:   15 * time.Second,
+		Transport:     sharedExchangeTransport,
+		Timeout:       15 * time.Second,
+		CheckRedirect: noRedirect,
 	}
 }
 
@@ -242,12 +328,15 @@ func doHTTPGet(ctx context.Context, cli *http.Client, url string) ([]byte, error
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return nil, fmt.Errorf("http %d: unexpected redirect", resp.StatusCode)
+	}
+	body, err := readBoundedBody(resp.Body, defaultHTTPBodyLimitBytes)
 	if err != nil {
 		return nil, fmt.Errorf("read: %w", err)
 	}
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("http %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, fmt.Errorf("http %d: %s", resp.StatusCode, truncateErrorSnippet(string(body)))
 	}
 	return body, nil
 }

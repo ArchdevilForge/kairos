@@ -3,8 +3,11 @@ package notice
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1322,5 +1325,117 @@ func TestService_Coalescing_FrozenRepresentativeAfterFailedFlush(t *testing.T) {
 	}
 	if _, still := svc.pending["AAVE/USDT:USDT|price_velocity"]; still {
 		t.Fatal("bucket must be released once every record is journaled")
+	}
+}
+
+type blockingOverlapSender struct {
+	delay     time.Duration
+	inFlight  atomic.Int32
+	maxActive atomic.Int32
+	sentCount atomic.Int32
+}
+
+func (b *blockingOverlapSender) SendText(ctx context.Context, _ string) error {
+	cur := b.inFlight.Add(1)
+	defer b.inFlight.Add(-1)
+	for {
+		prev := b.maxActive.Load()
+		if cur <= prev || b.maxActive.CompareAndSwap(prev, cur) {
+			break
+		}
+	}
+	timer := time.NewTimer(b.delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+	}
+	b.sentCount.Add(1)
+	return nil
+}
+
+func TestService_ConcurrentProcessAnomaly_ReleasesLockAndEnforcesCaps(t *testing.T) {
+	dir := t.TempDir()
+	nj, err := storage.NewNoticeJournal(types.StorageConfig{DatabasePath: filepath.Join(dir, "kairos.db")})
+	if err != nil {
+		t.Fatalf("NewNoticeJournal: %v", err)
+	}
+	sender := &blockingOverlapSender{delay: 80 * time.Millisecond}
+	svc := NewService(types.NoticeConfig{
+		Enabled:               true,
+		SymbolCooldownMinutes: 240,
+		MaxNoticesPerDay:      2,
+		EventDedupSeconds:     300,
+		EventCoalesceSeconds:  0,
+	}, nj, sender)
+
+	var savedCount atomic.Int32
+	svc.SetOnSaved(func(_ types.Notice) {
+		savedCount.Add(1)
+	})
+
+	base := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
+	// Submit 4 distinct symbols concurrently + 2 duplicate events on sym 0:
+	// - SendText calls must overlap (Service.mu released during network I/O)
+	// - Daily cap (2) must allow at most 2 sends across all concurrent goroutines
+	// - Duplicate/cooldown/cap rejections must all be journaled cleanly.
+	inputs := []struct {
+		sym string
+		et  string
+	}{
+		{"SYM0/USDT:USDT", "price_velocity"},
+		{"SYM0/USDT:USDT", "price_velocity"},
+		{"SYM0/USDT:USDT", "volume_spike"},
+		{"SYM1/USDT:USDT", "price_velocity"},
+		{"SYM2/USDT:USDT", "price_velocity"},
+		{"SYM3/USDT:USDT", "price_velocity"},
+	}
+
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i, in := range inputs {
+		i, in := i, in
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			data := map[string]any{"price_to": 109.4, "change_pct": 1.9, "window_seconds": 60}
+			if in.et == "volume_spike" {
+				data = map[string]any{"price": 109.4, "ratio": 6.5, "window_minutes": 5}
+			}
+			_, err := svc.ProcessAnomaly(context.Background(), ProcessRequest{
+				Event: types.AnomalyEvent{
+					Symbol:    in.sym,
+					EventType: in.et,
+					EventID:   fmt.Sprintf("evt-%d", i),
+					Timestamp: float64(base.Unix()),
+					Data:      data,
+				},
+				Candles4h: makePoint1Candles(),
+			})
+			if err != nil {
+				t.Errorf("ProcessAnomaly %d: %v", i, err)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	if sender.sentCount.Load() != 2 {
+		t.Fatalf("expected exactly 2 sent notices under MaxNoticesPerDay=2, got %d", sender.sentCount.Load())
+	}
+	if sender.maxActive.Load() < 2 {
+		t.Fatalf("expected concurrent SendText calls (Service.mu released), maxActive=%d", sender.maxActive.Load())
+	}
+	if savedCount.Load() != int32(len(inputs)) {
+		t.Fatalf("expected onSaved called for all %d journaled notices, got %d", len(inputs), savedCount.Load())
+	}
+	notices, err := nj.ListNotices()
+	if err != nil {
+		t.Fatalf("ListNotices: %v", err)
+	}
+	if len(notices) != len(inputs) {
+		t.Fatalf("expected %d persisted notices, got %d", len(inputs), len(notices))
 	}
 }

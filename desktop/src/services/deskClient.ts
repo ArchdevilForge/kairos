@@ -107,6 +107,8 @@ export class DeskClient {
   private token: string;
 
   private ws: WebSocket | null = null;
+  private wsConnecting = false;
+  private wsConnectSeq = 0;
   private wsListeners = new Set<(evt: WsEvent) => void>();
   private connListeners = new Set<(connected: boolean) => void>();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -204,10 +206,7 @@ export class DeskClient {
         target = `${proto}//${window.location.host}/api/v1/ws`;
       }
     }
-    if (!target) return '';
-    if (!this.token) return target;
-    const sep = target.includes('?') ? '&' : '?';
-    return `${target}${sep}token=${encodeURIComponent(this.token)}`;
+    return target;
   }
 
   private async request<T>(
@@ -290,9 +289,7 @@ export class DeskClient {
   }
 
   async health(): Promise<{ ok: boolean; ts: number }> {
-    return this.request<{ ok: boolean; ts: number }>('/api/v1/health', {
-      skipAuth: true,
-    });
+    return this.request<{ ok: boolean; ts: number }>('/api/v1/health');
   }
 
   async bootstrap(): Promise<BootstrapPayload> {
@@ -811,17 +808,53 @@ export class DeskClient {
 
   connectWs(): void {
     this.closedByCaller = false;
-    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+    if (
+      this.wsConnecting ||
+      (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING))
+    ) {
       return;
     }
     const url = this.resolveWsUrl();
     if (!url || typeof WebSocket === 'undefined') return;
 
+    const seq = ++this.wsConnectSeq;
+    this.wsConnecting = true;
+    void this.openAuthenticatedWs(url, seq);
+  }
+
+  private async openAuthenticatedWs(url: string, seq: number): Promise<void> {
+    let ticket = '';
     try {
-      const socket = new WebSocket(url);
+      const res = await this.request<{ ticket: string }>('/api/v1/ws/ticket', {
+        method: 'POST',
+        timeoutMs: 10_000,
+      });
+      ticket = typeof res?.ticket === 'string' ? res.ticket.trim() : '';
+    } catch {
+      this.wsConnecting = false;
+      if (this.closedByCaller || seq !== this.wsConnectSeq) return;
+      this.setConnected(false);
+      this.scheduleReconnect();
+      return;
+    }
+
+    this.wsConnecting = false;
+    if (this.closedByCaller || seq !== this.wsConnectSeq) return;
+    if (!ticket) {
+      this.setConnected(false);
+      this.scheduleReconnect();
+      return;
+    }
+
+    try {
+      const socket = new WebSocket(url, ['kairos-desk.v1', `kairos-ticket.${ticket}`]);
       this.ws = socket;
 
       socket.onopen = () => {
+        if (this.ws !== socket) {
+          socket.close();
+          return;
+        }
         this.reconnectAttempt = 0;
         this.setConnected(true);
         if (this.activeSubs.length > 0) {
@@ -846,7 +879,7 @@ export class DeskClient {
           this.ws = null;
         }
         this.setConnected(false);
-        if (!this.closedByCaller) {
+        if (!this.closedByCaller && seq === this.wsConnectSeq) {
           this.scheduleReconnect();
         }
       };
@@ -856,7 +889,7 @@ export class DeskClient {
       };
     } catch {
       this.setConnected(false);
-      if (!this.closedByCaller) {
+      if (!this.closedByCaller && seq === this.wsConnectSeq) {
         this.scheduleReconnect();
       }
     }
@@ -864,6 +897,8 @@ export class DeskClient {
 
   disconnectWs(): void {
     this.closedByCaller = true;
+    this.wsConnecting = false;
+    this.wsConnectSeq += 1;
     if (this.reconnectTimer !== null) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

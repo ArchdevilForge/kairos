@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 	"net/url"
@@ -422,7 +421,15 @@ func (c *BybitAccountClient) signedGet(ctx context.Context, path string, params 
 		if err != nil {
 			return nil, fmt.Errorf("bybit %s: %w", path, err)
 		}
-		body, readErr := io.ReadAll(resp.Body)
+		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+			_ = resp.Body.Close()
+			return nil, &bybitAPIError{
+				Path:       path,
+				HTTPStatus: resp.StatusCode,
+				Msg:        "unexpected redirect",
+			}
+		}
+		body, readErr := readBoundedBody(resp.Body, defaultHTTPBodyLimitBytes)
 		_ = resp.Body.Close()
 		if readErr != nil {
 			return nil, fmt.Errorf("bybit %s read: %w", path, readErr)
@@ -442,7 +449,7 @@ func (c *BybitAccountClient) signedGet(ctx context.Context, path string, params 
 				return nil, &bybitAPIError{
 					Path:       path,
 					HTTPStatus: resp.StatusCode,
-					Msg:        strings.TrimSpace(string(body)),
+					Msg:        truncateErrorSnippet(string(body)),
 				}
 			}
 			return nil, fmt.Errorf("bybit %s decode: %w", path, err)
@@ -455,7 +462,7 @@ func (c *BybitAccountClient) signedGet(ctx context.Context, path string, params 
 		if env.RetCode != 0 {
 			return nil, &bybitAPIError{
 				Code:       env.RetCode,
-				Msg:        env.RetMsg,
+				Msg:        truncateErrorSnippet(env.RetMsg),
 				Path:       path,
 				HTTPStatus: resp.StatusCode,
 				LimitReset: resp.Header.Get("X-Bapi-Limit-Reset-Timestamp"),
@@ -465,7 +472,7 @@ func (c *BybitAccountClient) signedGet(ctx context.Context, path string, params 
 			return nil, &bybitAPIError{
 				Path:       path,
 				HTTPStatus: resp.StatusCode,
-				Msg:        env.RetMsg,
+				Msg:        truncateErrorSnippet(env.RetMsg),
 			}
 		}
 		return env.Result, nil
@@ -954,7 +961,7 @@ func (c *BybitAccountClient) SyncToCache(
 	// 1. Fetch account/info once to distinguish UTA vs Classic and resolve UTA marginMode.
 	acctInfo, err := c.GetAccountInfo(ctx)
 	if err != nil {
-		_ = store.SetExchangeMeta(ctx, ex, "sync_error", err.Error())
+		_ = store.SetExchangeMeta(ctx, ex, "sync_error", truncateErrorSnippet(err.Error()))
 		return nil, err
 	}
 	isUTA := acctInfo.IsUTA()
@@ -1041,7 +1048,7 @@ func (c *BybitAccountClient) SyncToCache(
 
 	for _, fetchErr := range []error{walletErr, posErr, execErr, closedErr, incomeErr} {
 		if fetchErr != nil {
-			_ = store.SetExchangeMeta(ctx, ex, "sync_error", fetchErr.Error())
+			_ = store.SetExchangeMeta(ctx, ex, "sync_error", truncateErrorSnippet(fetchErr.Error()))
 			return nil, fetchErr
 		}
 	}

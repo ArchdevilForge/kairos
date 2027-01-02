@@ -505,7 +505,8 @@ func (h *wsHub) releaseKlineLocked(key klineSubKey) {
 
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
-		InsecureSkipVerify: true,
+		OriginPatterns: s.wsOriginPatterns(),
+		Subprotocols:   []string{wsSubprotocolV1},
 	})
 	if err != nil {
 		return

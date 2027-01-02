@@ -315,6 +315,12 @@ type DataManagerConfig struct {
 	// this long logs a throttled WARN (default 300 = 5m; 0 disables). Logging
 	// only — reconnect policy is a separate concern.
 	FeedSilentWarnSeconds int `mapstructure:"feedSilentWarnSeconds" json:"feedSilentWarnSeconds" yaml:"feedSilentWarnSeconds"`
+	// DeliveryWorkers bounds concurrent delivery goroutines (0 → default 4).
+	DeliveryWorkers int `mapstructure:"deliveryWorkers" json:"deliveryWorkers,omitempty" yaml:"deliveryWorkers,omitempty"`
+	// DeliveryQueueSize bounds the normal delivery queue capacity (0 → default 256).
+	DeliveryQueueSize int `mapstructure:"deliveryQueueSize" json:"deliveryQueueSize,omitempty" yaml:"deliveryQueueSize,omitempty"`
+	// DeliveryTimeoutSeconds bounds per-channel alert send timeout (0 → default 10).
+	DeliveryTimeoutSeconds int `mapstructure:"deliveryTimeoutSeconds" json:"deliveryTimeoutSeconds,omitempty" yaml:"deliveryTimeoutSeconds,omitempty"`
 }
 
 // LiquidityWeightConfig down-weights alerts for low market-cap symbols.
@@ -430,13 +436,10 @@ type WSEndpointsConfig struct {
 }
 
 // StorageConfig defines persistence configuration. DatabasePath anchors the
-// storage directory; MarketPulse events/outcomes and watch hints are JSONL
+// storage directory; MarketPulse events/outcomes and journals are JSONL
 // sidecar files next to it.
 type StorageConfig struct {
-	DatabasePath            string  `mapstructure:"databasePath" json:"databasePath" yaml:"databasePath"`
-	WatchHintsPath          string  `mapstructure:"watchHintsPath" json:"watchHintsPath" yaml:"watchHintsPath"`
-	WatchHintRetentionHours float64 `mapstructure:"watchHintRetentionHours" json:"watchHintRetentionHours" yaml:"watchHintRetentionHours"`
-	WatchHintScoreBoost     float64 `mapstructure:"watchHintScoreBoost" json:"watchHintScoreBoost" yaml:"watchHintScoreBoost"`
+	DatabasePath string `mapstructure:"databasePath" json:"databasePath" yaml:"databasePath"`
 }
 
 // InPlayConfig configures the independent closed-bar altcoin scanner (Scheme B).
