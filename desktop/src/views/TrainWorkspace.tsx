@@ -24,6 +24,7 @@ import KairosChart, {
   type ChartTraderDelivery,
 } from '../chart/KairosChart';
 import { syncChartGroup, type SyncChartHandle } from '../chart/syncCharts';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { KeyEventsPopover } from '../components/KeyEventsPopover';
 import { ModalShell } from '../components/ModalShell';
 import { PaginationBar } from '../components/PaginationBar';
@@ -70,6 +71,15 @@ import {
   type TranchePreset,
 } from '../utils/positionSizing';
 import { useTraderOverlay } from '../utils/traderOverlayStore';
+import {
+  isPricePickActive,
+  resolvePickTargetAfterPick,
+  togglePickTarget,
+  validateSlDirection,
+  validateSlTpDirection,
+  validateTpDirection,
+  type PickTarget,
+} from '../utils/trainTradeGuards';
 import {
   STEP_BAR_OPTIONS,
   loadReplayStepBars,
@@ -830,10 +840,16 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
       ? restoredPosition.tp.toFixed(inferPriceDecimals(restoredPosition.entryPrice))
       : '',
   );
-  const [pickTarget, setPickTarget] = useState<'none' | 'sl' | 'tp'>('none');
+  const [pickTarget, setPickTarget] = useState<PickTarget>('none');
   const [sharedDrawMode, setSharedDrawMode] = useState<ChartDrawMode>('none');
   const [tradeErr, setTradeErr] = useState<string | null>(null);
   const [position, setPosition] = useState<PaperPosition | null>(() => restoredPosition);
+  const [pendingConfirm, setPendingConfirm] = useState<
+    | { kind: 'reset-account' }
+    | { kind: 'clear-log' }
+    | { kind: 'close-pos-nav'; run: () => void }
+    | null
+  >(null);
   const [trades, setTrades] = useState<PaperTradeRecord[]>(() => initialAccount.trades);
   const [fills, setFills] = useState<TradeFillItem[]>(() => initialAccount.fills ?? []);
   const [drawingsBySymbol, setDrawingsBySymbol] = useState<Record<string, ChartDrawingItem[]>>(
@@ -1552,6 +1568,18 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     return () => window.clearTimeout(timer);
   }, [initialAccount.cursorTs, initialSymbol, loadReplayAt]);
 
+  const guardOpenPositionNav = useCallback(
+    (run: () => void) => {
+      if (position !== null) {
+        setPlaying(false);
+        setPendingConfirm({ kind: 'close-pos-nav', run });
+        return;
+      }
+      run();
+    },
+    [position],
+  );
+
   const handleRandomSession = useCallback(() => {
     let nextSym = selectedSymbol;
     if (randomSymbolMode === 'all') {
@@ -1564,21 +1592,28 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     const nowSec = Math.floor(Date.now() / 1000);
     const daysBack = 3 + Math.random() * (randomDays - 3);
     const rawTs = Math.floor((nowSec - daysBack * 86400) / 300) * 300;
-    void loadReplayAt(nextSym, rawTs, { exact: false, mode: 'random' });
-  }, [loadReplayAt, randomCryptoPool, randomDays, randomSymbolMode, selectedSymbol]);
+    guardOpenPositionNav(() => {
+      void loadReplayAt(nextSym, rawTs, { exact: false, mode: 'random' });
+    });
+  }, [guardOpenPositionNav, loadReplayAt, randomCryptoPool, randomDays, randomSymbolMode, selectedSymbol]);
 
   const handleJumpTime = useCallback(() => {
     const parsed = fromDateTimeLocalValue(timeInput);
     if (parsed == null) return;
-    void loadReplayAt(selectedSymbol, parsed, { exact: true, mode: 'jump' });
-  }, [loadReplayAt, selectedSymbol, timeInput]);
+    guardOpenPositionNav(() => {
+      void loadReplayAt(selectedSymbol, parsed, { exact: true, mode: 'jump' });
+    });
+  }, [guardOpenPositionNav, loadReplayAt, selectedSymbol, timeInput]);
 
   const handleSymbolChange = useCallback(
     (nextSym: string) => {
+      if (nextSym === selectedSymbol) return;
       const targetTs = fromDateTimeLocalValue(timeInput) ?? (cursorTs || Math.floor(Date.now() / 1000) - 7 * 86400);
-      void loadReplayAt(nextSym, targetTs, { exact: true, mode: 'symbol' });
+      guardOpenPositionNav(() => {
+        void loadReplayAt(nextSym, targetTs, { exact: true, mode: 'symbol' });
+      });
     },
-    [cursorTs, loadReplayAt, timeInput],
+    [cursorTs, guardOpenPositionNav, loadReplayAt, selectedSymbol, timeInput],
   );
 
   // Seamless scroll-left infinite history pagination (capped at MAX_BARS_PER_TF)
@@ -1859,25 +1894,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
       const sl = Number.isFinite(slVal) ? slVal : 0;
       const tp = Number.isFinite(tpVal) ? tpVal : 0;
 
-      if (sl > 0) {
-        if (side === 'long' && sl >= markPrice) {
-          setTradeErr(t('train.err.invalidSlLong'));
-          return;
-        }
-        if (side === 'short' && sl <= markPrice) {
-          setTradeErr(t('train.err.invalidSlShort'));
-          return;
-        }
-      }
-      if (tp > 0) {
-        if (side === 'long' && tp <= markPrice) {
-          setTradeErr(t('train.err.invalidTpLong'));
-          return;
-        }
-        if (side === 'short' && tp >= markPrice) {
-          setTradeErr(t('train.err.invalidTpShort'));
-          return;
-        }
+      const slTpErr = validateSlTpDirection(side, sl, tp, markPrice);
+      if (slTpErr) {
+        setTradeErr(t(slTpErr));
+        return;
       }
 
       const effectiveMargin = Math.min(balance, marginInput);
@@ -1984,34 +2004,77 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     [balance, dataset, markPrice, position, t, visible5mBars],
   );
 
-  // Sync live SL/TP edits back onto open position
+  // Sync live SL/TP edits back onto open position with direction validation
   const updateOpenSl = useCallback(
-    (raw: string) => {
+    (raw: string, opts?: { preserveInputOnInvalid?: boolean }) => {
+      const trimmed = raw.trim();
+      if (!trimmed) {
+        setSlInput('');
+        setTradeErr(null);
+        if (position) {
+          setPosition((prev) => (prev ? { ...prev, sl: 0 } : prev));
+        }
+        return;
+      }
+      const val = parsePositiveFloat(trimmed);
+      if (!position) {
+        setSlInput(raw);
+        return;
+      }
+      if (!Number.isFinite(val)) {
+        if (!opts?.preserveInputOnInvalid) setSlInput(raw);
+        return;
+      }
+      const errKey = validateSlDirection(position.side, val, markPrice);
+      if (errKey) {
+        setTradeErr(t(errKey));
+        if (!opts?.preserveInputOnInvalid) setSlInput(raw);
+        return;
+      }
       setSlInput(raw);
-      if (!position) return;
-      const val = parsePositiveFloat(raw);
-      const nextSl = Number.isFinite(val) ? val : 0;
-      setPosition((prev) => (prev ? { ...prev, sl: nextSl } : prev));
+      setTradeErr(null);
+      setPosition((prev) => (prev ? { ...prev, sl: val } : prev));
     },
-    [position],
+    [markPrice, position, t],
   );
 
   const updateOpenTp = useCallback(
-    (raw: string) => {
+    (raw: string, opts?: { preserveInputOnInvalid?: boolean }) => {
+      const trimmed = raw.trim();
+      if (!trimmed) {
+        setTpInput('');
+        setTradeErr(null);
+        if (position) {
+          setPosition((prev) => (prev ? { ...prev, tp: 0 } : prev));
+        }
+        return;
+      }
+      const val = parsePositiveFloat(trimmed);
+      if (!position) {
+        setTpInput(raw);
+        return;
+      }
+      if (!Number.isFinite(val)) {
+        if (!opts?.preserveInputOnInvalid) setTpInput(raw);
+        return;
+      }
+      const errKey = validateTpDirection(position.side, val, markPrice);
+      if (errKey) {
+        setTradeErr(t(errKey));
+        if (!opts?.preserveInputOnInvalid) setTpInput(raw);
+        return;
+      }
       setTpInput(raw);
-      if (!position) return;
-      const val = parsePositiveFloat(raw);
-      const nextTp = Number.isFinite(val) ? val : 0;
-      setPosition((prev) => (prev ? { ...prev, tp: nextTp } : prev));
+      setTradeErr(null);
+      setPosition((prev) => (prev ? { ...prev, tp: val } : prev));
     },
-    [position],
+    [markPrice, position, t],
   );
 
   const handleSetBreakevenSl = useCallback(() => {
     if (!position || position.entryPrice <= 0) return;
     const dec = inferPriceDecimals(markPrice || position.entryPrice);
-    updateOpenSl(position.entryPrice.toFixed(dec));
-    setTradeErr(null);
+    updateOpenSl(position.entryPrice.toFixed(dec), { preserveInputOnInvalid: true });
   }, [markPrice, position, updateOpenSl]);
 
   const handleSharedDrawModeChange = useCallback((mode: ChartDrawMode) => {
@@ -2023,10 +2086,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
 
   const togglePickMode = useCallback(
     (target: 'sl' | 'tp') => {
-      const nextTarget: 'none' | 'sl' | 'tp' = pickTarget === target ? 'none' : target;
+      const next = togglePickTarget(pickTarget, target);
       setSharedDrawMode('none');
-      setPickTarget(nextTarget);
-      if (nextTarget !== 'none') {
+      setPickTarget(next);
+      if (next !== 'none') {
         setBlotterOpen((prev) => {
           if (prev) resumeBlotterAfterPickRef.current = true;
           return false;
@@ -2040,25 +2103,17 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
 
   const handleChartPricePick = useCallback(
     (px: number) => {
-      if (
-        sharedDrawMode !== 'none' ||
-        pickTarget === 'none' ||
-        markPrice <= 0 ||
-        !Number.isFinite(px) ||
-        px <= 0
-      ) {
-        return;
-      }
+      if (!isPricePickActive(sharedDrawMode, pickTarget) || markPrice <= 0 || !Number.isFinite(px) || px <= 0) return;
       const dec = inferPriceDecimals(markPrice);
       const formatted = px.toFixed(dec);
       if (pickTarget === 'tp') {
-        if (position) updateOpenTp(formatted);
+        if (position) updateOpenTp(formatted, { preserveInputOnInvalid: true });
         else setTpInput(formatted);
-      } else {
-        if (position) updateOpenSl(formatted);
+      } else if (pickTarget === 'sl') {
+        if (position) updateOpenSl(formatted, { preserveInputOnInvalid: true });
         else setSlInput(formatted);
       }
-      setPickTarget('none');
+      setPickTarget(resolvePickTargetAfterPick());
       if (resumeBlotterAfterPickRef.current) {
         resumeBlotterAfterPickRef.current = false;
         setBlotterOpen(true);
@@ -2146,8 +2201,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     (id: string, price: number) => {
       const dec = inferPriceDecimals(markPrice || price);
       const formatted = price.toFixed(dec);
-      if (id === 'paper-sl') updateOpenSl(formatted);
-      if (id === 'paper-tp') updateOpenTp(formatted);
+      if (id === 'paper-sl') updateOpenSl(formatted, { preserveInputOnInvalid: true });
+      if (id === 'paper-tp') updateOpenTp(formatted, { preserveInputOnInvalid: true });
     },
     [markPrice, updateOpenSl, updateOpenTp],
   );
@@ -2156,6 +2211,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
   useEffect(() => {
     if (!active) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (pendingConfirm !== null) return;
       if (e.key === 'Escape' && pickTarget !== 'none') {
         e.preventDefault();
         resumeBlotterAfterPickRef.current = false;
@@ -2208,7 +2264,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
       } else if (key === 't') {
         e.preventDefault();
         setSharedDrawMode('none');
-        setPickTarget((prev) => (prev === 'tp' ? 'none' : 'tp'));
+        setPickTarget((prev) => togglePickTarget(prev, 'tp'));
       } else if ((key === '1' || key === '2' || key === '3') && !position) {
         e.preventDefault();
         handleSelectTrancheRef.current(Number(key) as TranchePreset);
@@ -2249,6 +2305,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     loading,
     markPrice,
     openPaperPosition,
+    pendingConfirm,
     pickTarget,
     position,
     settleActivePosition,
@@ -2340,12 +2397,14 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     (sym: string, openTimeSec: number) => {
       setTraderPanelOpen(false);
       const targetTs = Math.max(1546300800, openTimeSec - 1800);
-      void loadReplayAt(sym, targetTs, {
-        exact: true,
-        mode: 'jump',
+      guardOpenPositionNav(() => {
+        void loadReplayAt(sym, targetTs, {
+          exact: true,
+          mode: 'jump',
+        });
       });
     },
-    [loadReplayAt],
+    [guardOpenPositionNav, loadReplayAt],
   );
 
   const priceLines5m = useMemo<ChartPriceLineSpec[]>(() => {
@@ -2589,10 +2648,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
   const canStep = hasFutureBars || canExtendForward;
   const canStepBack = cursorTs > 0 && dataset !== null && dataset.bars5m.length > 0;
 
+  const chartPricePickEnabled = isPricePickActive(sharedDrawMode, pickTarget);
   const isSlPickActive = sharedDrawMode === 'none' && pickTarget === 'sl';
   const isTpPickActive = sharedDrawMode === 'none' && pickTarget === 'tp';
 
-  const handleResetAccount = useCallback(() => {
+  const performResetAccount = useCallback(() => {
     const resetMargin = calcTrancheMargin(INITIAL_BALANCE_USD, DEFAULT_TRANCHE_COUNT);
     setPlaying(false);
     setPosition(null);
@@ -2615,6 +2675,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     } catch {
       // Ignore storage error.
     }
+  }, []);
+
+  const handleResetAccount = useCallback(() => {
+    setPendingConfirm({ kind: 'reset-account' });
   }, []);
 
   return (
@@ -2969,13 +3033,9 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                     headerBadge={tf.toUpperCase()}
                     onStepCursor={handleStepCursor}
                     onLoadMoreHistory={loadMoreHandlers[tf]}
-                    onChartPriceClick={
-                      sharedDrawMode === 'none' && pickTarget !== 'none'
-                        ? handleChartPricePick
-                        : undefined
-                    }
+                    onChartPriceClick={chartPricePickEnabled ? handleChartPricePick : undefined}
                     pricePickPreview={
-                      sharedDrawMode === 'none' && pickTarget !== 'none' && markPrice > 0
+                      chartPricePickEnabled && markPrice > 0
                         ? isTpPickActive
                           ? { label: 'TP', color: 'var(--candle-bull)', referencePrice: markPrice }
                           : { label: 'SL', color: 'var(--candle-bear)', referencePrice: markPrice }
@@ -4013,11 +4073,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
               {trades.length > 0 ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    setTrades([]);
-                    setFills([]);
-                    setTradeLogPage(1);
-                  }}
+                  onClick={() => setPendingConfirm({ kind: 'clear-log' })}
                   className="kairos-btn rounded-[4px] border border-transparent px-1.5 py-0.5 text-[10px]"
                   style={{ color: 'var(--text-muted)' }}
                 >
@@ -4302,6 +4358,50 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
           </span>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={pendingConfirm !== null}
+        tone={pendingConfirm?.kind === 'close-pos-nav' ? 'warn' : 'danger'}
+        title={
+          pendingConfirm?.kind === 'reset-account'
+            ? t('train.confirmResetTitle')
+            : pendingConfirm?.kind === 'clear-log'
+              ? t('train.confirmClearLogTitle')
+              : t('train.confirmClosePosTitle')
+        }
+        description={
+          pendingConfirm?.kind === 'reset-account'
+            ? t('train.confirmResetDesc')
+            : pendingConfirm?.kind === 'clear-log'
+              ? t('train.confirmClearLogDesc', { count: trades.length })
+              : t('train.confirmClosePosDesc', {
+                  side: position?.side === 'short' ? t('train.dirShort') : t('train.dirLong'),
+                })
+        }
+        confirmLabel={
+          pendingConfirm?.kind === 'reset-account'
+            ? t('train.confirmResetAction')
+            : pendingConfirm?.kind === 'clear-log'
+              ? t('train.confirmClearLogAction')
+              : t('train.confirmClosePosAction')
+        }
+        cancelLabel={t('confirm.cancel')}
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={() => {
+          const action = pendingConfirm;
+          setPendingConfirm(null);
+          if (!action) return;
+          if (action.kind === 'reset-account') {
+            performResetAccount();
+          } else if (action.kind === 'clear-log') {
+            setTrades([]);
+            setFills([]);
+            setTradeLogPage(1);
+          } else if (action.kind === 'close-pos-nav') {
+            action.run();
+          }
+        }}
+      />
     </div>
   );
 };

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   BellOff,
@@ -13,7 +13,9 @@ import {
   Save,
   SlidersHorizontal,
 } from 'lucide-react';
+import { ConfirmDialog } from './ConfirmDialog';
 import { ModalShell } from './ModalShell';
+import { isSettingsFormDirty } from '../utils/settingsDirty';
 import {
   CHART_FONT_SIZE_OPTIONS,
   UI_SCALE_OPTIONS,
@@ -80,6 +82,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [showSecret, setShowSecret] = useState(false);
   const [section, setSection] = useState<'display' | 'market' | 'account' | 'prefs' | 'appearance' | 'network'>('display');
   const [saving, setSaving] = useState(false);
+  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -127,6 +130,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setApiSecret('');
     setApiPassphrase('');
     setShowSecret(false);
+    setConfirmDiscardOpen(false);
     setErrorMsg(null);
     setSuccessMsg(null);
   }, [
@@ -136,6 +140,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     status.timezone,
     status.proxy_url,
   ]);
+
+  const initialTimezone = status.timezone || 'Asia/Shanghai';
+  const initialProxyUrl = status.proxy_url ?? '';
+  const isDirty = isSettingsFormDirty(
+    {
+      marketExchange: initialMarketExchange,
+      accountExchange: initialAccountExchange,
+      timezone: initialTimezone,
+      proxyUrl: initialProxyUrl,
+    },
+    {
+      marketExchange,
+      accountExchange,
+      timezone,
+      proxyUrl,
+      apiKey,
+      apiSecret,
+      apiPassphrase,
+    },
+  );
+
+  const handleRequestClose = useCallback(() => {
+    if (saving) return;
+    if (isDirty) {
+      setConfirmDiscardOpen(true);
+      return;
+    }
+    onClose();
+  }, [isDirty, onClose, saving]);
 
   if (!open) return null;
 
@@ -341,8 +374,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const activeNavLabel = navItems.find((n) => n.id === section)?.pageTitle ?? t('settings.title');
 
   return (
+    <>
     <ModalShell
-      onClose={onClose}
+      onClose={handleRequestClose}
       title={activeNavLabel}
       ariaLabel={t('settings.title')}
       closeAriaLabel={t('settings.closeAria')}
@@ -387,7 +421,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleRequestClose}
             className="kairos-btn rounded-[6px] px-3 py-1.5 text-[12px] font-medium hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-secondary)' }}
           >
@@ -953,5 +987,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
       ) : null}
     </ModalShell>
+    <ConfirmDialog
+      open={confirmDiscardOpen}
+      tone="warn"
+      title={t('settings.confirmDiscardTitle')}
+      description={t('settings.confirmDiscardDesc')}
+      confirmLabel={t('settings.confirmDiscardAction')}
+      cancelLabel={t('settings.confirmKeepEditing')}
+      onCancel={() => setConfirmDiscardOpen(false)}
+      onConfirm={() => {
+        setConfirmDiscardOpen(false);
+        onClose();
+      }}
+    />
+    </>
   );
 };

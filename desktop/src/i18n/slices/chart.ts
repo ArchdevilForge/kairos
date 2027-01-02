@@ -44,6 +44,9 @@ export const chartZh = {
   'chart.toolFib': '斐波那契',
   'chart.magnetTitle': 'OHLC 价格磁吸（画线时按住 Ctrl/Cmd 可临时反转）',
   'chart.clearDrawingsTitle': '清空全部 {count} 条画线与尺子',
+  'chart.confirmEraseTitle': '清空全部画线？',
+  'chart.confirmEraseDesc': '将永久删除当前图表上的全部 {count} 条画线与尺子，且无法撤销。',
+  'chart.confirmEraseAction': '清空画线',
   'chart.closePaneTitle': '关闭对比副图',
 
   // EquityCurve
@@ -109,6 +112,9 @@ export const chartEn: Record<keyof typeof chartZh, string> = {
   'chart.toolFib': 'Fibonacci',
   'chart.magnetTitle': 'OHLC price magnet (hold Ctrl/Cmd to invert temporarily)',
   'chart.clearDrawingsTitle': 'Clear all {count} drawings & rulers',
+  'chart.confirmEraseTitle': 'Clear all drawings?',
+  'chart.confirmEraseDesc': 'This will permanently remove all {count} drawings and rulers on this chart. This action cannot be undone.',
+  'chart.confirmEraseAction': 'Clear Drawings',
   'chart.closePaneTitle': 'Close comparison pane',
 
   // EquityCurve

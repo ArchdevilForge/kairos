@@ -16,6 +16,7 @@ import {
   formatTrancheCount,
   type TranchePreset,
 } from '../utils/positionSizing';
+import type { PickTarget } from '../utils/trainTradeGuards';
 
 const DOCK_POS_KEY = 'kairos.train.quickDock.pos';
 const DOCK_COLLAPSED_KEY = 'kairos.train.quickDock.collapsed';
@@ -79,7 +80,7 @@ export interface TrainQuickOrderDockProps {
   slEstPnlUsd: number | null;
   tpDistPct: number | null;
   tpRMultiple: number | null;
-  pickTarget: 'none' | 'sl' | 'tp';
+  pickTarget: PickTarget;
   drawModeActive: boolean;
   tradeErr: string | null;
   canStep: boolean;
