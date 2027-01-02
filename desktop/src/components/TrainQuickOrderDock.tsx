@@ -102,7 +102,7 @@ export interface TrainQuickOrderDockProps {
   tp2RatioPct: number;
   trailingEnabled: boolean;
   trailingPctText: string;
-  pickTarget: DockPickTarget;
+  pickTarget: 'none' | DockPickTarget;
   drawModeActive: boolean;
   tradeErr: string | null;
   canStep: boolean;
@@ -774,7 +774,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
             </>
           )}
 
-          {/* Chart-Click SL / TP Strip (Default Click = SL) */}
+          {/* Chart-Click SL / TP Strip (Explicit one-shot pick) */}
           <div
             className="space-y-1 border-t pt-2"
             style={{ borderColor: 'var(--border-hairline)' }}

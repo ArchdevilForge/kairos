@@ -302,59 +302,7 @@ func (c *OKXAccountClient) SyncToCache(
 	walletBal, totalEq, availBal, initMargin, upl := extractOKXBalance(balResp)
 	nowSec := time.Now().Unix()
 
-	openPositions := make([]cache.OpenPosition, 0, len(posResp.Data))
-	for _, r := range posResp.Data {
-		if !strings.HasSuffix(r.InstID, "-USDT-SWAP") {
-			continue
-		}
-		rawPos := parseFloat(r.Pos)
-		if math.Abs(rawPos) <= 1e-12 {
-			continue
-		}
-		sym := denormalizeSymbol(r.InstID)
-		if sym == "" {
-			continue
-		}
-		ctVal := ctValByInst[r.InstID]
-		if ctVal <= 0 {
-			ctVal = 1
-		}
-		qty := math.Abs(rawPos) * ctVal
-		entryPx := parseFloat(r.AvgPx)
-		markPx := parseFloat(r.MarkPx)
-		if markPx <= 0 {
-			markPx = entryPx
-		}
-		posSide := normalizeOKXPositionSide(r.PosSide, rawPos)
-		marginVal := parseFloat(r.Margin)
-		if marginVal <= 0 {
-			marginVal = parseFloat(r.IMR)
-		}
-		uTime, _ := strconv.ParseInt(r.UTime, 10, 64)
-		if uTime > 1e12 {
-			uTime /= 1000
-		}
-		if uTime <= 0 {
-			uTime = nowSec
-		}
-		openPositions = append(openPositions, cache.OpenPosition{
-			Exchange:       ex,
-			Symbol:         sym,
-			PositionSide:   posSide,
-			MarginMode:     strings.ToLower(strings.TrimSpace(r.MgnMode)),
-			Leverage:       parseFloat(r.Lever),
-			Qty:            qty,
-			EntryPrice:     entryPx,
-			MarkPrice:      markPx,
-			UnrealizedPnL:  parseFloat(r.UPL),
-			LiqPrice:       parseFloat(r.LiqPx),
-			IsolatedWallet: marginVal,
-			PositionValue:  qty * markPx,
-			BreakEvenPrice: parseFloat(r.BePx),
-			CurRealisedPnL: parseFloat(r.RealizedPnl),
-			UpdatedAt:      uTime,
-		})
-	}
+	openPositions := buildOKXOpenPositions(posResp.Data, ctValByInst, nowSec)
 
 	trades := make([]cache.SyncedTrade, 0, len(histResp.Data))
 	for _, r := range histResp.Data {
@@ -512,6 +460,67 @@ func extractOKXBalance(resp okxBalanceResp) (walletBal, totalEq, availBal, initM
 		walletBal = totalEq
 	}
 	return walletBal, totalEq, availBal, initMargin, upl
+}
+
+func buildOKXOpenPositions(rows []okxPositionRow, ctValByInst map[string]float64, nowSec int64) []cache.OpenPosition {
+	openPositions := make([]cache.OpenPosition, 0, len(rows))
+	for _, r := range rows {
+		if !strings.HasSuffix(r.InstID, "-USDT-SWAP") {
+			continue
+		}
+		rawPos := parseFloat(r.Pos)
+		if math.Abs(rawPos) <= 1e-12 {
+			continue
+		}
+		sym := denormalizeSymbol(r.InstID)
+		if sym == "" {
+			continue
+		}
+		ctVal := ctValByInst[r.InstID]
+		if ctVal <= 0 {
+			ctVal = 1
+		}
+		absQty := math.Abs(rawPos) * ctVal
+		entryPx := parseFloat(r.AvgPx)
+		markPx := parseFloat(r.MarkPx)
+		if markPx <= 0 {
+			markPx = entryPx
+		}
+		posSide := normalizeOKXPositionSide(r.PosSide, rawPos)
+		qty := absQty
+		if posSide == "SHORT" {
+			qty = -absQty
+		}
+		marginVal := parseFloat(r.Margin)
+		if marginVal <= 0 {
+			marginVal = parseFloat(r.IMR)
+		}
+		uTime, _ := strconv.ParseInt(r.UTime, 10, 64)
+		if uTime > 1e12 {
+			uTime /= 1000
+		}
+		if uTime <= 0 {
+			uTime = nowSec
+		}
+		openPositions = append(openPositions, cache.OpenPosition{
+			Exchange:       "okx",
+			Symbol:         sym,
+			PositionSide:   posSide,
+			MarginMode:     strings.ToLower(strings.TrimSpace(r.MgnMode)),
+			Leverage:       parseFloat(r.Lever),
+			Qty:            qty,
+			EntryPrice:     entryPx,
+			MarkPrice:      markPx,
+			UnrealizedPnL:  parseFloat(r.UPL),
+			LiqPrice:       parseFloat(r.LiqPx),
+			IsolatedWallet: marginVal,
+			PositionValue:  absQty * markPx,
+			BreakEvenPrice: parseFloat(r.BePx),
+			CurRealisedPnL: parseFloat(r.RealizedPnl),
+			UpdatedAt:      uTime,
+		})
+	}
+	return openPositions
 }
 
 func normalizeOKXPositionSide(rawPosSide string, signedPos float64) string {
