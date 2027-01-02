@@ -1,7 +1,18 @@
-import { useEffect, type CSSProperties, type FormEventHandler, type ReactNode, type Ref } from 'react';
+import {
+  useId,
+  useMemo,
+  useRef,
+  type CSSProperties,
+  type FormEventHandler,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { useDisplayPrefs, type ModalScale } from '../utils/displayPrefs';
+import { mergeRefs, useDialogFocus } from '../utils/a11y';
+import { useRegisterModal } from '../utils/modalIsolation';
 
 export type ModalSize = 'sm' | 'md' | 'lg' | 'xl';
 
@@ -36,6 +47,7 @@ export interface ModalShellProps {
   zIndexClass?: string;
   panelRef?: Ref<HTMLDivElement>;
   closeBtnRef?: Ref<HTMLButtonElement>;
+  initialFocusRef?: RefObject<HTMLElement | null>;
   bodyClassName?: string;
   bodyStyle?: CSSProperties;
   asFormSubmit?: FormEventHandler<HTMLFormElement>;
@@ -60,6 +72,7 @@ export function ModalShell({
   zIndexClass = 'z-[60]',
   panelRef,
   closeBtnRef,
+  initialFocusRef,
   bodyClassName = 'p-5',
   bodyStyle,
   asFormSubmit,
@@ -67,17 +80,34 @@ export function ModalShell({
 }: ModalShellProps) {
   const { modalScale } = useDisplayPrefs();
   const maxWidthPx = Math.round(MODAL_BASE_WIDTH_PX[size] * MODAL_SCALE_MULT[modalScale]);
+  const titleId = useId();
+  const subtitleId = useId();
+  const internalPanelRef = useRef<HTMLDivElement | null>(null);
+  const internalCloseBtnRef = useRef<HTMLButtonElement | null>(null);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  const mergedPanelRef = useMemo(
+    () => mergeRefs<HTMLDivElement>(internalPanelRef, panelRef),
+    [panelRef],
+  );
+  const mergedCloseBtnRef = useMemo(
+    () => mergeRefs<HTMLButtonElement>(internalCloseBtnRef, closeBtnRef),
+    [closeBtnRef],
+  );
+
+  useRegisterModal(true);
+  useDialogFocus({
+    open: true,
+    containerRef: internalPanelRef,
+    initialFocusRef,
+    fallbackFocusRef: internalCloseBtnRef,
+    onClose,
+  });
+
+  const hasVisibleTitle =
+    title !== null &&
+    title !== undefined &&
+    title !== false &&
+    (typeof title !== 'string' || title.trim().length > 0);
 
   const body = (
     <div
@@ -122,6 +152,7 @@ export function ModalShell({
           <div className="min-w-0">
             <div className="flex min-w-0 items-center gap-2">
               <h2
+                id={titleId}
                 className="truncate text-[15px] font-semibold tracking-[-0.015em] leading-snug"
                 style={{ color: 'var(--text-primary)' }}
               >
@@ -135,6 +166,7 @@ export function ModalShell({
             </div>
             {subtitle ? (
               <p
+                id={subtitleId}
                 className="mt-0.5 truncate text-[12px]"
                 style={{ color: 'var(--text-muted)' }}
               >
@@ -147,7 +179,7 @@ export function ModalShell({
         <div className="flex shrink-0 items-center gap-2">
           {headerActions}
           <button
-            ref={closeBtnRef}
+            ref={mergedCloseBtnRef}
             type="button"
             onClick={onClose}
             aria-label={closeAriaLabel}
@@ -181,11 +213,14 @@ export function ModalShell({
       onClick={onClose}
     >
       <div
-        ref={panelRef}
+        ref={mergedPanelRef}
         role="dialog"
         aria-modal="true"
-        aria-label={ariaLabel ?? (typeof title === 'string' ? title : undefined)}
-        className={`kairos-floating kairos-animate-modal kairos-contain-panel flex ${maxHeightClass} ${heightClass} w-full overflow-hidden rounded-[12px]`}
+        aria-labelledby={hasVisibleTitle ? titleId : undefined}
+        aria-label={hasVisibleTitle ? undefined : ariaLabel}
+        aria-describedby={subtitle ? subtitleId : undefined}
+        tabIndex={-1}
+        className={`kairos-floating kairos-animate-modal kairos-contain-panel flex ${maxHeightClass} ${heightClass} w-full overflow-hidden rounded-[12px] outline-none`}
         style={{ backgroundColor: 'var(--bg-surface)', maxWidth: `${maxWidthPx}px` }}
         onClick={(e) => e.stopPropagation()}
       >

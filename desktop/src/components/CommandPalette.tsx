@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowRight,
@@ -15,10 +15,13 @@ import {
   Search,
   Settings,
   SunMoon,
+  X,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type { BootstrapPayload, SymbolCatalogItem } from '../types/kairos';
+import { useCombobox, useDialogFocus } from '../utils/a11y';
 import { formatExchangeLabel, resolveAccountExchange } from '../utils/doctrine';
+import { useRegisterModal } from '../utils/modalIsolation';
 import type { WorkspaceTab } from './TopStatusBar';
 
 export interface CommandPaletteProps {
@@ -118,25 +121,21 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const exchangeLabel = formatExchangeLabel(activeExchange, locale);
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const rowRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
-  const prevFocusRef = useRef<HTMLElement | null>(null);
+
+  useRegisterModal(open);
+  useDialogFocus({
+    open,
+    containerRef: dialogRef,
+    initialFocusRef: inputRef,
+    onClose,
+  });
 
   useEffect(() => {
     if (!open) return;
-    prevFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setQuery('');
     setSelectedIndex(0);
-    const timer = window.setTimeout(() => inputRef.current?.focus(), 10);
-    return () => {
-      window.clearTimeout(timer);
-      const prev = prevFocusRef.current;
-      prevFocusRef.current = null;
-      if (prev && prev.isConnected) {
-        requestAnimationFrame(() => prev.focus());
-      }
-    };
   }, [open]);
 
   const items = useMemo<PaletteItem[]>(() => {
@@ -423,40 +422,25 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     );
   }, [items.length]);
 
-  // Keep active keyboard-selected row smoothly scrolled into view
-  useEffect(() => {
-    if (!open) return;
-    const activeRow = rowRefs.current.get(selectedIndex);
-    activeRow?.scrollIntoView({ block: 'nearest' });
-  }, [open, selectedIndex]);
+  const handleSelectIndex = useCallback(
+    (idx: number) => {
+      const target = items[idx];
+      if (target) target.run();
+    },
+    [items],
+  );
+
+  const combobox = useCombobox({
+    open,
+    itemCount: items.length,
+    activeIndex: selectedIndex,
+    onActiveIndexChange: setSelectedIndex,
+    onSelect: handleSelectIndex,
+    onClose,
+    restoreFocusOnClose: false, // Handled by useDialogFocus
+  });
 
   if (!open) return null;
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      onClose();
-    } else if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      if (items.length > 0) {
-        setSelectedIndex((prev) => (prev + 1) % items.length);
-      }
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      if (items.length > 0) {
-        setSelectedIndex((prev) => (prev - 1 + items.length) % items.length);
-      }
-    } else if (e.key === 'Enter') {
-      // If user tabbed onto a specific result button, let its native click run that button
-      if (e.target instanceof HTMLButtonElement) {
-        return;
-      }
-      e.preventDefault();
-      const target = items[selectedIndex];
-      if (target) target.run();
-    }
-  };
 
   return (
     <div
@@ -464,12 +448,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label={t('palette.ariaLabel')}
-        className="kairos-floating kairos-animate-palette kairos-contain-panel w-full max-w-[548px] overflow-hidden rounded-[12px]"
+        tabIndex={-1}
+        className="kairos-floating kairos-animate-palette kairos-contain-panel w-full max-w-[548px] overflow-hidden rounded-[12px] outline-none"
         onClick={(e) => e.stopPropagation()}
-        onKeyDown={handleKeyDown}
       >
         <div
           className="flex items-center gap-2.5 border-b px-3.5 py-2.5"
@@ -482,6 +467,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           <input
             ref={inputRef}
             type="text"
+            {...combobox.inputProps}
+            aria-label={t('palette.searchPlaceholder')}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -491,10 +478,23 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             className="w-full bg-transparent text-[13px] outline-none"
             style={{ color: 'var(--text-primary)' }}
           />
-          <kbd className="kairos-kbd shrink-0">ESC</kbd>
+          <kbd className="kairos-kbd shrink-0" aria-hidden="true">ESC</kbd>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t('palette.footer.close')}
+            className="kairos-btn grid h-6 w-6 shrink-0 place-items-center rounded-[5px] border border-transparent transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
         </div>
 
-        <div className="max-h-[380px] overflow-y-auto p-1.5">
+        <div
+          {...combobox.listboxProps}
+          aria-label={t('palette.ariaLabel')}
+          className="max-h-[380px] overflow-y-auto p-1.5"
+        >
           {items.length === 0 ? (
             <div
               className="px-3 py-8 text-center text-[12px]"
@@ -511,6 +511,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 <React.Fragment key={item.id}>
                   {showGroupHeader ? (
                     <div
+                      role="presentation"
                       className={`px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider ${
                         idx > 0 ? 'mt-2 pt-1.5 border-t' : 'pt-1'
                       }`}
@@ -523,13 +524,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     </div>
                   ) : null}
                   <button
-                    ref={(el) => {
-                      if (el) rowRefs.current.set(idx, el);
-                      else rowRefs.current.delete(idx);
-                    }}
                     type="button"
+                    {...combobox.getOptionProps(idx, active)}
                     onMouseEnter={() => setSelectedIndex(idx)}
-                    onFocus={() => setSelectedIndex(idx)}
                     onClick={item.run}
                     className="flex w-full items-center justify-between gap-2 rounded-[6px] px-2.5 py-2 text-left transition-colors duration-75"
                     style={{

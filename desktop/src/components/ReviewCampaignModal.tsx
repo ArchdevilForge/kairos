@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Activity, BarChart3, Layers, ListOrdered, Play, TrendingUp } from 'lucide-react';
 import { ModalShell } from './ModalShell';
 import { useI18n } from '../i18n';
@@ -76,6 +76,7 @@ export function ReviewCampaignModal({
   const [tab, setTab] = useState<ModalTab>('density');
   const [sort, setSort] = useState<CampaignSort>('time');
   const [densitySort, setDensitySort] = useState<DensitySort>('dense');
+  const viewTabRefs = useRef<Map<ModalTab, HTMLButtonElement>>(new Map());
 
   const sortedCampaigns = useMemo(() => {
     const copy = [...campaigns];
@@ -192,7 +193,11 @@ export function ReviewCampaignModal({
           className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5 text-[11px]"
           style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
         >
-          <div className="flex items-center gap-1">
+          <div
+            role="tablist"
+            aria-label={t('review.camp.modalTitle')}
+            className="flex items-center gap-1"
+          >
             {(
               [
                 { id: 'density', label: t('review.camp.tabDensity'), icon: BarChart3 },
@@ -200,15 +205,39 @@ export function ReviewCampaignModal({
                 { id: 'ledger', label: t('review.camp.tabLedger'), icon: ListOrdered },
                 { id: 'curve', label: t('review.camp.tabCurve'), icon: TrendingUp },
               ] as const
-            ).map((item) => {
+            ).map((item, idx, list) => {
               const active = tab === item.id;
               const Icon = item.icon;
               return (
                 <button
                   key={item.id}
+                  ref={(el) => {
+                    if (el) viewTabRefs.current.set(item.id, el);
+                    else viewTabRefs.current.delete(item.id);
+                  }}
                   type="button"
-                  aria-pressed={active}
+                  role="tab"
+                  aria-selected={active}
+                  tabIndex={active ? 0 : -1}
                   onClick={() => setTab(item.id)}
+                  onKeyDown={(e) => {
+                    let nextIdx: number | null = null;
+                    if (e.key === 'ArrowRight') {
+                      nextIdx = (idx + 1) % list.length;
+                    } else if (e.key === 'ArrowLeft') {
+                      nextIdx = (idx - 1 + list.length) % list.length;
+                    } else if (e.key === 'Home') {
+                      nextIdx = 0;
+                    } else if (e.key === 'End') {
+                      nextIdx = list.length - 1;
+                    }
+                    if (nextIdx != null) {
+                      e.preventDefault();
+                      const nextTab = list[nextIdx].id;
+                      setTab(nextTab);
+                      viewTabRefs.current.get(nextTab)?.focus();
+                    }
+                  }}
                   className="kairos-btn flex items-center gap-1 rounded-[5px] border px-2.5 py-1 text-[10.5px] font-medium"
                   style={{
                     backgroundColor: active ? 'var(--accent-brand-soft)' : 'transparent',

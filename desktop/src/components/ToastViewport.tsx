@@ -8,6 +8,7 @@ import React, {
   useState,
 } from 'react';
 import { AlertTriangle, CheckCircle2, Info, X, XCircle } from 'lucide-react';
+import { useIsAnyModalOpen } from '../utils/modalIsolation';
 
 export type ToastTone = 'info' | 'success' | 'warn' | 'error';
 
@@ -38,6 +39,7 @@ const ToastContext = createContext<ToastContextValue | null>(null);
 const MAX_TOASTS = 3;
 
 export function ToastProvider({ children }: { children: React.ReactNode }) {
+  const anyModalOpen = useIsAnyModalOpen();
   const [toasts, setToasts] = useState<ToastRecord[]>([]);
   const seqRef = useRef(0);
 
@@ -73,6 +75,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       <div
         aria-live="polite"
         aria-atomic="false"
+        inert={anyModalOpen ? true : undefined}
         className="pointer-events-none fixed right-3 bottom-3 z-[60] flex max-h-[45dvh] w-[min(92vw,340px)] flex-col gap-2 overflow-y-auto p-0.5"
       >
         {toasts.map((toast) => (

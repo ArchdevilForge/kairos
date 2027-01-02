@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ChevronLeft,
@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type { SymbolCatalogItem } from '../types/kairos';
+import { useCombobox, useMenuKeyboard } from '../utils/a11y';
 import { normalizeSymbolKey, sameSymbol } from '../utils/doctrine';
 import { fmtPrice } from '../utils/format';
 
@@ -106,11 +107,13 @@ export function WatchSymbolTabs({
   const [scrollEdges, setScrollEdges] = useState({ left: false, right: false });
 
   const stripRef = useRef<HTMLDivElement | null>(null);
-  const tabRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const tabRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const addBtnRef = useRef<HTMLButtonElement | null>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const menuTriggerRef = useRef<HTMLElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const contextMenuId = useId();
 
   const pinnedSet = useMemo(() => new Set(pinnedKeys), [pinnedKeys]);
 
@@ -231,6 +234,37 @@ export function WatchSymbolTabs({
     });
   }, []);
 
+  const closePicker = useCallback(() => setPickerOpen(false), []);
+  const closeContextMenu = useCallback(() => setMenuState(null), []);
+
+  const handleSelectCandidate = useCallback(
+    (idx: number) => {
+      const sym = candidates[idx];
+      if (sym) {
+        onAddTab(sym);
+        setPickerOpen(false);
+      }
+    },
+    [candidates, onAddTab],
+  );
+
+  const addCombobox = useCombobox({
+    open: pickerOpen,
+    itemCount: candidates.length,
+    activeIndex: highlightIdx,
+    onActiveIndexChange: setHighlightIdx,
+    onSelect: handleSelectCandidate,
+    onClose: closePicker,
+    triggerRef: addBtnRef,
+  });
+
+  const { skipNextFocusRestore: skipContextMenuFocusRestore } = useMenuKeyboard({
+    open: Boolean(menuState),
+    menuRef,
+    triggerRef: menuTriggerRef,
+    onClose: closeContextMenu,
+  });
+
   useEffect(() => {
     if (!pickerOpen) return;
     setQuery('');
@@ -244,6 +278,7 @@ export function WatchSymbolTabs({
       ) {
         return;
       }
+      addCombobox.skipNextFocusRestore();
       setPickerOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
@@ -262,32 +297,27 @@ export function WatchSymbolTabs({
       window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('resize', updatePickerPos);
     };
-  }, [pickerOpen, updatePickerPos]);
+  }, [pickerOpen, updatePickerPos, addCombobox.skipNextFocusRestore]);
 
   useEffect(() => {
     if (!menuState) return;
     const onOutside = (e: MouseEvent) => {
       const target = e.target as Node | null;
       if (menuRef.current && target && menuRef.current.contains(target)) return;
+      skipContextMenuFocusRestore();
       setMenuState(null);
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        setMenuState(null);
-      }
+    const onResize = () => {
+      skipContextMenuFocusRestore();
+      setMenuState(null);
     };
-    const onResize = () => setMenuState(null);
     window.addEventListener('mousedown', onOutside);
-    window.addEventListener('keydown', onKey, true);
     window.addEventListener('resize', onResize);
     return () => {
       window.removeEventListener('mousedown', onOutside);
-      window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('resize', onResize);
     };
-  }, [menuState]);
+  }, [menuState, skipContextMenuFocusRestore]);
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     const el = stripRef.current;
@@ -307,6 +337,9 @@ export function WatchSymbolTabs({
   const openContextMenu = (e: React.MouseEvent, sym: string) => {
     e.preventDefault();
     e.stopPropagation();
+    menuTriggerRef.current =
+      tabRefs.current.get(normalizeSymbolKey(sym)) ??
+      (e.currentTarget instanceof HTMLElement ? e.currentTarget : null);
     const menuW = 204;
     const menuH = 276;
     const x = Math.max(8, Math.min(window.innerWidth - menuW - 8, e.clientX));
@@ -379,26 +412,13 @@ export function WatchSymbolTabs({
           if (idx < 9) tooltipParts.push(`Alt+${idx + 1}`);
           if (isPinned) tooltipParts.push(t('watch.tabs.pinnedBadge'));
 
+          const isMenuTarget = Boolean(menuState && sameSymbol(menuState.symbol, sym));
+
           return (
             <div
               key={sym}
-              ref={(el) => {
-                if (el) tabRefs.current.set(norm, el);
-                else tabRefs.current.delete(norm);
-              }}
-              role="tab"
-              tabIndex={active ? 0 : -1}
-              aria-selected={active}
               draggable={Boolean(onReorderTabs)}
-              title={tooltipParts.join(' · ')}
-              onClick={() => onSelectTab(sym)}
               onContextMenu={(e) => openContextMenu(e, sym)}
-              onMouseDown={(e) => {
-                if (e.button === 1 && canClose) {
-                  e.preventDefault();
-                  onCloseTab(sym);
-                }
-              }}
               onDragStart={(e) => {
                 if (!onReorderTabs) return;
                 setDragSymbol(sym);
@@ -427,23 +447,7 @@ export function WatchSymbolTabs({
                 setDragSymbol(null);
                 setDropTarget(null);
               }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onSelectTab(sym);
-                } else if (e.key === 'ArrowRight') {
-                  e.preventDefault();
-                  const next = tabs[(idx + 1) % tabs.length];
-                  onSelectTab(next);
-                  tabRefs.current.get(normalizeSymbolKey(next))?.focus();
-                } else if (e.key === 'ArrowLeft') {
-                  e.preventDefault();
-                  const prev = tabs[(idx - 1 + tabs.length) % tabs.length];
-                  onSelectTab(prev);
-                  tabRefs.current.get(normalizeSymbolKey(prev))?.focus();
-                }
-              }}
-              className="group relative flex h-[30px] shrink-0 cursor-pointer items-center gap-1.5 rounded-[7px] border pr-1 pl-2.5 font-mono transition-colors duration-150"
+              className="group relative flex h-[30px] shrink-0 items-center rounded-[7px] border font-mono transition-colors duration-150"
               style={{
                 backgroundColor: active ? 'var(--bg-elevated)' : 'var(--bg-surface)',
                 borderColor: isDragOver
@@ -453,65 +457,117 @@ export function WatchSymbolTabs({
                     : 'transparent',
                 color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
                 opacity: dragSymbol === sym ? 0.5 : 1,
-                paddingRight: canClose ? '4px' : '10px',
+                paddingRight: canClose ? '4px' : '0px',
               }}
             >
               {active ? (
                 <span
                   aria-hidden="true"
-                  className="absolute right-2 bottom-0 left-2 h-[2px] rounded-full"
+                  className="pointer-events-none absolute right-2 bottom-0 left-2 h-[2px] rounded-full"
                   style={{ backgroundColor: 'var(--accent-brand)' }}
                 />
               ) : null}
 
-              {isPinned ? (
-                <Pin
-                  className="h-3 w-3 shrink-0 opacity-75"
-                  style={{ color: 'var(--accent-brand)' }}
-                  aria-label={t('watch.tabs.pinnedBadge')}
-                />
-              ) : null}
+              <button
+                ref={(el) => {
+                  if (el) tabRefs.current.set(norm, el);
+                  else tabRefs.current.delete(norm);
+                }}
+                type="button"
+                role="tab"
+                tabIndex={active ? 0 : -1}
+                aria-selected={active}
+                aria-controls={isMenuTarget ? contextMenuId : undefined}
+                title={tooltipParts.join(' · ')}
+                onClick={() => onSelectTab(sym)}
+                onMouseDown={(e) => {
+                  if (e.button === 1 && canClose) {
+                    e.preventDefault();
+                    onCloseTab(sym);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowRight') {
+                    e.preventDefault();
+                    const next = tabs[(idx + 1) % tabs.length];
+                    onSelectTab(next);
+                    tabRefs.current.get(normalizeSymbolKey(next))?.focus();
+                  } else if (e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    const prev = tabs[(idx - 1 + tabs.length) % tabs.length];
+                    onSelectTab(prev);
+                    tabRefs.current.get(normalizeSymbolKey(prev))?.focus();
+                  } else if (e.key === 'Home') {
+                    e.preventDefault();
+                    const first = tabs[0];
+                    if (first) {
+                      onSelectTab(first);
+                      tabRefs.current.get(normalizeSymbolKey(first))?.focus();
+                    }
+                  } else if (e.key === 'End') {
+                    e.preventDefault();
+                    const last = tabs[tabs.length - 1];
+                    if (last) {
+                      onSelectTab(last);
+                      tabRefs.current.get(normalizeSymbolKey(last))?.focus();
+                    }
+                  }
+                }}
+                className="flex h-full cursor-pointer items-center gap-1.5 rounded-[7px] bg-transparent pl-2.5 text-left"
+                style={{
+                  color: 'inherit',
+                  paddingRight: canClose ? '4px' : '10px',
+                }}
+              >
+                {isPinned ? (
+                  <Pin
+                    className="h-3 w-3 shrink-0 opacity-75"
+                    style={{ color: 'var(--accent-brand)' }}
+                    aria-label={t('watch.tabs.pinnedBadge')}
+                  />
+                ) : null}
 
-              <span className="text-[12px] font-semibold tracking-[-0.01em] whitespace-nowrap">
-                {shortTicker(sym)}
-              </span>
+                <span className="text-[12px] font-semibold tracking-[-0.01em] whitespace-nowrap">
+                  {shortTicker(sym)}
+                </span>
 
-              {changeText ? (
-                <span
-                  className="text-[10.5px] font-medium tabular-nums whitespace-nowrap"
-                  style={{ color: changeUp ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
-                >
-                  {changeText}
-                </span>
-              ) : null}
+                {changeText ? (
+                  <span
+                    className="text-[10.5px] font-medium tabular-nums whitespace-nowrap"
+                    style={{ color: changeUp ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
+                  >
+                    {changeText}
+                  </span>
+                ) : null}
 
-              {badge && badge.tier !== 'follower' ? (
-                <span
-                  className="shrink-0 rounded px-1 font-sans text-[9px] font-semibold leading-[15px]"
-                  style={{
-                    backgroundColor:
-                      badge.tier === 'true_leader'
-                        ? 'var(--accent-brand-soft)'
-                        : 'var(--candle-bull-soft)',
-                    color:
-                      badge.tier === 'true_leader'
-                        ? 'var(--accent-brand-text)'
-                        : 'var(--pnl-pos)',
-                  }}
-                >
-                  {t('watch.screener.leaderShort')}
-                </span>
-              ) : isTopRec ? (
-                <span
-                  className="shrink-0 rounded px-1 font-sans text-[9px] font-semibold leading-[15px]"
-                  style={{
-                    backgroundColor: 'var(--accent-info-soft)',
-                    color: 'var(--accent-info)',
-                  }}
-                >
-                  {t('watch.tabs.recTop')}
-                </span>
-              ) : null}
+                {badge && badge.tier !== 'follower' ? (
+                  <span
+                    className="shrink-0 rounded px-1 font-sans text-[9px] font-semibold leading-[15px]"
+                    style={{
+                      backgroundColor:
+                        badge.tier === 'true_leader'
+                          ? 'var(--accent-brand-soft)'
+                          : 'var(--candle-bull-soft)',
+                      color:
+                        badge.tier === 'true_leader'
+                          ? 'var(--accent-brand-text)'
+                          : 'var(--pnl-pos)',
+                    }}
+                  >
+                    {t('watch.screener.leaderShort')}
+                  </span>
+                ) : isTopRec ? (
+                  <span
+                    className="shrink-0 rounded px-1 font-sans text-[9px] font-semibold leading-[15px]"
+                    style={{
+                      backgroundColor: 'var(--accent-info-soft)',
+                      color: 'var(--accent-info)',
+                    }}
+                  >
+                    {t('watch.tabs.recTop')}
+                  </span>
+                ) : null}
+              </button>
 
               {canClose ? (
                 <button
@@ -566,6 +622,9 @@ export function WatchSymbolTabs({
           ref={addBtnRef}
           type="button"
           onClick={() => setPickerOpen((v) => !v)}
+          aria-expanded={pickerOpen}
+          aria-haspopup="listbox"
+          aria-controls={pickerOpen ? addCombobox.listboxId : undefined}
           aria-label={t('watch.tabs.addAria')}
           title={t('watch.tabs.addTitle')}
           className="kairos-btn grid h-[28px] w-[28px] shrink-0 place-items-center rounded-[6px] border border-transparent hover:border-[var(--border-hairline)] hover:bg-[var(--bg-surface)]"
@@ -591,21 +650,10 @@ export function WatchSymbolTabs({
                 <input
                   ref={inputRef}
                   type="text"
+                  {...addCombobox.inputProps}
+                  aria-label={t('watch.tabs.searchPlaceholder')}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'ArrowDown') {
-                      e.preventDefault();
-                      setHighlightIdx((i) => Math.min(candidates.length - 1, i + 1));
-                    } else if (e.key === 'ArrowUp') {
-                      e.preventDefault();
-                      setHighlightIdx((i) => Math.max(0, i - 1));
-                    } else if (e.key === 'Enter' && candidates[highlightIdx]) {
-                      e.preventDefault();
-                      onAddTab(candidates[highlightIdx]);
-                      setPickerOpen(false);
-                    }
-                  }}
                   placeholder={t('watch.tabs.searchPlaceholder')}
                   className="w-full bg-transparent font-mono text-[12px] outline-none"
                   style={{ color: 'var(--text-primary)' }}
@@ -647,7 +695,11 @@ export function WatchSymbolTabs({
                 </div>
               ) : null}
 
-              <div className="max-h-[268px] overflow-y-auto py-1">
+              <div
+                {...addCombobox.listboxProps}
+                aria-label={t('watch.tabs.addAria')}
+                className="max-h-[268px] overflow-y-auto py-1"
+              >
                 {candidates.length === 0 ? (
                   <div
                     className="px-3 py-5 text-center text-[12px]"
@@ -668,6 +720,7 @@ export function WatchSymbolTabs({
                       <button
                         key={sym}
                         type="button"
+                        {...addCombobox.getOptionProps(i, highlighted)}
                         onMouseEnter={() => setHighlightIdx(i)}
                         onClick={() => {
                           onAddTab(sym);
@@ -744,7 +797,9 @@ export function WatchSymbolTabs({
         ? createPortal(
             <div
               ref={menuRef}
+              id={contextMenuId}
               role="menu"
+              aria-label={shortTicker(menuSymbol)}
               className="kairos-floating kairos-animate-popover fixed z-[90] w-[204px] overflow-hidden rounded-[9px] py-1 text-[12px]"
               style={{ top: menuState.y, left: menuState.x }}
             >
@@ -752,6 +807,7 @@ export function WatchSymbolTabs({
                 <button
                   type="button"
                   role="menuitem"
+                  tabIndex={-1}
                   onClick={() => {
                     onTogglePinTab(menuSymbol);
                     setMenuState(null);
@@ -768,6 +824,7 @@ export function WatchSymbolTabs({
                 <button
                   type="button"
                   role="menuitem"
+                  tabIndex={-1}
                   onClick={() => {
                     onToggleWatchlist(menuSymbol);
                     setMenuState(null);
@@ -788,6 +845,7 @@ export function WatchSymbolTabs({
                 <button
                   type="button"
                   role="menuitem"
+                  tabIndex={-1}
                   onClick={() => {
                     onSendToGrid(menuSymbol);
                     setMenuState(null);
@@ -804,6 +862,7 @@ export function WatchSymbolTabs({
                 <button
                   type="button"
                   role="menuitem"
+                  tabIndex={-1}
                   onClick={() => {
                     onCopySymbol(menuSymbol);
                     setMenuState(null);
@@ -821,6 +880,7 @@ export function WatchSymbolTabs({
               <button
                 type="button"
                 role="menuitem"
+                tabIndex={-1}
                 disabled={tabs.length <= 1 || menuPinned}
                 onClick={() => {
                   onCloseTab(menuSymbol);
@@ -837,6 +897,7 @@ export function WatchSymbolTabs({
                 <button
                   type="button"
                   role="menuitem"
+                  tabIndex={-1}
                   disabled={closableOtherCount === 0}
                   onClick={() => {
                     onCloseOtherTabs(menuSymbol);
@@ -854,6 +915,7 @@ export function WatchSymbolTabs({
                 <button
                   type="button"
                   role="menuitem"
+                  tabIndex={-1}
                   disabled={closableRightCount === 0}
                   onClick={() => {
                     onCloseRightTabs(menuSymbol);
@@ -871,6 +933,7 @@ export function WatchSymbolTabs({
                 <button
                   type="button"
                   role="menuitem"
+                  tabIndex={-1}
                   disabled={recentlyClosed.length === 0}
                   onClick={() => {
                     onReopenClosed();

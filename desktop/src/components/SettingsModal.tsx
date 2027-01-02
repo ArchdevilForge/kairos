@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Bell,
   BellOff,
@@ -82,23 +82,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
-  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
-  const prevFocusRef = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    prevFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const timer = window.setTimeout(() => closeBtnRef.current?.focus(), 10);
-    return () => {
-      window.clearTimeout(timer);
-      const prev = prevFocusRef.current;
-      prevFocusRef.current = null;
-      if (prev && prev.isConnected) {
-        requestAnimationFrame(() => prev.focus());
-      }
-    };
-  }, [open]);
 
   const exchangeOptions = useMemo<ReadonlyArray<SegmentedOption<AccountExchange>>>(
     () => [
@@ -346,7 +329,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       title={activeNavLabel}
       ariaLabel={t('settings.title')}
       closeAriaLabel={t('settings.closeAria')}
-      closeBtnRef={closeBtnRef}
       size="xl"
       heightClass="h-[540px]"
       maxHeightClass="max-h-[86dvh]"

@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 
 import { AlertTriangle } from 'lucide-react';
 import { AppShellSkeleton, WorkspaceFallback } from './components/Skeleton';
 import { ToastProvider, useToast } from './components/ToastViewport';
+import { ModalIsolationProvider, useIsAnyModalOpen } from './utils/modalIsolation';
 import { TopStatusBar, type WorkspaceTab } from './components/TopStatusBar';
 import { t as i18nT, useI18n } from './i18n';
 import { DeskClient } from './services/deskClient';
@@ -155,15 +156,18 @@ function playSoftChime(audioCtxRef: React.MutableRefObject<AudioContext | null>)
 
 export function App() {
   return (
-    <ToastProvider>
-      <AppShell />
-    </ToastProvider>
+    <ModalIsolationProvider>
+      <ToastProvider>
+        <AppShell />
+      </ToastProvider>
+    </ModalIsolationProvider>
   );
 }
 
 function AppShell() {
   const { t, locale } = useI18n();
   const { pushToast } = useToast();
+  const anyModalOpen = useIsAnyModalOpen();
   const [client, setClient] = useState<DeskClient | null>(null);
   const [bootstrap, setBootstrap] = useState<BootstrapPayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -924,8 +928,6 @@ function AppShell() {
       </div>
     );
   }
-
-  const anyModalOpen = paletteOpen || settingsOpen || shortcutsOpen;
 
   return (
     <div

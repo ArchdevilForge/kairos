@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
+import { useMenuKeyboard } from '../utils/a11y';
 
 export interface ToolbarDropdownItem {
   id: string;
@@ -33,6 +34,17 @@ export function ToolbarDropdown({
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const btnRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const menuId = useId();
+
+  const closeMenu = useCallback(() => setOpen(false), []);
+
+  const { skipNextFocusRestore } = useMenuKeyboard({
+    open: open && Boolean(pos),
+    menuRef,
+    triggerRef: btnRef,
+    onClose: closeMenu,
+    initialFocusSelector: '[role="menuitem"][data-active="true"]',
+  });
 
   const updatePos = useCallback(() => {
     const el = btnRef.current;
@@ -58,24 +70,16 @@ export function ToolbarDropdown({
       ) {
         return;
       }
+      skipNextFocusRestore();
       setOpen(false);
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        setOpen(false);
-      }
-    };
     window.addEventListener('mousedown', onOutside);
-    window.addEventListener('keydown', onKey, true);
     window.addEventListener('resize', updatePos);
     return () => {
       window.removeEventListener('mousedown', onOutside);
-      window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('resize', updatePos);
     };
-  }, [open, updatePos]);
+  }, [open, updatePos, skipNextFocusRestore]);
 
   return (
     <>
@@ -85,7 +89,14 @@ export function ToolbarDropdown({
         title={title}
         aria-haspopup="menu"
         aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
         onClick={() => setOpen((v) => !v)}
+        onKeyDown={(e) => {
+          if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+            e.preventDefault();
+            setOpen(true);
+          }
+        }}
         className="flex items-center gap-1 rounded-[5px] px-2 py-1 text-[11.5px] font-medium whitespace-nowrap transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
         style={{
           backgroundColor: open ? 'var(--bg-active)' : 'transparent',
@@ -108,7 +119,9 @@ export function ToolbarDropdown({
         ? createPortal(
             <div
               ref={menuRef}
+              id={menuId}
               role="menu"
+              aria-label={typeof label === 'string' ? label : title}
               className="kairos-floating kairos-animate-popover fixed z-[80] w-[188px] overflow-hidden rounded-[9px] py-1 text-[12px]"
               style={{ top: pos.top, left: pos.left }}
             >
@@ -117,6 +130,8 @@ export function ToolbarDropdown({
                   key={item.id}
                   type="button"
                   role="menuitem"
+                  tabIndex={-1}
+                  data-active={item.active ? 'true' : undefined}
                   title={item.title}
                   onClick={() => {
                     item.onSelect();
