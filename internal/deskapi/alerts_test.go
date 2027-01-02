@@ -30,7 +30,7 @@ func TestDrawingsExtendedFieldsAndRRKindsAPI(t *testing.T) {
 
 	// Create short_rr drawing with style and locked=false
 	createBody := `{"symbol":"BTC/USDT:USDT","kind":"short_rr","points":[{"time":1700000000,"price":70000},{"time":1700003600,"price":71000},{"time":1700003600,"price":68000}],"label":"Sweep Short","style":{"color":"bear","line_width":2,"line_style":"dashed"}}`
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/drawings", strings.NewReader(createBody))
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1/api/v1/drawings", strings.NewReader(createBody))
 	req.Header.Set("Authorization", "Bearer tok")
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
@@ -48,7 +48,7 @@ func TestDrawingsExtendedFieldsAndRRKindsAPI(t *testing.T) {
 
 	// Update hidden + locked without resending points
 	updateBody := `{"hidden":true,"locked":true}`
-	req = httptest.NewRequest(http.MethodPut, "/api/v1/drawings/"+strconv.FormatInt(created.ID, 10), strings.NewReader(updateBody))
+	req = httptest.NewRequest(http.MethodPut, "http://127.0.0.1/api/v1/drawings/"+strconv.FormatInt(created.ID, 10), strings.NewReader(updateBody))
 	req.Header.Set("Authorization", "Bearer tok")
 	req.Header.Set("Content-Type", "application/json")
 	rec = httptest.NewRecorder()
@@ -127,10 +127,12 @@ func TestPriceAlertsAPIAndInMemoryTickerTriggerWS(t *testing.T) {
 	_ = resp.Body.Close()
 
 	// 2. Connect WS client to verify real-time push
-	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/ws?token=tok"
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/ws"
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	conn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": []string{"Bearer tok"}},
+	})
 	if err != nil {
 		t.Fatalf("ws dial: %v", err)
 	}

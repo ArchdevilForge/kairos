@@ -12,7 +12,7 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.inputs.tag || github.ref_name }}
@@ -24,13 +24,20 @@ jobs:
   check:
     name: verify
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+      semver: ${{ steps.ver.outputs.semver }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Verify release tag format
+        id: ver
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ github.event.inputs.tag }}"
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${INPUT_TAG}"
           else
             TAG="${GITHUB_REF_NAME}"
           fi
@@ -38,8 +45,11 @@ jobs:
             echo "Invalid release tag '$TAG' (expected vMAJOR.MINOR.PATCH)" >&2
             exit 1
           fi
+          SEMVER="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "semver=${SEMVER}" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -101,9 +111,9 @@ jobs:
             eb_args: "--mac dmg zip --arm64"
             artifact_name: kairos-desk-mac-arm64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -117,18 +127,6 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: desktop/pnpm-lock.yaml
-
-      - name: Resolve version
-        id: ver
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ github.event.inputs.tag }}"
-          else
-            TAG="${GITHUB_REF_NAME}"
-          fi
-          SEMVER="${TAG#v}"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "semver=${SEMVER}" >> "$GITHUB_OUTPUT"
 
       - name: Build kairosd sidecar
         env:
@@ -150,17 +148,19 @@ jobs:
           pnpm --dir desktop run build
 
       - name: Package desktop app
+        env:
+          RELEASE_SEMVER: ${{ needs.check.outputs.semver }}
         run: |
           set -euo pipefail
           pnpm --dir desktop exec electron-builder \
             ${{ matrix.eb_args }} \
             --config electron-builder.json \
-            -c.extraMetadata.version="${{ steps.ver.outputs.semver }}" \
+            -c.extraMetadata.version="${RELEASE_SEMVER}" \
             --publish never
           ls -lh desktop/release/
 
       - name: Upload desktop artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact_name }}
           path: |
@@ -172,19 +172,23 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [desktop]
+    needs: [check, desktop]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Resolve version
-        id: ver
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          fi
+      - name: Generate SPDX SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: kairos-${{ needs.check.outputs.tag }}.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
 
       - name: Download artifacts
         uses: actions/download-artifact@v4
@@ -192,18 +196,58 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Compute SHA256SUMS
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/*.AppImage
+            dist/*.tar.gz
+            dist/*.exe
+            dist/*.dmg
+            dist/*.zip
+
+      - name: Attest SPDX SBOM
+        uses: actions/attest-sbom@v2
+        with:
+          subject-path: |
+            dist/*.AppImage
+            dist/*.tar.gz
+            dist/*.exe
+            dist/*.dmg
+            dist/*.zip
+          sbom-path: kairos-${{ needs.check.outputs.tag }}.spdx.json
+
+      - name: Stage SBOM and compute SHA256SUMS
+        env:
+          RELEASE_TAG: ${{ needs.check.outputs.tag }}
         run: |
           set -euo pipefail
+          mv "kairos-${RELEASE_TAG}.spdx.json" dist/
           (cd dist && sha256sum * > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.ver.outputs.tag }}
-          name: ${{ steps.ver.outputs.tag }}
+          tag_name: ${{ needs.check.outputs.tag }}
+          name: ${{ needs.check.outputs.tag }}
           generate_release_notes: true
+          body: |
+            ### Verify Release Artifacts
+
+            Verify any downloaded desktop installer's build provenance with the [GitHub CLI](https://cli.github.com/):
+
+            ```bash
+            gh attestation verify <installer-file> --owner ArchdevilForge
+            ```
+
+            Verify the SPDX SBOM attestation (`kairos-${{ needs.check.outputs.tag }}.spdx.json`):
+
+            ```bash
+            gh attestation verify <installer-file> --owner ArchdevilForge --predicate-type https://spdx.dev/Document
+            ```
+
+            Checksums for all release assets are also published in `SHA256SUMS.txt`.
           files: dist/*
           draft: false
-          prerelease: ${{ contains(steps.ver.outputs.tag, '-') }}
+          prerelease: ${{ contains(needs.check.outputs.tag, '-') }}

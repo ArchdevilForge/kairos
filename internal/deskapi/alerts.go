@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"math"
 	"net/http"
 	"strconv"
@@ -301,7 +302,8 @@ func (s *Server) handleListAlerts(w http.ResponseWriter, r *http.Request) {
 	sym := canonicalSymbol(r.URL.Query().Get("symbol"))
 	list, err := s.cache.ListPriceAlerts(r.Context(), sym)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error(), "CACHE_ERROR")
+		slog.Error("deskapi: list price alerts failed", "symbol", sym, "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to load price alerts", "CACHE_ERROR")
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
@@ -350,7 +352,8 @@ func (s *Server) handleCreateAlert(w http.ResponseWriter, r *http.Request) {
 		Note:        strings.TrimSpace(req.Note),
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error(), "CACHE_ERROR")
+		slog.Error("deskapi: create price alert failed", "symbol", req.Symbol, "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to save price alert", "CACHE_ERROR")
 		return
 	}
 	if s.alertEngine != nil {
@@ -419,7 +422,8 @@ func (s *Server) handleUpdateAlert(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "alert not found", "NOT_FOUND")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error(), "CACHE_ERROR")
+		slog.Error("deskapi: update price alert failed", "id", id, "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to update price alert", "CACHE_ERROR")
 		return
 	}
 	if s.alertEngine != nil {
@@ -439,7 +443,8 @@ func (s *Server) handleDeleteAlert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.cache.DeletePriceAlert(r.Context(), id); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error(), "CACHE_ERROR")
+		slog.Error("deskapi: delete price alert failed", "id", id, "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to delete price alert", "CACHE_ERROR")
 		return
 	}
 	if s.alertEngine != nil {
