@@ -323,6 +323,8 @@ type TagBreakdown struct {
 
 // StatsPayload is returned by GET /api/v1/stats.
 type StatsPayload struct {
+	Source               string                   `json:"source,omitempty"`
+	AvailableSources     []string                 `json:"available_sources,omitempty"`
 	EquityCurve          []EquityPoint            `json:"equity_curve"`
 	WalletReconciliation WalletReconciliation     `json:"wallet_reconciliation"`
 	Summary              evaluation.SummaryReport `json:"summary"`

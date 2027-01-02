@@ -212,6 +212,7 @@ export interface ReviewTapeRailProps {
   maskActiveOutcome?: boolean;
   maskAllOutcomes?: boolean;
   onFilteredDeliveriesChange?: (items: TraderDelivery[]) => void;
+  onFilteredMySubjectsChange?: (items: ReviewTapeSubject[]) => void;
 }
 
 export function ReviewTapeRail({
@@ -246,10 +247,14 @@ export function ReviewTapeRail({
   maskActiveOutcome = false,
   maskAllOutcomes = false,
   onFilteredDeliveriesChange,
+  onFilteredMySubjectsChange,
 }: ReviewTapeRailProps) {
   const { t } = useI18n();
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [myQuery, setMyQuery] = useState('');
+  const [myOutcomeFilter, setMyOutcomeFilter] = useState<DeliveryFilterMode>('all');
+  const [mySort, setMySort] = useState<DeliverySortMode>('time');
   const [deliverySort, setDeliverySort] = useState<DeliverySortMode>('time');
   const [deliveryFilter, setDeliveryFilter] = useState<DeliveryFilterMode>('all');
   const [durationFilter, setDurationFilter] = useState<DeliveryDurationFilter>('all');
@@ -410,12 +415,62 @@ export function ReviewTapeRail({
     setListScrollTop(0);
   }, [deliverySort, deliveryFilter, sideFilter, durationFilter, yearFilter, deliveryQuery]);
 
+  const displayedMySubjects = useMemo(() => {
+    const qUpper = myQuery.trim().toUpperCase();
+    const subjectPnl = (subj: ReviewTapeSubject): number | null => {
+      if (subj.kind === 'trade') return subj.trade.net_pnl;
+      if (subj.kind === 'position') return subj.position.unrealized_pnl;
+      if (subj.kind === 'ticket') {
+        if (subj.bundle.linked_trade != null) return subj.bundle.linked_trade.net_pnl;
+        if (subj.bundle.outcome != null) return subj.bundle.outcome.net_r;
+        return null;
+      }
+      return subj.delivery.realized_pnl;
+    };
+    const subjectSym = (subj: ReviewTapeSubject): string => {
+      if (subj.kind === 'trade') return subj.trade.symbol;
+      if (subj.kind === 'position') return subj.position.symbol;
+      if (subj.kind === 'ticket') return subj.bundle.ticket.symbol;
+      return subj.delivery.symbol;
+    };
+
+    const filtered = mySubjects.filter((s) => {
+      if (qUpper && !subjectSym(s).toUpperCase().includes(qUpper)) return false;
+      if (myOutcomeFilter !== 'all') {
+        const pnl = subjectPnl(s);
+        if (pnl == null) return false;
+        if (myOutcomeFilter === 'win' && pnl < 0) return false;
+        if (myOutcomeFilter === 'loss' && pnl >= 0) return false;
+      }
+      return true;
+    });
+
+    if (mySort === 'time') return filtered;
+    const copy = [...filtered];
+    copy.sort((a, b) => {
+      const pa = subjectPnl(a);
+      const pb = subjectPnl(b);
+      if (pa == null && pb == null) return 0;
+      if (pa == null) return 1;
+      if (pb == null) return -1;
+      return mySort === 'best' ? pb - pa : pa - pb;
+    });
+    return copy;
+  }, [mySubjects, myQuery, myOutcomeFilter, mySort]);
+
+  useEffect(() => {
+    onFilteredMySubjectsChange?.(displayedMySubjects);
+  }, [displayedMySubjects, onFilteredMySubjectsChange]);
+
+  const hasActiveMyFilter =
+    myQuery.trim().length > 0 || myOutcomeFilter !== 'all' || mySort !== 'time';
+
   const activeIndex = useMemo(() => {
     if (sourceMode === 'traders') {
       return displayedDeliveries.findIndex((d) => `delivery:${d.id}` === selectedKey);
     }
-    return mySubjects.findIndex((s) => `${s.kind}:${s.id}` === selectedKey);
-  }, [sourceMode, displayedDeliveries, mySubjects, selectedKey]);
+    return displayedMySubjects.findIndex((s) => `${s.kind}:${s.id}` === selectedKey);
+  }, [sourceMode, displayedDeliveries, displayedMySubjects, selectedKey]);
 
   // Scroll active virtualized delivery row into view only when the selected delivery changes (e.g. J/K),
   // never overriding scroll-to-top after changing sort, filter, or search query.
@@ -450,7 +505,7 @@ export function ReviewTapeRail({
   const visibleDeliveries = displayedDeliveries.slice(virtualStart, virtualEnd);
 
   const totalCount =
-    sourceMode === 'traders' ? displayedDeliveries.length : mySubjects.length;
+    sourceMode === 'traders' ? displayedDeliveries.length : displayedMySubjects.length;
 
   if (!open) return null;
 
@@ -494,7 +549,7 @@ export function ReviewTapeRail({
       {sourceMode === 'mine' ? (
         <>
           <div
-            className="shrink-0 border-b px-2.5 py-2"
+            className="shrink-0 space-y-2 border-b px-2.5 py-2"
             style={{ borderColor: 'var(--border-hairline)' }}
           >
             <SegmentedControl<ReviewSelectorTab>
@@ -504,10 +559,147 @@ export function ReviewTapeRail({
               size="xs"
               fullWidth
             />
+            <div className="flex items-center gap-1">
+              <div className="relative min-w-0 flex-1">
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-2 h-3 w-3 -translate-y-1/2"
+                  style={{ color: 'var(--text-muted)' }}
+                />
+                <input
+                  type="text"
+                  value={myQuery}
+                  onChange={(e) => setMyQuery(e.target.value)}
+                  placeholder={t('review.tape.deliverySearchPlaceholder')}
+                  aria-label={t('review.tape.deliverySearchPlaceholder')}
+                  className="w-full rounded-[5px] border py-1 pr-2 pl-6 font-mono text-[10px] outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </div>
+              {onOpenImport ? (
+                <button
+                  type="button"
+                  onClick={onOpenImport}
+                  title={t('review.tape.importTitle')}
+                  className="kairos-btn flex h-[24px] shrink-0 items-center gap-1 rounded-[5px] border px-1.5 text-[10px] font-medium whitespace-nowrap"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <Upload className="h-3 w-3" />
+                  <span>{t('review.tape.importBtn')}</span>
+                </button>
+              ) : null}
+            </div>
+            <div className="flex items-center justify-between gap-1.5 text-[10px]">
+              <div
+                className="flex items-center rounded-[5px] border p-0.5"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-hairline)',
+                }}
+              >
+                {(['time', 'best', 'worst'] as const).map((mode) => {
+                  const active = mySort === mode;
+                  const label =
+                    mode === 'time'
+                      ? t('review.tape.sortTime')
+                      : mode === 'best'
+                        ? t('review.tape.sortBest')
+                        : t('review.tape.sortWorst');
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setMySort(mode)}
+                      className="rounded-[4px] px-1.5 py-0.5 font-medium whitespace-nowrap transition-colors"
+                      style={{
+                        backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
+                        color: active ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex items-center gap-1">
+                <div
+                  className="flex items-center rounded-[5px] border p-0.5"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-hairline)',
+                  }}
+                >
+                  {(['all', 'win', 'loss'] as const).map((mode) => {
+                    const active = myOutcomeFilter === mode;
+                    const label =
+                      mode === 'all'
+                        ? t('review.tape.filterAll')
+                        : mode === 'win'
+                          ? t('review.tape.filterWin')
+                          : t('review.tape.filterLoss');
+                    const activeColor =
+                      mode === 'win'
+                        ? 'var(--pnl-pos)'
+                        : mode === 'loss'
+                          ? 'var(--pnl-neg)'
+                          : 'var(--text-primary)';
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setMyOutcomeFilter(mode)}
+                        className="rounded-[4px] px-1.5 py-0.5 font-semibold whitespace-nowrap transition-colors"
+                        style={{
+                          backgroundColor: active
+                            ? mode === 'win'
+                              ? 'var(--candle-bull-soft)'
+                              : mode === 'loss'
+                                ? 'var(--candle-bear-soft)'
+                                : 'var(--bg-elevated)'
+                            : 'transparent',
+                          color: active ? activeColor : 'var(--text-secondary)',
+                        }}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {hasActiveMyFilter ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMyQuery('');
+                      setMyOutcomeFilter('all');
+                      setMySort('time');
+                    }}
+                    title={t('review.tape.filterReset')}
+                    aria-label={t('review.tape.filterReset')}
+                    className="kairos-btn rounded-[4px] border p-1"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                  </button>
+                ) : null}
+              </div>
+            </div>
           </div>
 
           <div className="min-h-0 flex-1 divide-y overflow-y-auto" style={{ borderColor: 'var(--border-hairline)' }}>
-            {mySubjects.length === 0 ? (
+            {displayedMySubjects.length === 0 ? (
               <div
                 className="px-3 py-10 text-center text-[11px]"
                 style={{ color: 'var(--text-muted)' }}
@@ -515,7 +707,7 @@ export function ReviewTapeRail({
                 {t('review.selector.emptyFiltered')}
               </div>
             ) : (
-              mySubjects.map((subj) => {
+              displayedMySubjects.map((subj) => {
                 if (subj.kind === 'delivery') return null;
                 const subjKey = `${subj.kind}:${subj.id}`;
                 const active = selectedKey === subjKey;
@@ -626,12 +818,25 @@ export function ReviewTapeRail({
                       />
                       <div className="min-w-0 flex-1 pl-1">
                         <div className="flex items-center justify-between gap-1.5">
-                          <span
-                            className="truncate font-mono text-[11px] font-semibold tabular-nums"
-                            style={{ color: 'var(--text-primary)' }}
-                          >
-                            {cleanSymbol(tr.symbol)}
-                          </span>
+                          <div className="flex min-w-0 items-center gap-1">
+                            <span
+                              className="truncate font-mono text-[11px] font-semibold tabular-nums"
+                              style={{ color: 'var(--text-primary)' }}
+                            >
+                              {cleanSymbol(tr.symbol)}
+                            </span>
+                            {tr.exchange === 'imported' ? (
+                              <span
+                                className="shrink-0 rounded px-1 py-0.5 font-mono text-[8.5px] font-semibold uppercase"
+                                style={{
+                                  backgroundColor: 'var(--accent-info-soft)',
+                                  color: 'var(--accent-info)',
+                                }}
+                              >
+                                {t('review.tape.importedBadge')}
+                              </span>
+                            ) : null}
+                          </div>
                           <span
                             className="shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums"
                             style={{

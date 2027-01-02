@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, ArrowUpRight, RefreshCw } from 'lucide-react';
 import EquityCurve from '../chart/EquityCurve';
 import { PaginationBar } from '../components/PaginationBar';
+import { SegmentedControl, type SegmentedOption } from '../components/SegmentedControl';
 import { StatsSkeleton } from '../components/Skeleton';
 import { useI18n } from '../i18n';
 import type {
@@ -85,6 +86,7 @@ export function StatsWorkspace({
   const activeExchange = resolveAccountExchange(bootstrap.status);
   const exchangeLabel = formatExchangeLabel(activeExchange, locale);
   const [stats, setStats] = useState<StatsPayload | null>(null);
+  const [sourceFilter, setSourceFilter] = useState<string>('all');
   const [loading, setLoading] = useState(true);
   const [errorState, setErrorState] = useState<{ raw: string | null } | null>(null);
   const [hoveredBucket, setHoveredBucket] = useState<string | null>(null);
@@ -103,7 +105,7 @@ export function StatsWorkspace({
     setLoading(true);
     setErrorState(null);
     try {
-      const res = await client.getStats(token.signal);
+      const res = await client.getStats(token.signal, sourceFilter);
       if (!token.isCurrent()) return;
       setStats(res);
     } catch (err) {
@@ -115,7 +117,7 @@ export function StatsWorkspace({
         setLoading(false);
       }
     }
-  }, [client]);
+  }, [client, sourceFilter]);
 
   const handleSyncAndRefresh = useCallback(async () => {
     if (bootstrap.status.account.configured && onSyncAccount) {
@@ -240,6 +242,25 @@ export function StatsWorkspace({
     });
     return list.slice(0, 10);
   }, [openPositions, openTradeTimeByKey, bootstrap.tickets, bootstrap.unplanned_trades, t]);
+
+  const sourceFilterOptions = useMemo<ReadonlyArray<SegmentedOption<string>>>(() => {
+    const avail = stats?.available_sources ?? ['all', activeExchange];
+    const hasImported =
+      avail.includes('imported') ||
+      (bootstrap.unplanned_trades ?? []).some((tr) => tr.exchange === 'imported');
+    const opts: SegmentedOption<string>[] = [
+      { value: 'all', label: t('stats.source.all'), activeColor: 'var(--accent-brand)' },
+      { value: activeExchange, label: exchangeLabel, activeColor: 'var(--accent-brand)' },
+    ];
+    if (hasImported) {
+      opts.push({
+        value: 'imported',
+        label: t('stats.source.imported'),
+        activeColor: 'var(--accent-info)',
+      });
+    }
+    return opts;
+  }, [stats?.available_sources, activeExchange, exchangeLabel, bootstrap.unplanned_trades, t]);
 
   const handleDrillPosition = useCallback(
     (pos: PositionSnapshot) => {
@@ -403,22 +424,35 @@ export function StatsWorkspace({
               {t('stats.subtitle', { exchange: exchangeLabel })}
             </p>
           </div>
-          <button
-            type="button"
-            disabled={syncingAccount}
-            onClick={() => void handleSyncAndRefresh()}
-            className="kairos-btn flex items-center gap-1.5 rounded-[5px] border px-3 py-1.5 text-xs font-medium disabled:opacity-65"
-            style={{
-              backgroundColor: 'transparent',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-secondary)',
-            }}
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${loading || syncingAccount ? 'animate-spin' : ''}`}
-            />
-            <span>{syncingAccount ? t('stats.syncing') : t('stats.refresh')}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {sourceFilterOptions.length > 2 ? (
+              <SegmentedControl<string>
+                options={sourceFilterOptions}
+                value={sourceFilter}
+                onChange={(next) => {
+                  setSourceFilter(next);
+                  setSymbolPage(1);
+                }}
+                size="xs"
+              />
+            ) : null}
+            <button
+              type="button"
+              disabled={syncingAccount}
+              onClick={() => void handleSyncAndRefresh()}
+              className="kairos-btn flex items-center gap-1.5 rounded-[5px] border px-3 py-1.5 text-xs font-medium disabled:opacity-65"
+              style={{
+                backgroundColor: 'transparent',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${loading || syncingAccount ? 'animate-spin' : ''}`}
+              />
+              <span>{syncingAccount ? t('stats.syncing') : t('stats.refresh')}</span>
+            </button>
+          </div>
         </div>
 
         {/* Open-Air KPI Ledger Band */}

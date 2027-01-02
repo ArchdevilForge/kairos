@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/ArchdevilForge/kairos/internal/cache"
@@ -64,17 +65,50 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	exName := s.activeAccountExchange()
+	rawSource := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("source")))
+	if rawSource == "" {
+		rawSource = strings.ToLower(strings.TrimSpace(r.URL.Query().Get("exchange")))
+	}
+	if rawSource == "" {
+		rawSource = "all"
+	}
+
 	var trades []cache.SyncedTrade
 	var openPositions []cache.OpenPosition
+	availableSources := []string{"all", exName}
 	var tradesPage *HistoryPageMeta
 	if s.cache != nil {
-		if st, err := s.cache.ListSyncedTradesForExchange(ctx, exName, "", cache.SyncedTradeQuery{
+		if importedProbe, err := s.cache.ListSyncedTradesForExchange(ctx, cache.ImportedExchangeSource, "", cache.SyncedTradeQuery{Limit: 1}); err == nil && len(importedProbe) > 0 {
+			availableSources = append(availableSources, cache.ImportedExchangeSource)
+		}
+		tradeQuery := cache.SyncedTradeQuery{
 			MinEntryTimeMs: sinceMs,
 			MaxEntryTimeMs: untilMs,
 			BeforeTimeMs:   beforeMs,
 			BeforeID:       beforeID,
 			Limit:          tradesLimit + 1,
-		}); err == nil {
+		}
+		var (
+			st      []cache.SyncedTrade
+			listErr error
+		)
+		switch rawSource {
+		case "all":
+			st, listErr = s.cache.ListSyncedTradesForExchanges(ctx, []string{exName, cache.ImportedExchangeSource}, "", tradeQuery)
+			openPositions, _ = s.cache.ListOpenPositionsForExchange(ctx, exName)
+		case cache.ImportedExchangeSource:
+			st, listErr = s.cache.ListSyncedTradesForExchange(ctx, cache.ImportedExchangeSource, "", tradeQuery)
+		case "exchange", exName:
+			st, listErr = s.cache.ListSyncedTradesForExchange(ctx, exName, "", tradeQuery)
+			openPositions, _ = s.cache.ListOpenPositionsForExchange(ctx, exName)
+			rawSource = exName
+		default:
+			st, listErr = s.cache.ListSyncedTradesForExchange(ctx, rawSource, "", tradeQuery)
+			if rawSource == exName {
+				openPositions, _ = s.cache.ListOpenPositionsForExchange(ctx, exName)
+			}
+		}
+		if listErr == nil {
 			hasMore := len(st) > tradesLimit
 			if hasMore {
 				st = st[:tradesLimit]
@@ -92,7 +126,6 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 				NextCursor: nextCur,
 			}
 		}
-		openPositions, _ = s.cache.ListOpenPositionsForExchange(ctx, exName)
 	}
 
 	rowByTicket := make(map[string]evaluation.TicketRow, len(rows))
@@ -545,6 +578,8 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, StatsPayload{
+		Source:               rawSource,
+		AvailableSources:     availableSources,
 		EquityCurve:          equityCurve,
 		WalletReconciliation: reconciliation,
 		Summary:              summary,

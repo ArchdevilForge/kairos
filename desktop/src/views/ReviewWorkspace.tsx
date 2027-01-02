@@ -4,6 +4,7 @@ import {
   Activity,
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   Bookmark,
   ChevronDown,
   ChevronLeft,
@@ -41,6 +42,7 @@ import {
 } from '../components/ReviewTapeRail';
 import { ReviewCampaignModal } from '../components/ReviewCampaignModal';
 import { ReviewFloatingHud } from '../components/ReviewFloatingHud';
+import { ReviewJournalDrawer } from '../components/ReviewJournalDrawer';
 import { ToolbarDropdown } from '../components/ToolbarDropdown';
 import { TraderImportModal } from '../components/TraderImportModal';
 import { useToast } from '../components/ToastViewport';
@@ -80,6 +82,7 @@ import {
   type ChartDrawingItem,
   type ChartDrawingPoint,
   type DrawingKind,
+  type ImportPersonalTradesResponse,
   type ImportTraderResponse,
   type MetricsPoint,
   type PositionSnapshot,
@@ -87,9 +90,12 @@ import {
   type SyncedTrade,
   type Timeframe,
   type TradeFillItem,
+  type TradeJournalEntry,
+  type TradeJournalSubjectKind,
   type TraderDelivery,
   type TraderProfile,
   type TraderSource,
+  type UpsertTradeJournalRequest,
 } from '../types/kairos';
 import { useI18n } from '../i18n';
 import { sameSymbol } from '../utils/doctrine';
@@ -465,6 +471,7 @@ export function ReviewWorkspace({
   initialSubjectId,
   onSelectSymbol,
   onActiveSymbolChange,
+  onRefreshBootstrap,
   syncingAccount = false,
 }: ReviewWorkspaceProps) {
   const { t, locale } = useI18n();
@@ -489,6 +496,10 @@ export function ReviewWorkspace({
   const [activeTrader, setActiveTrader] = useState<TraderProfile | null>(null);
   const [deliveries, setDeliveries] = useState<TraderDelivery[]>([]);
   const [filteredDeliveries, setFilteredDeliveries] = useState<TraderDelivery[]>([]);
+  const [displayedMySubjects, setDisplayedMySubjects] = useState<ReviewTapeSubject[] | null>(null);
+  const [journalOpen, setJournalOpen] = useState(false);
+  const [journalEntries, setJournalEntries] = useState<Record<string, TradeJournalEntry>>({});
+  const [journalSaving, setJournalSaving] = useState(false);
   const [deliveriesLoading, setDeliveriesLoading] = useState(false);
   const [deliveriesError, setDeliveriesError] = useState<string | null>(null);
   const [deliveriesHidden, setDeliveriesHidden] = useState(false);
@@ -878,6 +889,129 @@ export function ReviewWorkspace({
     [pushToast, stopLifecyclePlayback, t],
   );
 
+  const handlePersonalImported = useCallback(
+    (res: ImportPersonalTradesResponse) => {
+      setImportModalOpen(false);
+      stopLifecyclePlayback();
+      setPlaying(false);
+      setSourceMode('mine');
+      saveReviewSourceMode('mine');
+      setSelectorTab('all');
+      setSelectedKey('');
+      void onRefreshBootstrap?.();
+      pushToast({
+        tone: 'success',
+        title: t('review.import.personalToastSuccess', {
+          inserted: res.inserted,
+          duplicates: res.duplicates,
+        }),
+        durationMs: 3600,
+      });
+    },
+    [onRefreshBootstrap, pushToast, stopLifecyclePlayback, t],
+  );
+
+  // Load durable trade journal entries from SQLite on mount
+  useEffect(() => {
+    const ac = new AbortController();
+    client
+      .listJournalEntries({ signal: ac.signal })
+      .then((entries) => {
+        if (ac.signal.aborted) return;
+        const next: Record<string, TradeJournalEntry> = {};
+        for (const e of entries) {
+          next[`${e.subject_kind}:${e.subject_id}`] = e;
+        }
+        setJournalEntries(next);
+      })
+      .catch(() => {
+        // Ignore transient fetch errors; user can still save new entries.
+      });
+    return () => ac.abort();
+  }, [client]);
+
+  const handleSaveJournal = useCallback(
+    async (req: UpsertTradeJournalRequest) => {
+      setJournalSaving(true);
+      try {
+        const saved = await client.upsertJournalEntry(req);
+        setJournalEntries((prev) => ({
+          ...prev,
+          [`${saved.subject_kind}:${saved.subject_id}`]: saved,
+        }));
+      } catch (err) {
+        pushToast({
+          tone: 'error',
+          title: t('review.journal.saveFailed'),
+          description: err instanceof Error ? err.message : String(err),
+          durationMs: 3200,
+        });
+      } finally {
+        setJournalSaving(false);
+      }
+    },
+    [client, pushToast, t],
+  );
+
+  const handleDeleteJournal = useCallback(
+    async (kind: TradeJournalSubjectKind, id: string) => {
+      setJournalSaving(true);
+      try {
+        await client.deleteJournalEntry(kind, id);
+        setJournalEntries((prev) => {
+          const next = { ...prev };
+          delete next[`${kind}:${id}`];
+          return next;
+        });
+        pushToast({
+          tone: 'info',
+          title: t('review.journal.deleteSuccess'),
+          durationMs: 2200,
+        });
+      } catch (err) {
+        pushToast({
+          tone: 'error',
+          title: t('review.journal.saveFailed'),
+          description: err instanceof Error ? err.message : String(err),
+          durationMs: 3200,
+        });
+      } finally {
+        setJournalSaving(false);
+      }
+    },
+    [client, pushToast, t],
+  );
+
+  const handleExportJournal = useCallback(
+    async (format: 'json' | 'csv') => {
+      try {
+        const { content, filename, mimeType } = await client.exportJournal(format);
+        const blob = new Blob([content], { type: mimeType });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        pushToast({
+          tone: 'success',
+          title: t('review.journal.exportSuccess', { filename }),
+          durationMs: 2600,
+        });
+      } catch (err) {
+        pushToast({
+          tone: 'error',
+          title: t('review.journal.saveFailed'),
+          description: err instanceof Error ? err.message : String(err),
+          durationMs: 3200,
+        });
+      }
+    },
+    [client, pushToast, t],
+  );
+
   const handleDeleteImportedTrader = useCallback(
     async (trader: TraderProfile) => {
       try {
@@ -1108,8 +1242,8 @@ export function ReviewWorkspace({
     if (sourceMode === 'traders') {
       return filteredDeliveries.map((d) => ({ kind: 'delivery', id: d.id, delivery: d }));
     }
-    return filteredMySubjects;
-  }, [sourceMode, filteredDeliveries, filteredMySubjects]);
+    return displayedMySubjects ?? filteredMySubjects;
+  }, [sourceMode, filteredDeliveries, displayedMySubjects, filteredMySubjects]);
 
   const stepSubject = useCallback(
     (delta: -1 | 1) => {
@@ -2227,6 +2361,42 @@ export function ReviewWorkspace({
           dashed: true,
         });
       }
+      if (tr.linked_ticket_id && (!hideFuture || selectedBounds.entrySec <= cursorTs)) {
+        const linkedBundle = bootstrap.tickets.find(
+          (b) => b.ticket.id === tr.linked_ticket_id,
+        );
+        if (linkedBundle) {
+          const plannedEntry =
+            linkedBundle.decision?.planned_entry ?? linkedBundle.ticket.risk_plan.entry_price;
+          const plannedStop =
+            linkedBundle.decision?.planned_stop ?? linkedBundle.ticket.risk_plan.stop_price;
+          if (plannedEntry != null && plannedEntry > 0) {
+            lines.push({
+              id: 'planned_entry',
+              price: plannedEntry,
+              title: t('review.priceLine.plannedEntry'),
+              color: '#D97757',
+              dashed: true,
+              draggable: false,
+            });
+          }
+          if (plannedStop != null && plannedStop > 0) {
+            const refEntry = tr.entry_price > 0 ? tr.entry_price : plannedEntry ?? 0;
+            const stopPct = refEntry > 0 ? ((plannedStop - refEntry) / refEntry) * 100 : null;
+            lines.push({
+              id: 'planned_stop',
+              price: plannedStop,
+              title:
+                stopPct != null
+                  ? `${t('review.priceLine.plannedStop')} ${fmtPctPoints(stopPct)}`
+                  : t('review.priceLine.plannedStop'),
+              color: '#B85450',
+              dashed: true,
+              draggable: false,
+            });
+          }
+        }
+      }
     } else if (selectedSubject.kind === 'position') {
       if (hideFuture && selectedBounds.entrySec > cursorTs) return lines;
       const pos = selectedSubject.position;
@@ -2277,6 +2447,42 @@ export function ReviewWorkspace({
           dashed: true,
         });
       }
+      if (pos.linked_ticket_id) {
+        const linkedBundle = bootstrap.tickets.find(
+          (b) => b.ticket.id === pos.linked_ticket_id,
+        );
+        if (linkedBundle) {
+          const plannedEntry =
+            linkedBundle.decision?.planned_entry ?? linkedBundle.ticket.risk_plan.entry_price;
+          const plannedStop =
+            linkedBundle.decision?.planned_stop ?? linkedBundle.ticket.risk_plan.stop_price;
+          if (plannedEntry != null && plannedEntry > 0) {
+            lines.push({
+              id: 'planned_entry',
+              price: plannedEntry,
+              title: t('review.priceLine.plannedEntry'),
+              color: '#D97757',
+              dashed: true,
+              draggable: false,
+            });
+          }
+          if (plannedStop != null && plannedStop > 0) {
+            const refEntry = pos.entry_price > 0 ? pos.entry_price : plannedEntry ?? 0;
+            const stopPct = refEntry > 0 ? ((plannedStop - refEntry) / refEntry) * 100 : null;
+            lines.push({
+              id: 'planned_stop',
+              price: plannedStop,
+              title:
+                stopPct != null
+                  ? `${t('review.priceLine.plannedStop')} ${fmtPctPoints(stopPct)}`
+                  : t('review.priceLine.plannedStop'),
+              color: '#B85450',
+              dashed: true,
+              draggable: false,
+            });
+          }
+        }
+      }
     }
     return lines;
   }, [
@@ -2287,6 +2493,7 @@ export function ReviewWorkspace({
     hideFuture,
     cursorTs,
     deliveryOutcomeMasked,
+    bootstrap.tickets,
     t,
   ]);
 
@@ -3156,6 +3363,35 @@ export function ReviewWorkspace({
       </span>
     ) : null;
 
+    const activeJournalEntry = selectedSubject
+      ? journalEntries[`${selectedSubject.kind}:${selectedSubject.id}`] ?? null
+      : null;
+
+    const journalToggleBtn = (
+      <button
+        type="button"
+        onClick={() => setJournalOpen((v) => !v)}
+        aria-pressed={journalOpen}
+        title={t('review.journal.btnTitle')}
+        className="kairos-btn relative flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 py-0.5 text-[11px] font-medium"
+        style={{
+          backgroundColor: journalOpen ? 'var(--accent-brand-soft)' : 'var(--bg-canvas)',
+          borderColor: journalOpen ? 'var(--accent-brand)' : 'var(--border-hairline)',
+          color: journalOpen ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
+        }}
+      >
+        <BookOpen className="h-3 w-3" />
+        <span>{t('review.journal.btn')}</span>
+        {activeJournalEntry ? (
+          <span
+            aria-hidden="true"
+            className="h-1.5 w-1.5 rounded-full"
+            style={{ backgroundColor: 'var(--accent-brand)' }}
+          />
+        ) : null}
+      </button>
+    );
+
     const hideFutureBtn = (
       <button
         type="button"
@@ -3313,6 +3549,7 @@ export function ReviewWorkspace({
             {btcAnchorBadge}
             {cacheBadge}
             {cycleButtons}
+            {journalToggleBtn}
             {hideFutureBtn}
           </div>
         </div>
@@ -3383,6 +3620,7 @@ export function ReviewWorkspace({
           <div className="flex shrink-0 items-center gap-1.5">
             {cacheBadge}
             {cycleButtons}
+            {journalToggleBtn}
             {hideFutureBtn}
             <button
               type="button"
@@ -3487,6 +3725,7 @@ export function ReviewWorkspace({
           <div className="flex shrink-0 items-center gap-1.5">
             {cacheBadge}
             {cycleButtons}
+            {journalToggleBtn}
             {hideFutureBtn}
             <button
               type="button"
@@ -3543,6 +3782,7 @@ export function ReviewWorkspace({
           <div className="flex shrink-0 items-center gap-1.5">
             {cacheBadge}
             {cycleButtons}
+            {journalToggleBtn}
             {hideFutureBtn}
           </div>
         </div>
@@ -3566,6 +3806,7 @@ export function ReviewWorkspace({
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {cacheBadge}
+          {journalToggleBtn}
           {hideFutureBtn}
         </div>
       </div>
@@ -3610,13 +3851,16 @@ export function ReviewWorkspace({
         maskActiveOutcome={deliveryOutcomeMasked}
         maskAllOutcomes={hideFuture}
         onFilteredDeliveriesChange={setFilteredDeliveries}
+        onFilteredMySubjectsChange={setDisplayedMySubjects}
       />
 
       <TraderImportModal
         open={importModalOpen}
         onClose={() => setImportModalOpen(false)}
         client={client}
+        defaultDestination={sourceMode === 'mine' ? 'personal' : 'trader'}
         onImported={handleTraderImported}
+        onPersonalImported={handlePersonalImported}
       />
 
       <ReviewCampaignModal
@@ -4216,6 +4460,29 @@ export function ReviewWorkspace({
           </div>
         </div>
       </section>
+
+      <ReviewJournalDrawer
+        open={journalOpen}
+        onClose={() => setJournalOpen(false)}
+        subject={
+          selectedSubject
+            ? {
+                kind: selectedSubject.kind,
+                id: selectedSubject.id,
+                symbol: subjectSymbol(selectedSubject),
+              }
+            : null
+        }
+        entry={
+          selectedSubject
+            ? journalEntries[`${selectedSubject.kind}:${selectedSubject.id}`] ?? null
+            : null
+        }
+        saving={journalSaving}
+        onSave={handleSaveJournal}
+        onDelete={handleDeleteJournal}
+        onExport={handleExportJournal}
+      />
     </div>
   );
 }

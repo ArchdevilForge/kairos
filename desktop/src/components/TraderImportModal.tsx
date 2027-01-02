@@ -8,20 +8,28 @@ import {
   Upload,
 } from 'lucide-react';
 import { ModalShell } from './ModalShell';
+import { SegmentedControl, type SegmentedOption } from './SegmentedControl';
 import { useI18n } from '../i18n';
 import type { DeskClient } from '../services/deskClient';
-import type { ImportTraderResponse } from '../types/kairos';
+import type {
+  ImportPersonalTradesResponse,
+  ImportTraderResponse,
+} from '../types/kairos';
 import { fmtDateTimeSec, fmtPrice, fmtUsd } from '../utils/format';
 import {
   parseTraderImportFile,
   type ParsedTraderImport,
 } from '../utils/traderImport';
 
+export type TraderImportDestination = 'personal' | 'trader';
+
 export interface TraderImportModalProps {
   open: boolean;
   onClose: () => void;
   client: DeskClient;
+  defaultDestination?: TraderImportDestination;
   onImported: (result: ImportTraderResponse) => void;
+  onPersonalImported?: (result: ImportPersonalTradesResponse) => void;
 }
 
 function fmtShortDate(epochSec: number): string {
@@ -77,9 +85,12 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
   open,
   onClose,
   client,
+  defaultDestination = 'personal',
   onImported,
+  onPersonalImported,
 }) => {
   const { t } = useI18n();
+  const [destination, setDestination] = useState<TraderImportDestination>(defaultDestination);
   const [dragging, setDragging] = useState(false);
   const [filename, setFilename] = useState('');
   const [parsed, setParsed] = useState<ParsedTraderImport | null>(null);
@@ -118,6 +129,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
+    setDestination(defaultDestination);
     setDragging(false);
     setFilename('');
     setParsed(null);
@@ -125,7 +137,23 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
     setWarningsOpen(false);
     setSubmitting(false);
     setErrorMsg(null);
-  }, [open]);
+  }, [open, defaultDestination]);
+
+  const destinationOptions = useMemo<ReadonlyArray<SegmentedOption<TraderImportDestination>>>(
+    () => [
+      {
+        value: 'personal',
+        label: t('review.import.destPersonal'),
+        activeColor: 'var(--accent-brand)',
+      },
+      {
+        value: 'trader',
+        label: t('review.import.destTrader'),
+        activeColor: 'var(--accent-brand)',
+      },
+    ],
+    [t],
+  );
 
   const previewStats = useMemo(
     () => (parsed ? computePreviewStats(parsed) : null),
@@ -179,7 +207,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
         return;
       }
       const cleanName = nickname.trim();
-      if (!cleanName) {
+      if (destination === 'trader' && !cleanName) {
         setErrorMsg(t('review.import.needNickname'));
         nicknameInputRef.current?.focus();
         return;
@@ -187,25 +215,36 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
       setSubmitting(true);
       setErrorMsg(null);
       try {
-        const res = await client.importTraderDeliveries({
-          nickname: cleanName,
-          deliveries: parsed.deliveries,
-        });
-        onImported(res);
+        if (destination === 'personal') {
+          const res = await client.importPersonalTrades({
+            source_label: cleanName || filename || 'csv_import',
+            deliveries: parsed.deliveries,
+          });
+          onPersonalImported?.(res);
+        } else {
+          const res = await client.importTraderDeliveries({
+            nickname: cleanName,
+            deliveries: parsed.deliveries,
+          });
+          onImported(res);
+        }
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : String(err));
       } finally {
         setSubmitting(false);
       }
     },
-    [client, nickname, onImported, parsed, t],
+    [client, destination, filename, nickname, onImported, onPersonalImported, parsed, t],
   );
 
   if (!open) return null;
 
   const canSubmit =
-    Boolean(parsed && parsed.deliveries.length > 0 && nickname.trim().length > 0) &&
-    !submitting;
+    Boolean(
+      parsed &&
+        parsed.deliveries.length > 0 &&
+        (destination === 'personal' || nickname.trim().length > 0),
+    ) && !submitting;
 
   return (
     <ModalShell
@@ -250,6 +289,28 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
         </>
       }
     >
+          {/* Destination toggle: My personal account vs Public trader profile */}
+          <div className="space-y-1.5">
+            <span
+              className="block text-[11px] font-medium"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              {t('review.import.destLabel')}
+            </span>
+            <SegmentedControl<TraderImportDestination>
+              options={destinationOptions}
+              value={destination}
+              onChange={setDestination}
+              size="xs"
+              fullWidth
+            />
+            {destination === 'personal' ? (
+              <p className="text-[10.5px] leading-snug" style={{ color: 'var(--text-muted)' }}>
+                {t('review.import.personalHint')}
+              </p>
+            ) : null}
+          </div>
+
           <input
             ref={fileInputRef}
             type="file"
@@ -348,20 +409,26 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
             {t('review.import.formatHint')}
           </p>
 
-          {/* Nickname input */}
+          {/* Nickname / Source label input */}
           <label className="block space-y-1">
             <span
               className="block text-[11px] font-medium"
               style={{ color: 'var(--text-secondary)' }}
             >
-              {t('review.import.nicknameLabel')}
+              {destination === 'personal'
+                ? t('review.import.sourceLabel')
+                : t('review.import.nicknameLabel')}
             </span>
             <input
               ref={nicknameInputRef}
               type="text"
               value={nickname}
               onChange={(e) => setNickname(e.target.value)}
-              placeholder={t('review.import.nicknamePlaceholder')}
+              placeholder={
+                destination === 'personal'
+                  ? t('review.import.sourcePlaceholder')
+                  : t('review.import.nicknamePlaceholder')
+              }
               className="w-full rounded-[6px] border px-2.5 py-1.5 text-[12px] outline-none"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
