@@ -6,11 +6,17 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/ArchdevilForge/kairos/internal/types"
 	"github.com/coder/websocket"
 )
+
+const binanceMaxSubscribeParamsPerMsg = 50
 
 // MetricsPoint represents historical futures metrics aligned to a bar timestamp (Unix seconds).
 type MetricsPoint struct {
@@ -20,104 +26,457 @@ type MetricsPoint struct {
 	FundingRate  *float64 `json:"funding_rate,omitempty"`
 }
 
-// SubscribeKline subscribes to Binance USDT-M kline WebSocket stream
-// wss://fstream.binance.com/ws/<sym>@kline_<tf> for a single symbol and timeframe.
-func (b *binanceExchange) SubscribeKline(ctx context.Context, symbol, tf string, onKline func(types.Candle, bool)) error {
-	return SubscribeKline(ctx, symbol, tf, onKline)
+type binanceKlineSub struct {
+	id uint64
+	cb func(types.Candle, bool)
 }
 
-// SubscribeKline connects to wss://fstream.binance.com/ws/<sym>@kline_<tf> and
-// invokes onKline for each incoming bar update until ctx is cancelled.
-func SubscribeKline(ctx context.Context, symbol, tf string, onKline func(types.Candle, bool)) error {
-	return subscribeBinanceKlineWithEndpoint(ctx, binanceWSEndpoint, symbol, tf, onKline)
+type binanceKlineMux struct {
+	endpoint  string
+	idleGrace time.Duration
+
+	mu         sync.Mutex
+	subs       map[string][]binanceKlineSub
+	nextID     uint64
+	running    bool
+	closed     bool
+	closedCh   chan struct{}
+	idleTimer  *time.Timer
+	activeConn *websocket.Conn
+	writeMu    sync.Mutex
+	reqID      atomic.Uint64
+	loopCancel context.CancelFunc
+	wg         sync.WaitGroup
 }
 
-func subscribeBinanceKlineWithEndpoint(ctx context.Context, wsBase, symbol, tf string, onKline func(types.Candle, bool)) error {
-	rawSym := strings.ToLower(binanceSymbol(symbol))
-	if rawSym == "" {
-		return fmt.Errorf("binance kline ws: empty symbol")
+var (
+	binanceKlineMuxMu        sync.Mutex
+	binanceKlineMuxes        = make(map[string]*binanceKlineMux)
+	binanceKlineMuxIdleGrace = klineMuxIdleGrace
+)
+
+func getBinanceKlineMux(ep string) *binanceKlineMux {
+	ep = strings.TrimRight(strings.TrimSpace(ep), "/")
+	binanceKlineMuxMu.Lock()
+	defer binanceKlineMuxMu.Unlock()
+	if m, ok := binanceKlineMuxes[ep]; ok && !m.isClosed() {
+		return m
 	}
-	interval := mapBinanceTimeframe(tf)
-	uri := strings.TrimRight(wsBase, "/") + "/" + rawSym + "@kline_" + interval
+	grace := binanceKlineMuxIdleGrace
+	if grace <= 0 {
+		grace = klineMuxIdleGrace
+	}
+	m := &binanceKlineMux{
+		endpoint:  ep,
+		idleGrace: grace,
+		subs:      make(map[string][]binanceKlineSub),
+		closedCh:  make(chan struct{}),
+	}
+	binanceKlineMuxes[ep] = m
+	return m
+}
 
+func (m *binanceKlineMux) isClosed() bool {
+	m.mu.Lock()
+	c := m.closed
+	m.mu.Unlock()
+	return c
+}
+
+func (m *binanceKlineMux) writeFrame(ctx context.Context, conn *websocket.Conn, payload any) error {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	m.writeMu.Lock()
+	defer m.writeMu.Unlock()
+	return conn.Write(ctx, websocket.MessageText, raw)
+}
+
+func (m *binanceKlineMux) sendCommand(ctx context.Context, conn *websocket.Conn, method string, params []string) error {
+	return m.writeFrame(ctx, conn, map[string]any{
+		"method": method,
+		"params": params,
+		"id":     m.reqID.Add(1),
+	})
+}
+
+func (m *binanceKlineMux) shutdown() {
+	m.mu.Lock()
+	if !m.closed {
+		m.closed = true
+		close(m.closedCh)
+	}
+	if m.idleTimer != nil {
+		m.idleTimer.Stop()
+		m.idleTimer = nil
+	}
+	cancel := m.loopCancel
+	conn := m.activeConn
+	m.activeConn = nil
+	m.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if conn != nil {
+		_ = conn.CloseNow()
+	}
+	m.wg.Wait()
+}
+
+func (m *binanceKlineMux) closeIfIdle() {
+	m.mu.Lock()
+	if len(m.subs) > 0 || m.closed {
+		m.idleTimer = nil
+		m.mu.Unlock()
+		return
+	}
+	m.closed = true
+	close(m.closedCh)
+	m.idleTimer = nil
+	cancel := m.loopCancel
+	conn := m.activeConn
+	m.activeConn = nil
+	m.mu.Unlock()
+
+	binanceKlineMuxMu.Lock()
+	if binanceKlineMuxes[m.endpoint] == m {
+		delete(binanceKlineMuxes, m.endpoint)
+	}
+	binanceKlineMuxMu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if conn != nil {
+		_ = conn.CloseNow()
+	}
+}
+
+func (m *binanceKlineMux) subscribe(ctx context.Context, stream string, onKline func(types.Candle, bool)) error {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return fmt.Errorf("binance kline mux closed")
+	}
+	if m.idleTimer != nil {
+		m.idleTimer.Stop()
+		m.idleTimer = nil
+	}
+	m.nextID++
+	subID := m.nextID
+	wasEmpty := len(m.subs[stream]) == 0
+	m.subs[stream] = append(m.subs[stream], binanceKlineSub{id: subID, cb: onKline})
+	conn := m.activeConn
+	if !m.running {
+		m.running = true
+		loopCtx, loopCancel := context.WithCancel(context.Background())
+		m.loopCancel = loopCancel
+		m.wg.Add(1)
+		go m.runLoop(loopCtx)
+	}
+	m.mu.Unlock()
+
+	if wasEmpty && conn != nil {
+		wCtx, wCancel := context.WithTimeout(ctx, 3*time.Second)
+		err := m.sendCommand(wCtx, conn, "SUBSCRIBE", []string{stream})
+		wCancel()
+		if err != nil && ctx.Err() == nil {
+			_ = conn.CloseNow()
+		}
+	}
+
+	muxClosed := false
+	select {
+	case <-ctx.Done():
+	case <-m.closedCh:
+		muxClosed = true
+	}
+
+	m.mu.Lock()
+	list := m.subs[stream]
+	for i := range list {
+		if list[i].id == subID {
+			list = append(list[:i], list[i+1:]...)
+			break
+		}
+	}
+	lastForTopic := len(list) == 0
+	if lastForTopic {
+		delete(m.subs, stream)
+	} else {
+		m.subs[stream] = list
+	}
+	emptyAll := len(m.subs) == 0
+	closed := m.closed
+	conn = m.activeConn
+	if emptyAll && m.idleTimer == nil && !m.closed && m.running {
+		grace := m.idleGrace
+		if grace <= 0 {
+			grace = klineMuxIdleGrace
+		}
+		m.idleTimer = time.AfterFunc(grace, m.closeIfIdle)
+	}
+	m.mu.Unlock()
+
+	if lastForTopic && conn != nil && !closed {
+		uCtx, uCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = m.sendCommand(uCtx, conn, "UNSUBSCRIBE", []string{stream})
+		uCancel()
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if muxClosed {
+		return fmt.Errorf("binance kline mux closed")
+	}
+	return nil
+}
+
+func (m *binanceKlineMux) runLoop(loopCtx context.Context) {
+	defer m.wg.Done()
 	backoff := wsInitialBackoff
 	flog := newFeedLog("binance-kline")
 
 	for {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		m.mu.Lock()
+		if m.closed || loopCtx.Err() != nil || len(m.subs) == 0 {
+			m.running = false
+			m.activeConn = nil
+			m.mu.Unlock()
+			return
 		}
-		conn, _, err := websocket.Dial(ctx, uri, newWSDialOptions())
+		m.mu.Unlock()
+
+		conn, _, err := websocket.Dial(loopCtx, m.endpoint, newWSDialOptions())
 		if err != nil {
+			if loopCtx.Err() != nil {
+				continue
+			}
 			flog.Warn("dial", "kline ws dial failed, retrying",
-				"symbol", symbol, "tf", tf, "error", err, "backoff", backoff)
-			if err := ctxSleep(ctx, backoff); err != nil {
-				return err
+				"endpoint", m.endpoint, "error", err, "backoff", backoff)
+			if sleepErr := ctxSleep(loopCtx, backoff); sleepErr != nil {
+				continue
 			}
 			backoff = nextWSBackoff(backoff)
 			continue
 		}
-		backoff = wsInitialBackoff
 
-		err = readBinanceKlineLoop(ctx, conn, onKline)
-		_ = conn.Close(websocket.StatusNormalClosure, "")
-		if ctx.Err() != nil {
-			return ctx.Err()
+		m.mu.Lock()
+		if m.closed || loopCtx.Err() != nil || len(m.subs) == 0 {
+			m.running = false
+			m.activeConn = nil
+			m.mu.Unlock()
+			_ = conn.CloseNow()
+			return
+		}
+		streams := make([]string, 0, len(m.subs))
+		for stream := range m.subs {
+			streams = append(streams, stream)
+		}
+		sort.Strings(streams)
+		m.activeConn = conn
+		m.mu.Unlock()
+
+		subFailed := false
+		for _, chunk := range chunkStrings(streams, binanceMaxSubscribeParamsPerMsg) {
+			sCtx, sCancel := context.WithTimeout(loopCtx, 5*time.Second)
+			err := m.sendCommand(sCtx, conn, "SUBSCRIBE", chunk)
+			sCancel()
+			if err != nil {
+				if loopCtx.Err() == nil {
+					flog.Warn("subscribe", "kline ws subscribe failed, retrying",
+						"endpoint", m.endpoint, "topics", len(streams), "error", err, "backoff", backoff)
+				}
+				subFailed = true
+				break
+			}
+		}
+		if subFailed {
+			m.mu.Lock()
+			if m.activeConn == conn {
+				m.activeConn = nil
+			}
+			m.mu.Unlock()
+			_ = conn.CloseNow()
+			if sleepErr := ctxSleep(loopCtx, backoff); sleepErr != nil {
+				continue
+			}
+			backoff = nextWSBackoff(backoff)
+			continue
+		}
+
+		gotData, err := m.readLoop(loopCtx, conn)
+		_ = conn.CloseNow()
+
+		m.mu.Lock()
+		if m.activeConn == conn {
+			m.activeConn = nil
+		}
+		done := m.closed || loopCtx.Err() != nil || len(m.subs) == 0
+		if done {
+			m.running = false
+		}
+		m.mu.Unlock()
+		if done {
+			return
+		}
+		if gotData {
+			backoff = wsInitialBackoff
 		}
 		if err != nil {
 			flog.Warn("read", "kline ws read ended, reconnecting",
-				"symbol", symbol, "tf", tf, "error", err, "backoff", backoff)
-			if sleepErr := ctxSleep(ctx, backoff); sleepErr != nil {
-				return sleepErr
-			}
-			backoff = nextWSBackoff(backoff)
+				"endpoint", m.endpoint, "error", err, "backoff", backoff)
 		}
+		if sleepErr := ctxSleep(loopCtx, backoff); sleepErr != nil {
+			continue
+		}
+		backoff = nextWSBackoff(backoff)
 	}
 }
 
-func readBinanceKlineLoop(ctx context.Context, conn *websocket.Conn, onKline func(types.Candle, bool)) error {
+func (m *binanceKlineMux) readLoop(ctx context.Context, conn *websocket.Conn) (bool, error) {
+	gotData := false
 	for {
-		_, msg, err := conn.Read(ctx)
+		readCtx, readCancel := context.WithTimeout(ctx, klineMuxReadIdleTimeout)
+		_, msg, err := conn.Read(readCtx)
+		readCancel()
 		if err != nil {
-			return err
+			return gotData, err
 		}
-		candle, closed, ok := parseBinanceKlineWSMessage(msg)
+		stream, candle, closed, ok := parseBinanceKlineStreamMessage(msg)
 		if !ok {
 			continue
 		}
-		if onKline != nil {
-			onKline(candle, closed)
+		gotData = true
+		m.mu.Lock()
+		var subs []binanceKlineSub
+		if stream != "" {
+			subs = m.subs[stream]
+		} else if len(m.subs) == 1 {
+			for _, only := range m.subs {
+				subs = only
+			}
+		}
+		var cbs []func(types.Candle, bool)
+		if len(subs) > 0 {
+			cbs = make([]func(types.Candle, bool), 0, len(subs))
+			for _, s := range subs {
+				if s.cb != nil {
+					cbs = append(cbs, s.cb)
+				}
+			}
+		}
+		m.mu.Unlock()
+		for _, cb := range cbs {
+			cb(candle, closed)
 		}
 	}
 }
 
-func parseBinanceKlineWSMessage(msg []byte) (types.Candle, bool, bool) {
+func chunkStrings(items []string, maxPerChunk int) [][]string {
+	if len(items) == 0 {
+		return nil
+	}
+	if maxPerChunk <= 0 || len(items) <= maxPerChunk {
+		return [][]string{items}
+	}
+	chunks := make([][]string, 0, (len(items)+maxPerChunk-1)/maxPerChunk)
+	for i := 0; i < len(items); i += maxPerChunk {
+		end := i + maxPerChunk
+		if end > len(items) {
+			end = len(items)
+		}
+		chunks = append(chunks, items[i:end])
+	}
+	return chunks
+}
+
+// SubscribeKline subscribes to Binance USDT-M kline WebSocket stream
+// (<sym>@kline_<tf>) over a shared multiplexed connection until ctx is cancelled or the adapter closes.
+func (b *binanceExchange) SubscribeKline(ctx context.Context, symbol, tf string, onKline func(types.Candle, bool)) error {
+	if b.ws.isClosed() {
+		return fmt.Errorf("binance: exchange closed")
+	}
+	return subscribeBinanceKlineWithEndpoint(ctx, effectiveBinanceWSEndpoint(), symbol, tf, onKline, b.ws.isClosed)
+}
+
+// SubscribeKline connects to the shared Binance USDT-M kline multiplexer and
+// invokes onKline for each incoming bar update until ctx is cancelled.
+func SubscribeKline(ctx context.Context, symbol, tf string, onKline func(types.Candle, bool)) error {
+	return subscribeBinanceKlineWithEndpoint(ctx, effectiveBinanceWSEndpoint(), symbol, tf, onKline, nil)
+}
+
+func subscribeBinanceKlineWithEndpoint(ctx context.Context, wsBase, symbol, tf string, onKline func(types.Candle, bool), isClosed func() bool) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	rawSym := strings.ToLower(binanceSymbol(symbol))
+	if rawSym == "" {
+		return fmt.Errorf("binance kline ws: empty symbol")
+	}
+	stream := rawSym + "@kline_" + mapBinanceTimeframe(tf)
+
+	for {
+		mux := getBinanceKlineMux(wsBase)
+		err := mux.subscribe(ctx, stream, onKline)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if isClosed != nil && isClosed() {
+			return fmt.Errorf("binance: exchange closed")
+		}
+		if err == nil {
+			return nil
+		}
+	}
+}
+
+func parseBinanceKlineStreamMessage(msg []byte) (string, types.Candle, bool, bool) {
 	// Decode into a case-sensitive map because Binance kline payloads carry both
 	// lowercase and uppercase keys (e/E, t/T, l/L, v/V, q/Q) that collide under
 	// Go encoding/json's case-insensitive struct tag matching.
 	var root map[string]any
 	if err := json.Unmarshal(msg, &root); err != nil {
-		return types.Candle{}, false, false
+		return "", types.Candle{}, false, false
+	}
+	var stream string
+	if data, hasData := root["data"].(map[string]any); hasData {
+		if s, ok := root["stream"].(string); ok {
+			stream = strings.ToLower(strings.TrimSpace(s))
+		}
+		root = data
 	}
 	evt, _ := root["e"].(string)
 	if evt != "kline" {
-		return types.Candle{}, false, false
+		return "", types.Candle{}, false, false
 	}
 	k, ok := root["k"].(map[string]any)
 	if !ok {
-		return types.Candle{}, false, false
+		return "", types.Candle{}, false, false
 	}
 	tNum, _ := k["t"].(float64)
 	startTimeMs := int64(tNum)
 	if startTimeMs <= 0 {
-		return types.Candle{}, false, false
+		return "", types.Candle{}, false, false
 	}
 	str := func(key string) string {
 		s, _ := k[key].(string)
 		return s
 	}
+	if stream == "" {
+		sym := str("s")
+		if sym == "" {
+			sym, _ = root["s"].(string)
+		}
+		interval := str("i")
+		if sym != "" && interval != "" {
+			stream = strings.ToLower(sym) + "@kline_" + interval
+		}
+	}
 	closed, _ := k["x"].(bool)
-	return types.Candle{
+	return stream, types.Candle{
 		Timestamp: startTimeMs / 1000,
 		Open:      parseFloat(str("o")),
 		High:      parseFloat(str("h")),

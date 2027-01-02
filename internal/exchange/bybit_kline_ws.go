@@ -88,6 +88,18 @@ func resetKlineMuxes() {
 	for _, m := range okxList {
 		m.shutdown()
 	}
+
+	binanceKlineMuxMu.Lock()
+	binanceList := make([]*binanceKlineMux, 0, len(binanceKlineMuxes))
+	for _, m := range binanceKlineMuxes {
+		binanceList = append(binanceList, m)
+	}
+	clear(binanceKlineMuxes)
+	binanceKlineMuxMu.Unlock()
+
+	for _, m := range binanceList {
+		m.shutdown()
+	}
 }
 
 func (m *bybitKlineMux) isClosed() bool {

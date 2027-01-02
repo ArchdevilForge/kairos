@@ -83,12 +83,21 @@ func SetBinanceTestHooks(rt http.RoundTripper, wsEndpoint string) func() {
 	}
 }
 
+func effectiveBinanceWSEndpoint() string {
+	binanceTestMu.RLock()
+	ep := binanceWSEndpoint
+	binanceTestMu.RUnlock()
+	return ep
+}
+
 func resetBinanceTestCaches() {
 	binanceCryptoCache.mu.Lock()
 	binanceCryptoCache.fetchedAt = time.Time{}
 	binanceCryptoCache.allow = nil
 	binanceCryptoCache.sorted = nil
 	binanceCryptoCache.mu.Unlock()
+
+	resetKlineMuxes()
 
 	binanceUniverseInfoCache.mu.Lock()
 	binanceUniverseInfoCache.fetchedAt = time.Time{}
