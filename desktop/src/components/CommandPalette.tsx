@@ -448,7 +448,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   return (
     <div
-      className="kairos-glass-backdrop kairos-animate-backdrop fixed inset-0 z-50 flex items-start justify-center px-3 pt-[9dvh] sm:pt-[11dvh]"
+      className="kairos-glass-backdrop kairos-animate-backdrop fixed inset-0 z-[var(--z-palette)] flex items-start justify-center px-3 pt-[9dvh] sm:pt-[11dvh]"
       onClick={onClose}
     >
       <div

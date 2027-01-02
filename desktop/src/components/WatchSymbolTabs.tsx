@@ -580,7 +580,7 @@ export function WatchSymbolTabs({
         ? createPortal(
             <div
               ref={popupRef}
-              className="kairos-floating kairos-animate-popover fixed z-[80] w-[304px] overflow-hidden rounded-[10px]"
+              className="kairos-floating kairos-animate-popover fixed z-[var(--z-popover)] w-[304px] overflow-hidden rounded-[10px]"
               style={{ top: pickerPos.top, left: pickerPos.left }}
             >
               <div
@@ -745,7 +745,7 @@ export function WatchSymbolTabs({
             <div
               ref={menuRef}
               role="menu"
-              className="kairos-floating kairos-animate-popover fixed z-[90] w-[204px] overflow-hidden rounded-[9px] py-1 text-[12px]"
+              className="kairos-floating kairos-animate-popover fixed z-[var(--z-popover)] w-[204px] overflow-hidden rounded-[9px] py-1 text-[12px]"
               style={{ top: menuState.y, left: menuState.x }}
             >
               {onTogglePinTab ? (

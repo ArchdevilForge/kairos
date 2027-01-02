@@ -3106,21 +3106,34 @@ const KairosChart = memo(function KairosChart({
               ? t(twoPointHintKey)
               : '';
 
+  const toolbarRowClass = statusSlot
+    ? 'flex min-h-[36px] shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-2 py-1 @[1180px]:h-[36px] @[1180px]:flex-nowrap @[1180px]:px-3 @[1180px]:py-0'
+    : 'flex min-h-[36px] shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-2 py-1 @[920px]:h-[36px] @[920px]:flex-nowrap @[920px]:px-3 @[920px]:py-0';
+  const toolbarLeftClass = statusSlot
+    ? 'flex min-w-0 flex-1 flex-wrap items-center gap-1.5 sm:gap-2 @[1180px]:flex-nowrap @[1180px]:overflow-hidden'
+    : 'flex min-w-0 flex-1 flex-wrap items-center gap-1.5 sm:gap-2 @[920px]:flex-nowrap @[920px]:overflow-hidden';
+  const toolbarLegendClass = statusSlot
+    ? 'min-w-0 basis-full font-mono text-[11px] tabular-nums @[1180px]:basis-auto @[1180px]:truncate'
+    : 'min-w-0 basis-full font-mono text-[11px] tabular-nums @[920px]:basis-auto @[920px]:truncate';
+  const toolbarRightClass = statusSlot
+    ? 'flex min-w-0 flex-wrap items-center gap-1 @[1180px]:shrink-0 @[1180px]:flex-nowrap'
+    : 'flex min-w-0 flex-wrap items-center gap-1 @[920px]:shrink-0 @[920px]:flex-nowrap';
+
   return (
     <div
       ref={shellRef}
-      className="kairos-contain-panel flex min-h-0 flex-1 flex-col overflow-hidden"
+      className="@container kairos-contain-panel flex min-h-0 flex-1 flex-col overflow-hidden"
       style={{ backgroundColor: 'var(--bg-canvas)' }}
     >
       {/* Toolbar */}
       <div
-        className="flex min-h-[36px] shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-2 py-1 lg:h-[36px] lg:flex-nowrap lg:px-3 lg:py-0"
+        className={toolbarRowClass}
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-hairline)',
         }}
       >
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 sm:gap-2 lg:flex-nowrap lg:overflow-hidden">
+        <div className={toolbarLeftClass}>
           {symbolSlot}
           {headerBadge && !symbolSlot ? (
             <>
@@ -3220,13 +3233,13 @@ const KairosChart = memo(function KairosChart({
           {/* DOM-direct OHLC legend (zero React re-renders on crosshair hover) */}
           <div
             ref={legendRef}
-            className="min-w-0 truncate font-mono text-[11px] tabular-nums"
+            className={toolbarLegendClass}
             style={{ color: 'var(--text-secondary)' }}
           />
         </div>
 
-        {/* Right tools & replay bar (wraps cleanly on narrow viewports so all controls stay reachable) */}
-        <div className="flex min-w-0 flex-wrap items-center gap-1 lg:shrink-0 lg:flex-nowrap">
+        {/* Right tools & replay bar (wraps cleanly on narrow panes so all controls stay reachable) */}
+        <div className={toolbarRightClass}>
           {onStepCursor ? (
             <div
               className="flex flex-wrap items-center gap-1 border-r pr-1.5 sm:mr-1 sm:pr-2"
@@ -3402,7 +3415,7 @@ const KairosChart = memo(function KairosChart({
                     ref={drawMenuPopupRef}
                     role="menu"
                     aria-label={t('chart.moreToolsTitle')}
-                    className="kairos-floating kairos-animate-popover fixed z-[70] w-[152px] overflow-y-auto rounded-[8px] p-1"
+                    className="kairos-floating kairos-animate-popover fixed z-[var(--z-popover)] w-[152px] overflow-y-auto rounded-[8px] p-1"
                     style={{
                       top: `${drawMenuPos.top}px`,
                       left: `${drawMenuPos.left}px`,

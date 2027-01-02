@@ -5,6 +5,7 @@ import {
   Crosshair,
   FastForward,
   GripHorizontal,
+  RotateCcw,
   Wallet,
   X,
 } from 'lucide-react';
@@ -201,6 +202,20 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
     });
   };
 
+  const resetPos = useCallback(() => {
+    setPos(null);
+    try {
+      window.localStorage.removeItem(DOCK_POS_KEY);
+    } catch {
+      // Ignore storage error.
+    }
+  }, []);
+
+  const handleHeaderDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    resetPos();
+  };
+
   const dragCleanupRef = useRef<(() => void) | null>(null);
 
   useEffect(() => () => {
@@ -236,6 +251,9 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
       dragStateRef.current = null;
       dragCleanupRef.current?.();
       dragCleanupRef.current = null;
+      if (Math.abs(ev.clientX - startX) <= 2 && Math.abs(ev.clientY - startY) <= 2) {
+        return;
+      }
       const finalPos = clampPos({
         x: originX + (ev.clientX - startX),
         y: originY + (ev.clientY - startY),
@@ -262,13 +280,13 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
 
   const positionStyle: React.CSSProperties = pos
     ? { left: `${pos.x}px`, top: `${pos.y}px` }
-    : { right: '88px', bottom: '28px' };
+    : { left: '16px', bottom: '28px' };
 
   return (
     <div
       ref={dockRef}
       data-testid="train-quick-dock"
-      className={`kairos-floating pointer-events-auto absolute z-30 rounded-[10px] backdrop-blur-md select-none ${
+      className={`kairos-floating pointer-events-auto absolute z-[var(--z-dock)] rounded-[10px] backdrop-blur-md select-none ${
         collapsed ? 'w-auto' : 'w-[258px]'
       }`}
       style={{
@@ -283,6 +301,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
       {/* Drag Handle Header */}
       <div
         onPointerDown={handleHeaderPointerDown}
+        onDoubleClick={handleHeaderDoubleClick}
         className="flex cursor-grab items-center justify-between gap-2 px-2.5 py-1.5 active:cursor-grabbing"
         style={{
           borderBottom: collapsed ? undefined : '1px solid var(--border-hairline)',
@@ -345,6 +364,17 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
               </button>
             </div>
           ) : null}
+          <button
+            type="button"
+            onClick={resetPos}
+            data-testid="train-quick-dock-reset"
+            title={t('train.dock.resetPosition')}
+            aria-label={t('train.dock.resetPosition')}
+            className="grid h-5 w-5 place-items-center rounded-[4px] transition-colors hover:bg-[var(--bg-hover)]"
+            style={{ color: pos ? 'var(--text-secondary)' : 'var(--text-muted)' }}
+          >
+            <RotateCcw className="h-3 w-3" />
+          </button>
           <button
             type="button"
             onClick={onOpenBlotter}

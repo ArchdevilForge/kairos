@@ -479,6 +479,13 @@
   --radius-md: 8px;
   --radius-lg: 10px;
 
+  /* Z-index layering scale */
+  --z-dock: 30;
+  --z-popover: 50;
+  --z-modal: 70;
+  --z-palette: 80;
+  --z-toast: 90;
+
   /* Motion easing curves */
   --ease-out-expo: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-out-quart: cubic-bezier(0.165, 0.84, 0.44, 1);
