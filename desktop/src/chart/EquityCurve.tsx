@@ -133,7 +133,7 @@ export default function EquityCurve({
     const observer = new MutationObserver(() => setTheme(readChartTheme()));
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-theme'],
+      attributeFilter: ['data-theme', 'data-candle-polarity'],
     });
     return () => observer.disconnect();
   }, []);

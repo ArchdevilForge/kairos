@@ -162,24 +162,51 @@ function contrastRatio(c1, c2) {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
+function parseCustomPropertiesFromBody(body) {
+  const tokens = new Map();
+  for (const line of body.split('\n')) {
+    const tokenMatch = line.match(/^\s*(--[a-z0-9-]+)\s*:\s*([^;]+);/i);
+    if (tokenMatch) {
+      tokens.set(tokenMatch[1], tokenMatch[2].trim());
+    }
+  }
+  return tokens;
+}
+
+function resolveTokenValue(tokens, tokenName, seen = new Set()) {
+  if (seen.has(tokenName)) {
+    return null;
+  }
+  const raw = tokens.get(tokenName);
+  if (!raw) {
+    return null;
+  }
+  const varMatch = raw.match(/^var\(\s*(--[a-z0-9-]+)\s*\)$/i);
+  if (!varMatch) {
+    return raw;
+  }
+  seen.add(tokenName);
+  return resolveTokenValue(tokens, varMatch[1], seen);
+}
+
 function parseThemeBlocks(cssText) {
   const stripped = cssText.replace(/\/\*[\s\S]*?\*\//g, '');
   const themes = new Map();
   const blockRe = /(?::root\s*,\s*)?\[data-theme="([^"]+)"\]\s*\{([^}]+)\}/g;
   let match;
   while ((match = blockRe.exec(stripped)) !== null) {
-    const themeName = match[1];
-    const body = match[2];
-    const tokens = new Map();
-    for (const line of body.split('\n')) {
-      const tokenMatch = line.match(/^\s*(--[a-z0-9-]+)\s*:\s*([^;]+);/i);
-      if (tokenMatch) {
-        tokens.set(tokenMatch[1], tokenMatch[2].trim());
-      }
-    }
-    themes.set(themeName, tokens);
+    themes.set(match[1], parseCustomPropertiesFromBody(match[2]));
   }
-  return themes;
+
+  const sharedMatch = stripped.match(/:root\s*,\s*\[data-theme\]\s*\{([^}]+)\}/);
+  const sharedTokens = sharedMatch ? parseCustomPropertiesFromBody(sharedMatch[1]) : new Map();
+
+  const redUpMatch = stripped.match(
+    /:root\[data-candle-polarity="red-up"\][^\{]*\{([^}]+)\}/,
+  );
+  const redUpTokens = redUpMatch ? parseCustomPropertiesFromBody(redUpMatch[1]) : new Map();
+
+  return { themes, sharedTokens, redUpTokens };
 }
 
 function buildContrastAuditPairs() {
@@ -319,7 +346,7 @@ function buildContrastAuditPairs() {
 }
 
 function verifyThemeContrast(cssText) {
-  const themes = parseThemeBlocks(cssText);
+  const { themes, sharedTokens, redUpTokens } = parseThemeBlocks(cssText);
   const violations = [];
   const pairs = buildContrastAuditPairs();
   let evaluatedCount = 0;
@@ -330,49 +357,60 @@ function verifyThemeContrast(cssText) {
     }
   }
 
-  for (const [themeName, tokens] of themes.entries()) {
-    for (const pair of pairs) {
-      const rawFg = tokens.get(pair.fg);
-      const rawBg = tokens.get(pair.bg);
-      if (!rawFg) {
-        violations.push(`[${themeName}] missing token ${pair.fg} for "${pair.label}"`);
-        continue;
-      }
-      if (!rawBg) {
-        violations.push(`[${themeName}] missing token ${pair.bg} for "${pair.label}"`);
-        continue;
-      }
+  const polarities = [
+    { name: 'green-up', overrides: sharedTokens },
+    ...(redUpTokens.size > 0
+      ? [{ name: 'red-up', overrides: new Map([...sharedTokens, ...redUpTokens]) }]
+      : []),
+  ];
 
-      const parsedFg = parseCssColor(rawFg);
-      const parsedBg = parseCssColor(rawBg);
-      if (!parsedFg) {
-        violations.push(`[${themeName}] unparseable color ${pair.fg}="${rawFg}"`);
-        continue;
-      }
-      if (!parsedBg) {
-        violations.push(`[${themeName}] unparseable color ${pair.bg}="${rawBg}"`);
-        continue;
-      }
-
-      let effectiveBg = parsedBg;
-      if (pair.host) {
-        const rawHost = tokens.get(pair.host);
-        const parsedHost = rawHost ? parseCssColor(rawHost) : null;
-        if (!parsedHost) {
-          violations.push(`[${themeName}] missing/unparseable host token ${pair.host}`);
+  for (const [themeName, baseTokens] of themes.entries()) {
+    for (const polarity of polarities) {
+      const tokens = new Map([...baseTokens, ...polarity.overrides]);
+      const scope = polarity.name === 'green-up' ? themeName : `${themeName} (${polarity.name})`;
+      for (const pair of pairs) {
+        const rawFg = resolveTokenValue(tokens, pair.fg);
+        const rawBg = resolveTokenValue(tokens, pair.bg);
+        if (!rawFg) {
+          violations.push(`[${scope}] missing or cyclic token ${pair.fg} for "${pair.label}"`);
           continue;
         }
-        effectiveBg = alphaComposite(parsedBg, parsedHost);
-      }
+        if (!rawBg) {
+          violations.push(`[${scope}] missing or cyclic token ${pair.bg} for "${pair.label}"`);
+          continue;
+        }
 
-      const effectiveFg = alphaComposite(parsedFg, effectiveBg);
-      const ratio = contrastRatio(effectiveFg, effectiveBg);
-      evaluatedCount += 1;
+        const parsedFg = parseCssColor(rawFg);
+        const parsedBg = parseCssColor(rawBg);
+        if (!parsedFg) {
+          violations.push(`[${scope}] unparseable color ${pair.fg}="${rawFg}"`);
+          continue;
+        }
+        if (!parsedBg) {
+          violations.push(`[${scope}] unparseable color ${pair.bg}="${rawBg}"`);
+          continue;
+        }
 
-      if (ratio < pair.minRatio) {
-        violations.push(
-          `[${themeName}] ${pair.label} = ${ratio.toFixed(3)}:1 < ${pair.minRatio.toFixed(1)}:1 (${pair.rule})`,
-        );
+        let effectiveBg = parsedBg;
+        if (pair.host) {
+          const rawHost = resolveTokenValue(tokens, pair.host);
+          const parsedHost = rawHost ? parseCssColor(rawHost) : null;
+          if (!parsedHost) {
+            violations.push(`[${scope}] missing/unparseable host token ${pair.host}`);
+            continue;
+          }
+          effectiveBg = alphaComposite(parsedBg, parsedHost);
+        }
+
+        const effectiveFg = alphaComposite(parsedFg, effectiveBg);
+        const ratio = contrastRatio(effectiveFg, effectiveBg);
+        evaluatedCount += 1;
+
+        if (ratio < pair.minRatio) {
+          violations.push(
+            `[${scope}] ${pair.label} = ${ratio.toFixed(3)}:1 < ${pair.minRatio.toFixed(1)}:1 (${pair.rule})`,
+          );
+        }
       }
     }
   }
