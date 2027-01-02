@@ -599,7 +599,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   const [leverage, setLeverage] = useState<number>(() => initialAccount.leverage);
   const [slInput, setSlInput] = useState<string>('');
   const [tpInput, setTpInput] = useState<string>('');
-  const [pickTarget, setPickTarget] = useState<'sl' | 'tp'>('sl');
+  const [pickTarget, setPickTarget] = useState<'none' | 'sl' | 'tp'>('none');
   const [sharedDrawMode, setSharedDrawMode] = useState<ChartDrawMode>('none');
   const [tradeErr, setTradeErr] = useState<string | null>(null);
   const [position, setPosition] = useState<PaperPosition | null>(null);
@@ -1198,7 +1198,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
         setLoadingMoreByTf({ '1h': false, '15m': false, '5m': false });
         setReplayNotice(null);
         setTrainDrawings([]);
-        setPickTarget('sl');
+        setPickTarget('none');
         setSharedDrawMode('none');
         setSelectedSymbol(symbol);
         setTimeInput(toDateTimeLocalValue(effectiveCursorTs));
@@ -1638,36 +1638,48 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   const handleSharedDrawModeChange = useCallback((mode: ChartDrawMode) => {
     setSharedDrawMode(mode);
     if (mode !== 'none') {
-      setPickTarget('sl');
+      setPickTarget('none');
     }
   }, []);
 
-  const togglePickMode = useCallback((target: 'sl' | 'tp') => {
-    setSharedDrawMode('none');
-    if (target === 'tp') {
-      setPickTarget((prev) => (prev === 'tp' ? 'sl' : 'tp'));
-    } else {
-      setPickTarget('sl');
-    }
-    setBlotterOpen((prev) => {
-      if (prev) resumeBlotterAfterPickRef.current = true;
-      return false;
-    });
-  }, []);
+  const togglePickMode = useCallback(
+    (target: 'sl' | 'tp') => {
+      const nextTarget: 'none' | 'sl' | 'tp' = pickTarget === target ? 'none' : target;
+      setSharedDrawMode('none');
+      setPickTarget(nextTarget);
+      if (nextTarget !== 'none') {
+        setBlotterOpen((prev) => {
+          if (prev) resumeBlotterAfterPickRef.current = true;
+          return false;
+        });
+      } else {
+        resumeBlotterAfterPickRef.current = false;
+      }
+    },
+    [pickTarget],
+  );
 
   const handleChartPricePick = useCallback(
     (px: number) => {
-      if (sharedDrawMode !== 'none' || markPrice <= 0 || !Number.isFinite(px) || px <= 0) return;
+      if (
+        sharedDrawMode !== 'none' ||
+        pickTarget === 'none' ||
+        markPrice <= 0 ||
+        !Number.isFinite(px) ||
+        px <= 0
+      ) {
+        return;
+      }
       const dec = inferPriceDecimals(markPrice);
       const formatted = px.toFixed(dec);
       if (pickTarget === 'tp') {
         if (position) updateOpenTp(formatted);
         else setTpInput(formatted);
-        setPickTarget('sl');
       } else {
         if (position) updateOpenSl(formatted);
         else setSlInput(formatted);
       }
+      setPickTarget('none');
       if (resumeBlotterAfterPickRef.current) {
         resumeBlotterAfterPickRef.current = false;
         setBlotterOpen(true);
@@ -1734,6 +1746,12 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
         setEventsPanelOpen(false);
         return;
       }
+      if (e.key === 'Escape' && pickTarget !== 'none') {
+        e.preventDefault();
+        resumeBlotterAfterPickRef.current = false;
+        setPickTarget('none');
+        return;
+      }
       if (e.key === 'Escape' && blotterOpen) {
         e.preventDefault();
         resumeBlotterAfterPickRef.current = false;
@@ -1775,7 +1793,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       } else if (key === 't') {
         e.preventDefault();
         setSharedDrawMode('none');
-        setPickTarget((prev) => (prev === 'tp' ? 'sl' : 'tp'));
+        setPickTarget((prev) => (prev === 'tp' ? 'none' : 'tp'));
       } else if ((key === '1' || key === '2' || key === '3') && !position) {
         e.preventDefault();
         handleSelectTrancheRef.current(Number(key) as TranchePreset);
@@ -1815,6 +1833,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     loading,
     markPrice,
     openPaperPosition,
+    pickTarget,
     position,
     settleActivePosition,
     stepBars,
@@ -2166,7 +2185,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     setAddMarginText('');
     setSlInput('');
     setTpInput('');
-    setPickTarget('sl');
+    setPickTarget('none');
     setSharedDrawMode('none');
     setTrades([]);
     setFills([]);
@@ -2470,6 +2489,37 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
               <span>{errorMsg}</span>
             </div>
           ) : null}
+          {isSlPickActive || isTpPickActive ? (
+            <div
+              role="status"
+              aria-live="polite"
+              data-testid="train-pick-armed-hint"
+              className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1 text-[11px]"
+              style={{
+                backgroundColor: isTpPickActive
+                  ? 'var(--candle-bull-soft)'
+                  : 'var(--candle-bear-soft)',
+                borderColor: isTpPickActive ? 'var(--candle-bull)' : 'var(--candle-bear)',
+                color: isTpPickActive ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+              }}
+            >
+              <span className="flex items-center gap-1.5 font-medium">
+                <Crosshair className="h-3 w-3 shrink-0" />
+                <span>{isTpPickActive ? t('train.pickArmedTp') : t('train.pickArmedSl')}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  resumeBlotterAfterPickRef.current = false;
+                  setPickTarget('none');
+                }}
+                className="rounded-[4px] px-1.5 py-0.5 text-[10px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                style={{ color: 'inherit' }}
+              >
+                {t('train.pickCancel')}
+              </button>
+            </div>
+          ) : null}
 
           <div
             className={`grid min-h-0 flex-1 gap-px ${
@@ -2504,9 +2554,13 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     traderDeliveries={visibleTrainTraderDeliveries}
                     headerBadge={tf.toUpperCase()}
                     onLoadMoreHistory={loadMoreHandlers[tf]}
-                    onChartPriceClick={sharedDrawMode === 'none' ? handleChartPricePick : undefined}
+                    onChartPriceClick={
+                      sharedDrawMode === 'none' && pickTarget !== 'none'
+                        ? handleChartPricePick
+                        : undefined
+                    }
                     pricePickPreview={
-                      sharedDrawMode === 'none' && markPrice > 0
+                      sharedDrawMode === 'none' && pickTarget !== 'none' && markPrice > 0
                         ? isTpPickActive
                           ? { label: 'TP', color: 'var(--candle-bull)', referencePrice: markPrice }
                           : { label: 'SL', color: 'var(--candle-bear)', referencePrice: markPrice }
@@ -3047,6 +3101,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     <span style={{ color: 'var(--pnl-neg)' }}>{t('train.stopLoss')}</span>
                     <button
                       type="button"
+                      aria-pressed={isSlPickActive}
                       onClick={() => togglePickMode('sl')}
                       className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
                       style={{
@@ -3097,6 +3152,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     <span style={{ color: 'var(--pnl-pos)' }}>{t('train.takeProfit')}</span>
                     <button
                       type="button"
+                      aria-pressed={isTpPickActive}
                       onClick={() => togglePickMode('tp')}
                       className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
                       style={{
@@ -3387,6 +3443,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     <span style={{ color: 'var(--pnl-neg)' }}>{t('train.stopLoss')}</span>
                     <button
                       type="button"
+                      aria-pressed={isSlPickActive}
                       onClick={() => togglePickMode('sl')}
                       className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
                       style={{
@@ -3433,6 +3490,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     <span style={{ color: 'var(--pnl-pos)' }}>{t('train.takeProfit')}</span>
                     <button
                       type="button"
+                      aria-pressed={isTpPickActive}
                       onClick={() => togglePickMode('tp')}
                       className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
                       style={{
