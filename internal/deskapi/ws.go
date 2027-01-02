@@ -513,9 +513,6 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-
 	client := &wsClient{
 		hub:     s.wsHub,
 		conn:    conn,
@@ -525,6 +522,9 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	s.wsHub.addClient(client)
 	defer s.wsHub.removeClient(client)
+
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
 
 	go client.flushLoop(ctx)
 

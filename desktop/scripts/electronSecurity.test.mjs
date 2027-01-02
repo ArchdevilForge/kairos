@@ -316,7 +316,7 @@ test('buildContentSecurityPolicy enforces strict directives with frame-ancestors
   assert.ok(devCsp.includes("frame-ancestors 'none';"));
 });
 
-test('configureSessionCsp attaches strict CSP for packaged file builds and relaxes script-src only for dev origin', () => {
+test('configureSessionCsp attaches strict CSP for packaged app builds and relaxes script-src only for dev origin', () => {
   let headersHandler = null;
   const fakeSession = {
     webRequest: {
@@ -326,18 +326,18 @@ test('configureSessionCsp attaches strict CSP for packaged file builds and relax
     },
   };
 
-  const fileTarget = createTrustedUiTarget({
+  const appTarget = createTrustedUiTarget({
     distIndexPath: path.resolve('/tmp/kairos/desktop/dist/index.html'),
     devUrl: undefined,
     isPackaged: true,
   });
-  configureSessionCsp(fakeSession, fileTarget);
+  configureSessionCsp(fakeSession, appTarget);
   assert.equal(typeof headersHandler, 'function');
 
   let out = null;
   headersHandler(
     {
-      url: 'file:///tmp/kairos/desktop/dist/index.html',
+      url: APP_PROTOCOL_ENTRY_URL,
       responseHeaders: { 'content-security-policy': ["default-src *"], 'X-Test': ['1'] },
     },
     (res) => {

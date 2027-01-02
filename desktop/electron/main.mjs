@@ -20,6 +20,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   APP_PROTOCOL_SCHEME,
   attachNavigationGuards,
+  buildContentSecurityPolicy,
   configureSessionCsp,
   configureSessionPermissions,
   createTrustedUiTarget,
@@ -687,12 +688,19 @@ if (!singleLock) {
   app.whenReady().then(async () => {
     configureSessionPermissions(session.defaultSession);
     configureSessionCsp(session.defaultSession, trustedUiTarget);
-    session.defaultSession.protocol.handle(APP_PROTOCOL_SCHEME, (request) => {
+    session.defaultSession.protocol.handle(APP_PROTOCOL_SCHEME, async (request) => {
       const filePath = resolveAppAssetPath(request.url, trustedUiTarget.distDir);
       if (!filePath || !fs.existsSync(filePath)) {
         return new Response('Not Found', { status: 404 });
       }
-      return net.fetch(pathToFileURL(filePath).href);
+      const res = await net.fetch(pathToFileURL(filePath).href);
+      const headers = new Headers(res.headers);
+      headers.set('Content-Security-Policy', buildContentSecurityPolicy({ allowInlineScript: false }));
+      return new Response(res.body, {
+        status: res.status,
+        statusText: res.statusText,
+        headers,
+      });
     });
 
     try {
