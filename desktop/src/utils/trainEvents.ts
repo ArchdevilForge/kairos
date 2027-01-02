@@ -263,9 +263,7 @@ export function loadCustomTrainEvents(): TrainKeyEvent[] {
 /** Persist user-created historical key-event annotations to localStorage. */
 export function saveCustomTrainEvents(events: readonly TrainKeyEvent[]): void {
   try {
-    const clean = events
-      .filter((ev) => !ev.builtin)
-      .slice(0, MAX_CUSTOM_EVENTS);
+    const clean = events.filter((ev) => !ev.builtin).slice(0, MAX_CUSTOM_EVENTS);
     window.localStorage.setItem(TRAIN_KEY_EVENTS_STORAGE_KEY, JSON.stringify(clean));
     window.dispatchEvent(new CustomEvent(KEY_EVENTS_CHANGED_EVENT));
   } catch {

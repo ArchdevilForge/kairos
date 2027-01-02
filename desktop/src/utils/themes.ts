@@ -36,7 +36,12 @@ export const THEME_OPTIONS: ReadonlyArray<ThemeOption> = [
     labelEn: 'Catppuccin Macchiato',
     light: false,
   },
-  { id: 'catppuccin-frappe', labelZh: '卡布奇诺 Frappe', labelEn: 'Catppuccin Frappe', light: false },
+  {
+    id: 'catppuccin-frappe',
+    labelZh: '卡布奇诺 Frappe',
+    labelEn: 'Catppuccin Frappe',
+    light: false,
+  },
   { id: 'catppuccin-latte', labelZh: '卡布奇诺 Latte', labelEn: 'Catppuccin Latte', light: true },
   { id: 'rose-pine-moon', labelZh: '玫瑰松 Moon', labelEn: 'Rosé Pine Moon', light: false },
   { id: 'tokyo-night', labelZh: '东京夜', labelEn: 'Tokyo Night', light: false },

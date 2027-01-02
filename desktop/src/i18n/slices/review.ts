@@ -72,7 +72,8 @@ export const reviewZh = {
   'review.tape.sourceAll': '全部',
   'review.tape.sourceImported': '已导入',
   'review.tape.sourceSnapshot': '快照',
-  'review.tape.snapshotDisclaimer': '第三方公开整理 OKX 历史快照 · bitlanglang.com/review · 截至 {asOf} · 聚合持仓 · 非官方证明',
+  'review.tape.snapshotDisclaimer':
+    '第三方公开整理 OKX 历史快照 · bitlanglang.com/review · 截至 {asOf} · 聚合持仓 · 非官方证明',
   'review.tape.deliverySearchPlaceholder': '搜币种…',
   'review.tape.importBtn': '导入文件',
   'review.tape.importTitle': '导入本地 CSV / JSON 交割单',
@@ -99,7 +100,8 @@ export const reviewZh = {
   'review.import.subtitle': '本地解析 CSV / JSON / TSV 交割记录，导入后立即可在 K 线上分镜复盘',
   'review.import.dropHint': '拖拽文件到此，或点击选择本地文件',
   'review.import.dropSub': '支持 .csv / .json / .tsv · 兼容 Dune / Excel / Binance 导出',
-  'review.import.formatHint': '常见字段：币种/方向/开仓时间/平仓时间/开仓价/平仓价/盈亏（中英文表头自动识别）',
+  'review.import.formatHint':
+    '常见字段：币种/方向/开仓时间/平仓时间/开仓价/平仓价/盈亏（中英文表头自动识别）',
   'review.import.replaceFile': '更换文件',
   'review.import.nicknameLabel': '交易员昵称',
   'review.import.nicknamePlaceholder': '如：Bit浪浪',
@@ -262,7 +264,8 @@ export const reviewZh = {
   'review.camp.grayFlipRetry': '亏后15m 反手追单',
   'review.camp.maxDdRange': '最大回撤区间：{from} → {to} · 峰值实际杠杆：{maxEff}',
   'review.camp.tabDensity': '密集时段',
-  'review.camp.densityHint': '柱高 = 该周成交笔数，颜色 = BTC 真实市场周期（绿牛 / 红熊 / 灰震荡）；点击柱条或卡片即跳转该周最密集币种',
+  'review.camp.densityHint':
+    '柱高 = 该周成交笔数，颜色 = BTC 真实市场周期（绿牛 / 红熊 / 灰震荡）；点击柱条或卡片即跳转该周最密集币种',
   'review.camp.sortDense': '最密集',
   'review.camp.playWindow': '播本段',
   'review.camp.playWindowTitle': '从当前币种最近一段连续交割起点自动播放',
@@ -405,7 +408,8 @@ export const reviewEn: Record<keyof typeof reviewZh, string> = {
   'review.tape.sourceAll': 'All',
   'review.tape.sourceImported': 'Imported',
   'review.tape.sourceSnapshot': 'Snap',
-  'review.tape.snapshotDisclaimer': '3rd-party OKX history snapshot · bitlanglang.com/review · thru {asOf} · aggregated positions · unofficial',
+  'review.tape.snapshotDisclaimer':
+    '3rd-party OKX history snapshot · bitlanglang.com/review · thru {asOf} · aggregated positions · unofficial',
   'review.tape.deliverySearchPlaceholder': 'Filter pair…',
   'review.tape.importBtn': 'Import File',
   'review.tape.importTitle': 'Import local CSV / JSON deliveries',
@@ -429,10 +433,12 @@ export const reviewEn: Record<keyof typeof reviewZh, string> = {
   'review.tape.sourceFallbackTitle': 'Primary exchange lacked history; fell back to {source}',
   'review.tape.btcAnchorTitle': 'BTC 1h / 4h return at entry (zero-lookahead)',
   'review.import.title': 'Import Deliveries',
-  'review.import.subtitle': 'Parse local CSV, JSON, or TSV fills and replay them directly on the chart',
+  'review.import.subtitle':
+    'Parse local CSV, JSON, or TSV fills and replay them directly on the chart',
   'review.import.dropHint': 'Drop a file here, or click to browse',
   'review.import.dropSub': 'Supports .csv / .json / .tsv · Dune, Excel, and Binance exports',
-  'review.import.formatHint': 'Common fields: symbol / side / open_time / close_time / entry_price / exit_price / pnl (EN & ZH headers)',
+  'review.import.formatHint':
+    'Common fields: symbol / side / open_time / close_time / entry_price / exit_price / pnl (EN & ZH headers)',
   'review.import.replaceFile': 'Change file',
   'review.import.nicknameLabel': 'Trader Nickname',
   'review.import.nicknamePlaceholder': 'e.g. BitLang',
@@ -524,7 +530,8 @@ export const reviewEn: Record<keyof typeof reviewZh, string> = {
   'review.study.excursionEmpty': 'Insufficient bars in hold window',
   'review.study.excursionApproxHint': 'Coarse TF estimate; switch to 1m for accuracy',
   'review.study.multiFillBadge': 'Multi-fill',
-  'review.study.multiFillTitle': 'Realized PnL aggregates scaling/partial closes; price move may differ from ROI',
+  'review.study.multiFillTitle':
+    'Realized PnL aggregates scaling/partial closes; price move may differ from ROI',
   'review.study.equivTitleSecondary': 'Personal ref (3x 5x)',
   'review.study.entryBadge': '{dir} · Entry',
   'review.study.exitBadge': 'Exit {pct}',
@@ -595,7 +602,8 @@ export const reviewEn: Record<keyof typeof reviewZh, string> = {
   'review.camp.grayFlipRetry': 'Loss→15m Flip-Dir',
   'review.camp.maxDdRange': 'Max DD window: {from} → {to} · Peak effective lev: {maxEff}',
   'review.camp.tabDensity': 'Dense Weeks',
-  'review.camp.densityHint': 'Bar height = weekly fills, color = real BTC regime (Bull/Bear/Range); click to jump to the busiest pair that week',
+  'review.camp.densityHint':
+    'Bar height = weekly fills, color = real BTC regime (Bull/Bear/Range); click to jump to the busiest pair that week',
   'review.camp.sortDense': 'Densest',
   'review.camp.playWindow': 'Play Set',
   'review.camp.playWindowTitle': 'Play through the active symbol delivery cluster continuously',

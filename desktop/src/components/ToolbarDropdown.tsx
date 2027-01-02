@@ -141,7 +141,10 @@ export function ToolbarDropdown({
                   </span>
                   <span className="flex shrink-0 items-center gap-1.5">
                     {item.meta ? (
-                      <span className="font-mono text-[10.5px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                      <span
+                        className="font-mono text-[10.5px] tabular-nums"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
                         {item.meta}
                       </span>
                     ) : null}

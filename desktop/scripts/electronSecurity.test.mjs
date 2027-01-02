@@ -53,7 +53,10 @@ test('isTrustedUiUrl enforces exact dist/index.html path in file mode', () => {
   assert.equal(isTrustedUiUrl(`${trustedFileUrl}?view=desk`, target), true);
 
   // Reject other file paths, traversal, and non-file schemes.
-  assert.equal(isTrustedUiUrl(pathToFileURL('/tmp/kairos/desktop/dist/other.html').href, target), false);
+  assert.equal(
+    isTrustedUiUrl(pathToFileURL('/tmp/kairos/desktop/dist/other.html').href, target),
+    false,
+  );
   assert.equal(isTrustedUiUrl(pathToFileURL('/etc/passwd').href, target), false);
   assert.equal(isTrustedUiUrl('https://evil.example.com/', target), false);
   assert.equal(isTrustedUiUrl('http://127.0.0.1:5173/', target), false);
@@ -100,20 +103,29 @@ test('isTrustedIpcEvent allows only the trusted top-level mainWindow frame', () 
   };
 
   assert.equal(
-    isTrustedIpcEvent({ sender: webContents, senderFrame: mainFrame }, { mainWindow, trustedTarget: target }),
+    isTrustedIpcEvent(
+      { sender: webContents, senderFrame: mainFrame },
+      { mainWindow, trustedTarget: target },
+    ),
     true,
   );
 
   // Missing senderFrame
   assert.equal(
-    isTrustedIpcEvent({ sender: webContents, senderFrame: null }, { mainWindow, trustedTarget: target }),
+    isTrustedIpcEvent(
+      { sender: webContents, senderFrame: null },
+      { mainWindow, trustedTarget: target },
+    ),
     false,
   );
 
   // Subframe / iframe (parent != null)
   const iframe = { url: trustedUrl, parent: mainFrame, top: mainFrame };
   assert.equal(
-    isTrustedIpcEvent({ sender: webContents, senderFrame: iframe }, { mainWindow, trustedTarget: target }),
+    isTrustedIpcEvent(
+      { sender: webContents, senderFrame: iframe },
+      { mainWindow, trustedTarget: target },
+    ),
     false,
   );
 
@@ -131,7 +143,10 @@ test('isTrustedIpcEvent allows only the trusted top-level mainWindow frame', () 
 
   // Different webContents
   assert.equal(
-    isTrustedIpcEvent({ sender: {}, senderFrame: mainFrame }, { mainWindow, trustedTarget: target }),
+    isTrustedIpcEvent(
+      { sender: {}, senderFrame: mainFrame },
+      { mainWindow, trustedTarget: target },
+    ),
     false,
   );
 
@@ -188,9 +203,15 @@ test('validateNotifyPayload accepts valid payloads and rejects non-strings or ov
 
   // Oversized fields
   assert.equal(validateNotifyPayload({ title: 'a'.repeat(NOTIFY_LIMITS.title + 1) }), null);
-  assert.equal(validateNotifyPayload({ title: 'ok', body: 'b'.repeat(NOTIFY_LIMITS.body + 1) }), null);
+  assert.equal(
+    validateNotifyPayload({ title: 'ok', body: 'b'.repeat(NOTIFY_LIMITS.body + 1) }),
+    null,
+  );
   assert.equal(validateNotifyPayload({ title: 'ok', id: 'i'.repeat(NOTIFY_LIMITS.id + 1) }), null);
-  assert.equal(validateNotifyPayload({ title: 'ok', symbol: 's'.repeat(NOTIFY_LIMITS.symbol + 1) }), null);
+  assert.equal(
+    validateNotifyPayload({ title: 'ok', symbol: 's'.repeat(NOTIFY_LIMITS.symbol + 1) }),
+    null,
+  );
 
   // Boundary lengths succeed
   assert.ok(
@@ -205,6 +226,7 @@ test('validateNotifyPayload accepts valid payloads and rejects non-strings or ov
 
 test('attachNavigationGuards blocks external navigations, redirects, popups, and webviews', () => {
   const listeners = new Map();
+  /** @type {((details: { url: string }) => { action: string }) | null} */
   let windowOpenHandler = null;
   const fakeWebContents = {
     on(eventName, fn) {
@@ -226,28 +248,56 @@ test('attachNavigationGuards blocks external navigations, redirects, popups, and
   assert.equal(listeners.get('will-redirect').length, 1);
   assert.equal(listeners.get('will-attach-webview').length, 1);
 
+  assert.ok(windowOpenHandler);
   assert.deepEqual(windowOpenHandler({ url: 'https://evil.example.com' }), { action: 'deny' });
   assert.deepEqual(windowOpenHandler({ url: 'http://127.0.0.1:5173/' }), { action: 'deny' });
 
   let prevented = false;
-  listeners.get('will-navigate')[0]({ preventDefault: () => { prevented = true; } }, 'https://evil.example.com');
+  listeners.get('will-navigate')[0](
+    {
+      preventDefault: () => {
+        prevented = true;
+      },
+    },
+    'https://evil.example.com',
+  );
   assert.equal(prevented, true);
 
   prevented = false;
-  listeners.get('will-navigate')[0]({ preventDefault: () => { prevented = true; } }, 'http://127.0.0.1:5173/');
+  listeners.get('will-navigate')[0](
+    {
+      preventDefault: () => {
+        prevented = true;
+      },
+    },
+    'http://127.0.0.1:5173/',
+  );
   assert.equal(prevented, false);
 
   prevented = false;
-  listeners.get('will-redirect')[0]({ preventDefault: () => { prevented = true; } }, 'https://evil.example.com');
+  listeners.get('will-redirect')[0](
+    {
+      preventDefault: () => {
+        prevented = true;
+      },
+    },
+    'https://evil.example.com',
+  );
   assert.equal(prevented, true);
 
   prevented = false;
-  listeners.get('will-attach-webview')[0]({ preventDefault: () => { prevented = true; } });
+  listeners.get('will-attach-webview')[0]({
+    preventDefault: () => {
+      prevented = true;
+    },
+  });
   assert.equal(prevented, true);
 });
 
 test('configureSessionPermissions registers default-deny request and check handlers', () => {
+  /** @type {((wc: unknown, perm: string, cb: (allowed: boolean) => void) => void) | null} */
   let reqHandler = null;
+  /** @type {((wc: unknown, perm: string, origin: string, details: unknown) => boolean) | null} */
   let checkHandler = null;
   const fakeSession = {
     setPermissionRequestHandler(fn) {
@@ -262,6 +312,8 @@ test('configureSessionPermissions registers default-deny request and check handl
 
   assert.equal(typeof reqHandler, 'function');
   assert.equal(typeof checkHandler, 'function');
+  assert.ok(reqHandler);
+  assert.ok(checkHandler);
 
   let granted = null;
   reqHandler({}, 'media', (allowed) => {

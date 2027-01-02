@@ -131,7 +131,8 @@ export const watchZh = {
 
   'watch.screener.optionsTitle': '期权波动率与关键墙',
   'watch.screener.optionsScope': 'Deribit · BTC / ETH',
-  'watch.screener.optionsTooltip': '仅覆盖 Deribit BTC/ETH 期权；山寨无流动性期权，改用 BBW 收缩 + OI + 费率代理',
+  'watch.screener.optionsTooltip':
+    '仅覆盖 Deribit BTC/ETH 期权；山寨无流动性期权，改用 BBW 收缩 + OI + 费率代理',
   'watch.screener.optionsEmpty': '暂无 Deribit 期权数据',
   'watch.screener.volExpansion': '波动率临界',
   'watch.screener.dvolCompressed': '低波',
@@ -339,7 +340,8 @@ export const watchEn: Record<keyof typeof watchZh, string> = {
 
   'watch.screener.optionsTitle': 'Options Volatility & Walls',
   'watch.screener.optionsScope': 'Deribit · BTC / ETH',
-  'watch.screener.optionsTooltip': 'Covers Deribit BTC/ETH options only; alts lack liquid options and use BBW squeeze + OI + funding proxies',
+  'watch.screener.optionsTooltip':
+    'Covers Deribit BTC/ETH options only; alts lack liquid options and use BBW squeeze + OI + funding proxies',
   'watch.screener.optionsEmpty': 'No Deribit options data',
   'watch.screener.volExpansion': 'Vol Critical',
   'watch.screener.dvolCompressed': 'Low',
@@ -352,7 +354,8 @@ export const watchEn: Record<keyof typeof watchZh, string> = {
   'watch.screener.nearWall': 'Near',
 
   'watch.screener.watchlistTitle': 'My Watchlist (Tier-1)',
-  'watch.screener.watchlistEmpty': 'Click the star in the radar below or next to the chart toolbar to pin',
+  'watch.screener.watchlistEmpty':
+    'Click the star in the radar below or next to the chart toolbar to pin',
   'watch.screener.watchlistRemoveAria': 'Remove {symbol} from watchlist',
   'watch.screener.switchChartTitle': 'Switch chart to {symbol}',
 

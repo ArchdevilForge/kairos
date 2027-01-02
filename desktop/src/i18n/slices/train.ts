@@ -72,7 +72,8 @@ export const trainZh = {
   'train.slEstLoss': '约 {pnl}',
   'train.slWideHint': '偏宽',
   'train.tpRMultiple': '盈亏比 {r}R',
-  'train.chartClickHint': '先点击止损或止盈「点图」再点击任意周期图表即可单次设价，设置后自动退出点图模式（Esc 取消）',
+  'train.chartClickHint':
+    '先点击止损或止盈「点图」再点击任意周期图表即可单次设价，设置后自动退出点图模式（Esc 取消）',
   'train.openLong': '做多 Long (L)',
   'train.openShort': '做空 Short (S)',
   'train.activePosition': '当前模拟持仓',
@@ -229,7 +230,8 @@ export const trainEn: Record<keyof typeof trainZh, string> = {
   'train.slEstLoss': 'est {pnl}',
   'train.slWideHint': 'Wide',
   'train.tpRMultiple': '{r}R',
-  'train.chartClickHint': 'Click Pick for SL or TP, then click any chart once to set the price (auto-disarms after one pick, Esc to cancel)',
+  'train.chartClickHint':
+    'Click Pick for SL or TP, then click any chart once to set the price (auto-disarms after one pick, Esc to cancel)',
   'train.openLong': 'Long (L)',
   'train.openShort': 'Short (S)',
   'train.activePosition': 'Open Paper Position',

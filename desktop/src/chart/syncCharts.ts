@@ -105,11 +105,7 @@ export function syncChartGroup(
     try {
       const scale = target.chart.timeScale();
       const cur = scale.getVisibleLogicalRange();
-      if (
-        cur &&
-        Math.abs(cur.from - from) < 0.15 &&
-        Math.abs(cur.to - to) < 0.15
-      ) {
+      if (cur && Math.abs(cur.from - from) < 0.15 && Math.abs(cur.to - to) < 0.15) {
         return;
       }
       if (syncRangeMode === 'exact') {
@@ -157,9 +153,7 @@ export function syncChartGroup(
       const lastSrcIdx = srcBars.length - 1;
       const hasRightMargin = srcLogical.to >= lastSrcIdx;
       const rightFrac = hasRightMargin ? (srcLogical.to - lastSrcIdx) / srcSpan : 0;
-      const rightTs = hasRightMargin
-        ? null
-        : logicalToTimestamp(srcBars, srcTf, srcLogical.to);
+      const rightTs = hasRightMargin ? null : logicalToTimestamp(srcBars, srcTf, srcLogical.to);
       if (!hasRightMargin && rightTs == null) return;
 
       activeSourceId = source.id;
@@ -265,8 +259,7 @@ export function syncChartGroup(
             timeSec < targetBars[0].time ||
             timeSec > targetBars[targetBars.length - 1].time + targetTfSec - 1;
           const bar = outOfRange ? null : findBarByTime(targetBars, timeSec, false);
-          const inMissingGap =
-            bar != null && targetTfSec > 0 && timeSec - bar.time >= targetTfSec;
+          const inMissingGap = bar != null && targetTfSec > 0 && timeSec - bar.time >= targetTfSec;
           if (!bar || inMissingGap) {
             try {
               target.chart.clearCrosshairPosition();
@@ -276,11 +269,7 @@ export function syncChartGroup(
             continue;
           }
           try {
-            target.chart.setCrosshairPosition(
-              bar.close,
-              bar.time as Time,
-              target.series,
-            );
+            target.chart.setCrosshairPosition(bar.close, bar.time as Time, target.series);
           } catch {
             // Ignore when target series has no plotted point at timestamp.
           }

@@ -214,10 +214,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: 'action:language',
         group: actionsGroup,
         label: t('palette.action.langLabel'),
-        hint:
-          locale === 'zh'
-            ? t('palette.action.langHintToEn')
-            : t('palette.action.langHintToZh'),
+        hint: locale === 'zh' ? t('palette.action.langHintToEn') : t('palette.action.langHintToZh'),
         icon: <Languages className="h-3.5 w-3.5" />,
         run: () => {
           toggleLocale();
@@ -345,8 +342,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     const ticketsGroup = t('palette.group.tickets');
     for (const bundle of bootstrap.tickets.slice(0, 20)) {
       const ticket = bundle.ticket;
-      const dirLabel =
-        ticket.direction === 'down' ? t('palette.dir.short') : t('palette.dir.long');
+      const dirLabel = ticket.direction === 'down' ? t('palette.dir.short') : t('palette.dir.long');
       list.push({
         id: `ticket:${ticket.id}`,
         group: ticketsGroup,
@@ -418,9 +414,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   ]);
 
   useEffect(() => {
-    setSelectedIndex((prev) =>
-      items.length === 0 ? 0 : Math.min(prev, items.length - 1),
-    );
+    setSelectedIndex((prev) => (items.length === 0 ? 0 : Math.min(prev, items.length - 1)));
   }, [items.length]);
 
   // Keep active keyboard-selected row smoothly scrolled into view
@@ -475,10 +469,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           className="flex items-center gap-2.5 border-b px-3.5 py-2.5"
           style={{ borderColor: 'var(--border-hairline)' }}
         >
-          <Search
-            className="h-4 w-4 shrink-0"
-            style={{ color: 'var(--accent-brand)' }}
-          />
+          <Search className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-brand)' }} />
           <input
             ref={inputRef}
             type="text"
@@ -542,9 +533,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                       <span
                         className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[5px] border transition-colors"
                         style={{
-                          backgroundColor: active
-                            ? 'var(--accent-brand-soft)'
-                            : 'var(--bg-canvas)',
+                          backgroundColor: active ? 'var(--accent-brand-soft)' : 'var(--bg-canvas)',
                           borderColor: active
                             ? 'var(--accent-brand-glow)'
                             : 'var(--border-hairline)',

@@ -125,7 +125,13 @@ function parseCleanNumber(raw: unknown, opts?: { stripX?: boolean }): number | n
     return null;
   }
   const lower = cleaned.toLowerCase();
-  if (lower === 'nan' || lower === 'null' || lower === 'n/a' || lower === 'na' || lower === 'none') {
+  if (
+    lower === 'nan' ||
+    lower === 'null' ||
+    lower === 'n/a' ||
+    lower === 'na' ||
+    lower === 'none'
+  ) {
     return null;
   }
   let negative = false;
@@ -145,7 +151,10 @@ function parseCleanNumber(raw: unknown, opts?: { stripX?: boolean }): number | n
 
 function parseSide(raw: unknown): 'long' | 'short' | null {
   if (typeof raw !== 'string') return null;
-  const norm = raw.trim().toLowerCase().replace(/[\s_\-]+/g, ' ');
+  const norm = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_\-]+/g, ' ');
   if (
     norm === 'long' ||
     norm === 'buy' ||
@@ -324,9 +333,7 @@ function finalizeWarnings(
   return out;
 }
 
-function parseJsonRows(
-  parsed: unknown,
-): { rows: unknown[]; suggestedName?: string } | null {
+function parseJsonRows(parsed: unknown): { rows: unknown[]; suggestedName?: string } | null {
   if (Array.isArray(parsed)) {
     return { rows: parsed };
   }
@@ -447,8 +454,7 @@ export function parseTraderImportFile(text: string, filename: string): ParsedTra
   }
 
   const lowerName = filename.toLowerCase();
-  const looksJson =
-    lowerName.endsWith('.json') || clean.startsWith('[') || clean.startsWith('{');
+  const looksJson = lowerName.endsWith('.json') || clean.startsWith('[') || clean.startsWith('{');
 
   if (looksJson) {
     try {
@@ -501,9 +507,7 @@ export function parseTraderImportFile(text: string, filename: string): ParsedTra
           suggestedName: baseSuggestedName,
           deliveries: [],
           skipped: 0,
-          warnings: [
-            `Invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
-          ],
+          warnings: [`Invalid JSON: ${err instanceof Error ? err.message : String(err)}`],
         };
       }
       // Fall through to delimited parsing if extension isn't .json.
@@ -554,12 +558,7 @@ export function parseTraderImportFile(text: string, filename: string): ParsedTra
       if (!field || fields.has(field)) continue;
       fields.set(field, cells[c] ?? '');
     }
-    const delivery = buildDeliveryFromMap(
-      fields,
-      `Row ${r + 1}`,
-      warnings,
-      copiedCloseCounter,
-    );
+    const delivery = buildDeliveryFromMap(fields, `Row ${r + 1}`, warnings, copiedCloseCounter);
     if (delivery) {
       deliveries.push(delivery);
     } else {

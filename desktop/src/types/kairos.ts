@@ -9,11 +9,7 @@ export type SeasonRegime = 'SPRING' | 'SUMMER' | 'AUTUMN' | 'WINTER' | '';
 export type TimeframeRole = 'context' | 'setup' | 'trigger';
 export type CycleAlignment = 'full_alignment' | 'counter_trend' | 'mixed' | 'no_trade';
 export type TradeClass =
-  | 'aligned_long'
-  | 'aligned_short'
-  | 'counter_trend_long'
-  | 'counter_trend_short'
-  | 'no_trade';
+  'aligned_long' | 'aligned_short' | 'counter_trend_long' | 'counter_trend_short' | 'no_trade';
 
 export type MarketState =
   | 'QUIET'
@@ -27,13 +23,7 @@ export type MarketState =
 
 export type TicketGrade = 'A' | 'B' | 'C' | 'D';
 export type TicketStatus =
-  | 'open'
-  | 'accepted'
-  | 'waiting'
-  | 'rejected'
-  | 'missed'
-  | 'closed'
-  | 'expired';
+  'open' | 'accepted' | 'waiting' | 'rejected' | 'missed' | 'closed' | 'expired';
 export type HumanDecision = 'accepted' | 'waiting' | 'rejected' | 'missed';
 export type Severity = 'LOW' | 'MEDIUM' | 'HIGH';
 export type MarginMode = 'isolated' | 'cross' | string;
@@ -63,11 +53,7 @@ export type SetupPoint =
   | 'POINT_6_BOX_BOUNCE';
 
 export type ExitReason =
-  | 'PROTECTIVE_STOP'
-  | 'FAKEOUT_ABORT'
-  | 'STRUCTURAL_TRAIL'
-  | 'TARGET_PARTIAL'
-  | 'IMPULSE_EARLY';
+  'PROTECTIVE_STOP' | 'FAKEOUT_ABORT' | 'STRUCTURAL_TRAIL' | 'TARGET_PARTIAL' | 'IMPULSE_EARLY';
 
 export type GateCode =
   | 'GATE_CROSS_MARGIN'
@@ -1311,19 +1297,9 @@ export interface OptionsPulse {
   updated_at: number;
 }
 
-export type ScreenerOiSignal =
-  | 'quiet_build'
-  | 'trend_build'
-  | 'short_build'
-  | 'squeeze'
-  | 'none';
+export type ScreenerOiSignal = 'quiet_build' | 'trend_build' | 'short_build' | 'squeeze' | 'none';
 
-export type ScreenerRegime =
-  | 'squeeze_seed'
-  | 'oi_anomaly'
-  | 'leader'
-  | 'extended'
-  | 'neutral';
+export type ScreenerRegime = 'squeeze_seed' | 'oi_anomaly' | 'leader' | 'extended' | 'neutral';
 
 export interface ScreenerItem {
   symbol: string;

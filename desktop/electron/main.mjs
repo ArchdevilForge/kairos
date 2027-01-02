@@ -217,9 +217,7 @@ function resolveKairosdBinary() {
 function startDaemon() {
   if (process.env.KAIROS_DESK_URL && process.env.KAIROS_DESK_TOKEN) {
     const url = process.env.KAIROS_DESK_URL.replace(/\/+$/, '');
-    const wsUrl =
-      process.env.KAIROS_DESK_WS_URL ||
-      `${url.replace(/^http/i, 'ws')}/api/v1/ws`;
+    const wsUrl = process.env.KAIROS_DESK_WS_URL || `${url.replace(/^http/i, 'ws')}/api/v1/ws`;
     return Promise.resolve({
       url,
       wsUrl,
@@ -231,14 +229,10 @@ function startDaemon() {
   const cfgPath = resolveConfigPath();
 
   return new Promise((resolve, reject) => {
-    const proc = spawn(
-      binPath,
-      ['--desk-listen', '127.0.0.1:0', '--config', cfgPath],
-      {
-        cwd: REPO_ROOT,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      },
-    );
+    const proc = spawn(binPath, ['--desk-listen', '127.0.0.1:0', '--config', cfgPath], {
+      cwd: REPO_ROOT,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
     daemonProc = proc;
 
     let settled = false;
@@ -371,9 +365,7 @@ function connectDaemonNotifications() {
                 : Number(evt.pulse?.up_breadth_60s || 0);
             const med60 = Number(evt.pulse?.median_return_60s || 0);
             const rawMovers =
-              nextDir === 'down'
-                ? evt.pulse?.snapshot?.laggards
-                : evt.pulse?.snapshot?.leaders;
+              nextDir === 'down' ? evt.pulse?.snapshot?.laggards : evt.pulse?.snapshot?.leaders;
             const movers = Array.isArray(rawMovers)
               ? rawMovers
                   .filter((m) => m?.symbol && m.symbol.toUpperCase() !== 'MARKET')
@@ -423,10 +415,7 @@ function connectDaemonNotifications() {
                 showNotification(`anomaly:${evType}:${a.symbol}:${barKey}`, title, body, a.symbol);
               }
             }
-          } else if (
-            !a.data?.suppressed &&
-            (sev === 'HIGH' || sev === 'CRITICAL')
-          ) {
+          } else if (!a.data?.suppressed && (sev === 'HIGH' || sev === 'CRITICAL')) {
             const symKey = `legacy:${evType}:${a.symbol}`;
             if (shouldPassCooldown(symKey, LEGACY_ANOMALY_NOTIFY_COOLDOWN_MS)) {
               const coin = shortCoin(a.symbol);
@@ -508,9 +497,7 @@ function createMainWindow() {
     },
   });
   mainWindow.setMenuBarVisibility(false);
-  attachNavigationGuards(mainWindow.webContents, (url) =>
-    isTrustedUiUrl(url, trustedUiTarget),
-  );
+  attachNavigationGuards(mainWindow.webContents, (url) => isTrustedUiUrl(url, trustedUiTarget));
 
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show();

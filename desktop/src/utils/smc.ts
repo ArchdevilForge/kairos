@@ -321,7 +321,9 @@ export function computeSmcOverlay(bars: readonly Bar[]): SmcOverlayData {
     ...dedupInternalBreaks.slice(-MAX_INTERNAL_BREAKS),
   ].sort((a, b) => a.endTime - b.endTime);
 
-  const swingObKeys = new Set(swing.activeObs.map((ob) => `${ob.startTime}:${ob.top}:${ob.bottom}`));
+  const swingObKeys = new Set(
+    swing.activeObs.map((ob) => `${ob.startTime}:${ob.top}:${ob.bottom}`),
+  );
   const chosenSwingObs = swing.activeObs.slice(-MAX_SWING_ORDER_BLOCKS);
   const remainingSlots = Math.max(0, MAX_ACTIVE_ORDER_BLOCKS - chosenSwingObs.length);
   const dedupInternalObs = internal.activeObs

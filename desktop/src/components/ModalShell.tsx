@@ -1,4 +1,10 @@
-import { useEffect, type CSSProperties, type FormEventHandler, type ReactNode, type Ref } from 'react';
+import {
+  useEffect,
+  type CSSProperties,
+  type FormEventHandler,
+  type ReactNode,
+  type Ref,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { useDisplayPrefs, type ModalScale } from '../utils/displayPrefs';
@@ -128,16 +134,16 @@ export function ModalShell({
                 {title}
               </h2>
               {titleMeta ? (
-                <div className="flex shrink-0 items-center gap-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                <div
+                  className="flex shrink-0 items-center gap-1.5 text-[11px]"
+                  style={{ color: 'var(--text-muted)' }}
+                >
                   {titleMeta}
                 </div>
               ) : null}
             </div>
             {subtitle ? (
-              <p
-                className="mt-0.5 truncate text-[12px]"
-                style={{ color: 'var(--text-muted)' }}
-              >
+              <p className="mt-0.5 truncate text-[12px]" style={{ color: 'var(--text-muted)' }}>
                 {subtitle}
               </p>
             ) : null}

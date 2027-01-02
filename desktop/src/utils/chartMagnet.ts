@@ -11,11 +11,7 @@ export type MagnetSnap = {
 /**
  * Binary-search the bar whose timestamp equals `timeSec` (or nearest <= `timeSec` if exact=false).
  */
-export function findBarByTime(
-  bars: readonly Bar[],
-  timeSec: number,
-  exact = true,
-): Bar | null {
+export function findBarByTime(bars: readonly Bar[], timeSec: number, exact = true): Bar | null {
   if (bars.length === 0 || !Number.isFinite(timeSec)) return null;
   let lo = 0;
   let hi = bars.length - 1;

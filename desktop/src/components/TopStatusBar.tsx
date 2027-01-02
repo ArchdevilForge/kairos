@@ -76,9 +76,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
   const isDownPulse = Boolean(pulse?.state?.includes('DOWN'));
   const isStressPulse = Boolean(pulse?.state?.startsWith('STRESS'));
 
-  const rawMovers = isDownPulse
-    ? pulse?.snapshot?.laggards
-    : pulse?.snapshot?.leaders;
+  const rawMovers = isDownPulse ? pulse?.snapshot?.laggards : pulse?.snapshot?.leaders;
   const moverChips: SymbolMove[] =
     hasActivePulse && Array.isArray(rawMovers)
       ? rawMovers
@@ -87,9 +85,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
       : [];
 
   const tabButtonRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const tabOptions = useMemo<
-    ReadonlyArray<{ value: WorkspaceTab; label: React.ReactNode }>
-  >(
+  const tabOptions = useMemo<ReadonlyArray<{ value: WorkspaceTab; label: React.ReactNode }>>(
     () => [
       {
         value: 'watch',
@@ -173,8 +169,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
       live: true,
     };
   } else if (hasActivePulse) {
-    const med60 =
-      pulse.median_return_60s ?? pulse.snapshot?.median_return_60s ?? 0;
+    const med60 = pulse.median_return_60s ?? pulse.snapshot?.median_return_60s ?? 0;
     const rawBreadth = isDownPulse
       ? (pulse.down_breadth_60s ?? pulse.snapshot?.down_breadth_60s ?? 0)
       : (pulse.up_breadth_60s ?? pulse.snapshot?.up_breadth_60s ?? 0);
@@ -200,10 +195,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
       shortText: t('top.pulse.quietText'),
       color: 'var(--text-muted)',
       bg: 'transparent',
-      title:
-        pulse?.state === 'DECAY'
-          ? t('top.pulse.decayTitle')
-          : t('top.pulse.quietTitle'),
+      title: pulse?.state === 'DECAY' ? t('top.pulse.decayTitle') : t('top.pulse.quietTitle'),
       quiet: true,
       live: false,
     };
@@ -289,9 +281,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
             className="hidden h-3 w-3 shrink-0 sm:inline-block"
             style={{ color: 'var(--text-muted)' }}
           />
-          <span className="tabular-nums truncate font-medium">
-            {cleanSymbol(activeSymbol)}
-          </span>
+          <span className="tabular-nums truncate font-medium">{cleanSymbol(activeSymbol)}</span>
           <kbd className="kairos-kbd hidden shrink-0 gap-0.5 sm:inline-flex">
             <Command className="h-2.5 w-2.5" aria-hidden="true" />
             <span>K</span>
@@ -449,11 +439,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
           title={isLightTheme(theme) ? t('top.themeToDark') : t('top.themeToLight')}
           aria-label={t('top.themeAria')}
         >
-          {isLightTheme(theme) ? (
-            <Sun className="h-3.5 w-3.5" />
-          ) : (
-            <Moon className="h-3.5 w-3.5" />
-          )}
+          {isLightTheme(theme) ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
         </button>
 
         <button

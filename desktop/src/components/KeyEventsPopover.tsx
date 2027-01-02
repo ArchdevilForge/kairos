@@ -111,7 +111,6 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
         </label>
       }
     >
-
       {/* Add Custom Key Event Form */}
       <div
         className="space-y-1.5 border-b p-2.5 text-[10px]"
@@ -208,7 +207,10 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
       </div>
 
       {/* Event List */}
-      <div className="max-h-[300px] divide-y overflow-y-auto" style={{ borderColor: 'var(--border-hairline)' }}>
+      <div
+        className="max-h-[300px] divide-y overflow-y-auto"
+        style={{ borderColor: 'var(--border-hairline)' }}
+      >
         {events.map((ev) => {
           const toneColor =
             ev.tone === 'bear'
@@ -239,7 +241,10 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
                   {ev.symbol ? (
                     <span
                       className="rounded px-1 py-0.5 font-mono text-[9px]"
-                      style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        color: 'var(--text-secondary)',
+                      }}
                     >
                       {stripQuote(ev.symbol)}
                     </span>

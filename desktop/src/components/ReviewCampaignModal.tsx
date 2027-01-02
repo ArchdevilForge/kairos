@@ -48,9 +48,12 @@ function fmtShortDate(sec: number): string {
 }
 
 function regimeColors(cycle: BtcCycleSnapshot | null): { bg: string; fg: string; bar: string } {
-  if (!cycle) return { bg: 'var(--bg-elevated)', fg: 'var(--text-muted)', bar: 'var(--border-strong)' };
-  if (cycle.regime === 'bull') return { bg: 'var(--candle-bull-soft)', fg: 'var(--pnl-pos)', bar: 'var(--candle-bull)' };
-  if (cycle.regime === 'bear') return { bg: 'var(--candle-bear-soft)', fg: 'var(--pnl-neg)', bar: 'var(--candle-bear)' };
+  if (!cycle)
+    return { bg: 'var(--bg-elevated)', fg: 'var(--text-muted)', bar: 'var(--border-strong)' };
+  if (cycle.regime === 'bull')
+    return { bg: 'var(--candle-bull-soft)', fg: 'var(--pnl-pos)', bar: 'var(--candle-bull)' };
+  if (cycle.regime === 'bear')
+    return { bg: 'var(--candle-bear-soft)', fg: 'var(--pnl-neg)', bar: 'var(--candle-bear)' };
   return { bg: 'var(--bg-elevated)', fg: 'var(--text-secondary)', bar: 'var(--accent-info)' };
 }
 
@@ -81,7 +84,10 @@ export function ReviewCampaignModal({
     const copy = [...campaigns];
     if (sort === 'best') copy.sort((a, b) => b.netPnl - a.netPnl);
     else if (sort === 'worst') copy.sort((a, b) => a.netPnl - b.netPnl);
-    else if (sort === 'retry') copy.sort((a, b) => b.retryAfterLossCount - a.retryAfterLossCount || b.tradeCount - a.tradeCount);
+    else if (sort === 'retry')
+      copy.sort(
+        (a, b) => b.retryAfterLossCount - a.retryAfterLossCount || b.tradeCount - a.tradeCount,
+      );
     else copy.sort((a, b) => b.endSec - a.endSec);
     return copy.slice(0, 120);
   }, [campaigns, sort]);
@@ -134,7 +140,10 @@ export function ReviewCampaignModal({
       bodyClassName="space-y-3 p-4"
       bodyStyle={{ backgroundColor: 'var(--bg-surface)' }}
       titleMeta={
-        <span className="font-mono text-[10.5px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+        <span
+          className="font-mono text-[10.5px] tabular-nums"
+          style={{ color: 'var(--text-muted)' }}
+        >
           {stats.totalTrades} {t('review.camp.tradesUnit')}
         </span>
       }
@@ -167,7 +176,10 @@ export function ReviewCampaignModal({
             ))}
           </div>
 
-          <label className="flex items-center gap-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+          <label
+            className="flex items-center gap-1 text-[10px]"
+            style={{ color: 'var(--text-muted)' }}
+          >
             <span>{t('review.camp.startCap')}</span>
             <input
               type="number"
@@ -240,8 +252,10 @@ export function ReviewCampaignModal({
                   className="kairos-btn rounded-[4px] border px-1.5 py-0.5"
                   style={{
                     backgroundColor: densitySort === opt.id ? 'var(--bg-elevated)' : 'transparent',
-                    borderColor: densitySort === opt.id ? 'var(--accent-brand)' : 'var(--border-hairline)',
-                    color: densitySort === opt.id ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
+                    borderColor:
+                      densitySort === opt.id ? 'var(--accent-brand)' : 'var(--border-hairline)',
+                    color:
+                      densitySort === opt.id ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
                   }}
                 >
                   {opt.label}
@@ -277,396 +291,442 @@ export function ReviewCampaignModal({
         </div>
       }
     >
-          {tab === 'density' ? (
-            <div className="space-y-3">
-              <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                {t('review.camp.densityHint')}
-              </div>
+      {tab === 'density' ? (
+        <div className="space-y-3">
+          <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+            {t('review.camp.densityHint')}
+          </div>
 
-              {densityBuckets.length > 0 ? (
-                <div
-                  className="rounded-[8px] border p-2.5"
-                  style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-                >
-                  <div className="flex h-[84px] items-end gap-[2px] overflow-x-auto">
-                    {densityBuckets.map((b) => {
-                      const pct = Math.max(8, Math.round((b.tradeCount / maxWeeklyCount) * 100));
-                      const c = regimeColors(b.cycle);
-                      const cycleLabel = b.cycle
-                        ? `${t(`review.cycle.${b.cycle.regime}` as Parameters<typeof t>[0])}·${t(`review.cycle.${b.cycle.sentiment}` as Parameters<typeof t>[0])}`
-                        : '';
-                      return (
-                        <button
-                          key={b.key}
-                          type="button"
-                          onClick={() => {
-                            onJumpDensity(b, false);
-                            onClose();
-                          }}
-                          title={`${b.label} · ${b.tradeCount}${t('review.camp.tradesUnit')} · ${shortPair(b.topSymbol)} · ${fmtUsd(b.netPnl, true)}${cycleLabel ? ` · ${cycleLabel}` : ''}`}
-                          className="h-full min-w-[4px] flex-1 flex items-end transition-opacity hover:opacity-100"
-                          style={{ opacity: b.tradeCount >= maxWeeklyCount * 0.5 ? 1 : 0.72 }}
-                        >
-                          <span
-                            className="w-full rounded-t-[2px]"
-                            style={{ height: `${pct}%`, backgroundColor: c.bar }}
-                          />
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div className="mt-1 flex items-center justify-between font-mono text-[9px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                    <span>{densityBuckets[0].label}</span>
-                    <span>{densityBuckets[densityBuckets.length - 1].label}</span>
-                  </div>
-                </div>
-              ) : null}
-
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {sortedDensity.map((b) => {
+          {densityBuckets.length > 0 ? (
+            <div
+              className="rounded-[8px] border p-2.5"
+              style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+            >
+              <div className="flex h-[84px] items-end gap-[2px] overflow-x-auto">
+                {densityBuckets.map((b) => {
+                  const pct = Math.max(8, Math.round((b.tradeCount / maxWeeklyCount) * 100));
                   const c = regimeColors(b.cycle);
-                  const win = b.netPnl >= 0;
-                  return (
-                    <div
-                      key={b.key}
-                      className="kairos-row flex items-center justify-between gap-2 rounded-[7px] border p-2.5"
-                      style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onJumpDensity(b, false);
-                          onClose();
-                        }}
-                        className="flex min-w-0 flex-1 flex-col gap-1 text-left"
-                      >
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-mono text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-                            {b.label}
-                          </span>
-                          <span
-                            className="rounded px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tabular-nums"
-                            style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
-                          >
-                            {b.tradeCount}{t('review.camp.tradesUnit')}
-                          </span>
-                          {b.cycle ? (
-                            <span
-                              className="rounded px-1.5 py-0.5 text-[9px] font-medium"
-                              style={{ backgroundColor: c.bg, color: c.fg }}
-                            >
-                              {t(`review.cycle.${b.cycle.regime}` as Parameters<typeof t>[0])} ·{' '}
-                              {t(`review.cycle.${b.cycle.sentiment}` as Parameters<typeof t>[0])}
-                            </span>
-                          ) : null}
-                        </div>
-                        <div className="flex items-center gap-2 font-mono text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                          <span>{shortPair(b.topSymbol)} ({b.topSymbolCount})</span>
-                          <span style={{ color: win ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}>
-                            {fmtUsd(b.netPnl, true)}
-                          </span>
-                          {b.cycle ? (
-                            <span>BTC30d {fmtPctPoints(b.cycle.btc30dPct, 0, true)}</span>
-                          ) : null}
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onJumpDensity(b, true);
-                          onClose();
-                        }}
-                        className="kairos-press flex shrink-0 items-center gap-0.5 rounded-[5px] border px-2 py-1 text-[10px] font-medium"
-                        style={{
-                          backgroundColor: 'var(--accent-brand-soft)',
-                          borderColor: 'var(--accent-brand)',
-                          color: 'var(--accent-brand-text)',
-                        }}
-                      >
-                        <Play className="h-2.5 w-2.5" />
-                        <span>{t('review.camp.playBtn')}</span>
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          ) : null}
-
-          {tab === 'campaigns' ? (
-            sortedCampaigns.length === 0 ? (
-              <div className="py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                {t('review.camp.empty')}
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {sortedCampaigns.map((c) => {
-                  const win = c.netPnl >= 0;
-                  const cyc = classifyBtcMarketCycle(btcDailyBars, c.endSec);
-                  const cc = regimeColors(cyc);
-                  return (
-                    <div
-                      key={c.id}
-                      className="kairos-row flex items-center justify-between gap-2 rounded-[7px] border p-2.5"
-                      style={{
-                        backgroundColor: 'var(--bg-canvas)',
-                        borderColor:
-                          c.retryAfterLossCount >= 2
-                            ? 'color-mix(in srgb, var(--state-warn) 45%, var(--border-hairline))'
-                            : 'var(--border-hairline)',
-                      }}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onPlayCampaign(c, false);
-                          onClose();
-                        }}
-                        className="flex min-w-0 flex-1 flex-col gap-1 text-left"
-                      >
-                        <div className="flex w-full items-center justify-between gap-1.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-mono text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                              {shortPair(c.symbol)}
-                            </span>
-                            <span
-                              className="rounded px-1.5 py-0.5 font-mono text-[9.5px] tabular-nums"
-                              style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}
-                            >
-                              {c.tradeCount}{t('review.camp.tradesUnit')}
-                            </span>
-                            {cyc ? (
-                              <span
-                                className="rounded px-1 py-0.5 text-[9px] font-medium"
-                                style={{ backgroundColor: cc.bg, color: cc.fg }}
-                              >
-                                {t(`review.cycle.${cyc.regime}` as Parameters<typeof t>[0])}·
-                                {t(`review.cycle.${cyc.sentiment}` as Parameters<typeof t>[0])}
-                              </span>
-                            ) : null}
-                            {c.retryAfterLossCount > 0 ? (
-                              <span
-                                className="rounded px-1.5 py-0.5 text-[9px] font-medium"
-                                style={{ backgroundColor: 'var(--state-warn-soft)', color: 'var(--state-warn)' }}
-                              >
-                                {t('review.camp.retryBadge', { count: c.retryAfterLossCount })}
-                              </span>
-                            ) : null}
-                          </div>
-                          <span
-                            className="font-mono text-xs font-semibold tabular-nums"
-                            style={{ color: win ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
-                          >
-                            {fmtUsd(c.netPnl, true)}
-                          </span>
-                        </div>
-                        <div
-                          className="flex w-full items-center justify-between gap-2 font-mono text-[10px] tabular-nums"
-                          style={{ color: 'var(--text-muted)' }}
-                        >
-                          <span>
-                            {fmtShortDate(c.startSec)} → {fmtShortDate(c.endSec)}
-                          </span>
-                          <span>
-                            WR {c.winRate.toFixed(0)}% · Max {Math.round(c.maxLeverage)}x
-                          </span>
-                        </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onPlayCampaign(c, true);
-                          onClose();
-                        }}
-                        className="kairos-press flex shrink-0 items-center gap-0.5 rounded-[5px] border px-2 py-1 text-[10px] font-medium"
-                        style={{
-                          backgroundColor: 'var(--accent-brand-soft)',
-                          borderColor: 'var(--accent-brand)',
-                          color: 'var(--accent-brand-text)',
-                        }}
-                      >
-                        <Play className="h-2.5 w-2.5" />
-                        <span>{t('review.camp.playBtn')}</span>
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )
-          ) : null}
-
-          {tab === 'ledger' ? (
-            <div className="space-y-1">
-              <div className="mb-2 flex items-center justify-between text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                <span>{t('review.camp.ledgerHint')}</span>
-                <span className="font-mono tabular-nums">
-                  {account.closedCount}/{allDeliveries.length}
-                </span>
-              </div>
-              {account.recentEvents.length === 0 ? (
-                <div className="py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                  {t('review.camp.ledgerEmpty')}
-                </div>
-              ) : (
-                account.recentEvents.map((ev) => {
-                  const badge =
-                    ev.kind === 'open'
-                      ? ev.side === 'long'
-                        ? t('review.camp.evOpenLong')
-                        : t('review.camp.evOpenShort')
-                      : ev.kind === 'tp'
-                        ? t('review.camp.evTp')
-                        : ev.kind === 'sl'
-                          ? t('review.camp.evSl')
-                          : t('review.camp.evClose');
-                  const badgeBg =
-                    ev.kind === 'tp' || (ev.kind === 'open' && ev.side === 'long')
-                      ? 'var(--candle-bull-soft)'
-                      : ev.kind === 'sl' || (ev.kind === 'open' && ev.side === 'short')
-                        ? 'var(--candle-bear-soft)'
-                        : 'var(--bg-elevated)';
-                  const badgeFg =
-                    ev.kind === 'tp' || (ev.kind === 'open' && ev.side === 'long')
-                      ? 'var(--pnl-pos)'
-                      : ev.kind === 'sl' || (ev.kind === 'open' && ev.side === 'short')
-                        ? 'var(--pnl-neg)'
-                        : 'var(--text-secondary)';
+                  const cycleLabel = b.cycle
+                    ? `${t(`review.cycle.${b.cycle.regime}` as Parameters<typeof t>[0])}·${t(`review.cycle.${b.cycle.sentiment}` as Parameters<typeof t>[0])}`
+                    : '';
                   return (
                     <button
-                      key={ev.id}
+                      key={b.key}
                       type="button"
                       onClick={() => {
-                        onJumpTrade(ev.tradeId);
+                        onJumpDensity(b, false);
                         onClose();
                       }}
-                      className="kairos-row flex w-full items-center justify-between gap-2 rounded-[5px] border px-2.5 py-1.5 font-mono text-[10.5px] tabular-nums"
-                      style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+                      title={`${b.label} · ${b.tradeCount}${t('review.camp.tradesUnit')} · ${shortPair(b.topSymbol)} · ${fmtUsd(b.netPnl, true)}${cycleLabel ? ` · ${cycleLabel}` : ''}`}
+                      className="h-full min-w-[4px] flex-1 flex items-end transition-opacity hover:opacity-100"
+                      style={{ opacity: b.tradeCount >= maxWeeklyCount * 0.5 ? 1 : 0.72 }}
                     >
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span className="shrink-0 text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
-                          {fmtDateTimeSec(ev.timeSec).slice(5)}
-                        </span>
-                        <span
-                          className="shrink-0 rounded px-1.5 py-0.5 font-sans text-[9.5px] font-medium"
-                          style={{ backgroundColor: badgeBg, color: badgeFg }}
-                        >
-                          {badge}
-                        </span>
-                        <span className="truncate font-semibold" style={{ color: 'var(--text-primary)' }}>
-                          {shortPair(ev.symbol)}
-                        </span>
-                        <span style={{ color: 'var(--text-secondary)' }}>{fmtPrice(ev.price)}</span>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-3">
-                        {ev.realizedPnl != null ? (
-                          <span
-                            className="font-semibold"
-                            style={{ color: ev.realizedPnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
-                          >
-                            {fmtUsd(ev.realizedPnl, true)}
-                          </span>
-                        ) : (
-                          <span className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
-                            {Math.round(ev.leverage)}x
-                          </span>
-                        )}
-                        <span className="w-[70px] text-right text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
-                          {fmtUsd(ev.runningEquity)}
-                        </span>
-                      </div>
+                      <span
+                        className="w-full rounded-t-[2px]"
+                        style={{ height: `${pct}%`, backgroundColor: c.bar }}
+                      />
                     </button>
                   );
-                })
-              )}
-            </div>
-          ) : null}
-
-          {tab === 'curve' ? (
-            <div className="space-y-3">
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                <MetricTile
-                  label={t('review.camp.statEndEq')}
-                  value={`${fmtUsd(stats.endEquity)} (×${stats.multiple.toFixed(1)})`}
-                  color={stats.netPnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)'}
-                />
-                <MetricTile
-                  label={t('review.camp.statWr')}
-                  value={`${stats.winRate.toFixed(1)}% (${stats.wins}W/${stats.losses}L)`}
-                />
-                <MetricTile
-                  label={t('review.camp.statMaxDd')}
-                  value={`-${stats.maxDrawdownPct.toFixed(1)}%`}
-                  color="var(--pnl-neg)"
-                />
-                <MetricTile
-                  label={t('review.camp.statLev')}
-                  value={`${stats.medianEffectiveLev.toFixed(2)}x / ${stats.avgNominalLev.toFixed(1)}x`}
-                />
-              </div>
-
-              {equitySvg ? (
-                <div
-                  className="rounded-[8px] border p-3"
-                  style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
-                >
-                  <div className="mb-1 flex items-center justify-between text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                    <span>{t('review.camp.curveTitle')}</span>
-                    <span className="font-mono tabular-nums">
-                      {fmtUsd(equitySvg.minEq)} → {fmtUsd(equitySvg.maxEq)}
-                    </span>
-                  </div>
-                  <svg viewBox={`0 0 ${equitySvg.width} ${equitySvg.height}`} className="h-[160px] w-full">
-                    <line
-                      x1="0"
-                      x2={equitySvg.width}
-                      y1={equitySvg.baseY}
-                      y2={equitySvg.baseY}
-                      stroke="var(--border-strong)"
-                      strokeDasharray="4 4"
-                      strokeWidth="1"
-                    />
-                    <path
-                      d={equitySvg.d}
-                      fill="none"
-                      stroke={equitySvg.positive ? 'var(--pnl-pos)' : 'var(--pnl-neg)'}
-                      strokeWidth="2"
-                    />
-                  </svg>
-                </div>
-              ) : null}
-
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <MetricTile
-                  label={t('review.camp.grayShort')}
-                  value={`${stats.shortScalpCount}${t('review.camp.tradesUnit')} · ${fmtUsd(stats.shortScalpPnl, true)}`}
-                  color={stats.shortScalpPnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)'}
-                />
-                <MetricTile
-                  label={t('review.camp.graySwing')}
-                  value={`${stats.swingCount}${t('review.camp.tradesUnit')} · ${fmtUsd(stats.swingPnl, true)}`}
-                  color={stats.swingPnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)'}
-                />
-                <MetricTile
-                  label={t('review.camp.graySameRetry')}
-                  value={`${stats.sameDirRetryCount}${t('review.camp.tradesUnit')} · ${fmtUsd(stats.sameDirRetryPnl, true)}`}
-                  color={stats.sameDirRetryPnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)'}
-                />
-                <MetricTile
-                  label={t('review.camp.grayFlipRetry')}
-                  value={`${stats.flipDirRetryCount}${t('review.camp.tradesUnit')} · ${fmtUsd(stats.flipDirRetryPnl, true)}`}
-                  color={stats.flipDirRetryPnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)'}
-                />
-              </div>
-
-              <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                {t('review.camp.maxDdRange', {
-                  from: fmtShortDate(stats.maxDdPeakSec),
-                  to: fmtShortDate(stats.maxDdTroughSec),
-                  maxEff: `${stats.maxEffectiveLev.toFixed(1)}x`,
                 })}
               </div>
+              <div
+                className="mt-1 flex items-center justify-between font-mono text-[9px] tabular-nums"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <span>{densityBuckets[0].label}</span>
+                <span>{densityBuckets[densityBuckets.length - 1].label}</span>
+              </div>
             </div>
           ) : null}
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {sortedDensity.map((b) => {
+              const c = regimeColors(b.cycle);
+              const win = b.netPnl >= 0;
+              return (
+                <div
+                  key={b.key}
+                  className="kairos-row flex items-center justify-between gap-2 rounded-[7px] border p-2.5"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-hairline)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onJumpDensity(b, false);
+                      onClose();
+                    }}
+                    className="flex min-w-0 flex-1 flex-col gap-1 text-left"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className="font-mono text-[11px] font-semibold"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {b.label}
+                      </span>
+                      <span
+                        className="rounded px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tabular-nums"
+                        style={{
+                          backgroundColor: 'var(--bg-elevated)',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        {b.tradeCount}
+                        {t('review.camp.tradesUnit')}
+                      </span>
+                      {b.cycle ? (
+                        <span
+                          className="rounded px-1.5 py-0.5 text-[9px] font-medium"
+                          style={{ backgroundColor: c.bg, color: c.fg }}
+                        >
+                          {t(`review.cycle.${b.cycle.regime}` as Parameters<typeof t>[0])} ·{' '}
+                          {t(`review.cycle.${b.cycle.sentiment}` as Parameters<typeof t>[0])}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div
+                      className="flex items-center gap-2 font-mono text-[10px] tabular-nums"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      <span>
+                        {shortPair(b.topSymbol)} ({b.topSymbolCount})
+                      </span>
+                      <span style={{ color: win ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}>
+                        {fmtUsd(b.netPnl, true)}
+                      </span>
+                      {b.cycle ? (
+                        <span>BTC30d {fmtPctPoints(b.cycle.btc30dPct, 0, true)}</span>
+                      ) : null}
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onJumpDensity(b, true);
+                      onClose();
+                    }}
+                    className="kairos-press flex shrink-0 items-center gap-0.5 rounded-[5px] border px-2 py-1 text-[10px] font-medium"
+                    style={{
+                      backgroundColor: 'var(--accent-brand-soft)',
+                      borderColor: 'var(--accent-brand)',
+                      color: 'var(--accent-brand-text)',
+                    }}
+                  >
+                    <Play className="h-2.5 w-2.5" />
+                    <span>{t('review.camp.playBtn')}</span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {tab === 'campaigns' ? (
+        sortedCampaigns.length === 0 ? (
+          <div className="py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+            {t('review.camp.empty')}
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {sortedCampaigns.map((c) => {
+              const win = c.netPnl >= 0;
+              const cyc = classifyBtcMarketCycle(btcDailyBars, c.endSec);
+              const cc = regimeColors(cyc);
+              return (
+                <div
+                  key={c.id}
+                  className="kairos-row flex items-center justify-between gap-2 rounded-[7px] border p-2.5"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor:
+                      c.retryAfterLossCount >= 2
+                        ? 'color-mix(in srgb, var(--state-warn) 45%, var(--border-hairline))'
+                        : 'var(--border-hairline)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onPlayCampaign(c, false);
+                      onClose();
+                    }}
+                    className="flex min-w-0 flex-1 flex-col gap-1 text-left"
+                  >
+                    <div className="flex w-full items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className="font-mono text-xs font-semibold"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          {shortPair(c.symbol)}
+                        </span>
+                        <span
+                          className="rounded px-1.5 py-0.5 font-mono text-[9.5px] tabular-nums"
+                          style={{
+                            backgroundColor: 'var(--bg-elevated)',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          {c.tradeCount}
+                          {t('review.camp.tradesUnit')}
+                        </span>
+                        {cyc ? (
+                          <span
+                            className="rounded px-1 py-0.5 text-[9px] font-medium"
+                            style={{ backgroundColor: cc.bg, color: cc.fg }}
+                          >
+                            {t(`review.cycle.${cyc.regime}` as Parameters<typeof t>[0])}·
+                            {t(`review.cycle.${cyc.sentiment}` as Parameters<typeof t>[0])}
+                          </span>
+                        ) : null}
+                        {c.retryAfterLossCount > 0 ? (
+                          <span
+                            className="rounded px-1.5 py-0.5 text-[9px] font-medium"
+                            style={{
+                              backgroundColor: 'var(--state-warn-soft)',
+                              color: 'var(--state-warn)',
+                            }}
+                          >
+                            {t('review.camp.retryBadge', { count: c.retryAfterLossCount })}
+                          </span>
+                        ) : null}
+                      </div>
+                      <span
+                        className="font-mono text-xs font-semibold tabular-nums"
+                        style={{ color: win ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
+                      >
+                        {fmtUsd(c.netPnl, true)}
+                      </span>
+                    </div>
+                    <div
+                      className="flex w-full items-center justify-between gap-2 font-mono text-[10px] tabular-nums"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      <span>
+                        {fmtShortDate(c.startSec)} → {fmtShortDate(c.endSec)}
+                      </span>
+                      <span>
+                        WR {c.winRate.toFixed(0)}% · Max {Math.round(c.maxLeverage)}x
+                      </span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onPlayCampaign(c, true);
+                      onClose();
+                    }}
+                    className="kairos-press flex shrink-0 items-center gap-0.5 rounded-[5px] border px-2 py-1 text-[10px] font-medium"
+                    style={{
+                      backgroundColor: 'var(--accent-brand-soft)',
+                      borderColor: 'var(--accent-brand)',
+                      color: 'var(--accent-brand-text)',
+                    }}
+                  >
+                    <Play className="h-2.5 w-2.5" />
+                    <span>{t('review.camp.playBtn')}</span>
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )
+      ) : null}
+
+      {tab === 'ledger' ? (
+        <div className="space-y-1">
+          <div
+            className="mb-2 flex items-center justify-between text-[10px]"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            <span>{t('review.camp.ledgerHint')}</span>
+            <span className="font-mono tabular-nums">
+              {account.closedCount}/{allDeliveries.length}
+            </span>
+          </div>
+          {account.recentEvents.length === 0 ? (
+            <div className="py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+              {t('review.camp.ledgerEmpty')}
+            </div>
+          ) : (
+            account.recentEvents.map((ev) => {
+              const badge =
+                ev.kind === 'open'
+                  ? ev.side === 'long'
+                    ? t('review.camp.evOpenLong')
+                    : t('review.camp.evOpenShort')
+                  : ev.kind === 'tp'
+                    ? t('review.camp.evTp')
+                    : ev.kind === 'sl'
+                      ? t('review.camp.evSl')
+                      : t('review.camp.evClose');
+              const badgeBg =
+                ev.kind === 'tp' || (ev.kind === 'open' && ev.side === 'long')
+                  ? 'var(--candle-bull-soft)'
+                  : ev.kind === 'sl' || (ev.kind === 'open' && ev.side === 'short')
+                    ? 'var(--candle-bear-soft)'
+                    : 'var(--bg-elevated)';
+              const badgeFg =
+                ev.kind === 'tp' || (ev.kind === 'open' && ev.side === 'long')
+                  ? 'var(--pnl-pos)'
+                  : ev.kind === 'sl' || (ev.kind === 'open' && ev.side === 'short')
+                    ? 'var(--pnl-neg)'
+                    : 'var(--text-secondary)';
+              return (
+                <button
+                  key={ev.id}
+                  type="button"
+                  onClick={() => {
+                    onJumpTrade(ev.tradeId);
+                    onClose();
+                  }}
+                  className="kairos-row flex w-full items-center justify-between gap-2 rounded-[5px] border px-2.5 py-1.5 font-mono text-[10.5px] tabular-nums"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-hairline)',
+                  }}
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="shrink-0 text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                      {fmtDateTimeSec(ev.timeSec).slice(5)}
+                    </span>
+                    <span
+                      className="shrink-0 rounded px-1.5 py-0.5 font-sans text-[9.5px] font-medium"
+                      style={{ backgroundColor: badgeBg, color: badgeFg }}
+                    >
+                      {badge}
+                    </span>
+                    <span
+                      className="truncate font-semibold"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      {shortPair(ev.symbol)}
+                    </span>
+                    <span style={{ color: 'var(--text-secondary)' }}>{fmtPrice(ev.price)}</span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-3">
+                    {ev.realizedPnl != null ? (
+                      <span
+                        className="font-semibold"
+                        style={{ color: ev.realizedPnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
+                      >
+                        {fmtUsd(ev.realizedPnl, true)}
+                      </span>
+                    ) : (
+                      <span className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                        {Math.round(ev.leverage)}x
+                      </span>
+                    )}
+                    <span
+                      className="w-[70px] text-right text-[9.5px]"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {fmtUsd(ev.runningEquity)}
+                    </span>
+                  </div>
+                </button>
+              );
+            })
+          )}
+        </div>
+      ) : null}
+
+      {tab === 'curve' ? (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <MetricTile
+              label={t('review.camp.statEndEq')}
+              value={`${fmtUsd(stats.endEquity)} (×${stats.multiple.toFixed(1)})`}
+              color={stats.netPnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)'}
+            />
+            <MetricTile
+              label={t('review.camp.statWr')}
+              value={`${stats.winRate.toFixed(1)}% (${stats.wins}W/${stats.losses}L)`}
+            />
+            <MetricTile
+              label={t('review.camp.statMaxDd')}
+              value={`-${stats.maxDrawdownPct.toFixed(1)}%`}
+              color="var(--pnl-neg)"
+            />
+            <MetricTile
+              label={t('review.camp.statLev')}
+              value={`${stats.medianEffectiveLev.toFixed(2)}x / ${stats.avgNominalLev.toFixed(1)}x`}
+            />
+          </div>
+
+          {equitySvg ? (
+            <div
+              className="rounded-[8px] border p-3"
+              style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
+            >
+              <div
+                className="mb-1 flex items-center justify-between text-[10px]"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <span>{t('review.camp.curveTitle')}</span>
+                <span className="font-mono tabular-nums">
+                  {fmtUsd(equitySvg.minEq)} → {fmtUsd(equitySvg.maxEq)}
+                </span>
+              </div>
+              <svg
+                viewBox={`0 0 ${equitySvg.width} ${equitySvg.height}`}
+                className="h-[160px] w-full"
+              >
+                <line
+                  x1="0"
+                  x2={equitySvg.width}
+                  y1={equitySvg.baseY}
+                  y2={equitySvg.baseY}
+                  stroke="var(--border-strong)"
+                  strokeDasharray="4 4"
+                  strokeWidth="1"
+                />
+                <path
+                  d={equitySvg.d}
+                  fill="none"
+                  stroke={equitySvg.positive ? 'var(--pnl-pos)' : 'var(--pnl-neg)'}
+                  strokeWidth="2"
+                />
+              </svg>
+            </div>
+          ) : null}
+
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <MetricTile
+              label={t('review.camp.grayShort')}
+              value={`${stats.shortScalpCount}${t('review.camp.tradesUnit')} · ${fmtUsd(stats.shortScalpPnl, true)}`}
+              color={stats.shortScalpPnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)'}
+            />
+            <MetricTile
+              label={t('review.camp.graySwing')}
+              value={`${stats.swingCount}${t('review.camp.tradesUnit')} · ${fmtUsd(stats.swingPnl, true)}`}
+              color={stats.swingPnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)'}
+            />
+            <MetricTile
+              label={t('review.camp.graySameRetry')}
+              value={`${stats.sameDirRetryCount}${t('review.camp.tradesUnit')} · ${fmtUsd(stats.sameDirRetryPnl, true)}`}
+              color={stats.sameDirRetryPnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)'}
+            />
+            <MetricTile
+              label={t('review.camp.grayFlipRetry')}
+              value={`${stats.flipDirRetryCount}${t('review.camp.tradesUnit')} · ${fmtUsd(stats.flipDirRetryPnl, true)}`}
+              color={stats.flipDirRetryPnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)'}
+            />
+          </div>
+
+          <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+            {t('review.camp.maxDdRange', {
+              from: fmtShortDate(stats.maxDdPeakSec),
+              to: fmtShortDate(stats.maxDdTroughSec),
+              maxEff: `${stats.maxEffectiveLev.toFixed(1)}x`,
+            })}
+          </div>
+        </div>
+      ) : null}
     </ModalShell>
   );
 }

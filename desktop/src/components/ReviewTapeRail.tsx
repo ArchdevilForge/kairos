@@ -97,8 +97,7 @@ export function buildDeliveryWindowParams(
   const exitSec =
     delivery.close_time > 0 ? Math.max(entrySec, toEpochSec(delivery.close_time)) : entrySec;
   const tfSec = TIMEFRAME_SECONDS[tf] ?? 900;
-  const holdBars =
-    entrySec > 0 && exitSec > entrySec ? Math.ceil((exitSec - entrySec) / tfSec) : 0;
+  const holdBars = entrySec > 0 && exitSec > entrySec ? Math.ceil((exitSec - entrySec) / tfSec) : 0;
   const leadInBars = 140;
   const trailOutBars = Math.min(180, Math.max(60, Math.round(Math.max(holdBars, 20) * 0.4)));
   const limit = Math.min(1500, Math.max(600, holdBars + leadInBars + trailOutBars));
@@ -331,9 +330,21 @@ export function ReviewTapeRail({
   const myTabOptions = useMemo<ReadonlyArray<SegmentedOption<ReviewSelectorTab>>>(
     () => [
       { value: 'all', label: t('review.selector.tabAll'), activeColor: 'var(--accent-brand)' },
-      { value: 'positions', label: t('review.selector.tabPositions'), activeColor: 'var(--accent-info)' },
-      { value: 'closed', label: t('review.selector.tabClosed'), activeColor: 'var(--accent-brand)' },
-      { value: 'tickets', label: t('review.selector.tabTickets'), activeColor: 'var(--accent-brand)' },
+      {
+        value: 'positions',
+        label: t('review.selector.tabPositions'),
+        activeColor: 'var(--accent-info)',
+      },
+      {
+        value: 'closed',
+        label: t('review.selector.tabClosed'),
+        activeColor: 'var(--accent-brand)',
+      },
+      {
+        value: 'tickets',
+        label: t('review.selector.tabTickets'),
+        activeColor: 'var(--accent-brand)',
+      },
     ],
     [t],
   );
@@ -449,8 +460,7 @@ export function ReviewTapeRail({
   );
   const visibleDeliveries = displayedDeliveries.slice(virtualStart, virtualEnd);
 
-  const totalCount =
-    sourceMode === 'traders' ? displayedDeliveries.length : mySubjects.length;
+  const totalCount = sourceMode === 'traders' ? displayedDeliveries.length : mySubjects.length;
 
   if (!open) return null;
 
@@ -481,7 +491,10 @@ export function ReviewTapeRail({
         </div>
       }
       footer={
-        <div className="flex w-full items-center justify-between font-mono text-[10.5px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+        <div
+          className="flex w-full items-center justify-between font-mono text-[10.5px] tabular-nums"
+          style={{ color: 'var(--text-muted)' }}
+        >
           <span>{t('review.tape.cycleHint')}</span>
           <span>
             {totalCount > 0 && activeIndex >= 0
@@ -506,7 +519,10 @@ export function ReviewTapeRail({
             />
           </div>
 
-          <div className="min-h-0 flex-1 divide-y overflow-y-auto" style={{ borderColor: 'var(--border-hairline)' }}>
+          <div
+            className="min-h-0 flex-1 divide-y overflow-y-auto"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
             {mySubjects.length === 0 ? (
               <div
                 className="px-3 py-10 text-center text-[11px]"
@@ -652,7 +668,9 @@ export function ReviewTapeRail({
                           style={{ color: 'var(--text-muted)' }}
                         >
                           <span>
-                            {fmtShortStamp(Math.floor((tr.entry_time_ms || tr.exit_time_ms) / 1000))}
+                            {fmtShortStamp(
+                              Math.floor((tr.entry_time_ms || tr.exit_time_ms) / 1000),
+                            )}
                             {durSec > 0 ? ` · ${fmtCompactDurationSec(durSec)}` : ''}
                           </span>
                           <span
@@ -687,7 +705,11 @@ export function ReviewTapeRail({
                       aria-hidden="true"
                       className="absolute top-1.5 bottom-1.5 left-0 w-[2px] rounded-r-full"
                       style={{
-                        backgroundColor: active ? 'var(--accent-info)' : win ? 'var(--candle-bull)' : 'var(--candle-bear)',
+                        backgroundColor: active
+                          ? 'var(--accent-info)'
+                          : win
+                            ? 'var(--candle-bull)'
+                            : 'var(--candle-bear)',
                       }}
                     />
                     <div className="min-w-0 flex-1 pl-1">
@@ -718,7 +740,8 @@ export function ReviewTapeRail({
                         style={{ color: 'var(--text-muted)' }}
                       >
                         <span>
-                          {fmtCompactQty(pos.qty)} {baseCoin(pos.symbol)} · {fmtPrice(pos.entry_price)}
+                          {fmtCompactQty(pos.qty)} {baseCoin(pos.symbol)} ·{' '}
+                          {fmtPrice(pos.entry_price)}
                         </span>
                         <span
                           className="font-medium"
@@ -868,14 +891,10 @@ export function ReviewTapeRail({
                     type="button"
                     aria-pressed={isTraderPinned}
                     title={
-                      isTraderPinned
-                        ? t('review.tape.overlayPinned')
-                        : t('review.tape.overlayPin')
+                      isTraderPinned ? t('review.tape.overlayPinned') : t('review.tape.overlayPin')
                     }
                     aria-label={
-                      isTraderPinned
-                        ? t('review.tape.overlayPinned')
-                        : t('review.tape.overlayPin')
+                      isTraderPinned ? t('review.tape.overlayPinned') : t('review.tape.overlayPin')
                     }
                     onClick={onTogglePinTrader}
                     className="kairos-btn grid h-[30px] w-[30px] shrink-0 place-items-center rounded-[6px] border"
@@ -923,13 +942,19 @@ export function ReviewTapeRail({
                     />
                   </div>
 
-                  <div className="min-h-0 flex-1 divide-y overflow-y-auto" style={{ borderColor: 'var(--border-hairline)' }}>
+                  <div
+                    className="min-h-0 flex-1 divide-y overflow-y-auto"
+                    style={{ borderColor: 'var(--border-hairline)' }}
+                  >
                     {tradersLoading && traders.length === 0 ? (
                       <div
                         className="flex items-center justify-center gap-1.5 py-6 text-[11px]"
                         style={{ color: 'var(--text-secondary)' }}
                       >
-                        <Loader2 className="h-3 w-3 animate-spin" style={{ color: 'var(--text-secondary)' }} />
+                        <Loader2
+                          className="h-3 w-3 animate-spin"
+                          style={{ color: 'var(--text-secondary)' }}
+                        />
                         <span>{t('review.tape.traderLoading')}</span>
                       </div>
                     ) : traders.length === 0 ? (
@@ -1162,7 +1187,9 @@ export function ReviewTapeRail({
                       aria-pressed={deliveryQuery.trim().toUpperCase() === activeDeliverySymbol}
                       onClick={() => {
                         setDeliveryQuery((prev) =>
-                          prev.trim().toUpperCase() === activeDeliverySymbol ? '' : activeDeliverySymbol,
+                          prev.trim().toUpperCase() === activeDeliverySymbol
+                            ? ''
+                            : activeDeliverySymbol,
                         );
                       }}
                       className="kairos-btn h-[24px] shrink-0 rounded-[5px] border px-1.5 text-[10px] font-medium whitespace-nowrap"
@@ -1270,9 +1297,14 @@ export function ReviewTapeRail({
                     onChange={(e) => setDurationFilter(e.target.value as DeliveryDurationFilter)}
                     className="min-w-0 flex-1 rounded-[4px] border px-1 py-0.5 font-mono text-[9.5px] outline-none"
                     style={{
-                      backgroundColor: durationFilter !== 'all' ? 'var(--accent-brand-soft)' : 'var(--bg-surface)',
-                      borderColor: durationFilter !== 'all' ? 'var(--accent-brand)' : 'var(--border-hairline)',
-                      color: durationFilter !== 'all' ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
+                      backgroundColor:
+                        durationFilter !== 'all' ? 'var(--accent-brand-soft)' : 'var(--bg-surface)',
+                      borderColor:
+                        durationFilter !== 'all' ? 'var(--accent-brand)' : 'var(--border-hairline)',
+                      color:
+                        durationFilter !== 'all'
+                          ? 'var(--accent-brand-text)'
+                          : 'var(--text-secondary)',
                     }}
                   >
                     <option value="all">{t('review.tape.filterDurationAll')}</option>
@@ -1287,9 +1319,12 @@ export function ReviewTapeRail({
                     onChange={(e) => setSideFilter(e.target.value as DeliverySideFilter)}
                     className="min-w-0 flex-1 rounded-[4px] border px-1 py-0.5 text-[9.5px] outline-none"
                     style={{
-                      backgroundColor: sideFilter !== 'all' ? 'var(--accent-brand-soft)' : 'var(--bg-surface)',
-                      borderColor: sideFilter !== 'all' ? 'var(--accent-brand)' : 'var(--border-hairline)',
-                      color: sideFilter !== 'all' ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
+                      backgroundColor:
+                        sideFilter !== 'all' ? 'var(--accent-brand-soft)' : 'var(--bg-surface)',
+                      borderColor:
+                        sideFilter !== 'all' ? 'var(--accent-brand)' : 'var(--border-hairline)',
+                      color:
+                        sideFilter !== 'all' ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
                     }}
                   >
                     <option value="all">{t('review.tape.filterSideAll')}</option>
@@ -1303,9 +1338,14 @@ export function ReviewTapeRail({
                       onChange={(e) => setYearFilter(e.target.value)}
                       className="min-w-0 flex-1 rounded-[4px] border px-1 py-0.5 font-mono text-[9.5px] outline-none"
                       style={{
-                        backgroundColor: yearFilter !== 'all' ? 'var(--accent-brand-soft)' : 'var(--bg-surface)',
-                        borderColor: yearFilter !== 'all' ? 'var(--accent-brand)' : 'var(--border-hairline)',
-                        color: yearFilter !== 'all' ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
+                        backgroundColor:
+                          yearFilter !== 'all' ? 'var(--accent-brand-soft)' : 'var(--bg-surface)',
+                        borderColor:
+                          yearFilter !== 'all' ? 'var(--accent-brand)' : 'var(--border-hairline)',
+                        color:
+                          yearFilter !== 'all'
+                            ? 'var(--accent-brand-text)'
+                            : 'var(--text-secondary)',
                       }}
                     >
                       <option value="all">{t('review.tape.filterYearAll')}</option>
@@ -1462,7 +1502,9 @@ export function ReviewTapeRail({
                                   : 'var(--pnl-neg)',
                             }}
                           >
-                            {outcomeMasked ? t('review.tape.blindRowMask') : fmtUsd(d.realized_pnl, true)}
+                            {outcomeMasked
+                              ? t('review.tape.blindRowMask')
+                              : fmtUsd(d.realized_pnl, true)}
                           </span>
                         </div>
 

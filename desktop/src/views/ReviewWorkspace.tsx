@@ -277,9 +277,7 @@ function findMatchingOpenTrade(
       (tr) =>
         tr.status === 'open' &&
         sameSymbol(tr.symbol, pos.symbol) &&
-        (!pos.position_side ||
-          !tr.position_side ||
-          tr.position_side === pos.position_side),
+        (!pos.position_side || !tr.position_side || tr.position_side === pos.position_side),
     ) ?? null
   );
 }
@@ -383,9 +381,7 @@ function resolveInitialReviewTarget(
 ): { symbol: string; selectedKey: string; anchorSec: number | null } {
   const subjects = buildReviewSubjects(bootstrap);
   if (initialSubjectKind && initialSubjectId) {
-    const exact = subjects.find(
-      (s) => s.kind === initialSubjectKind && s.id === initialSubjectId,
-    );
+    const exact = subjects.find((s) => s.kind === initialSubjectKind && s.id === initialSubjectId);
     if (exact) {
       const bounds = subjectTimeBounds(exact, bootstrap);
       return {
@@ -395,15 +391,12 @@ function resolveInitialReviewTarget(
       };
     }
     if (initialSubjectKind === 'trade') {
-      const rawTrade = (bootstrap.unplanned_trades ?? []).find(
-        (tr) => tr.id === initialSubjectId,
-      );
+      const rawTrade = (bootstrap.unplanned_trades ?? []).find((tr) => tr.id === initialSubjectId);
       if (rawTrade) {
         return {
           symbol: rawTrade.symbol,
           selectedKey: `trade:${rawTrade.id}`,
-          anchorSec:
-            rawTrade.entry_time_ms > 0 ? Math.floor(rawTrade.entry_time_ms / 1000) : null,
+          anchorSec: rawTrade.entry_time_ms > 0 ? Math.floor(rawTrade.entry_time_ms / 1000) : null,
         };
       }
     }
@@ -472,9 +465,7 @@ export function ReviewWorkspace({
 
   const [railOpen, setRailOpen] = useState(false);
   const [sourceMode, setSourceMode] = useState<ReviewSourceMode>(() =>
-    loadSavedReviewSourceMode(
-      Boolean(initialTicketId || (initialSubjectKind && initialSubjectId)),
-    ),
+    loadSavedReviewSourceMode(Boolean(initialTicketId || (initialSubjectKind && initialSubjectId))),
   );
   const [selectorTab, setSelectorTab] = useState<ReviewSelectorTab>('all');
   const [detailExpanded, setDetailExpanded] = useState(false);
@@ -497,6 +488,7 @@ export function ReviewWorkspace({
   const [cacheRev, setCacheRev] = useState(0);
   const [loadTiming, setLoadTiming] = useState<LoadTimingBadge | null>(null);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: resolve initial review target once on mount to seed local state
   const initialResolved = useMemo(
     () =>
       resolveInitialReviewTarget(
@@ -506,7 +498,6 @@ export function ReviewWorkspace({
         initialSubjectKind,
         initialSubjectId,
       ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   );
 
@@ -691,9 +682,7 @@ export function ReviewWorkspace({
       );
     }
     if (selectorTab === 'closed') {
-      return allMySubjects.filter(
-        (s) => s.kind === 'trade' && s.trade.status !== 'open',
-      );
+      return allMySubjects.filter((s) => s.kind === 'trade' && s.trade.status !== 'open');
     }
     return allMySubjects.filter((s) => s.kind === 'ticket');
   }, [allMySubjects, selectorTab]);
@@ -702,53 +691,56 @@ export function ReviewWorkspace({
   useEffect(() => {
     if (sourceMode !== 'traders') return;
     const ac = new AbortController();
-    const timer = window.setTimeout(async () => {
-      setTradersLoading(true);
-      setTradersError(null);
-      try {
-        const res = await client.getPublicTraders({
-          source: traderSourceFilter,
-          sort: 'roi',
-          q: traderSearch,
-          limit: 60,
-          signal: ac.signal,
-        });
-        if (ac.signal.aborted) return;
-        setTraders(res.traders);
-        if (res.traders.length === 0 && res.warnings && res.warnings.length > 0) {
-          setTradersError(res.warnings[0]);
-        }
-        setActiveTrader((prev) => {
-          const matchesFilter = (tr: TraderProfile) =>
-            traderSourceFilter === 'all' ||
-            tr.source === traderSourceFilter ||
-            (tr.snapshot && tr.venue === traderSourceFilter);
-          if (prev && matchesFilter(prev)) {
-            const refreshed = res.traders.find((tr) => tr.id === prev.id);
-            if (refreshed) return refreshed;
-            if (traderSearch.trim()) return prev;
+    const timer = window.setTimeout(
+      async () => {
+        setTradersLoading(true);
+        setTradersError(null);
+        try {
+          const res = await client.getPublicTraders({
+            source: traderSourceFilter,
+            sort: 'roi',
+            q: traderSearch,
+            limit: 60,
+            signal: ac.signal,
+          });
+          if (ac.signal.aborted) return;
+          setTraders(res.traders);
+          if (res.traders.length === 0 && res.warnings && res.warnings.length > 0) {
+            setTradersError(res.warnings[0]);
           }
-          if (!traderSearch.trim()) {
-            const savedId = loadSavedReviewTraderId();
-            if (savedId) {
-              const savedMatch = res.traders.find((tr) => tr.id === savedId);
-              if (savedMatch) return savedMatch;
-              // Clear invalid/deleted trader IDs when viewing the full board so we cleanly fall back to default #1.
-              if (traderSourceFilter === 'all') {
-                saveReviewTraderId(null);
+          setActiveTrader((prev) => {
+            const matchesFilter = (tr: TraderProfile) =>
+              traderSourceFilter === 'all' ||
+              tr.source === traderSourceFilter ||
+              (tr.snapshot && tr.venue === traderSourceFilter);
+            if (prev && matchesFilter(prev)) {
+              const refreshed = res.traders.find((tr) => tr.id === prev.id);
+              if (refreshed) return refreshed;
+              if (traderSearch.trim()) return prev;
+            }
+            if (!traderSearch.trim()) {
+              const savedId = loadSavedReviewTraderId();
+              if (savedId) {
+                const savedMatch = res.traders.find((tr) => tr.id === savedId);
+                if (savedMatch) return savedMatch;
+                // Clear invalid/deleted trader IDs when viewing the full board so we cleanly fall back to default #1.
+                if (traderSourceFilter === 'all') {
+                  saveReviewTraderId(null);
+                }
               }
             }
+            return res.traders[0] ?? null;
+          });
+        } catch (err) {
+          if (!ac.signal.aborted) {
+            setTradersError(err instanceof Error ? err.message : String(err));
           }
-          return res.traders[0] ?? null;
-        });
-      } catch (err) {
-        if (!ac.signal.aborted) {
-          setTradersError(err instanceof Error ? err.message : String(err));
+        } finally {
+          if (!ac.signal.aborted) setTradersLoading(false);
         }
-      } finally {
-        if (!ac.signal.aborted) setTradersLoading(false);
-      }
-    }, traderSearch.trim() ? 240 : 0);
+      },
+      traderSearch.trim() ? 240 : 0,
+    );
 
     return () => {
       window.clearTimeout(timer);
@@ -778,8 +770,7 @@ export function ReviewWorkspace({
 
     (async () => {
       try {
-        const isFullPack =
-          activeTrader.source === 'snapshot' || activeTrader.source === 'imported';
+        const isFullPack = activeTrader.source === 'snapshot' || activeTrader.source === 'imported';
         const res = await client.getPublicTraderRecords({
           source: activeTrader.source,
           id: activeTrader.external_id,
@@ -798,8 +789,7 @@ export function ReviewWorkspace({
         if (sorted.length > 0) {
           const prevKey = selectedKeyRef.current;
           const stillExists =
-            prevKey.startsWith('delivery:') &&
-            sorted.some((d) => `delivery:${d.id}` === prevKey);
+            prevKey.startsWith('delivery:') && sorted.some((d) => `delivery:${d.id}` === prevKey);
           if (!stillExists) {
             const first = sorted[0];
             const firstAnchor = toEpochSec(first.open_time) || Math.floor(Date.now() / 1000);
@@ -836,14 +826,17 @@ export function ReviewWorkspace({
     traderOverlay.toggleTrader(activeTrader);
   }, [activeTrader, traderOverlay]);
 
-  const handleSelectTrader = useCallback((trader: TraderProfile) => {
-    stopLifecyclePlayback();
-    setPlaying(false);
-    setDeliveriesRefreshNonce(0);
-    setActiveTrader(trader);
-    saveReviewTraderId(trader.id);
-    setSelectedKey('');
-  }, [stopLifecyclePlayback]);
+  const handleSelectTrader = useCallback(
+    (trader: TraderProfile) => {
+      stopLifecyclePlayback();
+      setPlaying(false);
+      setDeliveriesRefreshNonce(0);
+      setActiveTrader(trader);
+      saveReviewTraderId(trader.id);
+      setSelectedKey('');
+    },
+    [stopLifecyclePlayback],
+  );
 
   const handleRefreshDeliveries = useCallback(() => {
     setDeliveriesRefreshNonce((n) => n + 1);
@@ -926,9 +919,7 @@ export function ReviewWorkspace({
       if (tr) return { kind: 'trade', id, trade: tr };
     } else if (selectedKey.startsWith('position:')) {
       const id = selectedKey.slice('position:'.length);
-      const p = bootstrap.open_positions.find(
-        (x) => `${x.symbol}:${x.position_side}` === id,
-      );
+      const p = bootstrap.open_positions.find((x) => `${x.symbol}:${x.position_side}` === id);
       if (p) return { kind: 'position', id, position: p };
     }
 
@@ -1115,10 +1106,7 @@ export function ReviewWorkspace({
             (s) => s.kind === selectedSubject.kind && s.id === selectedSubject.id,
           )
         : -1;
-      const nextIdx =
-        idx < 0
-          ? 0
-          : Math.max(0, Math.min(activeCycleList.length - 1, idx + delta));
+      const nextIdx = idx < 0 ? 0 : Math.max(0, Math.min(activeCycleList.length - 1, idx + delta));
       if (nextIdx === idx && idx >= 0) return;
       handleSelectSubject(activeCycleList[nextIdx]);
     },
@@ -1179,11 +1167,7 @@ export function ReviewWorkspace({
     const t0 = performance.now();
 
     if (activeDelivery && sameSymbol(activeDelivery.symbol, symbol)) {
-      const winParams = buildDeliveryWindowParams(
-        activeDelivery,
-        activeTf,
-        activeDeliveryExchange,
-      );
+      const winParams = buildDeliveryWindowParams(activeDelivery, activeTf, activeDeliveryExchange);
       const isWarm = client.hasFreshBarWindow(winParams);
       const cachedEntry = getReviewCachedBars(reviewBarCacheRef.current, sliceKey);
       const cachedSlice = cachedEntry?.bars;
@@ -1485,9 +1469,7 @@ export function ReviewWorkspace({
   useEffect(() => {
     const queueList = filteredDeliveries.length > 0 ? filteredDeliveries : deliveries;
     if (sourceMode !== 'traders' || queueList.length < 2) return;
-    const activeIdx = activeDelivery
-      ? queueList.findIndex((d) => d.id === activeDelivery.id)
-      : 0;
+    const activeIdx = activeDelivery ? queueList.findIndex((d) => d.id === activeDelivery.id) : 0;
     const neighborOffsets = [1, -1, 2];
     const queue = neighborOffsets
       .map((off) => queueList[activeIdx + off])
@@ -1585,8 +1567,7 @@ export function ReviewWorkspace({
           if (older.length > 0) {
             setBarsSlice((prev) => {
               const existingEntry = reviewBarCacheRef.current.get(sliceKey);
-              const curBars =
-                prev.key === sliceKey ? prev.bars : (existingEntry?.bars ?? []);
+              const curBars = prev.key === sliceKey ? prev.bars : (existingEntry?.bars ?? []);
               const byTime = new Map<number, Bar>();
               for (const b of older) byTime.set(b.time, b);
               for (const b of curBars) byTime.set(b.time, b);
@@ -1618,8 +1599,7 @@ export function ReviewWorkspace({
 
   // Replay uses 0ms local slicing from fullBars/fullDrawings/subject fills — no per-tick getReplayState calls.
   const minCursorTs = fullBars[0]?.time ?? Math.max(0, cursorTs - 86400);
-  const maxCursorTs =
-    fullBars[fullBars.length - 1]?.time ?? Math.floor(Date.now() / 1000);
+  const maxCursorTs = fullBars[fullBars.length - 1]?.time ?? Math.floor(Date.now() / 1000);
 
   const hasClosedExit =
     activeDelivery != null
@@ -1767,9 +1747,7 @@ export function ReviewWorkspace({
       if (symbolAnomalyTimes.length === 0) return;
       if (!hideFuture) setHideFuture(true);
       if (dir === -1) {
-        const prev = [...symbolAnomalyTimes]
-          .reverse()
-          .find((ts) => ts < cursorTs - 1);
+        const prev = [...symbolAnomalyTimes].reverse().find((ts) => ts < cursorTs - 1);
         if (prev != null) setCursorTs(prev);
       } else {
         const next = symbolAnomalyTimes.find((ts) => ts > cursorTs + 1);
@@ -2051,8 +2029,7 @@ export function ReviewWorkspace({
     if (!subjectMatchesSymbol || chartBars.length === 0 || isDeliverySubject) return [];
     let baseFills: TradeFillItem[] = [];
     if (selectedSubject?.kind === 'ticket') {
-      baseFills =
-        selectedSubject.bundle.fills ?? selectedSubject.bundle.linked_trade?.fills ?? [];
+      baseFills = selectedSubject.bundle.fills ?? selectedSubject.bundle.linked_trade?.fills ?? [];
     } else if (selectedSubject?.kind === 'trade') {
       baseFills = selectedSubject.trade.fills ?? [];
     } else if (selectedSubject?.kind === 'position') {
@@ -2160,8 +2137,7 @@ export function ReviewWorkspace({
     } else if (selectedSubject.kind === 'ticket') {
       if (hideFuture && selectedBounds.entrySec > cursorTs) return lines;
       const ticket = selectedSubject.bundle.ticket;
-      const entry =
-        selectedSubject.bundle.decision?.planned_entry ?? ticket.risk_plan.entry_price;
+      const entry = selectedSubject.bundle.decision?.planned_entry ?? ticket.risk_plan.entry_price;
       if (entry > 0) {
         lines.push({
           id: 'entry',
@@ -2171,8 +2147,7 @@ export function ReviewWorkspace({
           draggable: false,
         });
       }
-      const stopVal =
-        selectedSubject.bundle.decision?.planned_stop ?? ticket.risk_plan.stop_price;
+      const stopVal = selectedSubject.bundle.decision?.planned_stop ?? ticket.risk_plan.stop_price;
       if (stopVal != null && stopVal > 0) {
         const stopPct = entry > 0 ? ((stopVal - entry) / entry) * 100 : null;
         lines.push({
@@ -2234,7 +2209,8 @@ export function ReviewWorkspace({
         });
       }
       if (pos.stop_loss != null && pos.stop_loss > 0) {
-        const slPct = pos.entry_price > 0 ? ((pos.stop_loss - pos.entry_price) / pos.entry_price) * 100 : null;
+        const slPct =
+          pos.entry_price > 0 ? ((pos.stop_loss - pos.entry_price) / pos.entry_price) * 100 : null;
         lines.push({
           id: 'stop',
           price: pos.stop_loss,
@@ -2247,7 +2223,10 @@ export function ReviewWorkspace({
         });
       }
       if (pos.take_profit != null && pos.take_profit > 0) {
-        const tpPct = pos.entry_price > 0 ? ((pos.take_profit - pos.entry_price) / pos.entry_price) * 100 : null;
+        const tpPct =
+          pos.entry_price > 0
+            ? ((pos.take_profit - pos.entry_price) / pos.entry_price) * 100
+            : null;
         lines.push({
           id: 'tp',
           price: pos.take_profit,
@@ -2260,7 +2239,8 @@ export function ReviewWorkspace({
         });
       }
       if (pos.liq_price > 0) {
-        const liqPct = pos.entry_price > 0 ? ((pos.liq_price - pos.entry_price) / pos.entry_price) * 100 : null;
+        const liqPct =
+          pos.entry_price > 0 ? ((pos.liq_price - pos.entry_price) / pos.entry_price) * 100 : null;
         lines.push({
           id: 'liq',
           price: pos.liq_price,
@@ -2300,7 +2280,8 @@ export function ReviewWorkspace({
       const openTag = isShort ? t('review.study.openShort') : t('review.study.openLong');
       const levTag = d.leverage > 0 ? ` ${Math.round(d.leverage)}x` : '';
       const dirSym = isShort ? '▼' : '▲';
-      const exitTag = d.realized_pnl >= 0 ? t('review.study.closeWin') : t('review.study.closeLoss');
+      const exitTag =
+        d.realized_pnl >= 0 ? t('review.study.closeWin') : t('review.study.closeLoss');
       const trimPrice = (p: number) => fmtPrice(p).replace(/\.00$/, '');
       return {
         entryTime: selectedBounds.entrySec,
@@ -2391,7 +2372,8 @@ export function ReviewWorkspace({
       const isShort = d.side === 'short';
       const openTag = isShort ? t('review.study.openShort') : t('review.study.openLong');
       const levTag = d.leverage > 0 ? ` ${Math.round(d.leverage)}x` : '';
-      const exitTag = d.realized_pnl >= 0 ? t('review.study.closeWin') : t('review.study.closeLoss');
+      const exitTag =
+        d.realized_pnl >= 0 ? t('review.study.closeWin') : t('review.study.closeLoss');
       out.push({
         id: d.id,
         entryTime: openSec,
@@ -2421,7 +2403,8 @@ export function ReviewWorkspace({
       // keeping the user's exact viewport without any jump or reload flash.
       if (fullBars.length > 0) {
         const tOpen = toEpochSec(target.open_time);
-        const tClose = target.close_time > 0 ? Math.max(tOpen, toEpochSec(target.close_time)) : tOpen;
+        const tClose =
+          target.close_time > 0 ? Math.max(tOpen, toEpochSec(target.close_time)) : tOpen;
         if (
           fullBars[0].time <= tOpen + tfStepSec &&
           fullBars[fullBars.length - 1].time >= tClose - tfStepSec
@@ -2444,7 +2427,15 @@ export function ReviewWorkspace({
         if (anchor > 0) setCursorTs(anchor);
       }
     },
-    [symbolDeliveries, stopLifecyclePlayback, activeDeliveryExchange, symbol, activeTf, fullBars, tfStepSec],
+    [
+      symbolDeliveries,
+      stopLifecyclePlayback,
+      activeDeliveryExchange,
+      symbol,
+      activeTf,
+      fullBars,
+      tfStepSec,
+    ],
   );
 
   const reviewTraderDeliveries = useMemo<ChartTraderDelivery[]>(() => {
@@ -2682,8 +2673,7 @@ export function ReviewWorkspace({
       if (id <= 0) return;
       try {
         const updated = await client.updateDrawing(id, { points });
-        const apply = (list: ChartDrawingItem[]) =>
-          list.map((d) => (d.id === id ? updated : d));
+        const apply = (list: ChartDrawingItem[]) => list.map((d) => (d.id === id ? updated : d));
         setFullDrawings(apply);
       } catch {
         // Ignore transient failure.
@@ -2701,14 +2691,12 @@ export function ReviewWorkspace({
     }
   }, [client, symbol]);
 
-  const activeTicket =
-    selectedSubject?.kind === 'ticket' ? selectedSubject.bundle : null;
+  const activeTicket = selectedSubject?.kind === 'ticket' ? selectedSubject.bundle : null;
   const activeTrade =
     selectedSubject?.kind === 'trade'
       ? selectedSubject.trade
-      : activeTicket?.linked_trade ?? null;
-  const activePosition =
-    selectedSubject?.kind === 'position' ? selectedSubject.position : null;
+      : (activeTicket?.linked_trade ?? null);
+  const activePosition = selectedSubject?.kind === 'position' ? selectedSubject.position : null;
   const activePositionOpenTrade = useMemo(
     () => (activePosition ? findMatchingOpenTrade(bootstrap, activePosition) : null),
     [activePosition, bootstrap],
@@ -2761,7 +2749,10 @@ export function ReviewWorkspace({
     fullBars.length > 0
       ? Math.max(0, Math.min(100, ((selectedBounds.exitSec - minCursorTs) / scrubSpan) * 100))
       : null;
-  const clampedCursor = Math.min(Math.max(cursorTs, minCursorTs), Math.max(minCursorTs + 60, maxCursorTs));
+  const clampedCursor = Math.min(
+    Math.max(cursorTs, minCursorTs),
+    Math.max(minCursorTs + 60, maxCursorTs),
+  );
 
   const activeTraderKey = activeTrader?.id ?? '';
   const phasedDeliveries = useMemo(
@@ -2779,10 +2770,7 @@ export function ReviewWorkspace({
     return defaultStartCapital(activeTraderKey, phasedDeliveries);
   }, [activeTraderKey, phasedDeliveries, startCapitalOverride]);
 
-  const reviewCampaigns = useMemo(
-    () => buildReviewCampaigns(phasedDeliveries),
-    [phasedDeliveries],
-  );
+  const reviewCampaigns = useMemo(() => buildReviewCampaigns(phasedDeliveries), [phasedDeliveries]);
 
   // Fetch long-range real BTC 1d bars once per trader/exchange for bull/bear/range & sentiment cycle tagging.
   const btcDailyMaxTs = useMemo(() => {
@@ -2825,8 +2813,7 @@ export function ReviewWorkspace({
     return () => ac.abort();
   }, [client, btcDailyKey, btcDailyMaxTs, activeDeliveryExchange, btcDailyState?.key]);
 
-  const btcDailyBars =
-    btcDailyKey && btcDailyState?.key === btcDailyKey ? btcDailyState.bars : [];
+  const btcDailyBars = btcDailyKey && btcDailyState?.key === btcDailyKey ? btcDailyState.bars : [];
 
   const densityBuckets = useMemo(
     () => buildDensityBuckets(phasedDeliveries, btcDailyBars),
@@ -2848,8 +2835,7 @@ export function ReviewWorkspace({
     [phasedDeliveries, effectiveStartCapital],
   );
 
-  const activeMarkPrice =
-    chartBars.length > 0 ? chartBars[chartBars.length - 1].close : 0;
+  const activeMarkPrice = chartBars.length > 0 ? chartBars[chartBars.length - 1].close : 0;
 
   const accountCursorSnapshot = useMemo(
     () =>
@@ -2898,7 +2884,15 @@ export function ReviewWorkspace({
         // Non-blocking decorative HTF anchor.
       });
     return () => ac.abort();
-  }, [client, dailyAnchorKey, hudOpen, symbol, dailyAnchorAnchorTs, activeDeliveryExchange, dailyAnchorBarsState?.key]);
+  }, [
+    client,
+    dailyAnchorKey,
+    hudOpen,
+    symbol,
+    dailyAnchorAnchorTs,
+    activeDeliveryExchange,
+    dailyAnchorBarsState?.key,
+  ]);
 
   const dailyAnchorSnapshot = useMemo(() => {
     if (!dailyAnchorKey || dailyAnchorBarsState?.key !== dailyAnchorKey) return null;
@@ -2958,7 +2952,13 @@ export function ReviewWorkspace({
     setFrameAnchorTs(startSec);
     setResetRangeNonce((n) => n + 1);
     setPlaying(true);
-  }, [symbolDeliveries, activeDelivery?.id, reviewCampaigns, stopLifecyclePlayback, handleChangePlotMode]);
+  }, [
+    symbolDeliveries,
+    activeDelivery?.id,
+    reviewCampaigns,
+    stopLifecyclePlayback,
+    handleChangePlotMode,
+  ]);
 
   const handleJumpCampaignTrade = useCallback(
     (tradeId: string) => {
@@ -3017,7 +3017,10 @@ export function ReviewWorkspace({
             color: campaignModalOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
           }}
         >
-          <Activity className="h-3.5 w-3.5" style={{ color: campaignModalOpen ? 'var(--accent-brand)' : undefined }} />
+          <Activity
+            className="h-3.5 w-3.5"
+            style={{ color: campaignModalOpen ? 'var(--accent-brand)' : undefined }}
+          />
           <span>{t('review.camp.btn')}</span>
         </button>
       ) : null}
@@ -3061,23 +3064,28 @@ export function ReviewWorkspace({
     </div>
   );
 
-  const activeSourceInfo = barsSourceInfo && barsSourceInfo.key === sliceKey ? barsSourceInfo : null;
-  const activeBtcAnchor = btcAnchorState && btcAnchorState.key === btcAnchorKey ? btcAnchorState.data : null;
+  const activeSourceInfo =
+    barsSourceInfo && barsSourceInfo.key === sliceKey ? barsSourceInfo : null;
+  const activeBtcAnchor =
+    btcAnchorState && btcAnchorState.key === btcAnchorKey ? btcAnchorState.data : null;
 
   // Single-line context strip rendering
   const renderContextStrip = () => {
-    const sourceFallbackBadge = activeSourceInfo?.fallbackFrom && activeSourceInfo.source ? (
-      <span
-        title={t('review.tape.sourceFallbackTitle', { source: activeSourceInfo.source.toUpperCase() })}
-        className="inline-flex shrink-0 items-center whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[9.5px] font-medium"
-        style={{
-          backgroundColor: 'var(--state-warn-soft)',
-          color: 'var(--state-warn)',
-        }}
-      >
-        {t('review.tape.sourceFallbackBadge', { source: activeSourceInfo.source.toUpperCase() })}
-      </span>
-    ) : null;
+    const sourceFallbackBadge =
+      activeSourceInfo?.fallbackFrom && activeSourceInfo.source ? (
+        <span
+          title={t('review.tape.sourceFallbackTitle', {
+            source: activeSourceInfo.source.toUpperCase(),
+          })}
+          className="inline-flex shrink-0 items-center whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[9.5px] font-medium"
+          style={{
+            backgroundColor: 'var(--state-warn-soft)',
+            color: 'var(--state-warn)',
+          }}
+        >
+          {t('review.tape.sourceFallbackBadge', { source: activeSourceInfo.source.toUpperCase() })}
+        </span>
+      ) : null;
 
     const btcAnchorBadge = activeBtcAnchor ? (
       <span
@@ -3220,7 +3228,9 @@ export function ReviewWorkspace({
             >
               {d.trader_name}
             </span>
-            <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>·</span>
+            <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>
+              ·
+            </span>
             <span className="shrink-0 font-semibold" style={{ color: 'var(--text-primary)' }}>
               {cleanSymbol(d.symbol)}
             </span>
@@ -3238,7 +3248,9 @@ export function ReviewWorkspace({
             </span>
             {posSize.notionalUsd != null ? (
               <>
-                <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>·</span>
+                <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>
+                  ·
+                </span>
                 <span
                   className="shrink-0 text-[10.5px]"
                   style={{ color: 'var(--text-secondary)' }}
@@ -3251,7 +3263,9 @@ export function ReviewWorkspace({
                 </span>
               </>
             ) : null}
-            <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>·</span>
+            <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>
+              ·
+            </span>
             {liveFloatingPnl ? (
               <span
                 className="shrink-0 font-semibold"
@@ -3359,11 +3373,17 @@ export function ReviewWorkspace({
               type="button"
               onClick={() => setDetailExpanded((v) => !v)}
               title={detailExpanded ? t('review.detail.toggleHide') : t('review.detail.toggleShow')}
-              aria-label={detailExpanded ? t('review.detail.toggleHide') : t('review.detail.toggleShow')}
+              aria-label={
+                detailExpanded ? t('review.detail.toggleHide') : t('review.detail.toggleShow')
+              }
               className="kairos-btn rounded p-0.5"
               style={{ color: 'var(--text-muted)' }}
             >
-              {detailExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              {detailExpanded ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
             </button>
           </div>
         </div>
@@ -3432,8 +3452,8 @@ export function ReviewWorkspace({
                 }}
               >
                 {t('review.scrub.floatingPnl')}{' '}
-                {liveFloatingPnl.pnlUsd != null ? `${fmtUsd(liveFloatingPnl.pnlUsd, true)} ` : ''}
-                ({fmtPctPoints(liveFloatingPnl.roePct, 1)})
+                {liveFloatingPnl.pnlUsd != null ? `${fmtUsd(liveFloatingPnl.pnlUsd, true)} ` : ''}(
+                {fmtPctPoints(liveFloatingPnl.roePct, 1)})
               </span>
             ) : (
               <span
@@ -3463,11 +3483,17 @@ export function ReviewWorkspace({
               type="button"
               onClick={() => setDetailExpanded((v) => !v)}
               title={detailExpanded ? t('review.detail.toggleHide') : t('review.detail.toggleShow')}
-              aria-label={detailExpanded ? t('review.detail.toggleHide') : t('review.detail.toggleShow')}
+              aria-label={
+                detailExpanded ? t('review.detail.toggleHide') : t('review.detail.toggleShow')
+              }
               className="kairos-btn rounded p-0.5"
               style={{ color: 'var(--text-muted)' }}
             >
-              {detailExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              {detailExpanded ? (
+                <ChevronUp className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
             </button>
           </div>
         </div>
@@ -3630,7 +3656,10 @@ export function ReviewWorkspace({
         {renderContextStrip()}
 
         {/* Optional expandable detail drawer for user live position / closed trade */}
-        {detailExpanded && !isDeliverySubject && (activePosition || activeTrade) && subjectMatchesSymbol ? (
+        {detailExpanded &&
+        !isDeliverySubject &&
+        (activePosition || activeTrade) &&
+        subjectMatchesSymbol ? (
           <div
             className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b px-3 py-1.5 font-mono text-[11px] tabular-nums"
             style={{
@@ -3638,103 +3667,115 @@ export function ReviewWorkspace({
               borderColor: 'var(--border-hairline)',
             }}
           >
-            {activePosition ? (
-              (() => {
-                const pos = activePosition;
-                const notional =
-                  pos.position_value && pos.position_value > 0
-                    ? pos.position_value
-                    : Math.abs(pos.qty * pos.entry_price);
-                const margin =
-                  pos.isolated_wallet > 0
-                    ? pos.isolated_wallet
-                    : notional / Math.max(1, pos.leverage);
-                const mmLabel =
-                  pos.margin_mode === 'isolated'
-                    ? t('review.detail.marginIsolated')
-                    : t('review.detail.marginCross');
-                return (
-                  <>
-                    <DetailDatum label={mmLabel} value={`${fmtCompactQty(pos.qty)} ${baseCoin(pos.symbol)}`} />
-                    <DetailDatum label={t('review.detail.notional')} value={fmtUsd(notional)} />
-                    <DetailDatum label={t('review.detail.margin')} value={fmtUsd(margin)} />
-                    {pos.take_profit != null && pos.take_profit > 0 ? (
+            {activePosition
+              ? (() => {
+                  const pos = activePosition;
+                  const notional =
+                    pos.position_value && pos.position_value > 0
+                      ? pos.position_value
+                      : Math.abs(pos.qty * pos.entry_price);
+                  const margin =
+                    pos.isolated_wallet > 0
+                      ? pos.isolated_wallet
+                      : notional / Math.max(1, pos.leverage);
+                  const mmLabel =
+                    pos.margin_mode === 'isolated'
+                      ? t('review.detail.marginIsolated')
+                      : t('review.detail.marginCross');
+                  return (
+                    <>
                       <DetailDatum
-                        label={t('review.detail.tp')}
-                        value={
-                          pos.entry_price > 0
-                            ? `${fmtPrice(pos.take_profit)} (${fmtPctPoints(((pos.take_profit - pos.entry_price) / pos.entry_price) * 100)})`
-                            : fmtPrice(pos.take_profit)
-                        }
-                        color="var(--pnl-pos)"
+                        label={mmLabel}
+                        value={`${fmtCompactQty(pos.qty)} ${baseCoin(pos.symbol)}`}
                       />
-                    ) : null}
-                    {pos.stop_loss != null && pos.stop_loss > 0 ? (
-                      <DetailDatum
-                        label={t('review.detail.sl')}
-                        value={
-                          pos.entry_price > 0
-                            ? `${fmtPrice(pos.stop_loss)} (${fmtPctPoints(((pos.stop_loss - pos.entry_price) / pos.entry_price) * 100)})`
-                            : fmtPrice(pos.stop_loss)
-                        }
-                        color="var(--pnl-neg)"
-                      />
-                    ) : null}
-                    {pos.liq_price > 0 ? (
-                      <DetailDatum
-                        label={t('review.detail.liq')}
-                        value={
-                          pos.entry_price > 0
-                            ? `${fmtPrice(pos.liq_price)} (${fmtPctPoints(((pos.liq_price - pos.entry_price) / pos.entry_price) * 100)})`
-                            : fmtPrice(pos.liq_price)
-                        }
-                        color="var(--state-warn)"
-                      />
-                    ) : null}
-                    {pos.break_even_price != null && pos.break_even_price > 0 ? (
-                      <DetailDatum label={t('review.detail.breakEven')} value={fmtPrice(pos.break_even_price)} />
-                    ) : null}
-                  </>
-                );
-              })()
-            ) : activeTrade ? (
-              (() => {
-                const tr = activeTrade;
-                const notional = Math.abs(tr.entry_price * tr.qty);
-                const margin = tr.margin > 0 ? tr.margin : notional / Math.max(1, tr.leverage);
-                const fillCount = tr.fills?.length ?? 0;
-                const mmLabel =
-                  tr.margin_mode === 'isolated'
-                    ? t('review.detail.marginIsolated')
-                    : t('review.detail.marginCross');
-                return (
-                  <>
-                    <DetailDatum label={mmLabel} value={`${fmtCompactQty(tr.qty)} ${baseCoin(tr.symbol)}`} />
-                    <DetailDatum label={t('review.detail.notional')} value={fmtUsd(notional)} />
-                    <DetailDatum label={t('review.detail.margin')} value={fmtUsd(margin)} />
-                    <DetailDatum
-                      label={t('review.detail.grossPnl')}
-                      value={fmtUsd(tr.realized_pnl, true)}
-                      color={tr.realized_pnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)'}
-                    />
-                    <DetailDatum label={t('review.detail.fee')} value={fmtUsd(tr.fee_usd === 0 ? 0 : -tr.fee_usd, true)} />
-                    {Math.abs(tr.funding_usd) > 1e-6 ? (
-                      <DetailDatum
-                        label={t('review.detail.funding')}
-                        value={fmtUsd(tr.funding_usd, true)}
-                        color={tr.funding_usd >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)'}
-                      />
-                    ) : null}
-                    {fillCount > 0 ? (
-                      <DetailDatum
-                        label={t('review.detail.fills')}
-                        value={t('review.detail.fillsCount', { count: fillCount })}
-                      />
-                    ) : null}
-                  </>
-                );
-              })()
-            ) : null}
+                      <DetailDatum label={t('review.detail.notional')} value={fmtUsd(notional)} />
+                      <DetailDatum label={t('review.detail.margin')} value={fmtUsd(margin)} />
+                      {pos.take_profit != null && pos.take_profit > 0 ? (
+                        <DetailDatum
+                          label={t('review.detail.tp')}
+                          value={
+                            pos.entry_price > 0
+                              ? `${fmtPrice(pos.take_profit)} (${fmtPctPoints(((pos.take_profit - pos.entry_price) / pos.entry_price) * 100)})`
+                              : fmtPrice(pos.take_profit)
+                          }
+                          color="var(--pnl-pos)"
+                        />
+                      ) : null}
+                      {pos.stop_loss != null && pos.stop_loss > 0 ? (
+                        <DetailDatum
+                          label={t('review.detail.sl')}
+                          value={
+                            pos.entry_price > 0
+                              ? `${fmtPrice(pos.stop_loss)} (${fmtPctPoints(((pos.stop_loss - pos.entry_price) / pos.entry_price) * 100)})`
+                              : fmtPrice(pos.stop_loss)
+                          }
+                          color="var(--pnl-neg)"
+                        />
+                      ) : null}
+                      {pos.liq_price > 0 ? (
+                        <DetailDatum
+                          label={t('review.detail.liq')}
+                          value={
+                            pos.entry_price > 0
+                              ? `${fmtPrice(pos.liq_price)} (${fmtPctPoints(((pos.liq_price - pos.entry_price) / pos.entry_price) * 100)})`
+                              : fmtPrice(pos.liq_price)
+                          }
+                          color="var(--state-warn)"
+                        />
+                      ) : null}
+                      {pos.break_even_price != null && pos.break_even_price > 0 ? (
+                        <DetailDatum
+                          label={t('review.detail.breakEven')}
+                          value={fmtPrice(pos.break_even_price)}
+                        />
+                      ) : null}
+                    </>
+                  );
+                })()
+              : activeTrade
+                ? (() => {
+                    const tr = activeTrade;
+                    const notional = Math.abs(tr.entry_price * tr.qty);
+                    const margin = tr.margin > 0 ? tr.margin : notional / Math.max(1, tr.leverage);
+                    const fillCount = tr.fills?.length ?? 0;
+                    const mmLabel =
+                      tr.margin_mode === 'isolated'
+                        ? t('review.detail.marginIsolated')
+                        : t('review.detail.marginCross');
+                    return (
+                      <>
+                        <DetailDatum
+                          label={mmLabel}
+                          value={`${fmtCompactQty(tr.qty)} ${baseCoin(tr.symbol)}`}
+                        />
+                        <DetailDatum label={t('review.detail.notional')} value={fmtUsd(notional)} />
+                        <DetailDatum label={t('review.detail.margin')} value={fmtUsd(margin)} />
+                        <DetailDatum
+                          label={t('review.detail.grossPnl')}
+                          value={fmtUsd(tr.realized_pnl, true)}
+                          color={tr.realized_pnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)'}
+                        />
+                        <DetailDatum
+                          label={t('review.detail.fee')}
+                          value={fmtUsd(tr.fee_usd === 0 ? 0 : -tr.fee_usd, true)}
+                        />
+                        {Math.abs(tr.funding_usd) > 1e-6 ? (
+                          <DetailDatum
+                            label={t('review.detail.funding')}
+                            value={fmtUsd(tr.funding_usd, true)}
+                            color={tr.funding_usd >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)'}
+                          />
+                        ) : null}
+                        {fillCount > 0 ? (
+                          <DetailDatum
+                            label={t('review.detail.fills')}
+                            value={t('review.detail.fillsCount', { count: fillCount })}
+                          />
+                        ) : null}
+                      </>
+                    );
+                  })()
+                : null}
           </div>
         ) : null}
 
@@ -3774,9 +3815,7 @@ export function ReviewWorkspace({
                 : undefined
             }
             onVisibleBackgroundTradeCountChange={
-              plotMode === 'all' && sourceMode === 'traders'
-                ? setVisibleBgTradeCount
-                : undefined
+              plotMode === 'all' && sourceMode === 'traders' ? setVisibleBgTradeCount : undefined
             }
             viewportOverlayBadge={
               plotMode === 'all' && sourceMode === 'traders' && symbolDeliveries.length > 0
@@ -3908,9 +3947,7 @@ export function ReviewWorkspace({
                   backgroundColor: lifecycleActive
                     ? 'var(--accent-brand-soft)'
                     : 'var(--bg-canvas)',
-                  borderColor: lifecycleActive
-                    ? 'var(--accent-brand)'
-                    : 'var(--border-hairline)',
+                  borderColor: lifecycleActive ? 'var(--accent-brand)' : 'var(--border-hairline)',
                   color: 'var(--accent-brand-text)',
                 }}
               >

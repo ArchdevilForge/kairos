@@ -1,15 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  Check,
-  Crosshair,
-  Eye,
-  EyeOff,
-  Plus,
-  RefreshCw,
-  Search,
-  Users,
-  X,
-} from 'lucide-react';
+import { Check, Crosshair, Eye, EyeOff, Plus, RefreshCw, Search, Users, X } from 'lucide-react';
 import { ModalShell } from './ModalShell';
 import { PaginationBar } from './PaginationBar';
 import { TraderRowSkeleton } from './Skeleton';
@@ -37,7 +27,9 @@ export interface TraderOverlayPanelProps {
   selected: readonly SelectedTraderEntry[];
   recordsByTrader: Record<string, TraderRecordsResponse>;
   loadingRecords: boolean;
-  onToggleTrader: (trader: Pick<TraderProfile, 'id' | 'source' | 'external_id' | 'nickname'>) => void;
+  onToggleTrader: (
+    trader: Pick<TraderProfile, 'id' | 'source' | 'external_id' | 'nickname'>,
+  ) => void;
   onSelectTraders: (
     traders: readonly Pick<TraderProfile, 'id' | 'source' | 'external_id' | 'nickname'>[],
   ) => void;
@@ -118,34 +110,37 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
     if (!open) return;
     const ac = new AbortController();
     setLoadingBoard(true);
-    const timer = window.setTimeout(async () => {
-      setBoardErr(null);
-      try {
-        const res = await client.getPublicTraders({
-          source: sourceFilter,
-          sort: sortBy,
-          q: searchQuery,
-          limit: 80,
-          signal: ac.signal,
-        });
-        if (!ac.signal.aborted) {
-          setBoardList(res.traders);
-          setBoardLoaded(true);
-          if (res.traders.length === 0 && res.warnings && res.warnings.length > 0) {
-            setBoardErr(res.warnings[0]);
+    const timer = window.setTimeout(
+      async () => {
+        setBoardErr(null);
+        try {
+          const res = await client.getPublicTraders({
+            source: sourceFilter,
+            sort: sortBy,
+            q: searchQuery,
+            limit: 80,
+            signal: ac.signal,
+          });
+          if (!ac.signal.aborted) {
+            setBoardList(res.traders);
+            setBoardLoaded(true);
+            if (res.traders.length === 0 && res.warnings && res.warnings.length > 0) {
+              setBoardErr(res.warnings[0]);
+            }
+          }
+        } catch (err) {
+          if (!ac.signal.aborted) {
+            setBoardLoaded(true);
+            setBoardErr(err instanceof Error ? err.message : String(err));
+          }
+        } finally {
+          if (!ac.signal.aborted) {
+            setLoadingBoard(false);
           }
         }
-      } catch (err) {
-        if (!ac.signal.aborted) {
-          setBoardLoaded(true);
-          setBoardErr(err instanceof Error ? err.message : String(err));
-        }
-      } finally {
-        if (!ac.signal.aborted) {
-          setLoadingBoard(false);
-        }
-      }
-    }, searchQuery.trim() ? 220 : 0);
+      },
+      searchQuery.trim() ? 220 : 0,
+    );
 
     return () => {
       window.clearTimeout(timer);
@@ -257,7 +252,10 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
             {(
               [
                 { id: 'board', label: t('traders.tabBoard') },
-                { id: 'deliveries', label: `${t('traders.tabDeliveries')} (${mergedDeliveries.length})` },
+                {
+                  id: 'deliveries',
+                  label: `${t('traders.tabDeliveries')} (${mergedDeliveries.length})`,
+                },
               ] as const
             ).map((item) => {
               const active = tab === item.id;
@@ -325,7 +323,10 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
       {tab === 'board' ? (
         <div className="flex flex-col text-[12px]">
           {/* Source filter + Sort + Search */}
-          <div className="flex flex-wrap items-center gap-2 border-b px-5 py-2.5" style={{ borderColor: 'var(--border-hairline)' }}>
+          <div
+            className="flex flex-wrap items-center gap-2 border-b px-5 py-2.5"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
             <div className="inline-flex items-center gap-0.5 text-[11.5px]">
               {(['all', 'imported', 'binance', 'okx', 'hyperliquid'] as const).map((src) => {
                 const active = sourceFilter === src;
@@ -430,94 +431,111 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
             const pageBoard = boardList.slice((safePage - 1) * pageSize, safePage * pageSize);
             return (
               <>
-          <div
-            className="min-h-0 flex-1 overflow-hidden border-t"
-            style={{ borderColor: 'var(--border-hairline)' }}
-          >
-            {(loadingBoard || !boardLoaded) && boardList.length === 0 ? (
-              <TraderRowSkeleton count={6} />
-            ) : boardList.length === 0 ? (
-              <div className="py-10 text-center text-[12px]" style={{ color: 'var(--text-muted)' }}>
-                {boardErr ? `${boardErr}` : t('traders.emptyBoard')}
-              </div>
-            ) : (
-              pageBoard.map((tr) => {
-                const pinned = selectedMap.get(tr.id);
-                return (
-                  <button
-                    key={tr.id}
-                    type="button"
-                    aria-pressed={Boolean(pinned)}
-                    disabled={!pinned && selected.length >= MAX_SELECTED_TRADERS}
-                    onClick={() => onToggleTrader(tr)}
-                    className="kairos-list-item flex w-full items-center justify-between gap-3 border-b px-5 py-2.5 text-left transition-colors last:border-b-0 hover:bg-[var(--bg-hover)] disabled:opacity-45"
-                    style={{
-                      backgroundColor: pinned ? 'var(--bg-active)' : 'transparent',
-                      borderColor: 'var(--border-hairline)',
-                    }}
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <span
-                        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border"
-                        style={{
-                          backgroundColor: pinned ? pinned.colorVar : 'transparent',
-                          borderColor: pinned ? pinned.colorVar : 'var(--border-strong)',
-                          color: 'var(--bg-canvas)',
-                        }}
-                      >
-                        {pinned ? <Check className="h-2.5 w-2.5" /> : null}
-                      </span>
-                      <span className="truncate text-[12.5px] font-medium" style={{ color: 'var(--text-primary)' }}>
-                        {tr.nickname}
-                      </span>
-                      <span className="shrink-0 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                        {sourceLabel(
-                          tr.source,
-                          t('traders.sourceImported'),
-                          t('traders.sourceSnapshot'),
-                        )}
-                      </span>
+                <div
+                  className="min-h-0 flex-1 overflow-hidden border-t"
+                  style={{ borderColor: 'var(--border-hairline)' }}
+                >
+                  {(loadingBoard || !boardLoaded) && boardList.length === 0 ? (
+                    <TraderRowSkeleton count={6} />
+                  ) : boardList.length === 0 ? (
+                    <div
+                      className="py-10 text-center text-[12px]"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {boardErr ? `${boardErr}` : t('traders.emptyBoard')}
                     </div>
+                  ) : (
+                    pageBoard.map((tr) => {
+                      const pinned = selectedMap.get(tr.id);
+                      return (
+                        <button
+                          key={tr.id}
+                          type="button"
+                          aria-pressed={Boolean(pinned)}
+                          disabled={!pinned && selected.length >= MAX_SELECTED_TRADERS}
+                          onClick={() => onToggleTrader(tr)}
+                          className="kairos-list-item flex w-full items-center justify-between gap-3 border-b px-5 py-2.5 text-left transition-colors last:border-b-0 hover:bg-[var(--bg-hover)] disabled:opacity-45"
+                          style={{
+                            backgroundColor: pinned ? 'var(--bg-active)' : 'transparent',
+                            borderColor: 'var(--border-hairline)',
+                          }}
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span
+                              className="flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border"
+                              style={{
+                                backgroundColor: pinned ? pinned.colorVar : 'transparent',
+                                borderColor: pinned ? pinned.colorVar : 'var(--border-strong)',
+                                color: 'var(--bg-canvas)',
+                              }}
+                            >
+                              {pinned ? <Check className="h-2.5 w-2.5" /> : null}
+                            </span>
+                            <span
+                              className="truncate text-[12.5px] font-medium"
+                              style={{ color: 'var(--text-primary)' }}
+                            >
+                              {tr.nickname}
+                            </span>
+                            <span
+                              className="shrink-0 text-[11px]"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              {sourceLabel(
+                                tr.source,
+                                t('traders.sourceImported'),
+                                t('traders.sourceSnapshot'),
+                              )}
+                            </span>
+                          </div>
 
-                    <div className="flex shrink-0 items-center gap-4 font-mono text-[11.5px] tabular-nums">
-                      <span
-                        className="font-medium"
-                        style={{
-                          color: tr.snapshot
-                            ? 'var(--text-muted)'
-                            : tr.roi_30d >= 0
-                              ? 'var(--pnl-pos)'
-                              : 'var(--pnl-neg)',
-                        }}
-                      >
-                        {tr.snapshot
-                          ? t('traders.sourceSnapshot')
-                          : `${tr.roi_30d >= 0 ? '+' : ''}${tr.roi_30d.toFixed(1)}%`}
-                      </span>
-                      <span
-                        className="w-[68px] text-right"
-                        style={{ color: tr.pnl_30d >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
-                      >
-                        {fmtCompactUsd(tr.pnl_30d, true)}
-                      </span>
-                      <span className="hidden w-[44px] text-right sm:inline" style={{ color: 'var(--text-secondary)' }}>
-                        {tr.win_rate > 0 ? `${tr.win_rate.toFixed(0)}%` : '--'}
-                      </span>
-                      <span className="hidden w-[58px] text-right sm:inline" style={{ color: 'var(--text-muted)' }}>
-                        {fmtCompactUsd(tr.aum)}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })
-            )}
-          </div>
-          <PaginationBar
-            page={safePage}
-            pageSize={pageSize}
-            totalItems={boardList.length}
-            onChangePage={setBoardPage}
-          />
+                          <div className="flex shrink-0 items-center gap-4 font-mono text-[11.5px] tabular-nums">
+                            <span
+                              className="font-medium"
+                              style={{
+                                color: tr.snapshot
+                                  ? 'var(--text-muted)'
+                                  : tr.roi_30d >= 0
+                                    ? 'var(--pnl-pos)'
+                                    : 'var(--pnl-neg)',
+                              }}
+                            >
+                              {tr.snapshot
+                                ? t('traders.sourceSnapshot')
+                                : `${tr.roi_30d >= 0 ? '+' : ''}${tr.roi_30d.toFixed(1)}%`}
+                            </span>
+                            <span
+                              className="w-[68px] text-right"
+                              style={{
+                                color: tr.pnl_30d >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                              }}
+                            >
+                              {fmtCompactUsd(tr.pnl_30d, true)}
+                            </span>
+                            <span
+                              className="hidden w-[44px] text-right sm:inline"
+                              style={{ color: 'var(--text-secondary)' }}
+                            >
+                              {tr.win_rate > 0 ? `${tr.win_rate.toFixed(0)}%` : '--'}
+                            </span>
+                            <span
+                              className="hidden w-[58px] text-right sm:inline"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              {fmtCompactUsd(tr.aum)}
+                            </span>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+                <PaginationBar
+                  page={safePage}
+                  pageSize={pageSize}
+                  totalItems={boardList.length}
+                  onChangePage={setBoardPage}
+                />
               </>
             );
           })()}
@@ -576,7 +594,10 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
         </div>
       ) : (
         <div className="space-y-0 text-[12px]">
-          <div className="flex items-center justify-between gap-2 border-b px-5 py-2.5" style={{ borderColor: 'var(--border-hairline)' }}>
+          <div
+            className="flex items-center justify-between gap-2 border-b px-5 py-2.5"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
             <div className="flex items-center gap-1 text-[11.5px]">
               <button
                 type="button"
@@ -613,200 +634,236 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
             <div className="py-8 text-center" style={{ color: 'var(--text-muted)' }}>
               {t('traders.emptySelected', { count: MAX_SELECTED_TRADERS })}
             </div>
-          ) : (() => {
-            const combinedItems: Array<
-              | { kind: 'pos'; key: string; pos: (typeof mergedPositions)[number] }
-              | { kind: 'del'; key: string; del: (typeof mergedDeliveries)[number] }
-            > = [
-              ...mergedPositions.map((p, idx) => ({
-                kind: 'pos' as const,
-                key: `${p.trader_id}-${p.symbol}-${idx}`,
-                pos: p,
-              })),
-              ...mergedDeliveries.map((d) => ({
-                kind: 'del' as const,
-                key: d.id,
-                del: d,
-              })),
-            ];
-            const pageSize = 7;
-            const totalPages = Math.max(1, Math.ceil(combinedItems.length / pageSize));
-            const safePage = Math.min(Math.max(1, deliveryPage), totalPages);
-            const pageItems = combinedItems.slice((safePage - 1) * pageSize, safePage * pageSize);
-            const visiblePositions = pageItems
-              .filter((x): x is { kind: 'pos'; key: string; pos: (typeof mergedPositions)[number] } => x.kind === 'pos')
-              .map((x) => x.pos);
-            const visibleDeliveries = pageItems
-              .filter((x): x is { kind: 'del'; key: string; del: (typeof mergedDeliveries)[number] } => x.kind === 'del')
-              .map((x) => x.del);
-            return (
-            <>
-            <div
-              className="min-h-0 flex-1 overflow-hidden border-t"
-              style={{ borderColor: 'var(--border-hairline)' }}
-            >
-              {visiblePositions.map((p, idx) => (
-                <div
-                  key={`${p.trader_id}-${p.symbol}-${idx}`}
-                  className="kairos-list-item flex items-center justify-between gap-2 px-2.5 py-1.5 font-mono tabular-nums"
-                  style={{ borderColor: 'var(--border-hairline)' }}
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span
-                      className="inline-block h-2 w-2 shrink-0 rounded-full"
-                      style={{ backgroundColor: p.colorVar }}
-                    />
-                    <span className="truncate font-sans font-medium" style={{ color: 'var(--text-primary)' }}>
-                      {p.trader_name}
-                    </span>
-                    <span
-                      className="rounded px-1 py-0.5 text-[9px] font-semibold"
-                      style={{
-                        backgroundColor:
-                          p.side === 'long' ? 'var(--candle-bull-soft)' : 'var(--candle-bear-soft)',
-                        color: p.side === 'long' ? 'var(--candle-bull)' : 'var(--candle-bear)',
-                      }}
-                    >
-                      LIVE {p.side === 'long' ? 'L' : 'S'} {p.leverage > 0 ? `${Math.round(p.leverage)}x` : ''}
-                    </span>
-                    <span style={{ color: 'var(--text-secondary)' }}>{stripQuote(p.symbol)}</span>
-                    <span style={{ color: 'var(--text-muted)' }}>@ {fmtPrice(p.entry_price)}</span>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <span style={{ color: p.unrealized_pnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}>
-                      {fmtUsd(p.unrealized_pnl, true)}
-                    </span>
-                    {onSwitchSymbol ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSwitchSymbol(p.symbol);
-                          onClose();
-                        }}
-                        className="kairos-btn rounded-[4px] border px-1.5 py-0.5 font-sans text-[10px]"
-                        style={{
-                          backgroundColor: 'var(--bg-surface)',
-                          borderColor: 'var(--border-hairline)',
-                          color: 'var(--accent-info)',
-                        }}
-                      >
-                        {t('traders.switchWatch')}
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
-              ))}
-
-              {mergedDeliveries.length === 0 && mergedPositions.length === 0 ? (
-                loadingRecords ? (
-                  <TraderRowSkeleton count={5} />
-                ) : (
-                  <div className="py-10 text-center text-[12px]" style={{ color: 'var(--text-muted)' }}>
-                    {t('traders.noDeliveries')}
-                  </div>
+          ) : (
+            (() => {
+              const combinedItems: Array<
+                | { kind: 'pos'; key: string; pos: (typeof mergedPositions)[number] }
+                | { kind: 'del'; key: string; del: (typeof mergedDeliveries)[number] }
+              > = [
+                ...mergedPositions.map((p, idx) => ({
+                  kind: 'pos' as const,
+                  key: `${p.trader_id}-${p.symbol}-${idx}`,
+                  pos: p,
+                })),
+                ...mergedDeliveries.map((d) => ({
+                  kind: 'del' as const,
+                  key: d.id,
+                  del: d,
+                })),
+              ];
+              const pageSize = 7;
+              const totalPages = Math.max(1, Math.ceil(combinedItems.length / pageSize));
+              const safePage = Math.min(Math.max(1, deliveryPage), totalPages);
+              const pageItems = combinedItems.slice((safePage - 1) * pageSize, safePage * pageSize);
+              const visiblePositions = pageItems
+                .filter(
+                  (x): x is { kind: 'pos'; key: string; pos: (typeof mergedPositions)[number] } =>
+                    x.kind === 'pos',
                 )
-              ) : (
-                visibleDeliveries.map((d) => (
+                .map((x) => x.pos);
+              const visibleDeliveries = pageItems
+                .filter(
+                  (x): x is { kind: 'del'; key: string; del: (typeof mergedDeliveries)[number] } =>
+                    x.kind === 'del',
+                )
+                .map((x) => x.del);
+              return (
+                <>
                   <div
-                    key={d.id}
-                    className="kairos-list-item kairos-row flex items-center justify-between gap-2 px-2.5 py-1.5 font-mono tabular-nums"
+                    className="min-h-0 flex-1 overflow-hidden border-t"
                     style={{ borderColor: 'var(--border-hairline)' }}
                   >
-                    <div className="min-w-0 flex-1 space-y-0.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
-                          style={{ backgroundColor: d.colorVar }}
-                        />
-                        <span className="font-sans font-medium" style={{ color: 'var(--text-primary)' }}>
-                          {d.trader_name}
-                        </span>
-                        <span
-                          className="rounded px-1 py-0.5 text-[9px] font-semibold"
-                          style={{
-                            backgroundColor:
-                              d.side === 'long' ? 'var(--candle-bull-soft)' : 'var(--candle-bear-soft)',
-                            color: d.side === 'long' ? 'var(--candle-bull)' : 'var(--candle-bear)',
-                          }}
-                        >
-                          {d.side === 'long' ? 'L' : 'S'}
-                          {d.leverage > 0 ? ` ${Math.round(d.leverage)}x` : ''}
-                        </span>
-                        <span style={{ color: 'var(--text-primary)' }}>{stripQuote(d.symbol)}</span>
-                        <span style={{ color: 'var(--text-muted)' }}>{fmtStampShort(d.open_time)}</span>
-                      </div>
-                      <div style={{ color: 'var(--text-secondary)' }}>
-                        {fmtPrice(d.entry_price)}
-                        {d.exit_price > 0 ? ` -> ${fmtPrice(d.exit_price)}` : ''}
-                      </div>
-                    </div>
-
-                    <div className="flex shrink-0 items-center gap-2">
-                      <div className="text-right">
-                        <div
-                          className="font-semibold"
-                          style={{
-                            color:
-                              d.realized_pnl > 0
-                                ? 'var(--pnl-pos)'
-                                : d.realized_pnl < 0
-                                  ? 'var(--pnl-neg)'
-                                  : 'var(--text-secondary)',
-                          }}
-                        >
-                          {fmtUsd(d.realized_pnl, true)} ({d.roi_pct >= 0 ? '+' : ''}
-                          {d.roi_pct.toFixed(1)}%)
+                    {visiblePositions.map((p, idx) => (
+                      <div
+                        key={`${p.trader_id}-${p.symbol}-${idx}`}
+                        className="kairos-list-item flex items-center justify-between gap-2 px-2.5 py-1.5 font-mono tabular-nums"
+                        style={{ borderColor: 'var(--border-hairline)' }}
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            className="inline-block h-2 w-2 shrink-0 rounded-full"
+                            style={{ backgroundColor: p.colorVar }}
+                          />
+                          <span
+                            className="truncate font-sans font-medium"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            {p.trader_name}
+                          </span>
+                          <span
+                            className="rounded px-1 py-0.5 text-[9px] font-semibold"
+                            style={{
+                              backgroundColor:
+                                p.side === 'long'
+                                  ? 'var(--candle-bull-soft)'
+                                  : 'var(--candle-bear-soft)',
+                              color:
+                                p.side === 'long' ? 'var(--candle-bull)' : 'var(--candle-bear)',
+                            }}
+                          >
+                            LIVE {p.side === 'long' ? 'L' : 'S'}{' '}
+                            {p.leverage > 0 ? `${Math.round(p.leverage)}x` : ''}
+                          </span>
+                          <span style={{ color: 'var(--text-secondary)' }}>
+                            {stripQuote(p.symbol)}
+                          </span>
+                          <span style={{ color: 'var(--text-muted)' }}>
+                            @ {fmtPrice(p.entry_price)}
+                          </span>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span
+                            style={{
+                              color: p.unrealized_pnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                            }}
+                          >
+                            {fmtUsd(p.unrealized_pnl, true)}
+                          </span>
+                          {onSwitchSymbol ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSwitchSymbol(p.symbol);
+                                onClose();
+                              }}
+                              className="kairos-btn rounded-[4px] border px-1.5 py-0.5 font-sans text-[10px]"
+                              style={{
+                                backgroundColor: 'var(--bg-surface)',
+                                borderColor: 'var(--border-hairline)',
+                                color: 'var(--accent-info)',
+                              }}
+                            >
+                              {t('traders.switchWatch')}
+                            </button>
+                          ) : null}
                         </div>
                       </div>
+                    ))}
 
-                      {onJumpToDelivery ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onJumpToDelivery(d.symbol, d.open_time, d.trader_name);
-                            onClose();
-                          }}
-                          className="kairos-btn flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-sans text-[10px]"
-                          style={{
-                            backgroundColor: 'var(--bg-surface)',
-                            borderColor: 'var(--border-hairline)',
-                            color: 'var(--accent-brand)',
-                          }}
+                    {mergedDeliveries.length === 0 && mergedPositions.length === 0 ? (
+                      loadingRecords ? (
+                        <TraderRowSkeleton count={5} />
+                      ) : (
+                        <div
+                          className="py-10 text-center text-[12px]"
+                          style={{ color: 'var(--text-muted)' }}
                         >
-                          <Crosshair className="h-2.5 w-2.5" />
-                          <span>{t('traders.jumpTrain')}</span>
-                        </button>
-                      ) : onSwitchSymbol ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onSwitchSymbol(d.symbol);
-                            onClose();
-                          }}
-                          className="kairos-btn rounded-[4px] border px-1.5 py-0.5 font-sans text-[10px]"
-                          style={{
-                            backgroundColor: 'var(--bg-surface)',
-                            borderColor: 'var(--border-hairline)',
-                            color: 'var(--accent-info)',
-                          }}
+                          {t('traders.noDeliveries')}
+                        </div>
+                      )
+                    ) : (
+                      visibleDeliveries.map((d) => (
+                        <div
+                          key={d.id}
+                          className="kairos-list-item kairos-row flex items-center justify-between gap-2 px-2.5 py-1.5 font-mono tabular-nums"
+                          style={{ borderColor: 'var(--border-hairline)' }}
                         >
-                          {t('traders.switchWatch')}
-                        </button>
-                      ) : null}
-                    </div>
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: d.colorVar }}
+                              />
+                              <span
+                                className="font-sans font-medium"
+                                style={{ color: 'var(--text-primary)' }}
+                              >
+                                {d.trader_name}
+                              </span>
+                              <span
+                                className="rounded px-1 py-0.5 text-[9px] font-semibold"
+                                style={{
+                                  backgroundColor:
+                                    d.side === 'long'
+                                      ? 'var(--candle-bull-soft)'
+                                      : 'var(--candle-bear-soft)',
+                                  color:
+                                    d.side === 'long' ? 'var(--candle-bull)' : 'var(--candle-bear)',
+                                }}
+                              >
+                                {d.side === 'long' ? 'L' : 'S'}
+                                {d.leverage > 0 ? ` ${Math.round(d.leverage)}x` : ''}
+                              </span>
+                              <span style={{ color: 'var(--text-primary)' }}>
+                                {stripQuote(d.symbol)}
+                              </span>
+                              <span style={{ color: 'var(--text-muted)' }}>
+                                {fmtStampShort(d.open_time)}
+                              </span>
+                            </div>
+                            <div style={{ color: 'var(--text-secondary)' }}>
+                              {fmtPrice(d.entry_price)}
+                              {d.exit_price > 0 ? ` -> ${fmtPrice(d.exit_price)}` : ''}
+                            </div>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-2">
+                            <div className="text-right">
+                              <div
+                                className="font-semibold"
+                                style={{
+                                  color:
+                                    d.realized_pnl > 0
+                                      ? 'var(--pnl-pos)'
+                                      : d.realized_pnl < 0
+                                        ? 'var(--pnl-neg)'
+                                        : 'var(--text-secondary)',
+                                }}
+                              >
+                                {fmtUsd(d.realized_pnl, true)} ({d.roi_pct >= 0 ? '+' : ''}
+                                {d.roi_pct.toFixed(1)}%)
+                              </div>
+                            </div>
+
+                            {onJumpToDelivery ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onJumpToDelivery(d.symbol, d.open_time, d.trader_name);
+                                  onClose();
+                                }}
+                                className="kairos-btn flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-sans text-[10px]"
+                                style={{
+                                  backgroundColor: 'var(--bg-surface)',
+                                  borderColor: 'var(--border-hairline)',
+                                  color: 'var(--accent-brand)',
+                                }}
+                              >
+                                <Crosshair className="h-2.5 w-2.5" />
+                                <span>{t('traders.jumpTrain')}</span>
+                              </button>
+                            ) : onSwitchSymbol ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  onSwitchSymbol(d.symbol);
+                                  onClose();
+                                }}
+                                className="kairos-btn rounded-[4px] border px-1.5 py-0.5 font-sans text-[10px]"
+                                style={{
+                                  backgroundColor: 'var(--bg-surface)',
+                                  borderColor: 'var(--border-hairline)',
+                                  color: 'var(--accent-info)',
+                                }}
+                              >
+                                {t('traders.switchWatch')}
+                              </button>
+                            ) : null}
+                          </div>
+                        </div>
+                      ))
+                    )}
                   </div>
-                ))
-              )}
-            </div>
-            <PaginationBar
-              page={safePage}
-              pageSize={pageSize}
-              totalItems={combinedItems.length}
-              onChangePage={setDeliveryPage}
-            />
-            </>
-            );
-          })()}
+                  <PaginationBar
+                    page={safePage}
+                    pageSize={pageSize}
+                    totalItems={combinedItems.length}
+                    onChangePage={setDeliveryPage}
+                  />
+                </>
+              );
+            })()
+          )}
         </div>
       )}
     </ModalShell>

@@ -203,10 +203,13 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
 
   const dragCleanupRef = useRef<(() => void) | null>(null);
 
-  useEffect(() => () => {
-    dragCleanupRef.current?.();
-    dragCleanupRef.current = null;
-  }, []);
+  useEffect(
+    () => () => {
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+    },
+    [],
+  );
 
   const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
@@ -299,7 +302,10 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
               {position.leverage}x · {formatTrancheCount(position.tranches)}/3
             </span>
           ) : (
-            <span className="truncate text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+            <span
+              className="truncate text-[11px] font-semibold"
+              style={{ color: 'var(--text-primary)' }}
+            >
               {t('train.dock.title')}
             </span>
           )}
@@ -363,7 +369,11 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
             className="grid h-5 w-5 place-items-center rounded-[4px] transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-muted)' }}
           >
-            {collapsed ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+            {collapsed ? (
+              <ChevronUp className="h-3.5 w-3.5" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5" />
+            )}
           </button>
         </div>
       </div>
@@ -439,8 +449,16 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
 
               {/* Margin & Leverage Inputs */}
               <div className="grid grid-cols-[1fr_70px] gap-1.5">
-                <label className="flex items-center gap-1 rounded-[5px] border px-2 py-1" style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}>
-                  <span className="shrink-0 text-[9.5px]" style={{ color: 'var(--text-muted)' }}>$</span>
+                <label
+                  className="flex items-center gap-1 rounded-[5px] border px-2 py-1"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-hairline)',
+                  }}
+                >
+                  <span className="shrink-0 text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                    $
+                  </span>
                   <input
                     type="number"
                     min={0}
@@ -452,7 +470,13 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                     style={{ color: 'var(--text-primary)' }}
                   />
                 </label>
-                <label className="flex items-center gap-0.5 rounded-[5px] border px-2 py-1" style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}>
+                <label
+                  className="flex items-center gap-0.5 rounded-[5px] border px-2 py-1"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-hairline)',
+                  }}
+                >
                   <input
                     type="number"
                     min={1}
@@ -464,14 +488,21 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                     className="w-full bg-transparent text-right font-mono text-[11px] tabular-nums outline-none"
                     style={{ color: 'var(--text-primary)' }}
                   />
-                  <span className="shrink-0 font-mono text-[9.5px]" style={{ color: 'var(--text-muted)' }}>x</span>
+                  <span
+                    className="shrink-0 font-mono text-[9.5px]"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    x
+                  </span>
                 </label>
               </div>
               <div
                 className="flex items-center justify-between font-mono text-[9.5px] tabular-nums"
                 style={{ color: 'var(--text-muted)' }}
               >
-                <span>{t('train.notional')} {fmtUsd(notional)}</span>
+                <span>
+                  {t('train.notional')} {fmtUsd(notional)}
+                </span>
                 <span>{markPrice > 0 ? fmtPrice(markPrice) : '--'}</span>
               </div>
             </>
@@ -496,9 +527,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
               >
                 <Crosshair className="h-2.5 w-2.5 shrink-0" />
                 <span className="font-sans font-medium">SL</span>
-                <span className="truncate">
-                  {slInput ? slInput : t('train.dock.clickToSet')}
-                </span>
+                <span className="truncate">{slInput ? slInput : t('train.dock.clickToSet')}</span>
               </button>
               {slInput ? (
                 <button
@@ -530,7 +559,9 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
               >
                 <span>{fmtPctPoints(slDistPct)}</span>
                 {slEstPnlUsd != null ? <span>· {fmtUsd(slEstPnlUsd, true)}</span> : null}
-                {slIsWide ? <span className="font-sans font-medium">{t('train.slWideHint')}</span> : null}
+                {slIsWide ? (
+                  <span className="font-sans font-medium">{t('train.slWideHint')}</span>
+                ) : null}
               </div>
             ) : null}
 
@@ -548,9 +579,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
               >
                 <Crosshair className="h-2.5 w-2.5 shrink-0" />
                 <span className="font-sans font-medium">TP</span>
-                <span className="truncate">
-                  {tpInput ? tpInput : t('train.dock.clickToSetTp')}
-                </span>
+                <span className="truncate">{tpInput ? tpInput : t('train.dock.clickToSetTp')}</span>
               </button>
               {tpInput ? (
                 <button

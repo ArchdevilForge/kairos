@@ -105,8 +105,7 @@ export function isTrustedUiUrl(candidateUrl, trustedTarget, platform = process.p
       return false;
     }
     return (
-      normalizeFsPath(candidatePath, platform) ===
-      normalizeFsPath(trustedTarget.filePath, platform)
+      normalizeFsPath(candidatePath, platform) === normalizeFsPath(trustedTarget.filePath, platform)
     );
   }
 
@@ -121,7 +120,11 @@ export function isTrustedIpcEvent(
   event,
   { mainWindow, trustedTarget, platform = process.platform },
 ) {
-  if (!event || !mainWindow || (typeof mainWindow.isDestroyed === 'function' && mainWindow.isDestroyed())) {
+  if (
+    !event ||
+    !mainWindow ||
+    (typeof mainWindow.isDestroyed === 'function' && mainWindow.isDestroyed())
+  ) {
     return false;
   }
 

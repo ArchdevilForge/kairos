@@ -14,15 +14,9 @@ export function normalizeReplayStepBars(raw: unknown): StepBarOption {
   return 1;
 }
 
-export function loadReplayStepBars(
-  storage?: Pick<Storage, 'getItem'> | null,
-): StepBarOption {
+export function loadReplayStepBars(storage?: Pick<Storage, 'getItem'> | null): StepBarOption {
   const store =
-    storage !== undefined
-      ? storage
-      : typeof window !== 'undefined'
-        ? window.localStorage
-        : null;
+    storage !== undefined ? storage : typeof window !== 'undefined' ? window.localStorage : null;
   if (!store) return 1;
   try {
     return normalizeReplayStepBars(store.getItem(REPLAY_STEP_BARS_STORAGE_KEY));
@@ -37,11 +31,7 @@ export function saveReplayStepBars(
 ): StepBarOption {
   const normalized = normalizeReplayStepBars(value);
   const store =
-    storage !== undefined
-      ? storage
-      : typeof window !== 'undefined'
-        ? window.localStorage
-        : null;
+    storage !== undefined ? storage : typeof window !== 'undefined' ? window.localStorage : null;
   if (store) {
     try {
       store.setItem(REPLAY_STEP_BARS_STORAGE_KEY, String(normalized));

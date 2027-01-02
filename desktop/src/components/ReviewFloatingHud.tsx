@@ -1,6 +1,10 @@
 import { Activity, X } from 'lucide-react';
 import { useI18n } from '../i18n';
-import type { BtcCycleSnapshot, CursorAccountSnapshot, DailyAnchorSnapshot } from '../utils/reviewCampaigns';
+import type {
+  BtcCycleSnapshot,
+  CursorAccountSnapshot,
+  DailyAnchorSnapshot,
+} from '../utils/reviewCampaigns';
 import { fmtPctPoints, fmtPrice, fmtUsd } from '../utils/format';
 
 export interface ReviewFloatingHudProps {
@@ -13,7 +17,13 @@ export interface ReviewFloatingHudProps {
   btcCycle?: BtcCycleSnapshot | null;
 }
 
-function buildSparkPath(values: readonly number[], width: number, height: number, minVal: number, maxVal: number): string {
+function buildSparkPath(
+  values: readonly number[],
+  width: number,
+  height: number,
+  minVal: number,
+  maxVal: number,
+): string {
   const span = Math.max(maxVal - minVal, 1e-9);
   const parts: string[] = [];
   let started = false;
@@ -48,16 +58,10 @@ export function ReviewFloatingHud({
         : 'var(--pnl-pos)';
 
   const minSpark = dailyAnchor
-    ? Math.min(
-        ...dailyAnchor.closes,
-        ...dailyAnchor.ema20.filter((x) => Number.isFinite(x)),
-      )
+    ? Math.min(...dailyAnchor.closes, ...dailyAnchor.ema20.filter((x) => Number.isFinite(x)))
     : 0;
   const maxSpark = dailyAnchor
-    ? Math.max(
-        ...dailyAnchor.closes,
-        ...dailyAnchor.ema20.filter((x) => Number.isFinite(x)),
-      )
+    ? Math.max(...dailyAnchor.closes, ...dailyAnchor.ema20.filter((x) => Number.isFinite(x)))
     : 1;
 
   return (
@@ -134,13 +138,20 @@ export function ReviewFloatingHud({
       <div className="mt-1.5 font-mono text-[9.5px] tabular-nums">
         {account.primaryOpen ? (
           <div className="flex items-center justify-between gap-1">
-            <span style={{ color: account.primaryOpen.side === 'long' ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}>
-              {account.primaryOpen.side === 'long' ? 'L' : 'S'} {Math.round(account.primaryOpen.leverage)}x ·{' '}
+            <span
+              style={{
+                color: account.primaryOpen.side === 'long' ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+              }}
+            >
+              {account.primaryOpen.side === 'long' ? 'L' : 'S'}{' '}
+              {Math.round(account.primaryOpen.leverage)}x ·{' '}
               {fmtPrice(account.primaryOpen.entryPrice)}
             </span>
             <span
               className="font-semibold"
-              style={{ color: account.primaryOpen.pnlUsd >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
+              style={{
+                color: account.primaryOpen.pnlUsd >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+              }}
             >
               {fmtUsd(account.primaryOpen.pnlUsd, true)}
             </span>
@@ -152,7 +163,9 @@ export function ReviewFloatingHud({
             </span>
             <span
               className="font-semibold"
-              style={{ color: account.lastClosed.realizedPnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
+              style={{
+                color: account.lastClosed.realizedPnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+              }}
             >
               {fmtUsd(account.lastClosed.realizedPnl, true)}
             </span>
@@ -164,10 +177,7 @@ export function ReviewFloatingHud({
 
       {/* Mini Daily EMA20 + RSI14 Anchor */}
       {dailyAnchor ? (
-        <div
-          className="mt-1.5 border-t pt-1.5"
-          style={{ borderColor: 'var(--border-hairline)' }}
-        >
+        <div className="mt-1.5 border-t pt-1.5" style={{ borderColor: 'var(--border-hairline)' }}>
           <div className="mb-0.5 flex items-center justify-between text-[9px]">
             <span style={{ color: 'var(--text-muted)' }}>{t('review.hud.dailyEma')}</span>
             <span

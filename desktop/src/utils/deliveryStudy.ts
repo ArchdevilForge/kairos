@@ -81,8 +81,7 @@ export function computeDeliveryMetrics(
     ? ((delivery.exit_price - delivery.entry_price) / delivery.entry_price) * 100 * dirSign
     : null;
 
-  const holdDurationSec =
-    closeSec > openSec && openSec > 0 ? closeSec - openSec : 0;
+  const holdDurationSec = closeSec > openSec && openSec > 0 ? closeSec - openSec : 0;
 
   const midpointTs =
     holdDurationSec > 0
@@ -93,11 +92,8 @@ export function computeDeliveryMetrics(
   const equivMargin = plan.unitMargin;
   const equivNotional5x = plan.unitNotional5x;
   const equivPnl5x =
-    priceMovePct != null && equivNotional5x > 0
-      ? equivNotional5x * (priceMovePct / 100)
-      : null;
-  const equivRoe5xPct =
-    priceMovePct != null ? priceMovePct * DEFAULT_LEVERAGE : null;
+    priceMovePct != null && equivNotional5x > 0 ? equivNotional5x * (priceMovePct / 100) : null;
+  const equivRoe5xPct = priceMovePct != null ? priceMovePct * DEFAULT_LEVERAGE : null;
 
   return {
     priceMovePct,
@@ -123,8 +119,7 @@ export interface DeliveryPositionSize {
 export function computeDeliveryPositionSize(
   delivery: Pick<TraderDelivery, 'entry_price' | 'leverage' | 'size' | 'margin'>,
 ): DeliveryPositionSize {
-  const lev =
-    Number.isFinite(delivery.leverage) && delivery.leverage > 0 ? delivery.leverage : 0;
+  const lev = Number.isFinite(delivery.leverage) && delivery.leverage > 0 ? delivery.leverage : 0;
   const rawMargin =
     Number.isFinite(delivery.margin) && delivery.margin > 0 ? delivery.margin : null;
   const rawNotionalFromSize =
@@ -171,7 +166,9 @@ export function isMultiFillAggregated(
   }
   const dir = delivery.side === 'short' ? -1 : 1;
   const implied = (delivery.exit_price - delivery.entry_price) * delivery.size * dir;
-  return Math.abs(implied - delivery.realized_pnl) / Math.max(Math.abs(delivery.realized_pnl), 1) > 0.05;
+  return (
+    Math.abs(implied - delivery.realized_pnl) / Math.max(Math.abs(delivery.realized_pnl), 1) > 0.05
+  );
 }
 
 /**
@@ -243,12 +240,7 @@ export function computeDeliveryExcursions(
       // Strictly exclude pre-entry bars (end <= openSec) and post-exit bars (start >= closeSec).
       if (b.time + step <= openSec || b.time >= closeSec) continue;
     }
-    if (
-      !Number.isFinite(b.high) ||
-      !Number.isFinite(b.low) ||
-      b.high <= 0 ||
-      b.low <= 0
-    ) {
+    if (!Number.isFinite(b.high) || !Number.isFinite(b.low) || b.high <= 0 || b.low <= 0) {
       continue;
     }
     if (step > 60 && (b.time < openSec || b.time + step > closeSec)) {

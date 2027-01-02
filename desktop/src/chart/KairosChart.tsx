@@ -1,12 +1,4 @@
-import {
-  memo,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useDisplayPrefs, type DisplayPrefs } from '../utils/displayPrefs';
 import {
@@ -283,11 +275,7 @@ interface PinTooltipInfo {
   items: string[];
 }
 
-function snapTimestampToBars(
-  bars: readonly Bar[],
-  tsSec: number,
-  tfSec = 60,
-): number | null {
+function snapTimestampToBars(bars: readonly Bar[], tsSec: number, tfSec = 60): number | null {
   if (bars.length === 0 || !Number.isFinite(tsSec) || tsSec <= 0) return null;
   const step = Number.isFinite(tfSec) && tfSec > 0 ? tfSec : 60;
   if (tsSec < bars[0].time - step || tsSec > bars[bars.length - 1].time + step) {
@@ -526,7 +514,10 @@ function buildChartMarkers(
     if (openSnapped != null) {
       if (!td.suppressMarker && !suppressTraderDeliveryMarkers) {
         if (td.compactReplayBadge) {
-          const openColor = resolveThemeColor(td.side === 'long' ? 'var(--candle-bull)' : 'var(--candle-bear)', theme);
+          const openColor = resolveThemeColor(
+            td.side === 'long' ? 'var(--candle-bull)' : 'var(--candle-bear)',
+            theme,
+          );
           pushCompactMarker(
             openSnapped,
             td.side === 'long' ? 'belowBar' : 'aboveBar',
@@ -556,7 +547,10 @@ function buildChartMarkers(
         const pnlSign = td.realizedPnl >= 0 ? '+' : '';
         if (!td.suppressMarker && !suppressTraderDeliveryMarkers) {
           if (td.compactReplayBadge) {
-            const closeColor = resolveThemeColor(td.realizedPnl >= 0 ? 'var(--candle-bull)' : 'var(--candle-bear)', theme);
+            const closeColor = resolveThemeColor(
+              td.realizedPnl >= 0 ? 'var(--candle-bull)' : 'var(--candle-bear)',
+              theme,
+            );
             pushCompactMarker(
               closeSnapped,
               td.side === 'long' ? 'aboveBar' : 'belowBar',
@@ -660,9 +654,7 @@ function toChartOptions(
       priceFormatter: (price: number) =>
         overrides?.priceFormatter ? overrides.priceFormatter(price) : fmtPrice(price),
       timeFormatter: (time: Time) =>
-        overrides?.timeFormatter
-          ? overrides.timeFormatter(time)
-          : fmtChartCrosshairUtc8(time),
+        overrides?.timeFormatter ? overrides.timeFormatter(time) : fmtChartCrosshairUtc8(time),
     },
   };
 }
@@ -816,17 +808,14 @@ const KairosChart = memo(function KairosChart({
   drawModeRef.current = drawMode;
   const onDrawModeChangeRef = useRef(onDrawModeChange);
   onDrawModeChangeRef.current = onDrawModeChange;
-  const setDrawMode = useCallback(
-    (next: DrawMode | ((prev: DrawMode) => DrawMode)) => {
-      if (isControlledDrawModeRef.current) {
-        const resolved = typeof next === 'function' ? next(drawModeRef.current) : next;
-        onDrawModeChangeRef.current?.(resolved);
-      } else {
-        setLocalDrawMode(next);
-      }
-    },
-    [],
-  );
+  const setDrawMode = useCallback((next: DrawMode | ((prev: DrawMode) => DrawMode)) => {
+    if (isControlledDrawModeRef.current) {
+      const resolved = typeof next === 'function' ? next(drawModeRef.current) : next;
+      onDrawModeChangeRef.current?.(resolved);
+    } else {
+      setLocalDrawMode(next);
+    }
+  }, []);
 
   const [rulerHintKey, setRulerHintKey] = useState<
     'chart.hintRulerStep2' | 'chart.hintShapeStep2' | null
@@ -1076,8 +1065,7 @@ const KairosChart = memo(function KairosChart({
       const x0 = tsApi.logicalToCoordinate(baseIdx as Logical);
       const x1 = tsApi.logicalToCoordinate((baseIdx + 1) as Logical);
       const stepPx = x0 != null && x1 != null && x1 !== x0 ? x1 - x0 : 8;
-      const exactLogical =
-        x0 != null && stepPx > 0 ? baseIdx + (x - x0) / stepPx : Number(nearLog);
+      const exactLogical = x0 != null && stepPx > 0 ? baseIdx + (x - x0) / stepPx : Number(nearLog);
 
       let outLogical = exactLogical;
       let outX = x;
@@ -1156,8 +1144,7 @@ const KairosChart = memo(function KairosChart({
     const currentTheme = themeRef.current;
     const plotWidth =
       bundle.chart.timeScale().width() || Math.max(1, width - RIGHT_PRICE_SCALE_MIN_WIDTH);
-    const pane0Height =
-      bundle.chart.panes()[0]?.getHeight?.() ?? height;
+    const pane0Height = bundle.chart.panes()[0]?.getHeight?.() ?? height;
 
     ctx.save();
     ctx.beginPath();
@@ -1171,9 +1158,7 @@ const KairosChart = memo(function KairosChart({
 
     for (const drawing of drawingsRef.current) {
       const isEditingThis = activeEdit != null && activeEdit.drawing.id === drawing.id;
-      const spec = isEditingThis
-        ? { ...drawing, points: activeEdit.previewPoints }
-        : drawing;
+      const spec = isEditingThis ? { ...drawing, points: activeEdit.previewPoints } : drawing;
       const visualState: DrawingVisualState =
         isEditingThis || drawing.id === selId
           ? 'selected'
@@ -1218,7 +1203,9 @@ const KairosChart = memo(function KairosChart({
         pane0Height,
         {
           kind: 'hline',
-          points: [{ time: Number(hoverPreviewRef.current.time), price: hoverPreviewRef.current.price }],
+          points: [
+            { time: Number(hoverPreviewRef.current.time), price: hoverPreviewRef.current.price },
+          ],
         },
         mapDrawingPoint,
         priceToY,
@@ -1515,10 +1502,10 @@ const KairosChart = memo(function KairosChart({
       const entry = entries[0];
       const nextW = entry
         ? Math.floor(entry.contentRect.width)
-        : containerRef.current?.clientWidth ?? 0;
+        : (containerRef.current?.clientWidth ?? 0);
       const nextH = entry
         ? Math.floor(entry.contentRect.height)
-        : containerRef.current?.clientHeight ?? 0;
+        : (containerRef.current?.clientHeight ?? 0);
       if (nextW <= 0 || nextH <= 0 || (nextW === lastW && nextH === lastH)) return;
       lastW = nextW;
       lastH = nextH;
@@ -1840,7 +1827,12 @@ const KairosChart = memo(function KairosChart({
         }
         didInitViewRef.current = true;
         followEndRef.current = true;
-      } else if (!isPrepend && followLatest && followEndRef.current && bars.length > prevLenRef.current) {
+      } else if (
+        !isPrepend &&
+        followLatest &&
+        followEndRef.current &&
+        bars.length > prevLenRef.current
+      ) {
         try {
           bundle.chart.timeScale().scrollToRealTime();
         } catch {
@@ -1905,8 +1897,7 @@ const KairosChart = memo(function KairosChart({
   const smcBarKey = `${bars.length}|${bars[0]?.time ?? 0}|${bars[bars.length - 1]?.time ?? 0}|${bars.length >= 2 ? bars[bars.length - 2].close : 0}`;
 
   // Update markers: suppress tiny unboxed lightweight-charts text when Canvas overlay draws boxed pills.
-  const suppressTraderDeliveryMarkers =
-    tradeSegment != null || backgroundTrades.length > 0;
+  const suppressTraderDeliveryMarkers = tradeSegment != null || backgroundTrades.length > 0;
   useEffect(() => {
     const bundle = bundleRef.current;
     if (!bundle || !markerBarKey) return;
@@ -1936,15 +1927,25 @@ const KairosChart = memo(function KairosChart({
     setPinTooltip((prev) => {
       if (!prev) return null;
       const nextItems = notesByTime.get(prev.timeSec);
-      return nextItems && nextItems.length > 0
-        ? { timeSec: prev.timeSec, items: nextItems }
-        : null;
+      return nextItems && nextItems.length > 0 ? { timeSec: prev.timeSec, items: nextItems } : null;
     });
-  }, [markerBarKey, anomalies, notices, fills, ticketSignalAt, timeAnnotations, traderDeliveries, suppressTraderDeliveryMarkers, theme, t, chartEpoch]);
+  }, [
+    markerBarKey,
+    anomalies,
+    notices,
+    fills,
+    ticketSignalAt,
+    timeAnnotations,
+    traderDeliveries,
+    suppressTraderDeliveryMarkers,
+    theme,
+    t,
+    chartEpoch,
+  ]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: smcBarKey encodes bars identity and length to avoid recomputing SMC on identical snapshots
   const smcOverlay = useMemo(
     () => (smcOpen && smcBarKey ? computeSmcOverlay(bars) : null),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [smcOpen, smcBarKey],
   );
 
@@ -2034,8 +2035,7 @@ const KairosChart = memo(function KairosChart({
       direction,
       firstBarTime: bars[0]?.time ?? null,
       lastBarTime: bars[bars.length - 1]?.time ?? null,
-      backgroundSegments:
-        snappedBackgroundSegments.length > 0 ? snappedBackgroundSegments : null,
+      backgroundSegments: snappedBackgroundSegments.length > 0 ? snappedBackgroundSegments : null,
       hoveredBackgroundTradeId: hoveredBgTradeIdRef.current,
       tradeSegment:
         entryBarTime != null && tradeSegment
@@ -2406,7 +2406,12 @@ const KairosChart = memo(function KairosChart({
       if (!isActiveInteraction) {
         const target = e.target as Node | null;
         if (!target || !el.contains(target)) {
-          if (hoveredHitRef.current || magnetRingRef.current || hoverPreviewRef.current || pickHoverRef.current) {
+          if (
+            hoveredHitRef.current ||
+            magnetRingRef.current ||
+            hoverPreviewRef.current ||
+            pickHoverRef.current
+          ) {
             hoveredHitRef.current = null;
             magnetRingRef.current = null;
             hoverPreviewRef.current = null;
@@ -2809,7 +2814,12 @@ const KairosChart = memo(function KairosChart({
         !cursorDragRef.current &&
         !quickRulerActiveRef.current
       ) {
-        if (hoveredHitRef.current || magnetRingRef.current || hoverPreviewRef.current || pickHoverRef.current) {
+        if (
+          hoveredHitRef.current ||
+          magnetRingRef.current ||
+          hoverPreviewRef.current ||
+          pickHoverRef.current
+        ) {
           hoveredHitRef.current = null;
           magnetRingRef.current = null;
           hoverPreviewRef.current = null;
@@ -2821,11 +2831,7 @@ const KairosChart = memo(function KairosChart({
     };
 
     const onContextMenu = (e: MouseEvent) => {
-      if (
-        drawModeRef.current !== 'none' ||
-        rulerCornerRef.current ||
-        rulerResultRef.current
-      ) {
+      if (drawModeRef.current !== 'none' || rulerCornerRef.current || rulerResultRef.current) {
         e.preventDefault();
         clearTransientRuler();
         setDrawMode('none');
@@ -2864,7 +2870,12 @@ const KairosChart = memo(function KairosChart({
       const bundle = bundleRef.current;
       if (!lp || !el || !bundle) return;
       const mode = drawModeRef.current;
-      if (mode === 'none' && !quickRulerActiveRef.current && !editDragRef.current && !dragLineRef.current) {
+      if (
+        mode === 'none' &&
+        !quickRulerActiveRef.current &&
+        !editDragRef.current &&
+        !dragLineRef.current
+      ) {
         if (magnetRingRef.current) {
           magnetRingRef.current = null;
           paintOverlayRef.current();
@@ -3013,10 +3024,7 @@ const KairosChart = memo(function KairosChart({
     const spaceBelow = window.innerHeight - rect.bottom - margin;
     const spaceAbove = rect.top - margin;
     const openUp = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
-    const maxHeight = Math.max(
-      96,
-      Math.min(240, openUp ? spaceAbove - 4 : spaceBelow - 4),
-    );
+    const maxHeight = Math.max(96, Math.min(240, openUp ? spaceAbove - 4 : spaceBelow - 4));
     const actualHeight = Math.min(estimatedHeight, maxHeight);
     const top = openUp
       ? Math.max(margin, rect.top - actualHeight - 6)
@@ -3077,14 +3085,16 @@ const KairosChart = memo(function KairosChart({
     [availableTimeframes],
   );
 
-  const extraDrawTools = useMemo<
-    Array<{ mode: DrawMode; label: string; icon: ReactNode }>
-  >(
+  const extraDrawTools = useMemo<Array<{ mode: DrawMode; label: string; icon: ReactNode }>>(
     () => [
       { mode: 'trend', label: t('chart.toolTrend'), icon: <TrendingUp className="h-3.5 w-3.5" /> },
       { mode: 'ray', label: t('chart.toolRay'), icon: <ArrowUpRight className="h-3.5 w-3.5" /> },
       { mode: 'region', label: t('chart.toolRegion'), icon: <Square className="h-3.5 w-3.5" /> },
-      { mode: 'fib', label: t('chart.toolFib'), icon: <SlidersHorizontal className="h-3.5 w-3.5" /> },
+      {
+        mode: 'fib',
+        label: t('chart.toolFib'),
+        icon: <SlidersHorizontal className="h-3.5 w-3.5" />,
+      },
     ],
     [loading, t],
   );
@@ -3253,11 +3263,7 @@ const KairosChart = memo(function KairosChart({
                     color: playing ? 'var(--accent-brand)' : 'var(--text-primary)',
                   }}
                 >
-                  {playing ? (
-                    <Pause className="h-3.5 w-3.5" />
-                  ) : (
-                    <Play className="h-3.5 w-3.5" />
-                  )}
+                  {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
                 </button>
               ) : null}
               <button
@@ -3379,13 +3385,9 @@ const KairosChart = memo(function KairosChart({
               className="kairos-btn flex items-center gap-0.5 rounded-[5px] border px-1 py-1"
               style={{
                 backgroundColor:
-                  isExtraDrawActive || drawMenuOpen
-                    ? 'var(--accent-brand-soft)'
-                    : 'transparent',
+                  isExtraDrawActive || drawMenuOpen ? 'var(--accent-brand-soft)' : 'transparent',
                 borderColor:
-                  isExtraDrawActive || drawMenuOpen
-                    ? 'var(--accent-brand)'
-                    : 'transparent',
+                  isExtraDrawActive || drawMenuOpen ? 'var(--accent-brand)' : 'transparent',
                 color:
                   isExtraDrawActive || drawMenuOpen
                     ? 'var(--accent-brand-text)'
@@ -3483,11 +3485,7 @@ const KairosChart = memo(function KairosChart({
             </ToolButton>
           ) : null}
           {onClosePane ? (
-            <ToolButton
-              active={false}
-              title={t('chart.closePaneTitle')}
-              onClick={onClosePane}
-            >
+            <ToolButton active={false} title={t('chart.closePaneTitle')} onClick={onClosePane}>
               <X className="h-3.5 w-3.5" />
             </ToolButton>
           ) : null}
@@ -3498,7 +3496,11 @@ const KairosChart = memo(function KairosChart({
       <div className="relative min-h-0 flex-1">
         {loading || loadingMore ? (
           <div className="kairos-progress-track pointer-events-none absolute top-0 right-0 left-0 z-[6]">
-            <div className={loading ? 'kairos-progress-bar' : 'kairos-progress-bar kairos-progress-bar-info'} />
+            <div
+              className={
+                loading ? 'kairos-progress-bar' : 'kairos-progress-bar kairos-progress-bar-info'
+              }
+            />
           </div>
         ) : null}
         <div ref={containerRef} className="absolute inset-0" />
