@@ -190,9 +190,7 @@ func setDefaults(v *viper.Viper) {
 	})
 
 	v.SetDefault("storage", map[string]any{
-		"databasePath":            "~/.local/share/kairos/kairos.db",
-		"watchHintRetentionHours": 24.0,
-		"watchHintScoreBoost":     0.5,
+		"databasePath": "~/.local/share/kairos/kairos.db",
 	})
 
 	v.SetDefault("riskGate", map[string]any{

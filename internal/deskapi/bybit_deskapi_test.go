@@ -202,10 +202,12 @@ func TestBybitStockPerpBarsBootstrapAndStatsBySymbol(t *testing.T) {
 	}
 
 	// 5. WS subscribe resolves cold-start alias (NVIDIA/USDT:USDT -> NVDA/USDT:USDT, AMD -> AMDSTOCK/USDT:USDT).
-	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/ws?token=tok"
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/ws"
 	wsCtx, wsCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer wsCancel()
-	wsConn, _, err := websocket.Dial(wsCtx, wsURL, nil)
+	wsConn, _, err := websocket.Dial(wsCtx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": []string{"Bearer tok"}},
+	})
 	if err != nil {
 		t.Fatalf("ws dial: %v", err)
 	}

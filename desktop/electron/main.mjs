@@ -8,7 +8,9 @@ import {
   dialog,
   ipcMain,
   nativeImage,
+  net,
   powerMonitor,
+  protocol,
   session,
   shell,
 } from 'electron';
@@ -17,7 +19,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   DEFAULT_MAX_LOG_BYTES,
   DEFAULT_MAX_LOG_FILES,
@@ -26,11 +28,13 @@ import {
   redactSensitive,
 } from './diagnostics.mjs';
 import {
+  APP_PROTOCOL_SCHEME,
   attachNavigationGuards,
   configureSessionPermissions,
   createTrustedUiTarget,
   isTrustedIpcEvent,
   isTrustedUiUrl,
+  resolveAppAssetPath,
   validateNotifyPayload,
 } from './security.mjs';
 import { createDaemonSupervisor } from './supervisor.mjs';
@@ -55,6 +59,19 @@ if (process.platform === 'linux') {
   app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
   app.commandLine.appendSwitch('enable-features', 'WaylandWindowDecorations');
 }
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: APP_PROTOCOL_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+]);
 
 let mainWindow = null;
 let tray = null;
@@ -383,12 +400,25 @@ function startDaemon() {
   const gen = ++daemonGeneration;
   logHost('INFO', `Spawning kairosd (bin=${binPath}, config=${cfgPath}, gen=${gen})`);
 
+  const spawnEnv = { ...process.env };
+  if (trustedUiTarget.mode === 'dev' && trustedUiTarget.origin) {
+    const existing = (spawnEnv.KAIROS_DESK_ALLOWED_ORIGINS || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!existing.includes(trustedUiTarget.origin)) {
+      existing.push(trustedUiTarget.origin);
+    }
+    spawnEnv.KAIROS_DESK_ALLOWED_ORIGINS = existing.join(',');
+  }
+
   return new Promise((resolve, reject) => {
     const proc = spawn(
       binPath,
       ['--desk-listen', '127.0.0.1:0', '--config', cfgPath],
       {
         cwd: REPO_ROOT,
+        env: spawnEnv,
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     );
@@ -549,11 +579,12 @@ function connectDaemonNotifications() {
   }
   if (wsClient || isQuitting) return;
 
-  const sep = deskConfig.wsUrl.includes('?') ? '&' : '?';
-  const url = `${deskConfig.wsUrl}${sep}token=${encodeURIComponent(deskConfig.token)}`;
-
   try {
-    const ws = new WebSocket(url);
+    const ws = new WebSocket(deskConfig.wsUrl, {
+      headers: {
+        Authorization: `Bearer ${deskConfig.token}`,
+      },
+    });
     wsClient = ws;
 
     ws.onopen = () => {
@@ -738,11 +769,7 @@ function createMainWindow() {
     }
   });
 
-  if (trustedUiTarget.mode === 'dev' && trustedUiTarget.url) {
-    mainWindow.loadURL(trustedUiTarget.url);
-  } else {
-    mainWindow.loadFile(trustedUiTarget.filePath);
-  }
+  mainWindow.loadURL(trustedUiTarget.url);
 }
 
 function createTray() {
@@ -944,6 +971,13 @@ if (!singleLock) {
 
   app.whenReady().then(async () => {
     configureSessionPermissions(session.defaultSession);
+    session.defaultSession.protocol.handle(APP_PROTOCOL_SCHEME, (request) => {
+      const filePath = resolveAppAssetPath(request.url, trustedUiTarget.distDir);
+      if (!filePath || !fs.existsSync(filePath)) {
+        return new Response('Not Found', { status: 404 });
+      }
+      return net.fetch(pathToFileURL(filePath).href);
+    });
     ensureLogger();
     logHost('INFO', `Kairos Desktop starting (v${app.getVersion()}, ${process.platform}/${process.arch})`);
 
