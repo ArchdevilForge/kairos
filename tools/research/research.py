@@ -1,10 +1,11 @@
+#!/usr/bin/env python3
 """JSONL → DuckDB research layer.
 
 数据流: raw JSONL(source of truth) → DuckDB(derived research layer)。
-生产系统不直接依赖本层;本层只读消费 ../../data/inbound 聚合事件 + journal JSONL。
+生产系统不直接依赖本层;本层只读消费 bus/out 聚合事件 + journal JSONL。
 
 用法:
-  python research.py load --events ../../data/inbound --journal ../../data/trading-journal.jsonl --db research.duckdb
+  python research.py load --events ../bus/out --journal ../../data/trading-journal.jsonl --db research.duckdb
   python research.py report --db research.duckdb
   python research.py sql "SELECT event_type, count(*) FROM events GROUP BY 1" --db research.duckdb
 """
@@ -79,7 +80,7 @@ def report(db, which=None):
         try:
             for row in con.execute(q).fetchall():
                 print("  ", row)
-        except duckdb.Error as e:
+        except Exception as e:
             print("  ERR:", e)
     con.close()
 
@@ -121,7 +122,7 @@ def main():
     ap = argparse.ArgumentParser(description="kairos research layer (JSONL → DuckDB)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p_load = sub.add_parser("load")
-    p_load.add_argument("--events", help="../../data/inbound 目录或单个 JSONL")
+    p_load.add_argument("--events", help="bus/out 目录或单个 JSONL")
     p_load.add_argument("--journal", help="trading-journal.jsonl 路径")
     p_load.add_argument("--db", default="research.duckdb")
     p_rep = sub.add_parser("report")
