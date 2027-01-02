@@ -84,14 +84,18 @@ func BuildRows(j *storage.Journal) ([]TicketRow, error) {
 	if j == nil {
 		return nil, nil
 	}
-	tickets, err := j.ListTickets("")
+	snap, err := j.Snapshot()
 	if err != nil {
 		return nil, err
 	}
-	out := make([]TicketRow, 0, len(tickets))
-	for _, t := range tickets {
+	outcomeIdx := make(map[string]int, len(snap.Outcomes))
+	for i := range snap.Outcomes {
+		outcomeIdx[snap.Outcomes[i].TicketID] = i
+	}
+	out := make([]TicketRow, 0, len(snap.Tickets))
+	for _, t := range snap.Tickets {
 		row := TicketRow{Ticket: t}
-		if d, ok, _ := j.GetDecision(t.ID); ok {
+		if d, ok := snap.Decisions[t.ID]; ok {
 			row.Decision = d.Decision
 			dCopy := d
 			row.DecisionRecord = &dCopy
@@ -107,8 +111,8 @@ func BuildRows(j *storage.Journal) ([]TicketRow, error) {
 				row.Decision = types.DecisionMissed
 			}
 		}
-		if o, ok, _ := j.GetOutcome(t.ID); ok {
-			row.Outcome = o
+		if idx, ok := outcomeIdx[t.ID]; ok {
+			row.Outcome = snap.Outcomes[idx]
 			row.HasOut = true
 		}
 		out = append(out, row)

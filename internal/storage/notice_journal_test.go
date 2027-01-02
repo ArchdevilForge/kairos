@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"encoding/json"
 	"os"
 	"testing"
 	"time"
@@ -163,5 +164,131 @@ func TestNoticeJournal_LastAcceptedEventWindow(t *testing.T) {
 	// Only a suppressed candidate inside the window must report "not found".
 	if _, found, err := nj.LastAcceptedEvent("SOL/USDT:USDT", "price_velocity", base.Add(4*time.Minute), base.Add(6*time.Minute)); err != nil || found {
 		t.Fatalf("suppressed record must not dedup: found=%v err=%v", found, err)
+	}
+}
+
+func TestNoticeJournal_IncrementalAppendTailReadAndRebuild(t *testing.T) {
+	dir := t.TempDir()
+	nj, err := NewNoticeJournal(types.StorageConfig{DatabasePath: dir + "/kairos.db"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
+	n1 := types.Notice{
+		NoticeID:       "ntc-1",
+		CreatedAt:      base,
+		Symbol:         "BTC/USDT:USDT",
+		TriggerFacts:   types.NoticeTriggerFacts{EventType: "volume_spike", Dimensions: []string{"vol"}},
+		Scenes:         []types.NoticeSceneDetail{{Flag: types.ScenePoint1Breakout, Summary: "breakout"}},
+		DeliveryStatus: types.NoticeStatusSent,
+	}
+	if err := nj.SaveNotice(n1); err != nil {
+		t.Fatal(err)
+	}
+	if err := nj.SaveFeedback(types.NoticeFeedback{
+		NoticeID: "ntc-1", Action: types.NoticeFeedbackSeen, RecordedAt: base.Add(time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := nj.GetNotice("ntc-1"); err != nil || got == nil || got.NoticeID != "ntc-1" {
+		t.Fatalf("GetNotice: got=%+v err=%v", got, err)
+	}
+	if fb, err := nj.GetFeedback("ntc-1"); err != nil || fb == nil || fb.Action != types.NoticeFeedbackSeen {
+		t.Fatalf("GetFeedback: fb=%+v err=%v", fb, err)
+	}
+	if nj.cursor.fullRebuilds != 0 || nj.cursor.tailReads != 0 {
+		t.Fatalf("expected 0 rebuilds and 0 tailReads after in-process appends, got rebuilds=%d tail=%d",
+			nj.cursor.fullRebuilds, nj.cursor.tailReads)
+	}
+
+	// Defensive copy isolation.
+	got1, _ := nj.GetNotice("ntc-1")
+	got1.TriggerFacts.Dimensions[0] = "MUTATED"
+	got1.Scenes[0].Summary = "MUTATED"
+	list, _ := nj.ListNotices()
+	list[0].TriggerFacts.Dimensions[0] = "MUTATED2"
+	got2, _ := nj.GetNotice("ntc-1")
+	if got2.TriggerFacts.Dimensions[0] != "vol" || got2.Scenes[0].Summary != "breakout" {
+		t.Fatalf("notice internal state mutated: %+v", got2)
+	}
+	st1, _ := nj.BudgetStats("BTC/USDT:USDT", base.Add(time.Hour), 24*time.Hour)
+	st1.SuppressedByReason["fake"] = 99
+	st2, _ := nj.BudgetStats("BTC/USDT:USDT", base.Add(time.Hour), 24*time.Hour)
+	if st2.SuppressedByReason["fake"] != 0 {
+		t.Fatalf("BudgetStats map mutated internal state: %+v", st2.SuppressedByReason)
+	}
+
+	// External append via separate FD triggers tail read.
+	nExt := types.Notice{
+		SchemaVersion:  types.NoticeSchemaVersion,
+		NoticeID:       "ntc-ext",
+		CreatedAt:      base.Add(-5 * time.Minute), // out-of-order to test re-sort
+		Symbol:         "ETH/USDT:USDT",
+		TriggerFacts:   types.NoticeTriggerFacts{EventType: "price_velocity"},
+		DeliveryStatus: types.NoticeStatusDryRun,
+		Disclaimer:     types.NoticeDisclaimerLine,
+	}
+	rawPayload, _ := json.Marshal(nExt)
+	rawLine, _ := json.Marshal(journalLine{Kind: NoticeJournalKindNotice, ID: nExt.NoticeID, At: nExt.CreatedAt, Payload: rawPayload})
+	f, err := os.OpenFile(nj.Path(), os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write(append(rawLine, '\n')); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	_ = f.Close()
+
+	list, err = nj.ListNotices()
+	if err != nil || len(list) != 2 {
+		t.Fatalf("ListNotices after external append: len=%d err=%v", len(list), err)
+	}
+	if list[0].NoticeID != "ntc-ext" || list[1].NoticeID != "ntc-1" {
+		t.Fatalf("expected chronological order [ntc-ext, ntc-1], got [%s, %s]", list[0].NoticeID, list[1].NoticeID)
+	}
+	if nj.cursor.tailReads != 1 || nj.cursor.fullRebuilds != 0 {
+		t.Fatalf("expected 1 tailRead and 0 fullRebuilds, got tail=%d rebuilds=%d",
+			nj.cursor.tailReads, nj.cursor.fullRebuilds)
+	}
+
+	// Overwrite existing NoticeID to suppressed and verify BudgetStats updates.
+	n1.DeliveryStatus = types.NoticeStatusSuppressed
+	n1.SuppressReason = types.NoticeSuppressInsideBox
+	if err := nj.SaveNotice(n1); err != nil {
+		t.Fatal(err)
+	}
+	st3, err := nj.BudgetStats("BTC/USDT:USDT", base.Add(time.Hour), 24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st3.SentTotal != 0 || st3.SuppressedTotal != 1 || st3.AcceptedTotal != 1 {
+		t.Fatalf("unexpected stats after overwrite: %+v", st3)
+	}
+
+	// Replace file inode externally -> triggers full rebuild.
+	repPayload, _ := json.Marshal(types.Notice{
+		SchemaVersion:  types.NoticeSchemaVersion,
+		NoticeID:       "ntc-rep",
+		CreatedAt:      base,
+		Symbol:         "SOL/USDT:USDT",
+		TriggerFacts:   types.NoticeTriggerFacts{EventType: "volume_spike"},
+		DeliveryStatus: types.NoticeStatusSent,
+		Disclaimer:     types.NoticeDisclaimerLine,
+	})
+	repLine, _ := json.Marshal(journalLine{Kind: NoticeJournalKindNotice, ID: "ntc-rep", At: base, Payload: repPayload})
+	tmpPath := dir + "/replace-notice.jsonl"
+	if err := os.WriteFile(tmpPath, append(repLine, '\n'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(tmpPath, nj.Path()); err != nil {
+		t.Fatal(err)
+	}
+	gotRep, err := nj.GetNotice("ntc-rep")
+	if err != nil || gotRep == nil {
+		t.Fatalf("expected ntc-rep after replace: got=%+v err=%v", gotRep, err)
+	}
+	if nj.cursor.fullRebuilds != 1 {
+		t.Fatalf("expected 1 fullRebuild after replace, got %d", nj.cursor.fullRebuilds)
 	}
 }

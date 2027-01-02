@@ -8,6 +8,7 @@ import (
 	"github.com/ArchdevilForge/kairos/internal/cache"
 	"github.com/ArchdevilForge/kairos/internal/decision"
 	"github.com/ArchdevilForge/kairos/internal/storage"
+	"github.com/ArchdevilForge/kairos/internal/types"
 )
 
 func (s *Server) buildTicketBundlesAndGateHealth(
@@ -25,55 +26,77 @@ func (s *Server) buildTicketBundlesAndGateHealth(
 		return []TicketBundle{}, health
 	}
 
-	tickets, err := j.ListTickets("")
+	snap, err := j.Snapshot()
 	if err != nil {
 		return []TicketBundle{}, health
 	}
-	decisions, _ := j.ListDecisions()
-	outcomes, _ := j.ListOutcomes()
-	annotations, _ := j.ListAnnotations()
+	tickets := snap.Tickets
+	decisions := snap.Decisions
+	outcomes := snap.Outcomes
+	annotations := snap.Annotations
 
-	outcomeByID := make(map[string]storage.CounterfactualOutcome, len(outcomes))
-	for _, o := range outcomes {
-		outcomeByID[o.TicketID] = o
-	}
-	annsByID := make(map[string][]storage.GateAnnotation)
-	for _, a := range annotations {
-		annsByID[a.TicketID] = append(annsByID[a.TicketID], a)
-	}
-	tradeByTicket := make(map[string]cache.SyncedTrade)
-	for _, st := range syncedTrades {
-		if st.LinkedTicketID != "" {
-			tradeByTicket[st.LinkedTicketID] = st
+	outcomeIdx := make(map[string]int, len(outcomes))
+	outcomesBySymbol := make(map[string][]storage.CounterfactualOutcome)
+	for i := range outcomes {
+		o := outcomes[i]
+		outcomeIdx[o.TicketID] = i
+		if o.Decision == types.DecisionAccepted && o.Finalized {
+			outcomesBySymbol[o.Symbol] = append(outcomesBySymbol[o.Symbol], o)
 		}
 	}
-	fillsByTrade := groupFillsByTrade(fills)
+	var annsByID map[string][]storage.GateAnnotation
+	if len(annotations) > 0 {
+		annsByID = make(map[string][]storage.GateAnnotation, len(annotations))
+		for _, a := range annotations {
+			annsByID[a.TicketID] = append(annsByID[a.TicketID], a)
+		}
+	}
+	var tradeByTicket map[string]cache.SyncedTrade
+	var fillsByTrade map[string][]cache.TradeFill
+	var tradeBuf []cache.SyncedTrade
+	if len(syncedTrades) > 0 {
+		tradeByTicket = make(map[string]cache.SyncedTrade, len(syncedTrades))
+		tradeBuf = make([]cache.SyncedTrade, 0, len(syncedTrades))
+		for _, st := range syncedTrades {
+			if st.LinkedTicketID != "" {
+				tradeByTicket[st.LinkedTicketID] = st
+			}
+		}
+		if len(fills) > 0 {
+			fillsByTrade = groupFillsByTrade(fills)
+		}
+	}
 
-	symSet := make(map[string]struct{})
-	bundles := make([]TicketBundle, 0, len(tickets))
-	for _, t := range tickets {
+	decBuf := make([]types.DecisionRecord, 0, len(decisions))
+	symSet := make(map[string]struct{}, len(outcomesBySymbol))
+	bundles := make([]TicketBundle, len(tickets))
+	for i := range tickets {
+		t := tickets[i]
 		symSet[t.Symbol] = struct{}{}
-		b := TicketBundle{
-			Ticket:      t,
-			Annotations: annsByID[t.ID],
+		b := &bundles[i]
+		b.Ticket = t
+		if annsByID != nil {
+			b.Annotations = annsByID[t.ID]
 		}
 		if b.Annotations == nil {
 			b.Annotations = []storage.GateAnnotation{}
 		}
 		if d, ok := decisions[t.ID]; ok {
-			dCopy := d
-			b.Decision = &dCopy
+			decBuf = append(decBuf, d)
+			b.Decision = &decBuf[len(decBuf)-1]
 		}
-		if o, ok := outcomeByID[t.ID]; ok {
-			oCopy := o
-			b.Outcome = &oCopy
+		if idx, ok := outcomeIdx[t.ID]; ok {
+			b.Outcome = &outcomes[idx]
 		}
-		if st, ok := tradeByTicket[t.ID]; ok {
-			stCopy := st
-			b.LinkedTrade = &stCopy
-			b.Fills = fillsByTrade[st.ID]
+		if tradeByTicket != nil {
+			if st, ok := tradeByTicket[t.ID]; ok {
+				tradeBuf = append(tradeBuf, st)
+				b.LinkedTrade = &tradeBuf[len(tradeBuf)-1]
+				if fillsByTrade != nil {
+					b.Fills = fillsByTrade[st.ID]
+				}
+			}
 		}
-		bundles = append(bundles, b)
 	}
 
 	cooldownDur := time.Duration(gcfg.CooldownMinutes) * time.Minute
@@ -86,7 +109,11 @@ func (s *Server) buildTicketBundlesAndGateHealth(
 	}
 	sort.Strings(syms)
 	for _, sym := range syms {
-		cdStats := storage.SameSymbolCooldownStatsFromOutcomes(outcomes, sym, now)
+		symOutcomes := outcomesBySymbol[sym]
+		if len(symOutcomes) == 0 {
+			continue
+		}
+		cdStats := storage.SameSymbolCooldownStatsFromOutcomes(symOutcomes, sym, now)
 		if cdStats.ConsecutiveStops24h >= 2 || cdStats.CumulativeTrialLoss24hR <= -1.5 {
 			stillIn24h := cdStats.LastLossAt.IsZero() || now.Sub(cdStats.LastLossAt) < 24*time.Hour
 			if stillIn24h {
@@ -105,9 +132,7 @@ func (s *Server) buildTicketBundlesAndGateHealth(
 			}
 		}
 	}
-	if rel, err := j.RelapseHistoryStats("", "", now, time.Hour, 10); err == nil {
-		health.ConsecutiveStops24h = rel.GlobalConsecutiveStops
-	}
+	health.ConsecutiveStops24h = storage.GlobalConsecutiveStopsFromData(tickets, outcomes, now)
 
 	return bundles, health
 }
