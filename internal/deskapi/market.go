@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ArchdevilForge/kairos/internal/cache"
 	"github.com/ArchdevilForge/kairos/internal/exchange"
 	"github.com/ArchdevilForge/kairos/internal/types"
 )
@@ -130,7 +131,6 @@ func (s *Server) handleMarketBars(w http.ResponseWriter, r *http.Request) {
 		Stale:        stale,
 		MarketCycle:  mktCycle,
 		SymbolCycle:  symCycle,
-		Box:          nil,
 		Metrics:      []exchange.MetricsPoint{},
 	})
 }
@@ -175,7 +175,7 @@ func (s *Server) isAccountSymbol(ctx context.Context, exName, sym string) bool {
 	if s.cache == nil || sym == "" {
 		return false
 	}
-	if trades, err := s.cache.ListSyncedTradesForExchange(ctx, exName, sym); err == nil && len(trades) > 0 {
+	if trades, err := s.cache.ListSyncedTradesForExchange(ctx, exName, sym, cache.SyncedTradeQuery{Limit: 1}); err == nil && len(trades) > 0 {
 		return true
 	}
 	if positions, err := s.cache.ListOpenPositionsForExchange(ctx, exName); err == nil {

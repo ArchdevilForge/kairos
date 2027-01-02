@@ -299,3 +299,59 @@ export function configureSessionPermissions(targetSession) {
   });
   targetSession.setPermissionCheckHandler(() => false);
 }
+
+/**
+ * Builds the HTTP Content-Security-Policy header value for the Electron shell.
+ * Relaxes script-src only when explicitly requested for a trusted local Vite dev server.
+ */
+export function buildContentSecurityPolicy({ allowInlineScript = false } = {}) {
+  const scriptSrc = allowInlineScript ? "script-src 'self' 'unsafe-inline'" : "script-src 'self'";
+  return [
+    "default-src 'self'",
+    scriptSrc,
+    "object-src 'none'",
+    "base-uri 'self'",
+    "frame-ancestors 'none'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' data: https://fonts.gstatic.com",
+    "connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:* http://[::1]:* ws://[::1]:*",
+    "img-src 'self' data: blob:",
+  ].join('; ') + ';';
+}
+
+function isDevServerResponseUrl(rawUrl, trustedTarget) {
+  if (!trustedTarget || trustedTarget.mode !== 'dev' || !trustedTarget.origin) {
+    return false;
+  }
+  if (typeof rawUrl !== 'string' || !rawUrl) {
+    return false;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.origin === trustedTarget.origin;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Attaches an HTTP Content-Security-Policy response header (including frame-ancestors 'none')
+ * to all session responses via webRequest.onHeadersReceived.
+ */
+export function configureSessionCsp(targetSession, trustedTarget) {
+  if (!targetSession?.webRequest?.onHeadersReceived) return;
+  targetSession.webRequest.onHeadersReceived((details, callback) => {
+    const allowInlineScript = isDevServerResponseUrl(details?.url, trustedTarget);
+    const csp = buildContentSecurityPolicy({ allowInlineScript });
+    const nextHeaders = {};
+    const existingHeaders = details?.responseHeaders || {};
+    for (const [key, value] of Object.entries(existingHeaders)) {
+      if (key.toLowerCase() === 'content-security-policy') {
+        continue;
+      }
+      nextHeaders[key] = value;
+    }
+    nextHeaders['Content-Security-Policy'] = [csp];
+    callback({ responseHeaders: nextHeaders });
+  });
+}

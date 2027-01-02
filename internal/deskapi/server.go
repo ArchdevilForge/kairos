@@ -686,9 +686,9 @@ func (s *Server) appendAccountSymbols(
 			appendSym(pos.Symbol)
 		}
 	}
-	if syncedTrades, err := s.cache.ListSyncedTradesForExchange(ctx, exName, ""); err == nil {
-		for _, st := range syncedTrades {
-			appendSym(st.Symbol)
+	if tradeSyms, err := s.cache.ListSyncedTradeSymbolsForExchange(ctx, exName); err == nil {
+		for _, sym := range tradeSyms {
+			appendSym(sym)
 		}
 	}
 	return availableSymbols, catalog
@@ -846,12 +846,67 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
+const (
+	defaultBootstrapTradesLimit = 200
+	maxBootstrapTradesLimit     = 2000
+	defaultBootstrapFillsLimit  = 500
+	maxBootstrapFillsLimit      = 5000
+)
+
+func parseHistoryCursor(raw string) (int64, string) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, ""
+	}
+	left, right, _ := strings.Cut(raw, ":")
+	ts, err := strconv.ParseInt(strings.TrimSpace(left), 10, 64)
+	if err != nil || ts <= 0 {
+		return 0, ""
+	}
+	return ts, strings.TrimSpace(right)
+}
+
+func formatHistoryCursor(timeMs int64, id string) string {
+	if timeMs <= 0 {
+		return ""
+	}
+	if id == "" {
+		return strconv.FormatInt(timeMs, 10)
+	}
+	return strconv.FormatInt(timeMs, 10) + ":" + id
+}
+
+func parsePositiveInt64(raw string) int64 {
+	v, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	if err != nil || v <= 0 {
+		return 0
+	}
+	return v
+}
+
 func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	now := time.Now()
 	cfg := s.activeConfig()
 	gcfg := decision.BehaviorGateConfigFrom(cfg.RiskGate)
 	loc := decision.ResolveLocation(gcfg.Timezone)
+
+	q := r.URL.Query()
+	tradesLimitRaw := q.Get("trades_limit")
+	if tradesLimitRaw == "" {
+		tradesLimitRaw = q.Get("limit")
+	}
+	tradesLimit := parseLimit(tradesLimitRaw, defaultBootstrapTradesLimit, maxBootstrapTradesLimit)
+	fillsLimit := parseLimit(q.Get("fills_limit"), defaultBootstrapFillsLimit, maxBootstrapFillsLimit)
+
+	tradesCursorRaw := q.Get("trades_cursor")
+	if tradesCursorRaw == "" {
+		tradesCursorRaw = q.Get("cursor")
+	}
+	tradeBeforeMs, tradeBeforeID := parseHistoryCursor(tradesCursorRaw)
+	fillBeforeMs, fillBeforeID := parseHistoryCursor(q.Get("fills_cursor"))
+	sinceMs := parsePositiveInt64(q.Get("since_ms"))
+	untilMs := parsePositiveInt64(q.Get("until_ms"))
 
 	symbols := s.trackedSymbols(ctx)
 	exName := s.activeExchange()
@@ -918,24 +973,140 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	syncedTrades := []cache.SyncedTrade{}
 	openPositions := []cache.OpenPosition{}
 	allFills := []cache.TradeFill{}
+	var tradesPage, fillsPage *HistoryPageMeta
 	acctEx := s.activeAccountExchange()
 	if s.cache != nil {
-		if st, err := s.cache.ListSyncedTradesForExchange(ctx, acctEx, ""); err == nil {
+		if st, err := s.cache.ListSyncedTradesForExchange(ctx, acctEx, "", cache.SyncedTradeQuery{
+			MinEntryTimeMs: sinceMs,
+			MaxEntryTimeMs: untilMs,
+			BeforeTimeMs:   tradeBeforeMs,
+			BeforeID:       tradeBeforeID,
+			Limit:          tradesLimit + 1,
+		}); err == nil {
+			hasMore := len(st) > tradesLimit
+			if hasMore {
+				st = st[:tradesLimit]
+			}
 			syncedTrades = st
+			nextCur := ""
+			if hasMore && len(syncedTrades) > 0 {
+				last := syncedTrades[len(syncedTrades)-1]
+				nextCur = formatHistoryCursor(last.EntryTimeMs, last.ID)
+			}
+			tradesPage = &HistoryPageMeta{
+				Limit:      tradesLimit,
+				Returned:   len(syncedTrades),
+				HasMore:    hasMore,
+				NextCursor: nextCur,
+			}
 		}
 		if op, err := s.cache.ListOpenPositionsForExchange(ctx, acctEx); err == nil {
 			openPositions = op
 		}
-		if fl, err := s.cache.ListTradeFillsForExchange(ctx, acctEx, "", 0); err == nil {
+		if fl, err := s.cache.ListTradeFillsForExchange(ctx, acctEx, "", untilMs, cache.TradeFillQuery{
+			MinTimeMs:    sinceMs,
+			MaxTimeMs:    untilMs,
+			BeforeTimeMs: fillBeforeMs,
+			BeforeFillID: fillBeforeID,
+			Limit:        fillsLimit + 1,
+			NewestFirst:  true,
+		}); err == nil {
+			hasMore := len(fl) > fillsLimit
+			if hasMore {
+				fl = fl[len(fl)-fillsLimit:]
+			}
 			allFills = fl
+			nextCur := ""
+			if hasMore && len(allFills) > 0 {
+				oldest := allFills[0]
+				nextCur = formatHistoryCursor(oldest.TimeMs, oldest.FillID)
+			}
+			fillsPage = &HistoryPageMeta{
+				Limit:      fillsLimit,
+				Returned:   len(allFills),
+				HasMore:    hasMore,
+				NextCursor: nextCur,
+			}
 		}
 	}
 
-	bundles, gateHealth := s.buildTicketBundlesAndGateHealth(now, gcfg, syncedTrades, allFills)
+	// Ensure open positions and linked journal tickets remain enriched even when
+	// closed trade/fill history is paginated.
+	enrichTrades := syncedTrades
+	enrichFills := allFills
+	if s.cache != nil {
+		seenTradeID := make(map[string]struct{}, len(syncedTrades))
+		seenLinkedTicket := make(map[string]struct{}, len(syncedTrades))
+		for _, st := range syncedTrades {
+			seenTradeID[st.ID] = struct{}{}
+			if st.LinkedTicketID != "" {
+				seenLinkedTicket[st.LinkedTicketID] = struct{}{}
+			}
+		}
+		var extraTrades []cache.SyncedTrade
+		if len(openPositions) > 0 {
+			if openTrades, err := s.cache.ListOpenSyncedTradesForExchange(ctx, acctEx); err == nil {
+				for _, st := range openTrades {
+					if _, ok := seenTradeID[st.ID]; !ok {
+						seenTradeID[st.ID] = struct{}{}
+						if st.LinkedTicketID != "" {
+							seenLinkedTicket[st.LinkedTicketID] = struct{}{}
+						}
+						extraTrades = append(extraTrades, st)
+					}
+				}
+			}
+		}
+		if j := s.journal(); j != nil {
+			if tickets, err := j.ListTickets(""); err == nil && len(tickets) > 0 {
+				missingTicketIDs := make([]string, 0)
+				for _, t := range tickets {
+					if _, ok := seenLinkedTicket[t.ID]; !ok {
+						missingTicketIDs = append(missingTicketIDs, t.ID)
+					}
+				}
+				if len(missingTicketIDs) > 0 {
+					if linked, err := s.cache.ListSyncedTradesByLinkedTicketsForExchange(ctx, acctEx, missingTicketIDs); err == nil {
+						for _, st := range linked {
+							if _, ok := seenTradeID[st.ID]; !ok {
+								seenTradeID[st.ID] = struct{}{}
+								extraTrades = append(extraTrades, st)
+							}
+						}
+					}
+				}
+			}
+		}
+		if len(extraTrades) > 0 {
+			enrichTrades = make([]cache.SyncedTrade, 0, len(syncedTrades)+len(extraTrades))
+			enrichTrades = append(enrichTrades, syncedTrades...)
+			enrichTrades = append(enrichTrades, extraTrades...)
 
-	// Unplanned trades = synced trades with no linked_ticket_id.
+			extraTradeIDs := make([]string, 0, len(extraTrades))
+			for _, st := range extraTrades {
+				extraTradeIDs = append(extraTradeIDs, st.ID)
+			}
+			if extraFills, err := s.cache.ListTradeFillsByTradeIDsForExchange(ctx, acctEx, extraTradeIDs); err == nil && len(extraFills) > 0 {
+				seenFillID := make(map[string]struct{}, len(allFills))
+				for _, f := range allFills {
+					seenFillID[f.FillID] = struct{}{}
+				}
+				enrichFills = append([]cache.TradeFill(nil), allFills...)
+				for _, f := range extraFills {
+					if _, ok := seenFillID[f.FillID]; !ok {
+						seenFillID[f.FillID] = struct{}{}
+						enrichFills = append(enrichFills, f)
+					}
+				}
+			}
+		}
+	}
+
+	bundles, gateHealth := s.buildTicketBundlesAndGateHealth(now, gcfg, enrichTrades, enrichFills)
+
+	// Unplanned trades = bounded synced trades page with no linked_ticket_id.
 	unplanned := make([]cache.SyncedTrade, 0)
-	fillsByTrade := groupFillsByTrade(allFills)
+	fillsByTrade := groupFillsByTrade(enrichFills)
 	for _, st := range syncedTrades {
 		if st.LinkedTicketID != "" {
 			continue
@@ -945,9 +1116,9 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		unplanned = append(unplanned, stCopy)
 	}
 
-	// Enrich open positions with linked ticket.
+	// Enrich open positions with linked ticket (from recent + open synced trades).
 	openTradeTicketByKey := make(map[string]string)
-	for _, st := range syncedTrades {
+	for _, st := range enrichTrades {
 		if st.Status == "open" && st.LinkedTicketID != "" {
 			openTradeTicketByKey[st.Symbol+"|"+st.PositionSide] = st.LinkedTicketID
 		}
@@ -975,7 +1146,14 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	for _, pos := range openPositions {
 		appendAccountSym(pos.Symbol)
 	}
-	for _, st := range syncedTrades {
+	if s.cache != nil {
+		if tradeSyms, err := s.cache.ListSyncedTradeSymbolsForExchange(ctx, acctEx); err == nil {
+			for _, sym := range tradeSyms {
+				appendAccountSym(sym)
+			}
+		}
+	}
+	for _, st := range enrichTrades {
 		appendAccountSym(st.Symbol)
 	}
 
@@ -1040,6 +1218,8 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		OpenPositions:   openPositions,
 		Notices:         notices,
 		Anomalies:       anomalies,
+		TradesPage:      tradesPage,
+		FillsPage:       fillsPage,
 	}
 	writeJSON(w, http.StatusOK, payload)
 }
