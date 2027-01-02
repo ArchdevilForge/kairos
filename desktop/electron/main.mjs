@@ -4,12 +4,15 @@ import {
   Menu,
   Notification,
   Tray,
+  clipboard,
+  dialog,
   ipcMain,
   nativeImage,
   net,
   powerMonitor,
   protocol,
   session,
+  shell,
 } from 'electron';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -17,6 +20,13 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  DEFAULT_MAX_LOG_BYTES,
+  DEFAULT_MAX_LOG_FILES,
+  createRotatingLogger,
+  formatDiagnosticsReport,
+  redactSensitive,
+} from './diagnostics.mjs';
 import {
   APP_PROTOCOL_SCHEME,
   attachNavigationGuards,
@@ -28,6 +38,7 @@ import {
   isTrustedUiUrl,
   resolveAppAssetPath,
 } from './security.mjs';
+import { createDaemonSupervisor } from './supervisor.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -66,18 +77,114 @@ protocol.registerSchemesAsPrivileged([
 let mainWindow = null;
 let tray = null;
 let daemonProc = null;
+let daemonGeneration = 0;
+let daemonRestartTimer = null;
+let manualRestartInFlight = null;
 let tempBuiltBin = null;
 let isQuitting = false;
 let deskConfig = null;
 let wsClient = null;
 let wsReconnectTimer = null;
 let cleanupDone = false;
+let logger = null;
+const supervisor = createDaemonSupervisor({
+  maxRestarts: 3,
+  windowMs: 5 * 60 * 1000,
+  baseDelayMs: 1500,
+  maxDelayMs: 15_000,
+});
 let lastPulseState = '';
 let lastPulseDir = '';
 const notifiedIds = new Set();
 const anomalyCooldownByKey = new Map();
 const IN_PLAY_NOTIFY_COOLDOWN_MS = 15 * 60 * 1000;
 const LEGACY_ANOMALY_NOTIFY_COOLDOWN_MS = 10 * 60 * 1000;
+
+function ensureLogger() {
+  if (logger) return logger;
+  let logDir = path.join(os.tmpdir(), 'kairos-logs');
+  try {
+    logDir = app.getPath('logs');
+  } catch {
+    // Fallback before app ready or in constrained environments.
+  }
+  logger = createRotatingLogger({
+    logDir,
+    fileName: 'kairos-desktop.log',
+    maxBytes: DEFAULT_MAX_LOG_BYTES,
+    maxFiles: DEFAULT_MAX_LOG_FILES,
+  });
+  return logger;
+}
+
+function logHost(level, message) {
+  const activeLogger = ensureLogger();
+  activeLogger.write(level, 'electron', message);
+  const redacted = redactSensitive(message);
+  if (level === 'ERROR') {
+    console.error(`[kairos-desk] ${redacted}`);
+  } else if (level === 'WARN') {
+    console.warn(`[kairos-desk] ${redacted}`);
+  } else {
+    console.log(`[kairos-desk] ${redacted}`);
+  }
+}
+
+function buildDiagnosticsPayload(extraContext = '') {
+  const activeLogger = ensureLogger();
+  const status = supervisor.getStatus();
+  const report = formatDiagnosticsReport({
+    appVersion: app.getVersion(),
+    electronVersion: process.versions.electron,
+    nodeVersion: process.versions.node,
+    platform: process.platform,
+    arch: process.arch,
+    osRelease: os.release(),
+    configPath: resolveConfigPath(),
+    logPath: activeLogger.logPath,
+    daemonStatus: status,
+    recentLogs: activeLogger.readRecentLines(140),
+    extraContext,
+  });
+  return {
+    report,
+    logPath: activeLogger.logPath,
+    status,
+  };
+}
+
+function broadcastDaemonStatus(includeConfig = false) {
+  const payload = {
+    ...supervisor.getStatus(),
+    ...(includeConfig && deskConfig ? { config: deskConfig } : {}),
+  };
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('kairos:daemon-status', payload);
+  }
+  return payload;
+}
+
+function clearDaemonRestartTimer() {
+  if (daemonRestartTimer) {
+    clearTimeout(daemonRestartTimer);
+    daemonRestartTimer = null;
+  }
+}
+
+function disconnectDaemonNotifications() {
+  if (wsReconnectTimer) {
+    clearTimeout(wsReconnectTimer);
+    wsReconnectTimer = null;
+  }
+  if (wsClient) {
+    try {
+      wsClient.close();
+    } catch {
+      // ignore
+    }
+    wsClient = null;
+  }
+}
 
 function shortCoin(sym) {
   return String(sym || '')
@@ -232,12 +339,55 @@ function resolveKairosdBinary() {
   );
 }
 
+function scheduleSupervisedRestart({ code = null, signal = null, error = null } = {}) {
+  if (isQuitting) return;
+  clearDaemonRestartTimer();
+  const decision = supervisor.recordUnexpectedExit({ code, signal, error });
+  if (!decision.shouldRestart) {
+    logHost(
+      'ERROR',
+      `kairosd restart limit reached (${decision.status.restartCount}/${decision.status.maxRestarts} in 5m); supervision halted: ${decision.status.lastError || ''}`,
+    );
+    broadcastDaemonStatus(false);
+    return;
+  }
+
+  logHost(
+    'WARN',
+    `kairosd terminated unexpectedly (code=${code}, signal=${signal}); scheduling restart ${decision.status.restartCount}/${decision.status.maxRestarts} in ${decision.delayMs}ms`,
+  );
+  broadcastDaemonStatus(false);
+
+  daemonRestartTimer = setTimeout(async () => {
+    daemonRestartTimer = null;
+    if (isQuitting) return;
+    try {
+      const nextCfg = await startDaemon();
+      if (isQuitting) return;
+      deskConfig = nextCfg;
+      supervisor.markRunning({ isExternal: false });
+      logHost('INFO', `kairosd auto-restarted and ready at ${deskConfig.url}`);
+      disconnectDaemonNotifications();
+      connectDaemonNotifications();
+      broadcastDaemonStatus(true);
+    } catch (err) {
+      if (isQuitting) return;
+      const msg = err instanceof Error ? err.message : String(err);
+      logHost('ERROR', `kairosd auto-restart failed: ${msg}`);
+      scheduleSupervisedRestart({ error: msg });
+    }
+  }, decision.delayMs);
+}
+
 function startDaemon() {
+  const activeLogger = ensureLogger();
   if (process.env.KAIROS_DESK_URL && process.env.KAIROS_DESK_TOKEN) {
     const url = process.env.KAIROS_DESK_URL.replace(/\/+$/, '');
     const wsUrl =
       process.env.KAIROS_DESK_WS_URL ||
       `${url.replace(/^http/i, 'ws')}/api/v1/ws`;
+    supervisor.markRunning({ isExternal: true });
+    logHost('INFO', `Using external kairosd at ${url}`);
     return Promise.resolve({
       url,
       wsUrl,
@@ -245,8 +395,11 @@ function startDaemon() {
     });
   }
 
+  supervisor.markStarting({ isExternal: false });
   const binPath = resolveKairosdBinary();
   const cfgPath = resolveConfigPath();
+  const gen = ++daemonGeneration;
+  logHost('INFO', `Spawning kairosd (bin=${binPath}, config=${cfgPath}, gen=${gen})`);
 
   const spawnEnv = { ...process.env };
   if (trustedUiTarget.mode === 'dev' && trustedUiTarget.origin) {
@@ -276,6 +429,11 @@ function startDaemon() {
     const timeout = setTimeout(() => {
       if (!settled) {
         settled = true;
+        try {
+          proc.kill('SIGTERM');
+        } catch {
+          // ignore
+        }
         reject(new Error('Timed out waiting for KAIROSD_DESK_READY'));
       }
     }, 20_000);
@@ -289,6 +447,7 @@ function startDaemon() {
           const parsed = JSON.parse(raw);
           settled = true;
           clearTimeout(timeout);
+          activeLogger.info('kairosd', `KAIROSD_DESK_READY url=${parsed.url || ''}`);
           resolve({
             url: String(parsed.url || '').replace(/\/+$/, ''),
             wsUrl: String(parsed.ws_url || parsed.wsUrl || ''),
@@ -300,25 +459,81 @@ function startDaemon() {
           reject(new Error(`Invalid KAIROSD_DESK_READY JSON: ${err.message}`));
         }
       } else {
-        console.log(`[kairosd] ${line}`);
+        activeLogger.info('kairosd', line);
+        console.log(`[kairosd] ${redactSensitive(line)}`);
       }
     });
 
     proc.stderr.on('data', (chunk) => {
-      process.stderr.write(`[kairosd] ${chunk}`);
+      const text = chunk.toString('utf8');
+      activeLogger.error('kairosd', text);
+      process.stderr.write(`[kairosd] ${redactSensitive(text)}`);
+    });
+
+    proc.on('error', (err) => {
+      if (daemonProc === proc) {
+        daemonProc = null;
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      activeLogger.error('kairosd', `spawn error: ${msg}`);
+      if (!settled) {
+        settled = true;
+        clearTimeout(timeout);
+        reject(new Error(`Failed to spawn kairosd: ${msg}`));
+      } else if (!isQuitting && gen === daemonGeneration) {
+        scheduleSupervisedRestart({ error: msg });
+      }
     });
 
     proc.on('exit', (code, signal) => {
-      daemonProc = null;
+      if (daemonProc === proc) {
+        daemonProc = null;
+      }
+      activeLogger.warn('kairosd', `process exited (code=${code}, signal=${signal}, gen=${gen})`);
       if (!settled) {
         settled = true;
         clearTimeout(timeout);
         reject(new Error(`kairosd exited early (code=${code}, signal=${signal})`));
-      } else if (!isQuitting) {
-        console.error(`kairosd terminated unexpectedly (code=${code}, signal=${signal})`);
+      } else if (!isQuitting && gen === daemonGeneration) {
+        scheduleSupervisedRestart({ code, signal });
       }
     });
   });
+}
+
+async function manualRestartDaemon() {
+  if (manualRestartInFlight) return manualRestartInFlight;
+  manualRestartInFlight = (async () => {
+    logHost('INFO', 'Manual daemon restart requested');
+    clearDaemonRestartTimer();
+    daemonGeneration += 1;
+    await stopDaemonGracefully({ keepTempBin: true });
+    supervisor.resetWindow();
+    supervisor.markStarting({ isExternal: false });
+    broadcastDaemonStatus(false);
+
+    try {
+      const nextCfg = await startDaemon();
+      deskConfig = nextCfg;
+      supervisor.markRunning({
+        isExternal: Boolean(process.env.KAIROS_DESK_URL && process.env.KAIROS_DESK_TOKEN),
+      });
+      disconnectDaemonNotifications();
+      connectDaemonNotifications();
+      const status = broadcastDaemonStatus(true);
+      logHost('INFO', `Manual daemon restart succeeded at ${deskConfig.url}`);
+      return { ok: true, config: deskConfig, status };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      logHost('ERROR', `Manual daemon restart failed: ${msg}`);
+      supervisor.markHalted(msg);
+      const status = broadcastDaemonStatus(false);
+      return { ok: false, error: msg, status };
+    } finally {
+      manualRestartInFlight = null;
+    }
+  })();
+  return manualRestartInFlight;
 }
 
 async function callDaemon(pathname, method = 'POST') {
@@ -592,19 +807,9 @@ function createTray() {
   tray.on('double-click', () => showMainWindow());
 }
 
-async function stopDaemonGracefully() {
-  if (wsReconnectTimer) {
-    clearTimeout(wsReconnectTimer);
-    wsReconnectTimer = null;
-  }
-  if (wsClient) {
-    try {
-      wsClient.close();
-    } catch {
-      // ignore
-    }
-    wsClient = null;
-  }
+async function stopDaemonGracefully({ keepTempBin = false } = {}) {
+  clearDaemonRestartTimer();
+  disconnectDaemonNotifications();
   if (daemonProc) {
     const proc = daemonProc;
     daemonProc = null;
@@ -629,7 +834,7 @@ async function stopDaemonGracefully() {
       }
     });
   }
-  if (tempBuiltBin && fs.existsSync(tempBuiltBin)) {
+  if (!keepTempBin && tempBuiltBin && fs.existsSync(tempBuiltBin)) {
     try {
       fs.unlinkSync(tempBuiltBin);
     } catch {
@@ -652,6 +857,35 @@ ipcMain.handle('kairos:get-config', (event) => {
   }
   return deskConfig;
 });
+ipcMain.handle('kairos:get-daemon-status', (event) => {
+  if (!isTrustedIpcSender(event)) {
+    throw new Error('Untrusted IPC sender');
+  }
+  return supervisor.getStatus();
+});
+ipcMain.handle('kairos:restart-daemon', (event) => {
+  if (!isTrustedIpcSender(event)) {
+    throw new Error('Untrusted IPC sender');
+  }
+  return manualRestartDaemon();
+});
+ipcMain.handle('kairos:get-diagnostics', (event, extraContext) => {
+  if (!isTrustedIpcSender(event)) {
+    throw new Error('Untrusted IPC sender');
+  }
+  return buildDiagnosticsPayload(typeof extraContext === 'string' ? extraContext : '');
+});
+ipcMain.handle('kairos:open-external', async (event, rawUrl) => {
+  if (!isTrustedIpcSender(event)) {
+    throw new Error('Untrusted IPC sender');
+  }
+  const url = String(rawUrl || '');
+  if (!/^https:\/\/github\.com\/ArchdevilForge\/kairos(\/|$)/i.test(url)) {
+    return false;
+  }
+  await shell.openExternal(url);
+  return true;
+});
 ipcMain.on('kairos:set-zoom', (event, rawFactor) => {
   if (!isTrustedIpcSender(event)) return;
   const factor = Number(rawFactor);
@@ -661,6 +895,58 @@ ipcMain.on('kairos:set-zoom', (event, rawFactor) => {
     mainWindow.webContents.setZoomFactor(clamped);
   }
 });
+
+async function startDaemonWithRecoveryDialog() {
+  let copiedNotice = false;
+  for (;;) {
+    try {
+      const cfg = await startDaemon();
+      supervisor.markRunning({
+        isExternal: Boolean(process.env.KAIROS_DESK_URL && process.env.KAIROS_DESK_TOKEN),
+      });
+      logHost('INFO', `kairosd started and ready at ${cfg.url}`);
+      return cfg;
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      supervisor.markHalted(errMsg);
+      logHost('ERROR', `failed to start kairosd: ${errMsg}`);
+      const cfgPath = resolveConfigPath();
+      const detailParts = [
+        `Error: ${redactSensitive(errMsg)}`,
+        `Config: ${cfgPath}`,
+        `Log: ${ensureLogger().logPath}`,
+      ];
+      if (copiedNotice) {
+        detailParts.push('', 'Diagnostics copied to clipboard.');
+      }
+      const { response } = await dialog.showMessageBox({
+        type: 'error',
+        title: 'Kairos Failed to Start',
+        message: 'Unable to start the Kairos background daemon (kairosd).',
+        detail: detailParts.join('\n'),
+        buttons: ['Retry', 'Copy Diagnostics', 'Quit'],
+        defaultId: 0,
+        cancelId: 2,
+        noLink: true,
+      });
+
+      if (response === 0) {
+        copiedNotice = false;
+        logHost('INFO', 'User selected Retry from startup failure dialog');
+        continue;
+      }
+      if (response === 1) {
+        const diag = buildDiagnosticsPayload(`Startup failure: ${errMsg}`);
+        clipboard.writeText(diag.report);
+        copiedNotice = true;
+        logHost('INFO', 'User copied diagnostics from startup failure dialog');
+        continue;
+      }
+      logHost('INFO', 'User selected Quit from startup failure dialog');
+      return null;
+    }
+  }
+}
 
 app.on('web-contents-created', (_event, contents) => {
   attachNavigationGuards(contents, (url) => isTrustedUiUrl(url, trustedUiTarget));
@@ -689,11 +975,12 @@ if (!singleLock) {
         headers,
       });
     });
+    ensureLogger();
+    logHost('INFO', `Kairos Desktop starting (v${app.getVersion()}, ${process.platform}/${process.arch})`);
 
-    try {
-      deskConfig = await startDaemon();
-    } catch (err) {
-      console.error('[kairos-desk] failed to start kairosd:', err);
+    deskConfig = await startDaemonWithRecoveryDialog();
+    if (!deskConfig) {
+      isQuitting = true;
       app.exit(1);
       return;
     }
@@ -704,6 +991,7 @@ if (!singleLock) {
     connectDaemonNotifications();
 
     powerMonitor.on('resume', () => {
+      logHost('INFO', 'System resumed from sleep; notifying kairosd');
       void callDaemon('/api/v1/system/wake', 'POST');
     });
 
@@ -721,6 +1009,8 @@ if (!singleLock) {
     event.preventDefault();
     cleanupDone = true;
     isQuitting = true;
+    supervisor.markStopped();
+    logHost('INFO', 'Kairos Desktop shutting down');
     await stopDaemonGracefully();
     app.exit(0);
   });

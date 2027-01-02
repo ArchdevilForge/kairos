@@ -206,6 +206,7 @@ export interface ReviewTapeRailProps {
   deliveriesError: string | null;
   deliveriesHidden: boolean;
   onRefreshDeliveries: () => void;
+  onRetryTraders?: () => void;
   onOpenImport?: () => void;
   onDeleteImportedTrader?: (trader: TraderProfile) => void;
   isDeliveryCached: (delivery: TraderDelivery) => boolean;
@@ -240,6 +241,7 @@ export function ReviewTapeRail({
   deliveriesError,
   deliveriesHidden,
   onRefreshDeliveries,
+  onRetryTraders,
   onOpenImport,
   onDeleteImportedTrader,
   isDeliveryCached,
@@ -934,13 +936,48 @@ export function ReviewTapeRail({
                       </div>
                     ) : traders.length === 0 ? (
                       <div
-                        className="px-3 py-6 text-center text-[11px]"
-                        style={{ color: 'var(--text-muted)' }}
+                        className="flex flex-col items-center justify-center gap-2 px-3 py-6 text-center text-[11px]"
+                        style={{ color: tradersError ? 'var(--pnl-neg)' : 'var(--text-muted)' }}
                       >
-                        {tradersError ||
-                          (traderSourceFilter === 'imported'
-                            ? t('review.tape.importedEmptyHint')
-                            : t('review.tape.traderEmpty'))}
+                        <span>
+                          {tradersError ||
+                            (traderSourceFilter === 'imported'
+                              ? t('review.tape.importedEmptyHint')
+                              : t('review.tape.traderEmpty'))}
+                        </span>
+                        <div className="flex flex-wrap items-center justify-center gap-1.5">
+                          {onRetryTraders ? (
+                            <button
+                              type="button"
+                              onClick={onRetryTraders}
+                              className="kairos-btn rounded-[5px] border px-2 py-0.5 text-[10.5px] font-medium hover:bg-[var(--bg-hover)]"
+                              style={{
+                                backgroundColor: 'var(--bg-surface)',
+                                borderColor: 'var(--border-hairline)',
+                                color: 'var(--text-primary)',
+                              }}
+                            >
+                              {tradersError ? t('recovery.retry') : t('recovery.refresh')}
+                            </button>
+                          ) : null}
+                          {onOpenImport ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDropdownOpen(false);
+                                onOpenImport();
+                              }}
+                              className="kairos-btn rounded-[5px] border px-2 py-0.5 text-[10.5px] font-medium hover:bg-[var(--bg-hover)]"
+                              style={{
+                                backgroundColor: 'var(--bg-surface)',
+                                borderColor: 'var(--border-hairline)',
+                                color: 'var(--accent-brand-text)',
+                              }}
+                            >
+                              {t('recovery.importTrader')}
+                            </button>
+                          ) : null}
+                        </div>
                       </div>
                     ) : (
                       traders.map((tr) => {
@@ -1353,24 +1390,101 @@ export function ReviewTapeRail({
               <ListRowSkeleton count={6} />
             ) : deliveriesHidden ? (
               <div
-                className="px-3 py-10 text-center text-[11px]"
+                className="flex flex-col items-center justify-center gap-2.5 px-3 py-10 text-center text-[11px]"
                 style={{ color: 'var(--state-warn)' }}
               >
-                {t('review.tape.traderHidden')}
+                <span>{t('review.tape.traderHidden')}</span>
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setDropdownOpen(true)}
+                    className="kairos-btn rounded-[5px] border px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    {t('recovery.switchTrader')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onRefreshDeliveries}
+                    className="kairos-btn rounded-[5px] border px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    {t('recovery.refresh')}
+                  </button>
+                </div>
               </div>
             ) : deliveries.length === 0 ? (
               <div
-                className="px-3 py-10 text-center text-[11px]"
-                style={{ color: 'var(--text-muted)' }}
+                className="flex flex-col items-center justify-center gap-2.5 px-3 py-10 text-center text-[11px]"
+                style={{
+                  color: deliveriesError || tradersError ? 'var(--pnl-neg)' : 'var(--text-muted)',
+                }}
               >
-                {deliveriesError || tradersError || t('review.tape.deliveriesEmpty')}
+                <span>{deliveriesError || tradersError || t('review.tape.deliveriesEmpty')}</span>
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (tradersError && !deliveriesError && onRetryTraders) {
+                        onRetryTraders();
+                      } else {
+                        onRefreshDeliveries();
+                      }
+                    }}
+                    className="kairos-btn rounded-[5px] border px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    {deliveriesError || tradersError ? t('recovery.retry') : t('recovery.refresh')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDropdownOpen(true)}
+                    className="kairos-btn rounded-[5px] border px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    {t('recovery.switchTrader')}
+                  </button>
+                </div>
               </div>
             ) : displayedDeliveries.length === 0 ? (
               <div
-                className="px-3 py-10 text-center text-[11px]"
+                className="flex flex-col items-center justify-center gap-2.5 px-3 py-10 text-center text-[11px]"
                 style={{ color: 'var(--text-muted)' }}
               >
-                {t('review.tape.filterEmpty')}
+                <span>{t('review.tape.filterEmpty')}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeliveryQuery('');
+                    setDeliveryFilter('all');
+                    setDurationFilter('all');
+                    setSideFilter('all');
+                  }}
+                  className="kairos-btn rounded-[5px] border px-2.5 py-1 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  {t('recovery.resetFilters')}
+                </button>
               </div>
             ) : (
               <div

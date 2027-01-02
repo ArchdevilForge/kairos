@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, Copy, ExternalLink, RefreshCw } from 'lucide-react';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { AppShellSkeleton, WorkspaceFallback } from './components/Skeleton';
 import { ToastProvider, useToast } from './components/ToastViewport';
 import { TopStatusBar, type WorkspaceTab } from './components/TopStatusBar';
@@ -9,12 +10,15 @@ import type {
   AccountSyncResponse,
   AnomalyItem,
   BootstrapPayload,
+  DaemonConfigPayload,
+  DaemonStatusPayload,
   MarketState,
   ReviewSubjectType,
   Timeframe,
   UpdateSettingsRequest,
   WsEvent,
 } from './types/kairos';
+import { copyDiagnosticsReport, openIssueReport } from './utils/diagnostics';
 import { formatExchangeLabel, resolveAccountExchange } from './utils/doctrine';
 import { createCoalescedRunner, type CoalescedRunner } from './utils/asyncGuards';
 import {
@@ -174,6 +178,8 @@ function AppShell() {
   const [loading, setLoading] = useState(true);
   const [connError, setConnError] = useState<string | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
+  const [daemonStatus, setDaemonStatus] = useState<DaemonStatusPayload | null>(null);
+  const [restartingDaemon, setRestartingDaemon] = useState(false);
 
   const [activeView, setActiveView] = useState<WorkspaceTab>('watch');
   const [trainMounted, setTrainMounted] = useState<boolean>(false);
@@ -233,6 +239,9 @@ function AppShell() {
   const lastAccountWsMsRef = useRef<number>(0);
   const syncInFlightRef = useRef<boolean>(false);
   const initialAutoSyncDoneRef = useRef<boolean>(false);
+  const lastAppliedDaemonConfigRef = useRef<string>('');
+  const clientRef = useRef<DeskClient | null>(null);
+  clientRef.current = client;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -344,6 +353,14 @@ function AppShell() {
         if (cancelled) return;
         currentClient = c;
         setClient(c);
+        try {
+          const initialCfg = await window.kairosDesktop?.getConfig?.();
+          if (initialCfg?.url) {
+            lastAppliedDaemonConfigRef.current = `${initialCfg.url}|${initialCfg.wsUrl}|${initialCfg.token}`;
+          }
+        } catch {
+          // ignore
+        }
 
         unsubConn = c.onConnectionChange((connected) => {
           if (cancelled) return;
@@ -639,6 +656,119 @@ function AppShell() {
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [activeView, bootstrap?.status?.account?.configured, triggerAutoSync]);
 
+  const applyDaemonConfigAndReconnect = useCallback(
+    async (cfg: DaemonConfigPayload) => {
+      const cfgKey = `${cfg.url}|${cfg.wsUrl}|${cfg.token}`;
+      if (cfgKey === lastAppliedDaemonConfigRef.current) return;
+      lastAppliedDaemonConfigRef.current = cfgKey;
+
+      let active = clientRef.current;
+      if (!active) {
+        active = new DeskClient({
+          baseUrl: cfg.url,
+          wsUrl: cfg.wsUrl,
+          token: cfg.token,
+        });
+        setClient(active);
+      } else {
+        active.updateCredentials({
+          baseUrl: cfg.url,
+          wsUrl: cfg.wsUrl,
+          token: cfg.token,
+        });
+      }
+      setConnError(null);
+      active.disconnectWs();
+      active.connectWs();
+      await refreshBootstrapRef.current(active);
+      pushToastRef.current({
+        id: 'daemon-recovered',
+        tone: 'success',
+        title: i18nT('toast.daemonRecovered'),
+        durationMs: 3200,
+      });
+    },
+    [],
+  );
+
+  useEffect(() => {
+    let active = true;
+    const desktopBridge = window.kairosDesktop;
+    if (!desktopBridge) return;
+
+    void desktopBridge.getDaemonStatus?.().then((status) => {
+      if (active && status) {
+        setDaemonStatus(status);
+      }
+    }).catch(() => {
+      // ignore
+    });
+
+    const unsubDaemon = desktopBridge.onDaemonStatus?.((status) => {
+      if (!active || !status) return;
+      setDaemonStatus(status);
+      if (status.state === 'running' && status.config?.url) {
+        void applyDaemonConfigAndReconnect(status.config);
+      } else if (status.state === 'halted' && status.lastError) {
+        setConnError(status.lastError);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubDaemon?.();
+    };
+  }, [applyDaemonConfigAndReconnect]);
+
+  const handleRestartDaemon = useCallback(async () => {
+    const restartFn = window.kairosDesktop?.restartDaemon;
+    if (!restartFn || restartingDaemon) return;
+    setRestartingDaemon(true);
+    try {
+      const res = await restartFn();
+      if (res?.status) {
+        setDaemonStatus(res.status);
+      }
+      if (res?.ok && res.config?.url) {
+        await applyDaemonConfigAndReconnect(res.config);
+      } else if (!res?.ok) {
+        const msg = res?.error || t('toast.daemonRestartFailed');
+        setConnError(msg);
+        pushToast({
+          tone: 'error',
+          title: t('toast.daemonRestartFailed'),
+          description: msg,
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : t('toast.daemonRestartFailed');
+      setConnError(msg);
+      pushToast({
+        tone: 'error',
+        title: t('toast.daemonRestartFailed'),
+        description: msg,
+      });
+    } finally {
+      setRestartingDaemon(false);
+    }
+  }, [applyDaemonConfigAndReconnect, pushToast, restartingDaemon, t]);
+
+  const handleCopyDiagnostics = useCallback(async (context?: string) => {
+    const res = await copyDiagnosticsReport(context);
+    if (res.ok) {
+      pushToast({
+        id: 'diagnostics-copied',
+        tone: 'success',
+        title: t('toast.diagnosticsCopied'),
+        durationMs: 2400,
+      });
+    }
+  }, [pushToast, t]);
+
+  const handleReportIssue = useCallback((summary?: string, details?: string) => {
+    void openIssueReport(summary, details);
+  }, []);
+
   useEffect(() => {
     const unsubSync = window.kairosDesktop?.onTriggerSync?.(() => {
       void handleSyncAccount();
@@ -923,14 +1053,67 @@ function AppShell() {
                 color: 'var(--text-primary)',
               }}
             />
-            <div className="flex justify-end gap-2 pt-1">
-              <button
-                type="submit"
-                className="kairos-press rounded-[6px] px-3 py-1.5 text-[12px] font-medium hover:brightness-105"
-                style={{ backgroundColor: 'var(--accent-brand-solid)', color: 'var(--bg-canvas)' }}
-              >
-                {t('app.connectRetry')}
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyDiagnostics(connError || undefined)}
+                  className="kairos-btn flex items-center gap-1 rounded-[6px] border px-2.5 py-1.5 text-[11.5px] font-medium hover:bg-[var(--bg-hover)]"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <Copy className="h-3 w-3" />
+                  <span>{t('diag.copyDiagnostics')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleReportIssue(
+                      'Kairos daemon unavailable',
+                      connError || daemonStatus?.lastError || undefined,
+                    )
+                  }
+                  className="kairos-btn flex items-center gap-1 rounded-[6px] border px-2.5 py-1.5 text-[11.5px] font-medium hover:bg-[var(--bg-hover)]"
+                  style={{
+                    backgroundColor: 'var(--bg-elevated)',
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  <span>{t('diag.reportIssue')}</span>
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                {window.kairosDesktop?.restartDaemon ? (
+                  <button
+                    type="button"
+                    disabled={restartingDaemon}
+                    onClick={() => void handleRestartDaemon()}
+                    className="kairos-btn flex items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-[12px] font-medium disabled:opacity-60"
+                    style={{
+                      backgroundColor: 'var(--bg-elevated)',
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${restartingDaemon ? 'animate-spin' : ''}`} />
+                    <span>
+                      {restartingDaemon ? t('app.restartingDaemon') : t('app.restartDaemon')}
+                    </span>
+                  </button>
+                ) : null}
+                <button
+                  type="submit"
+                  className="kairos-press rounded-[6px] px-3 py-1.5 text-[12px] font-medium hover:brightness-105"
+                  style={{ backgroundColor: 'var(--accent-brand-solid)', color: 'var(--bg-canvas)' }}
+                >
+                  {t('app.connectRetry')}
+                </button>
+              </div>
             </div>
           </form>
         </div>
@@ -967,78 +1150,168 @@ function AppShell() {
           onSelectSymbol={selectTradeableSymbol}
         />
 
-        {connError ? (
+        {daemonStatus?.state === 'halted' ||
+        daemonStatus?.state === 'restarting' ||
+        connError ? (
           <div
-            className="kairos-animate-view flex shrink-0 items-center justify-between border-b px-3 py-1.5 text-[11px]"
+            role="alert"
+            className="kairos-animate-view flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-3 py-1.5 text-[11px]"
             style={{
-              backgroundColor: 'var(--state-warn-soft)',
+              backgroundColor:
+                daemonStatus?.state === 'halted'
+                  ? 'var(--candle-bear-soft)'
+                  : 'var(--state-warn-soft)',
               borderColor: 'var(--border-hairline)',
-              color: 'var(--state-warn)',
+              color:
+                daemonStatus?.state === 'halted'
+                  ? 'var(--pnl-neg)'
+                  : 'var(--state-warn)',
             }}
           >
-            <span>{t('app.daemonWarning', { message: connError })}</span>
-            <button
-              type="button"
-              onClick={() => void refreshBootstrap()}
-              className="kairos-press font-medium underline"
-            >
-              {t('app.retry')}
-            </button>
+            <span className="min-w-0 truncate">
+              {daemonStatus?.state === 'restarting'
+                ? t('app.daemonRestarting', {
+                    count: Math.max(1, daemonStatus.restartCount),
+                    max: daemonStatus.maxRestarts,
+                  })
+                : daemonStatus?.state === 'halted'
+                  ? t('app.daemonHalted', {
+                      message: daemonStatus.lastError || connError || '',
+                    })
+                  : t('app.daemonWarning', { message: connError || '' })}
+            </span>
+            <div className="flex shrink-0 items-center gap-2.5">
+              {window.kairosDesktop?.restartDaemon &&
+              (daemonStatus?.state === 'halted' || Boolean(connError)) ? (
+                <button
+                  type="button"
+                  disabled={restartingDaemon}
+                  onClick={() => void handleRestartDaemon()}
+                  className="kairos-press inline-flex items-center gap-1 rounded-[4px] border px-2 py-0.5 font-medium disabled:opacity-60"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'currentColor',
+                    color: 'inherit',
+                  }}
+                >
+                  <RefreshCw className={`h-3 w-3 ${restartingDaemon ? 'animate-spin' : ''}`} />
+                  <span>
+                    {restartingDaemon ? t('app.restartingDaemon') : t('app.restartDaemon')}
+                  </span>
+                </button>
+              ) : null}
+              {connError && daemonStatus?.state !== 'restarting' ? (
+                <button
+                  type="button"
+                  onClick={() => void refreshBootstrap()}
+                  className="kairos-press font-medium underline"
+                >
+                  {t('app.retry')}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                onClick={() =>
+                  void handleCopyDiagnostics(
+                    daemonStatus?.lastError || connError || undefined,
+                  )
+                }
+                className="kairos-press inline-flex items-center gap-1 font-medium underline"
+              >
+                <Copy className="h-3 w-3" />
+                <span>{t('diag.copyDiagnostics')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  handleReportIssue(
+                    daemonStatus?.state === 'halted'
+                      ? 'kairosd auto-restart halted'
+                      : 'Kairos daemon connection warning',
+                    daemonStatus?.lastError || connError || undefined,
+                  )
+                }
+                className="kairos-press inline-flex items-center gap-1 font-medium underline"
+              >
+                <ExternalLink className="h-3 w-3" />
+                <span>{t('diag.reportIssue')}</span>
+              </button>
+            </div>
           </div>
         ) : null}
 
         <main className="min-h-0 flex-1 overflow-hidden">
           {activeView === 'watch' ? (
             <div key="view-watch" className="kairos-animate-view h-full w-full">
-              <WatchWorkspace
-                key={`watch-${bootstrap.status.exchange}`}
-                client={client}
-                bootstrap={bootstrap}
-                activeSymbol={activeSymbol}
-                onSelectSymbol={selectTradeableSymbol}
-                splitMode={splitMode}
-                onToggleSplit={handleToggleSplit}
-                multiTfMode={multiTfMode}
-                onToggleMultiTf={handleToggleMultiTf}
-                activeTf={activeTf}
-                onSelectTf={setActiveTf}
-              />
+              <ErrorBoundary
+                scope="workspace"
+                title={t('top.tab.watch')}
+                resetKey={`watch-${bootstrap.status.exchange}`}
+              >
+                <WatchWorkspace
+                  key={`watch-${bootstrap.status.exchange}`}
+                  client={client}
+                  bootstrap={bootstrap}
+                  activeSymbol={activeSymbol}
+                  onSelectSymbol={selectTradeableSymbol}
+                  splitMode={splitMode}
+                  onToggleSplit={handleToggleSplit}
+                  multiTfMode={multiTfMode}
+                  onToggleMultiTf={handleToggleMultiTf}
+                  activeTf={activeTf}
+                  onSelectTf={setActiveTf}
+                  onRefreshBootstrap={() => refreshBootstrap()}
+                />
+              </ErrorBoundary>
             </div>
           ) : null}
 
           {activeView === 'review' ? (
             <div key="view-review" className="kairos-animate-view h-full w-full">
-              <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
-                <ReviewWorkspace
-                  key={`review-${bootstrap.status.exchange}`}
-                  client={client}
-                  bootstrap={bootstrap}
-                  initialSymbol={reviewTarget.symbol || activeSymbol}
-                  initialCursorTs={reviewTarget.cursorTs}
-                  initialTicketId={reviewTarget.ticketId}
-                  initialSubjectKind={reviewTarget.subjectKind}
-                  initialSubjectId={reviewTarget.subjectId}
-                  onSelectSymbol={selectTradeableSymbol}
-                  onActiveSymbolChange={setReviewDisplaySymbol}
-                  onRefreshBootstrap={() => refreshBootstrap()}
-                  syncingAccount={syncingAccount}
-                  onSyncAccount={handleSyncAccount}
-                />
-              </Suspense>
+              <ErrorBoundary
+                scope="workspace"
+                title={t('top.tab.review')}
+                resetKey={`review-${bootstrap.status.exchange}`}
+              >
+                <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
+                  <ReviewWorkspace
+                    key={`review-${bootstrap.status.exchange}`}
+                    client={client}
+                    bootstrap={bootstrap}
+                    initialSymbol={reviewTarget.symbol || activeSymbol}
+                    initialCursorTs={reviewTarget.cursorTs}
+                    initialTicketId={reviewTarget.ticketId}
+                    initialSubjectKind={reviewTarget.subjectKind}
+                    initialSubjectId={reviewTarget.subjectId}
+                    onSelectSymbol={selectTradeableSymbol}
+                    onActiveSymbolChange={setReviewDisplaySymbol}
+                    onRefreshBootstrap={() => refreshBootstrap()}
+                    syncingAccount={syncingAccount}
+                    onSyncAccount={handleSyncAccount}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             </div>
           ) : null}
 
           {activeView === 'stats' ? (
             <div key="view-stats" className="kairos-animate-view h-full w-full">
-              <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
-                <StatsWorkspace
-                  client={client}
-                  bootstrap={bootstrap}
-                  onDrillDownReview={handleOpenInReview}
-                  syncingAccount={syncingAccount}
-                  onSyncAccount={handleSyncAccount}
-                />
-              </Suspense>
+              <ErrorBoundary
+                scope="workspace"
+                title={t('top.tab.stats')}
+                resetKey="stats"
+              >
+                <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
+                  <StatsWorkspace
+                    client={client}
+                    bootstrap={bootstrap}
+                    onDrillDownReview={handleOpenInReview}
+                    syncingAccount={syncingAccount}
+                    onSyncAccount={handleSyncAccount}
+                    onOpenSettings={handleOpenSettings}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             </div>
           ) : null}
 
@@ -1049,15 +1322,21 @@ function AppShell() {
               aria-hidden={activeView !== 'train'}
               className={activeView === 'train' ? 'kairos-animate-view h-full w-full' : 'hidden h-full w-full'}
             >
-              <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
-                <TrainWorkspace
-                  key={`train-${bootstrap.status.exchange}`}
-                  client={client}
-                  bootstrap={bootstrap}
-                  active={activeView === 'train'}
-                  onDrillDownReview={handleOpenInReview}
-                />
-              </Suspense>
+              <ErrorBoundary
+                scope="workspace"
+                title={t('top.tab.train')}
+                resetKey={`train-${bootstrap.status.exchange}`}
+              >
+                <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
+                  <TrainWorkspace
+                    key={`train-${bootstrap.status.exchange}`}
+                    client={client}
+                    bootstrap={bootstrap}
+                    active={activeView === 'train'}
+                    onDrillDownReview={handleOpenInReview}
+                  />
+                </Suspense>
+              </ErrorBoundary>
             </div>
           ) : null}
         </main>
@@ -1095,6 +1374,11 @@ function AppShell() {
             syncingAccount={syncingAccount}
             onSyncAccount={handleSyncAccount}
             onSaveSettings={handleSaveSettings}
+            daemonStatus={daemonStatus}
+            restartingDaemon={restartingDaemon}
+            onRestartDaemon={
+              window.kairosDesktop?.restartDaemon ? handleRestartDaemon : undefined
+            }
           />
         </Suspense>
       ) : null}

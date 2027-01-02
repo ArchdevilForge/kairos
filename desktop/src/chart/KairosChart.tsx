@@ -218,6 +218,7 @@ export interface KairosChartProps {
   traderDeliveries?: readonly ChartTraderDelivery[];
   loading?: boolean;
   error?: string | null;
+  onRetry?: () => void;
   statusSlot?: ReactNode;
   symbolSlot?: ReactNode;
   headerBadge?: string;
@@ -658,6 +659,7 @@ const KairosChart = memo(function KairosChart({
   traderDeliveries = EMPTY_TRADER_DELIVERIES,
   loading = false,
   error = null,
+  onRetry,
   statusSlot,
   symbolSlot,
   headerBadge,
@@ -730,6 +732,10 @@ const KairosChart = memo(function KairosChart({
   magnetRef.current = magnetEnabled;
 
   const [drawMenuOpen, setDrawMenuOpen] = useState(false);
+  const [errorExpanded, setErrorExpanded] = useState(false);
+  useEffect(() => {
+    setErrorExpanded(false);
+  }, [error]);
   const [drawMenuPos, setDrawMenuPos] = useState<{
     top: number;
     left: number;
@@ -3113,14 +3119,81 @@ const KairosChart = memo(function KairosChart({
             </span>
           ) : null}
           {error ? (
-            <span
-              className="max-w-[220px] truncate text-[11px]"
-              style={{ color: 'var(--candle-bear)' }}
-              role="alert"
-              title={error}
-            >
-              {error}
-            </span>
+            <div className="relative inline-flex max-w-[320px] shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                role="alert"
+                title={error}
+                aria-expanded={errorExpanded}
+                onClick={() => setErrorExpanded((v) => !v)}
+                className="max-w-[220px] cursor-pointer truncate text-left text-[11px] underline decoration-dotted underline-offset-2"
+                style={{ color: 'var(--candle-bear)' }}
+              >
+                {error}
+              </button>
+              {onRetry ? (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="kairos-btn shrink-0 rounded-[4px] border px-1.5 py-0.5 text-[10.5px] font-medium hover:bg-[var(--bg-hover)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  {t('recovery.retry')}
+                </button>
+              ) : null}
+              {errorExpanded ? (
+                <div
+                  role="dialog"
+                  aria-label={t('recovery.errorDetailsTitle')}
+                  className="kairos-floating absolute top-[calc(100%+6px)] left-0 z-50 w-[340px] max-w-[80vw] rounded-[8px] border p-2.5 text-[11px] shadow-lg"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <span className="font-medium" style={{ color: 'var(--candle-bear)' }}>
+                      {t('recovery.errorDetailsTitle')}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setErrorExpanded(false)}
+                      className="text-[10.5px] underline"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      {t('recovery.dismiss')}
+                    </button>
+                  </div>
+                  <p className="max-h-[140px] overflow-auto font-mono text-[10.5px] leading-relaxed break-words whitespace-pre-wrap" style={{ color: 'var(--text-secondary)' }}>
+                    {error}
+                  </p>
+                  {onRetry ? (
+                    <div className="mt-2 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setErrorExpanded(false);
+                          onRetry();
+                        }}
+                        className="kairos-btn rounded-[5px] border px-2 py-0.5 text-[11px] font-medium hover:bg-[var(--bg-hover)]"
+                        style={{
+                          backgroundColor: 'var(--bg-elevated)',
+                          borderColor: 'var(--border-hairline)',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        {t('recovery.retry')}
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
           ) : null}
           {statusSlot}
 

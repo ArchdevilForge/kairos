@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RefreshCw, Settings } from 'lucide-react';
 import {
   AreaSeries,
   ColorType,
@@ -28,6 +29,9 @@ export interface EquityCurveProps {
   height?: number;
   emptyHint?: string;
   walletSummary?: string;
+  syncingAccount?: boolean;
+  onSyncAccount?: () => Promise<unknown> | void;
+  onOpenSettings?: () => void;
 }
 
 export default function EquityCurve({
@@ -35,6 +39,9 @@ export default function EquityCurve({
   height = 240,
   emptyHint,
   walletSummary,
+  syncingAccount = false,
+  onSyncAccount,
+  onOpenSettings,
 }: EquityCurveProps) {
   const { t, locale } = useI18n();
   const resolvedEmptyHint = emptyHint ?? t('equity.emptyHint');
@@ -369,7 +376,7 @@ export default function EquityCurve({
           ) : null}
         </div>
         <div
-          className="flex items-center justify-center rounded-[4px] border border-dashed px-4 py-12 text-xs"
+          className="flex flex-col items-center justify-center gap-3 rounded-[4px] border border-dashed px-4 py-10 text-center text-xs"
           style={{
             height,
             backgroundColor: 'transparent',
@@ -377,7 +384,42 @@ export default function EquityCurve({
             color: 'var(--text-muted)',
           }}
         >
-          {resolvedEmptyHint}
+          <span>{resolvedEmptyHint}</span>
+          {onSyncAccount || onOpenSettings ? (
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {onSyncAccount ? (
+                <button
+                  type="button"
+                  disabled={syncingAccount}
+                  onClick={() => void onSyncAccount()}
+                  className="kairos-btn inline-flex items-center gap-1.5 rounded-[6px] border px-3 py-1 text-[11.5px] font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <RefreshCw className={`h-3 w-3 ${syncingAccount ? 'animate-spin' : ''}`} />
+                  <span>{t('recovery.syncNow')}</span>
+                </button>
+              ) : null}
+              {onOpenSettings ? (
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="kairos-btn inline-flex items-center gap-1.5 rounded-[6px] border px-3 py-1 text-[11.5px] font-medium hover:bg-[var(--bg-hover)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <Settings className="h-3 w-3" />
+                  <span>{t('recovery.openSettings')}</span>
+                </button>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </section>
     );

@@ -1241,12 +1241,19 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     [cursorTs, markPrice, position, settleActivePosition, visible5mBars],
   );
 
+  const lastReplayArgsRef = useRef<{
+    symbol: string;
+    rawTargetTs: number;
+    opts?: { exact?: boolean; mode?: TrainLoadMode };
+  } | null>(null);
+
   const loadReplayAt = useCallback(
     async (
       symbol: string,
       rawTargetTs: number,
       opts?: { exact?: boolean; mode?: TrainLoadMode; preservePosition?: boolean },
     ) => {
+      lastReplayArgsRef.current = { symbol, rawTargetTs, opts };
       const reqId = ++loadReqIdRef.current;
       const signal = replayAbortRef.current?.signal;
       setPlaying(false);
@@ -2893,14 +2900,46 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
           ) : null}
           {errorMsg ? (
             <div
-              className="flex shrink-0 items-center justify-between border-b px-3 py-1.5 text-[11px]"
+              role="alert"
+              className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 text-[11px]"
               style={{
                 backgroundColor: 'var(--candle-bear-soft)',
                 borderColor: 'var(--candle-bear)',
                 color: 'var(--pnl-neg)',
               }}
             >
-              <span>{errorMsg}</span>
+              <span className="min-w-0 break-words">{errorMsg}</span>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const last = lastReplayArgsRef.current;
+                    if (last) {
+                      void loadReplayAt(last.symbol, last.rawTargetTs, last.opts);
+                    } else {
+                      void loadReplayAt(
+                        activeSym,
+                        cursorTs > 0 ? cursorTs : Math.floor(Date.now() / 1000) - 86400,
+                      );
+                    }
+                  }}
+                  className="kairos-btn rounded-[4px] border px-2 py-0.5 font-medium"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'currentColor',
+                    color: 'inherit',
+                  }}
+                >
+                  {t('recovery.retry')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setErrorMsg(null)}
+                  className="kairos-press font-medium underline"
+                >
+                  {t('recovery.dismiss')}
+                </button>
+              </div>
             </div>
           ) : null}
           {isSlPickActive || isTpPickActive ? (
