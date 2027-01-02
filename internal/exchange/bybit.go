@@ -23,10 +23,6 @@ const (
 
 var bybitTransport = newExchangeTransportHooks(DefaultBybitWSEndpoint, bybitRESTEndpoint)
 
-func pooledBybitClientTransport() http.RoundTripper {
-	return bybitTransport.transport()
-}
-
 func newBybitPooledHTTPClient(timeout time.Duration) *http.Client {
 	return bybitTransport.httpClient(timeout)
 }

@@ -413,7 +413,7 @@ func TestReadonlyCredStore_ConcurrencyPassphraseAndRedaction(t *testing.T) {
 	// Verify JSON marshaling never leaks credentials.
 	okx := NewOKXAccountClient()
 	okx.SetKeysWithPassphrase("SENSITIVE_KEY_123456", "SENSITIVE_SECRET_789", "SENSITIVE_PASS_000")
-	raw, err := json.Marshal(okx)
+	raw, err := json.Marshal(okx) //nolint:staticcheck // SA9005: intentionally verifying OKXAccountClient exposes no JSON-serializable credential fields
 	if err != nil {
 		t.Fatalf("json.Marshal(okx): %v", err)
 	}

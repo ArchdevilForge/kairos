@@ -29,10 +29,6 @@ var binanceCryptoCache = struct {
 	refreshing bool
 }{}
 
-func pooledClientTransport() http.RoundTripper {
-	return binanceTransport.transport()
-}
-
 // SetBinanceTestHooks overrides the pooled Binance HTTP transport and WebSocket endpoint
 // and resets in-memory Binance discovery/OI caches for deterministic offline tests.
 func SetBinanceTestHooks(rt http.RoundTripper, wsEndpoint string) func() {
