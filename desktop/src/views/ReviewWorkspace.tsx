@@ -45,6 +45,7 @@ import { ToolbarDropdown } from '../components/ToolbarDropdown';
 import { TraderImportModal } from '../components/TraderImportModal';
 import { useToast } from '../components/ToastViewport';
 import { isOverlayActive } from '../utils/overlayScope';
+import { isShortPosition } from '../utils/positionDirection';
 import {
   buildDensityBuckets,
   buildReviewCampaigns,
@@ -3277,7 +3278,7 @@ export function ReviewWorkspace({
 
     if (activePosition && subjectMatchesSymbol) {
       const pos = activePosition;
-      const isShort = pos.qty < 0;
+      const isShort = isShortPosition(pos);
       const dirLabel = isShort ? t('review.dir.short') : t('review.dir.long');
       const notional =
         pos.position_value && pos.position_value > 0
@@ -3745,7 +3746,7 @@ export function ReviewWorkspace({
                       ? 'down'
                       : 'up'
                     : activePosition
-                      ? activePosition.qty < 0
+                      ? isShortPosition(activePosition)
                         ? 'down'
                         : 'up'
                       : undefined
