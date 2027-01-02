@@ -546,16 +546,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               role="switch"
               aria-checked={displayPrefs.showChartGrid}
               onClick={() => updateDisplayPrefs({ showChartGrid: !displayPrefs.showChartGrid })}
-              className="relative inline-flex h-[20px] w-[36px] shrink-0 items-center rounded-full transition-colors duration-200"
+              className="relative inline-flex h-[20px] w-[36px] shrink-0 items-center rounded-full border transition-colors duration-200"
               style={{
                 backgroundColor: displayPrefs.showChartGrid ? 'var(--accent-brand)' : 'var(--bg-elevated)',
+                borderColor: displayPrefs.showChartGrid ? 'var(--accent-brand)' : 'var(--border-strong)',
               }}
             >
               <span
                 className="inline-block h-[16px] w-[16px] rounded-full transition-transform duration-200"
                 style={{
-                  backgroundColor: 'var(--text-primary)',
-                  transform: displayPrefs.showChartGrid ? 'translateX(18px)' : 'translateX(2px)',
+                  backgroundColor: displayPrefs.showChartGrid ? 'var(--bg-canvas)' : 'var(--text-primary)',
+                  transform: displayPrefs.showChartGrid ? 'translateX(17px)' : 'translateX(1px)',
                 }}
               />
             </button>
@@ -573,16 +574,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               role="switch"
               aria-checked={displayPrefs.reducedMotion}
               onClick={() => updateDisplayPrefs({ reducedMotion: !displayPrefs.reducedMotion })}
-              className="relative inline-flex h-[20px] w-[36px] shrink-0 items-center rounded-full transition-colors duration-200"
+              className="relative inline-flex h-[20px] w-[36px] shrink-0 items-center rounded-full border transition-colors duration-200"
               style={{
                 backgroundColor: displayPrefs.reducedMotion ? 'var(--accent-brand)' : 'var(--bg-elevated)',
+                borderColor: displayPrefs.reducedMotion ? 'var(--accent-brand)' : 'var(--border-strong)',
               }}
             >
               <span
                 className="inline-block h-[16px] w-[16px] rounded-full transition-transform duration-200"
                 style={{
-                  backgroundColor: 'var(--text-primary)',
-                  transform: displayPrefs.reducedMotion ? 'translateX(18px)' : 'translateX(2px)',
+                  backgroundColor: displayPrefs.reducedMotion ? 'var(--bg-canvas)' : 'var(--text-primary)',
+                  transform: displayPrefs.reducedMotion ? 'translateX(17px)' : 'translateX(1px)',
                 }}
               />
             </button>
@@ -835,16 +837,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               role="switch"
               aria-checked={chimeEnabled}
               onClick={onToggleChime}
-              className="relative inline-flex h-[20px] w-[36px] shrink-0 items-center rounded-full transition-colors duration-200"
+              className="relative inline-flex h-[20px] w-[36px] shrink-0 items-center rounded-full border transition-colors duration-200"
               style={{
                 backgroundColor: chimeEnabled ? 'var(--accent-brand)' : 'var(--bg-elevated)',
+                borderColor: chimeEnabled ? 'var(--accent-brand)' : 'var(--border-strong)',
               }}
             >
               <span
                 className="inline-block h-[16px] w-[16px] rounded-full transition-transform duration-200"
                 style={{
-                  backgroundColor: 'var(--text-primary)',
-                  transform: chimeEnabled ? 'translateX(18px)' : 'translateX(2px)',
+                  backgroundColor: chimeEnabled ? 'var(--bg-canvas)' : 'var(--text-primary)',
+                  transform: chimeEnabled ? 'translateX(17px)' : 'translateX(1px)',
                 }}
               />
             </button>
