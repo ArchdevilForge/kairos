@@ -44,6 +44,7 @@ import { ReviewFloatingHud } from '../components/ReviewFloatingHud';
 import { ToolbarDropdown } from '../components/ToolbarDropdown';
 import { TraderImportModal } from '../components/TraderImportModal';
 import { useToast } from '../components/ToastViewport';
+import { isOverlayActive } from '../utils/overlayScope';
 import {
   buildDensityBuckets,
   buildReviewCampaigns,
@@ -1933,23 +1934,8 @@ export function ReviewWorkspace({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isOverlayActive()) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === 'Escape') {
-        if (replayKeyRef.current.eventsPanelOpen) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          setEventsPanelOpen(false);
-        } else if (replayKeyRef.current.campaignModalOpen) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          setCampaignModalOpen(false);
-        } else if (replayKeyRef.current.railOpen) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          setRailOpen(false);
-        }
-        return;
-      }
       if (isEditableTarget(e.target)) return;
 
       if (replayKeyRef.current.isDeliverySubject) {

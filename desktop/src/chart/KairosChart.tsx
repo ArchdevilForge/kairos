@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { useDisplayPrefs, type DisplayPrefs } from '../utils/displayPrefs';
+import { isOverlayActive } from '../utils/overlayScope';
 import {
   CandlestickSeries,
   ColorType,
@@ -2909,6 +2910,7 @@ const KairosChart = memo(function KairosChart({
   // Escape exits active drawing/selection; Delete/Backspace removes selected drawing; Ctrl/Meta updates magnet preview
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isOverlayActive()) return;
       if (e.key === 'Control' || e.key === 'Meta') {
         if (lastPointerRef.current) {
           lastPointerRef.current.ctrlOrMeta = true;

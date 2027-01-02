@@ -23,6 +23,7 @@ import {
   resetDisplayPrefs,
   stepUiScale,
 } from './utils/displayPrefs';
+import { isOverlayActive } from './utils/overlayScope';
 import {
   DEFAULT_THEME,
   isLightTheme,
@@ -675,9 +676,30 @@ function AppShell() {
           resetDisplayPrefs();
           return;
         }
+        if (!e.shiftKey && !isEditableElement(e.target) && !isOverlayActive()) {
+          if (e.key === '1') {
+            e.preventDefault();
+            setActiveView('watch');
+            return;
+          }
+          if (e.key === '2') {
+            e.preventDefault();
+            setActiveView('review');
+            return;
+          }
+          if (e.key === '3') {
+            e.preventDefault();
+            setActiveView('stats');
+            return;
+          }
+          if (e.key === '4') {
+            e.preventDefault();
+            setActiveView('train');
+            return;
+          }
+        }
       }
       const m = modalStateRef.current;
-      const anyModalOpen = m.paletteOpen || m.settingsOpen || m.shortcutsOpen;
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -688,47 +710,13 @@ function AppShell() {
         return;
       }
 
-      if (e.key === 'Escape' && anyModalOpen) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        if (m.paletteOpen) setPaletteOpen(false);
-        else if (m.settingsOpen) setSettingsOpen(false);
-        else if (m.shortcutsOpen) setShortcutsOpen(false);
-        return;
-      }
-
       if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        if (isEditableElement(e.target) || m.paletteOpen || m.settingsOpen) {
+        if (isEditableElement(e.target) || (isOverlayActive() && !m.shortcutsOpen)) {
           return;
         }
         e.preventDefault();
         e.stopImmediatePropagation();
         setShortcutsOpen((prev) => !prev);
-        return;
-      }
-
-      // When any top-level modal is open, block background global workspace hotkeys
-      if (anyModalOpen && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        const key = e.key;
-        if (
-          key === ' ' ||
-          key === 'ArrowLeft' ||
-          key === 'ArrowRight' ||
-          key === 'Delete' ||
-          key === 'Backspace' ||
-          (key >= '1' && key <= '5') ||
-          ['s', 'm', 'j', 'k', 'a', 'n', 'e', 'x', 'r'].includes(key.toLowerCase())
-        ) {
-          const target = e.target;
-          if (!isEditableElement(target)) {
-            // Allow Enter/Tab/Arrows inside modal buttons/lists; block workspace-only hotkeys
-            if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== ' ') {
-              e.stopImmediatePropagation();
-            } else if (!(target instanceof HTMLButtonElement)) {
-              e.stopImmediatePropagation();
-            }
-          }
-        }
       }
     };
     window.addEventListener('keydown', onKeyDown, { capture: true });
@@ -1042,7 +1030,9 @@ function AppShell() {
             onClose={handleClosePalette}
             bootstrap={bootstrap}
             activeSymbol={activeSymbol}
+            activeTf={activeTf}
             onSelectSymbol={selectTradeableSymbol}
+            onSelectTf={setActiveTf}
             onChangeView={setActiveView}
             onOpenTicketInReview={handleOpenInReview}
             onToggleSplit={handleToggleSplit}

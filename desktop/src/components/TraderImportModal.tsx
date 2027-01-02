@@ -98,23 +98,15 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
     prevFocusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const timer = window.setTimeout(() => closeBtnRef.current?.focus(), 10);
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    document.addEventListener('keydown', onEsc, true);
     return () => {
       window.clearTimeout(timer);
-      document.removeEventListener('keydown', onEsc, true);
       const prev = prevFocusRef.current;
       prevFocusRef.current = null;
       if (prev && prev.isConnected) {
         requestAnimationFrame(() => prev.focus());
       }
     };
-  }, [open, onClose]);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;

@@ -53,6 +53,7 @@ import {
 } from '../types/kairos';
 import { useI18n } from '../i18n';
 import { createLatestRequestGuard } from '../utils/asyncGuards';
+import { isOverlayActive } from '../utils/overlayScope';
 import { normalizeSymbolKey, PHASE_LABEL, sameSymbol } from '../utils/doctrine';
 import { TIMEFRAME_SECONDS, fmtDateTimeSec, fmtIsoUtc8, fmtPctPoints } from '../utils/format';
 import {
@@ -2713,22 +2714,11 @@ export function WatchWorkspace({
     screenerOpen,
   };
 
-  // Keyboard shortcuts (1-5 TFs, s split, m multi-TF, j/k nav, Esc close drawers)
+  // Keyboard shortcuts (1-5 TFs, s split, m multi-TF, j/k nav)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isOverlayActive()) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === 'Escape' && hotkeyRef.current.screenerOpen) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        setScreenerOpen(false);
-        return;
-      }
-      if (e.key === 'Escape' && hotkeyRef.current.drawerOpen) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        setDrawerOpen(false);
-        return;
-      }
       if (isEditableTarget(e.target) || e.shiftKey) return;
 
       const h = hotkeyRef.current;

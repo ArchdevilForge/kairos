@@ -1,7 +1,8 @@
-import { useEffect, type CSSProperties, type FormEventHandler, type ReactNode, type Ref } from 'react';
+import type { CSSProperties, FormEventHandler, ReactNode, Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { useDisplayPrefs, type ModalScale } from '../utils/displayPrefs';
+import { useOverlayScope } from '../utils/overlayScope';
 
 export type ModalSize = 'sm' | 'md' | 'lg' | 'xl';
 
@@ -68,16 +69,7 @@ export function ModalShell({
   const { modalScale } = useDisplayPrefs();
   const maxWidthPx = Math.round(MODAL_BASE_WIDTH_PX[size] * MODAL_SCALE_MULT[modalScale]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented) {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  useOverlayScope(true, onClose);
 
   const body = (
     <div

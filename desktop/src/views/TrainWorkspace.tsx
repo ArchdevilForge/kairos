@@ -38,6 +38,7 @@ import type {
   TrainWorkspaceProps,
 } from '../types/kairos';
 import { fmtPctPoints, fmtPrice, fmtUsd } from '../utils/format';
+import { isOverlayActive } from '../utils/overlayScope';
 import {
   DEFAULT_LEVERAGE,
   DEFAULT_TOTAL_TRANCHES,
@@ -1682,20 +1683,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     [markPrice, updateOpenSl, updateOpenTp],
   );
 
-  // Keyboard shortcuts: Space / Right (+1), L (Long), S (Short), C (Close), R (Random), Escape (close popover)
+  // Keyboard shortcuts: Space / Right (+1), L (Long), S (Short), C (Close), R (Random)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && blotterOpen) {
-        e.preventDefault();
-        resumeBlotterAfterPickRef.current = false;
-        setBlotterOpen(false);
-        return;
-      }
-      if (e.key === 'Escape' && traderPanelOpen) {
-        e.preventDefault();
-        setTraderPanelOpen(false);
-        return;
-      }
+      if (isOverlayActive()) return;
       if (e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(e.target)) return;
       const key = e.key.toLowerCase();
       if (e.shiftKey && key === 'b') {

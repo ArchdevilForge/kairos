@@ -4,8 +4,10 @@ import {
   ArrowRight,
   ArrowUp,
   BarChart3,
+  Clock,
   Columns2,
   CornerDownLeft,
+  Crosshair,
   Eye,
   History,
   Keyboard,
@@ -16,16 +18,21 @@ import {
   SunMoon,
 } from 'lucide-react';
 import { useI18n } from '../i18n';
-import type { BootstrapPayload, SymbolCatalogItem } from '../types/kairos';
+import type { BootstrapPayload, SymbolCatalogItem, Timeframe } from '../types/kairos';
 import { formatExchangeLabel, resolveAccountExchange } from '../utils/doctrine';
+import { useOverlayScope } from '../utils/overlayScope';
 import type { WorkspaceTab } from './TopStatusBar';
+
+const PALETTE_TIMEFRAMES: readonly Timeframe[] = ['1m', '5m', '15m', '1h', '4h'];
 
 export interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
   bootstrap: BootstrapPayload;
   activeSymbol: string;
+  activeTf: Timeframe;
   onSelectSymbol: (symbol: string) => void;
+  onSelectTf: (tf: Timeframe) => void;
   onChangeView: (view: WorkspaceTab) => void;
   onOpenTicketInReview: (symbol: string, cursorTs?: number, ticketId?: string) => void;
   onToggleSplit: () => void;
@@ -103,7 +110,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onClose,
   bootstrap,
   activeSymbol,
+  activeTf,
   onSelectSymbol,
+  onSelectTf,
   onChangeView,
   onOpenTicketInReview,
   onToggleSplit,
@@ -120,6 +129,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const rowRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
   const prevFocusRef = useRef<HTMLElement | null>(null);
+
+  useOverlayScope(open, onClose);
 
   useEffect(() => {
     if (!open) return;
@@ -141,6 +152,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const items = useMemo<PaletteItem[]>(() => {
     const q = query.trim().toLowerCase();
     const viewsGroup = t('palette.group.views');
+    const timeframesGroup = t('palette.group.timeframes');
     const actionsGroup = t('palette.group.actions');
     const list: PaletteItem[] = [
       {
@@ -176,6 +188,34 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           onClose();
         },
       },
+      {
+        id: 'action:train',
+        group: viewsGroup,
+        label: t('palette.action.trainLabel'),
+        hint: t('palette.action.trainHint'),
+        searchText: 'train training paper trade blind replay 训练 模拟 盲测',
+        icon: <Crosshair className="h-3.5 w-3.5" />,
+        run: () => {
+          onChangeView('train');
+          onClose();
+        },
+      },
+      ...PALETTE_TIMEFRAMES.map((tf, idx) => ({
+        id: `tf:${tf}`,
+        group: timeframesGroup,
+        label: t('palette.timeframe.label', { tf }),
+        hint:
+          tf === activeTf
+            ? t('palette.timeframe.current')
+            : t('palette.timeframe.switchHint'),
+        searchText: `timeframe tf ${tf} 周期 切换周期`,
+        shortcut: String(idx + 1),
+        icon: <Clock className="h-3.5 w-3.5" />,
+        run: () => {
+          onSelectTf(tf);
+          onClose();
+        },
+      })),
       {
         id: 'action:split',
         group: actionsGroup,
@@ -385,6 +425,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     return filtered.slice(0, 28);
   }, [
     activeSymbol,
+    activeTf,
     bootstrap.status.available_symbols,
     bootstrap.status.symbol_catalog,
     bootstrap.status.symbols,
@@ -397,6 +438,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onOpenShortcuts,
     onOpenTicketInReview,
     onSelectSymbol,
+    onSelectTf,
     onSyncAccount,
     onToggleSplit,
     onToggleTheme,
@@ -421,11 +463,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   if (!open) return null;
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      onClose();
-    } else if (e.key === 'ArrowDown') {
+    if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (items.length > 0) {
         setSelectedIndex((prev) => (prev + 1) % items.length);
