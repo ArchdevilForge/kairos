@@ -329,6 +329,15 @@ export const reviewZh = {
   'stats.recent.openReview': '去复盘',
   'stats.recent.positionBadge': '持仓 {lev}x',
   'stats.recent.tradeBadge': '{dir} {lev}x',
+  'stats.bySymbol.colActions': '操作',
+  'stats.action.watch': '看盘',
+  'stats.action.watchTitle': '在看盘中打开 {symbol} 实时图表',
+  'stats.action.train': '训练',
+  'stats.action.trainTitle': '在训练中回放 {symbol}',
+  'review.action.openInWatch': '看盘查看',
+  'review.action.openInWatchTitle': '在看盘中打开 {symbol} 实时图表',
+  'review.action.practiceInTrain': '去训练回放',
+  'review.action.practiceInTrainTitle': '带着当前品种与入场时间跳转到训练回放',
 } as const;
 
 export const reviewEn: Record<keyof typeof reviewZh, string> = {
@@ -662,4 +671,13 @@ export const reviewEn: Record<keyof typeof reviewZh, string> = {
   'stats.recent.openReview': 'Review',
   'stats.recent.positionBadge': 'Open {lev}x',
   'stats.recent.tradeBadge': '{dir} {lev}x',
+  'stats.bySymbol.colActions': 'Actions',
+  'stats.action.watch': 'Watch',
+  'stats.action.watchTitle': 'Open {symbol} live chart in Watch',
+  'stats.action.train': 'Train',
+  'stats.action.trainTitle': 'Practice {symbol} replay in Train',
+  'review.action.openInWatch': 'Open in Watch',
+  'review.action.openInWatchTitle': 'Open {symbol} live chart in Watch',
+  'review.action.practiceInTrain': 'Practice in Train',
+  'review.action.practiceInTrainTitle': 'Launch blind Train replay at this trade symbol and entry time',
 };

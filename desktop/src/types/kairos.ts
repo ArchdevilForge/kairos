@@ -867,6 +867,8 @@ export interface WatchWorkspaceProps {
   bootstrap: BootstrapPayload;
   activeSymbol: string;
   onSelectSymbol: (sym: string) => void;
+  onOpenInReview?: (symbol: string, cursorTs?: number) => void;
+  onOpenInTrain?: (symbol: string, cursorTs?: number) => void;
   splitMode: boolean;
   onToggleSplit: () => void;
   multiTfMode: boolean;
@@ -883,8 +885,11 @@ export interface ReviewWorkspaceProps {
   initialTicketId?: string;
   initialSubjectKind?: ReviewSubjectType;
   initialSubjectId?: string;
+  intentNonce?: number;
   onSelectSymbol: (sym: string) => void;
   onActiveSymbolChange?: (sym: string | null) => void;
+  onOpenInWatch?: (symbol: string) => void;
+  onOpenInTrain?: (symbol: string, cursorTs?: number) => void;
   onRefreshBootstrap: () => Promise<void>;
   syncingAccount?: boolean;
   onSyncAccount?: () => Promise<AccountSyncResponse | undefined>;
@@ -900,6 +905,8 @@ export interface StatsWorkspaceProps {
     subjectKind?: ReviewSubjectType,
     subjectId?: string,
   ) => void;
+  onOpenInWatch?: (symbol: string) => void;
+  onOpenInTrain?: (symbol: string, cursorTs?: number) => void;
   syncingAccount?: boolean;
   onSyncAccount?: () => Promise<AccountSyncResponse | undefined>;
 }
@@ -1265,6 +1272,11 @@ export interface TraderRecordsResponse {
 export interface TrainWorkspaceProps {
   client: DeskClient;
   bootstrap: BootstrapPayload;
+  initialSymbol?: string;
+  initialCursorTs?: number;
+  intentNonce?: number;
+  onActiveSymbolChange?: (sym: string | null) => void;
+  onOpenInWatch?: (symbol: string) => void;
 }
 
 export interface WatchlistItem {

@@ -189,13 +189,20 @@ function AppShell() {
   const [activeTf, setActiveTf] = useState<Timeframe>('15m');
 
   const [reviewTarget, setReviewTarget] = useState<{
-    symbol: string;
+    symbol?: string;
     cursorTs?: number;
     ticketId?: string;
     subjectKind?: ReviewSubjectType;
     subjectId?: string;
-  }>({ symbol: 'BTC/USDT:USDT' });
+    intentNonce: number;
+  }>({ intentNonce: 0 });
+  const [trainTarget, setTrainTarget] = useState<{
+    symbol?: string;
+    cursorTs?: number;
+    intentNonce: number;
+  }>({ intentNonce: 0 });
   const [reviewDisplaySymbol, setReviewDisplaySymbol] = useState<string | null>(null);
+  const [trainDisplaySymbol, setTrainDisplaySymbol] = useState<string | null>(null);
 
   const [theme, setTheme] = useState<ThemeId>(readInitialTheme);
   const [chimeEnabled, setChimeEnabled] = useState<boolean>(readInitialChime);
@@ -735,6 +742,20 @@ function AppShell() {
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
   }, []);
 
+  const handleChangeView = useCallback((nextView: WorkspaceTab) => {
+    if (nextView === 'train') {
+      setTrainTarget((prev) => ({ intentNonce: prev.intentNonce }));
+    } else if (nextView === 'review') {
+      setReviewTarget((prev) => ({ intentNonce: prev.intentNonce }));
+    }
+    setActiveView(nextView);
+  }, []);
+
+  const handleOpenInWatch = useCallback((symbol: string) => {
+    setActiveSymbol((prev) => sanitizeSymbol(symbol, prev || 'BTC/USDT:USDT'));
+    setActiveView('watch');
+  }, []);
+
   const handleOpenInReview = useCallback(
     (
       symbol: string,
@@ -745,17 +766,36 @@ function AppShell() {
     ) => {
       const clean = sanitizeSymbol(symbol);
       setActiveSymbol(clean);
-      setReviewTarget({
+      setReviewTarget((prev) => ({
         symbol: clean,
         cursorTs,
         ticketId,
         subjectKind,
         subjectId,
-      });
+        intentNonce: prev.intentNonce + 1,
+      }));
       setActiveView('review');
     },
     [],
   );
+
+  const handleOpenInTrain = useCallback((symbol: string, cursorTs?: number) => {
+    const clean = sanitizeSymbol(symbol);
+    setActiveSymbol(clean);
+    setTrainTarget((prev) => ({
+      symbol: clean,
+      cursorTs: cursorTs && cursorTs > 0 ? cursorTs : undefined,
+      intentNonce: prev.intentNonce + 1,
+    }));
+    setActiveView('train');
+  }, []);
+
+  const handleTrainSymbolChange = useCallback((sym: string | null) => {
+    setTrainDisplaySymbol(sym);
+    if (sym) {
+      setActiveSymbol((prev) => sanitizeSymbol(sym, prev || 'BTC/USDT:USDT'));
+    }
+  }, []);
 
   const handleSaveSettings = useCallback(
     async (
@@ -934,12 +974,14 @@ function AppShell() {
       >
         <TopStatusBar
           activeView={activeView}
-          onChangeView={setActiveView}
+          onChangeView={handleChangeView}
           status={bootstrap.status}
           activeSymbol={
             activeView === 'review' && reviewDisplaySymbol
               ? reviewDisplaySymbol
-              : activeSymbol
+              : activeView === 'train' && trainDisplaySymbol
+                ? trainDisplaySymbol
+                : activeSymbol
           }
           wsConnected={wsConnected}
           theme={theme}
@@ -947,7 +989,7 @@ function AppShell() {
           onOpenCommandPalette={handleOpenPalette}
           onOpenSettings={handleOpenSettings}
           onOpenShortcuts={handleOpenShortcuts}
-          onSelectSymbol={selectTradeableSymbol}
+          onSelectSymbol={handleOpenInWatch}
         />
 
         {connError ? (
@@ -979,6 +1021,8 @@ function AppShell() {
                 bootstrap={bootstrap}
                 activeSymbol={activeSymbol}
                 onSelectSymbol={selectTradeableSymbol}
+                onOpenInReview={handleOpenInReview}
+                onOpenInTrain={handleOpenInTrain}
                 splitMode={splitMode}
                 onToggleSplit={handleToggleSplit}
                 multiTfMode={multiTfMode}
@@ -1001,8 +1045,11 @@ function AppShell() {
                   initialTicketId={reviewTarget.ticketId}
                   initialSubjectKind={reviewTarget.subjectKind}
                   initialSubjectId={reviewTarget.subjectId}
+                  intentNonce={reviewTarget.intentNonce}
                   onSelectSymbol={selectTradeableSymbol}
                   onActiveSymbolChange={setReviewDisplaySymbol}
+                  onOpenInWatch={handleOpenInWatch}
+                  onOpenInTrain={handleOpenInTrain}
                   onRefreshBootstrap={() => refreshBootstrap()}
                   syncingAccount={syncingAccount}
                   onSyncAccount={handleSyncAccount}
@@ -1018,6 +1065,8 @@ function AppShell() {
                   client={client}
                   bootstrap={bootstrap}
                   onDrillDownReview={handleOpenInReview}
+                  onOpenInWatch={handleOpenInWatch}
+                  onOpenInTrain={handleOpenInTrain}
                   syncingAccount={syncingAccount}
                   onSyncAccount={handleSyncAccount}
                 />
@@ -1028,7 +1077,16 @@ function AppShell() {
           {activeView === 'train' ? (
             <div key="view-train" className="kairos-animate-view h-full w-full">
               <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
-                <TrainWorkspace key={`train-${bootstrap.status.exchange}`} client={client} bootstrap={bootstrap} />
+                <TrainWorkspace
+                  key={`train-${bootstrap.status.exchange}`}
+                  client={client}
+                  bootstrap={bootstrap}
+                  initialSymbol={trainTarget.symbol || activeSymbol}
+                  initialCursorTs={trainTarget.cursorTs}
+                  intentNonce={trainTarget.intentNonce}
+                  onActiveSymbolChange={handleTrainSymbolChange}
+                  onOpenInWatch={handleOpenInWatch}
+                />
               </Suspense>
             </div>
           ) : null}
@@ -1042,8 +1100,8 @@ function AppShell() {
             onClose={handleClosePalette}
             bootstrap={bootstrap}
             activeSymbol={activeSymbol}
-            onSelectSymbol={selectTradeableSymbol}
-            onChangeView={setActiveView}
+            onSelectSymbol={handleOpenInWatch}
+            onChangeView={handleChangeView}
             onOpenTicketInReview={handleOpenInReview}
             onToggleSplit={handleToggleSplit}
             onToggleTheme={handleToggleTheme}

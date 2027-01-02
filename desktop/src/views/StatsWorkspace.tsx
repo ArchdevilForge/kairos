@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowUpRight, RefreshCw } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, CandlestickChart, RefreshCw, RotateCcw } from 'lucide-react';
 import EquityCurve from '../chart/EquityCurve';
 import { PaginationBar } from '../components/PaginationBar';
 import { StatsSkeleton } from '../components/Skeleton';
@@ -34,6 +34,7 @@ interface RecentReviewRow {
   subjectId: string;
   symbol: string;
   ts: number;
+  entryTs?: number;
   ticketId?: string;
   badge: string;
   badgeTone: 'pos' | 'neg' | 'warn' | 'info';
@@ -78,6 +79,8 @@ export function StatsWorkspace({
   client,
   bootstrap,
   onDrillDownReview,
+  onOpenInWatch,
+  onOpenInTrain,
   syncingAccount = false,
   onSyncAccount,
 }: StatsWorkspaceProps) {
@@ -216,6 +219,8 @@ export function StatsWorkspace({
       }
       const rawSec = Math.floor((tr.exit_time_ms || tr.entry_time_ms) / 1000);
       const ts = Number.isFinite(rawSec) && rawSec > 0 ? rawSec : 0;
+      const rawEntrySec = Math.floor((tr.entry_time_ms || tr.exit_time_ms) / 1000);
+      const entryTs = Number.isFinite(rawEntrySec) && rawEntrySec > 0 ? rawEntrySec : undefined;
       const isShort = tr.direction === 'short' || tr.direction === 'down';
       const dir = isShort ? t('review.dir.short') : t('review.dir.long');
       list.push({
@@ -224,6 +229,7 @@ export function StatsWorkspace({
         subjectId: tr.id,
         symbol: tr.symbol,
         ts,
+        entryTs,
         badge: t('stats.recent.tradeBadge', {
           dir,
           lev: Number((tr.leverage || 1).toFixed(1)),
@@ -834,9 +840,9 @@ export function StatsWorkspace({
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <div className="min-w-[440px]">
+                <div className="min-w-[560px]">
                   <div
-                    className="grid grid-cols-[1.25fr_0.65fr_0.75fr_0.65fr_0.95fr_0.8fr_1.05fr] gap-2 border-b px-2 pb-2.5 text-[10.5px] font-medium tracking-[0.02em]"
+                    className="grid grid-cols-[1.2fr_0.55fr_0.65fr_0.55fr_0.85fr_0.7fr_0.95fr_auto] items-center gap-2 border-b px-2 pb-2.5 text-[10.5px] font-medium tracking-[0.02em]"
                     style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }}
                   >
                     <span>{t('stats.bySymbol.colSymbol')}</span>
@@ -846,25 +852,29 @@ export function StatsWorkspace({
                     <span className="text-right">{t('stats.bySymbol.colNotional')}</span>
                     <span className="text-right">{t('stats.bySymbol.colFee')}</span>
                     <span className="text-right">{t('stats.bySymbol.colNetPnl')}</span>
+                    <span className="text-right">{t('stats.bySymbol.colActions')}</span>
                   </div>
                   <div className="divide-y divide-[var(--border-hairline)]">
                   {bySymbol.slice((Math.min(Math.max(1, symbolPage), Math.max(1, Math.ceil(bySymbol.length / 6))) - 1) * 6, Math.min(Math.max(1, symbolPage), Math.max(1, Math.ceil(bySymbol.length / 6))) * 6).map((row) => {
                     const hasClosed = row.closed_count > 0;
                     const primaryPnl = hasClosed ? row.net_pnl_usd : row.unrealized_pnl_usd;
+                    const displaySym = cleanSymbol(row.symbol);
                     return (
-                      <button
+                      <div
                         key={row.symbol}
-                        type="button"
-                        onClick={() => handleDrillSymbolRow(row)}
-                        className="group grid w-full grid-cols-[1.25fr_0.65fr_0.75fr_0.65fr_0.95fr_0.8fr_1.05fr] items-center gap-2 px-2 py-3 text-left font-mono text-[11px] tabular-nums transition-colors duration-150 hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
-                        title={t('stats.recent.openReview')}
+                        className="group grid w-full grid-cols-[1.2fr_0.55fr_0.65fr_0.55fr_0.85fr_0.7fr_0.95fr_auto] items-center gap-2 px-2 py-2.5 text-left font-mono text-[11px] tabular-nums transition-colors duration-150 hover:bg-[var(--bg-hover)]"
                       >
-                        <span className="flex min-w-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleDrillSymbolRow(row)}
+                          className="flex min-w-0 items-center gap-1.5 text-left"
+                          title={t('stats.recent.openReview')}
+                        >
                           <span
-                            className="truncate font-semibold"
+                            className="truncate font-semibold group-hover:underline"
                             style={{ color: 'var(--text-primary)' }}
                           >
-                            {cleanSymbol(row.symbol)}
+                            {displaySym}
                           </span>
                           {row.open_count > 0 ? (
                             <span
@@ -881,7 +891,7 @@ export function StatsWorkspace({
                             className="h-3 w-3 shrink-0 opacity-0 transition-all duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-75"
                             style={{ color: 'var(--text-muted)' }}
                           />
-                        </span>
+                        </button>
                         <span className="whitespace-nowrap text-right" style={{ color: 'var(--text-primary)' }}>
                           {row.closed_count}
                           {row.open_count > 0 ? `+${row.open_count}` : ''}
@@ -921,7 +931,41 @@ export function StatsWorkspace({
                             </span>
                           ) : null}
                         </span>
-                      </button>
+                        <div className="flex shrink-0 items-center justify-end gap-1 font-sans">
+                          {onOpenInWatch ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenInWatch(row.symbol)}
+                              title={t('stats.action.watchTitle', { symbol: displaySym })}
+                              className="kairos-btn flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-1.5 text-[10.5px] font-medium"
+                              style={{
+                                backgroundColor: 'var(--bg-canvas)',
+                                borderColor: 'var(--border-hairline)',
+                                color: 'var(--text-secondary)',
+                              }}
+                            >
+                              <CandlestickChart className="h-3 w-3 shrink-0" />
+                              <span>{t('stats.action.watch')}</span>
+                            </button>
+                          ) : null}
+                          {onOpenInTrain ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenInTrain(row.symbol)}
+                              title={t('stats.action.trainTitle', { symbol: displaySym })}
+                              className="kairos-btn flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-1.5 text-[10.5px] font-medium"
+                              style={{
+                                backgroundColor: 'var(--accent-brand-soft)',
+                                borderColor: 'var(--accent-brand)',
+                                color: 'var(--accent-brand-text)',
+                              }}
+                            >
+                              <RotateCcw className="h-3 w-3 shrink-0" />
+                              <span>{t('stats.action.train')}</span>
+                            </button>
+                          ) : null}
+                        </div>
+                      </div>
                     );
                   })}
                   </div>
@@ -972,29 +1016,38 @@ export function StatsWorkspace({
                         : row.badgeTone === 'info'
                           ? 'var(--accent-info)'
                           : 'var(--state-warn)';
+                  const displaySym = cleanSymbol(row.symbol);
+                  const trainTs =
+                    row.entryTs && row.entryTs > 0
+                      ? row.entryTs
+                      : row.ts > 0
+                        ? row.ts
+                        : undefined;
                   return (
-                    <button
+                    <div
                       key={row.key}
-                      type="button"
-                      onClick={() =>
-                        onDrillDownReview(
-                          row.symbol,
-                          row.ts > 0 ? row.ts : undefined,
-                          row.ticketId,
-                          row.subjectKind,
-                          row.subjectId,
-                        )
-                      }
-                      className="group flex w-full items-center justify-between gap-3 px-2 py-3 text-left transition-colors duration-150 hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
-                      title={t('stats.recent.openReview')}
+                      className="group flex w-full items-center justify-between gap-2 px-2 py-2.5 text-left transition-colors duration-150 hover:bg-[var(--bg-hover)]"
                     >
-                      <div className="min-w-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onDrillDownReview(
+                            row.symbol,
+                            row.ts > 0 ? row.ts : undefined,
+                            row.ticketId,
+                            row.subjectKind,
+                            row.subjectId,
+                          )
+                        }
+                        className="min-w-0 flex-1 text-left"
+                        title={t('stats.recent.openReview')}
+                      >
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span
-                            className="font-mono text-xs font-semibold tabular-nums"
+                            className="font-mono text-xs font-semibold tabular-nums group-hover:underline"
                             style={{ color: 'var(--text-primary)' }}
                           >
-                            {cleanSymbol(row.symbol)}
+                            {displaySym}
                           </span>
                           <span
                             className="whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums"
@@ -1009,7 +1062,7 @@ export function StatsWorkspace({
                         >
                           {row.ts > 0 ? fmtDateTimeSec(row.ts) : '—'}
                         </div>
-                      </div>
+                      </button>
 
                       <div className="flex shrink-0 items-center gap-1.5">
                         <span
@@ -1022,12 +1075,58 @@ export function StatsWorkspace({
                         >
                           {row.metricText}
                         </span>
-                        <ArrowUpRight
-                          className="h-3.5 w-3.5 opacity-45 transition-all duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100"
+                        {onOpenInWatch ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenInWatch(row.symbol)}
+                            title={t('stats.action.watchTitle', { symbol: displaySym })}
+                            className="kairos-btn flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-1.5 text-[10.5px] font-medium"
+                            style={{
+                              backgroundColor: 'var(--bg-canvas)',
+                              borderColor: 'var(--border-hairline)',
+                              color: 'var(--text-secondary)',
+                            }}
+                          >
+                            <CandlestickChart className="h-3 w-3 shrink-0" />
+                            <span>{t('stats.action.watch')}</span>
+                          </button>
+                        ) : null}
+                        {onOpenInTrain ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenInTrain(row.symbol, trainTs)}
+                            title={t('stats.action.trainTitle', { symbol: displaySym })}
+                            className="kairos-btn flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-1.5 text-[10.5px] font-medium"
+                            style={{
+                              backgroundColor: 'var(--accent-brand-soft)',
+                              borderColor: 'var(--accent-brand)',
+                              color: 'var(--accent-brand-text)',
+                            }}
+                          >
+                            <RotateCcw className="h-3 w-3 shrink-0" />
+                            <span>{t('stats.action.train')}</span>
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onDrillDownReview(
+                              row.symbol,
+                              row.ts > 0 ? row.ts : undefined,
+                              row.ticketId,
+                              row.subjectKind,
+                              row.subjectId,
+                            )
+                          }
+                          title={t('stats.recent.openReview')}
+                          aria-label={t('stats.recent.openReview')}
+                          className="kairos-btn grid h-6 w-6 shrink-0 place-items-center rounded-[5px] border border-transparent"
                           style={{ color: 'var(--text-muted)' }}
-                        />
+                        >
+                          <ArrowUpRight className="h-3.5 w-3.5 transition-all duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                        </button>
                       </div>
-                    </button>
+                    </div>
                   );
                 })}
                 <PaginationBar

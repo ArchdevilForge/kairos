@@ -7,11 +7,13 @@ import {
   Columns2,
   Grid2x2,
   GripHorizontal,
+  History,
   Layers,
   LayoutGrid,
   Link2,
   Maximize2,
   Radar,
+  RotateCcw,
   Search,
   Star,
   Users,
@@ -535,6 +537,8 @@ export function WatchWorkspace({
   bootstrap,
   activeSymbol,
   onSelectSymbol,
+  onOpenInReview,
+  onOpenInTrain,
   splitMode,
   onToggleSplit,
   multiTfMode,
@@ -3138,6 +3142,36 @@ export function WatchWorkspace({
           <Star className="h-3.5 w-3.5" fill={activeWatchlisted ? 'currentColor' : 'none'} />
         </button>
 
+        {!activeIsMarket && (onOpenInReview || onOpenInTrain) ? (
+          <>
+            <span aria-hidden="true" className="mx-0.5 h-3.5 w-[1px]" style={{ backgroundColor: 'var(--border-hairline)' }} />
+            {onOpenInReview ? (
+              <button
+                type="button"
+                onClick={() => onOpenInReview(activeSymbol)}
+                title={t('watch.action.reviewTitle', { symbol: activeSymbol.replace(/:USDT$/, '') })}
+                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <History className="h-3.5 w-3.5 shrink-0" />
+                <span>{t('watch.action.review')}</span>
+              </button>
+            ) : null}
+            {onOpenInTrain ? (
+              <button
+                type="button"
+                onClick={() => onOpenInTrain(activeSymbol)}
+                title={t('watch.action.trainTitle', { symbol: activeSymbol.replace(/:USDT$/, '') })}
+                className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                style={{ color: 'var(--accent-brand-text)' }}
+              >
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                <span>{t('watch.action.train')}</span>
+              </button>
+            ) : null}
+          </>
+        ) : null}
+
         <span aria-hidden="true" className="mx-0.5 h-3.5 w-[1px]" style={{ backgroundColor: 'var(--border-hairline)' }} />
 
         <ToolbarDropdown
@@ -3287,6 +3321,8 @@ export function WatchWorkspace({
       eventsPanelOpen,
       handleToggleWatchlist,
       locale,
+      onOpenInReview,
+      onOpenInTrain,
       queueItems.length,
       screenerOpen,
       setLayoutMode,
