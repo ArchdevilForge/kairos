@@ -20,6 +20,7 @@ func NewBlacklist() *Blacklist {
 	if err != nil {
 		return b
 	}
+	//nolint:gosec // G304: fixed config path under user home directory
 	f, err := os.Open(filepath.Join(home, ".config", "kairos", "blacklist.txt"))
 	if err != nil {
 		return b // file doesn't exist → empty blacklist

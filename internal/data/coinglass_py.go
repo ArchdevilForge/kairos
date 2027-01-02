@@ -37,6 +37,7 @@ func fetchCoinGlassViaPython(ctx context.Context, path string, params map[string
 
 	python := resolveCoinGlassPython(decryptRoot)
 	paramStr := encodeCoinGlassParams(params)
+	//nolint:gosec // G204: python and script paths are resolved from local configuration without shell interpolation
 	cmd := exec.CommandContext(ctx, python, script, "--path", path, "--params", paramStr, "--timeout", fmt.Sprintf("%d", int(timeout.Seconds())))
 	cmd.Env = append(os.Environ(), envCoinGlassDecrypt+"="+decryptRoot)
 

@@ -179,6 +179,7 @@ func loadOutcomes(path string) ([]outcomeRecord, error) {
 }
 
 func eachLine(path string, fn func([]byte) error) error {
+	//nolint:gosec // G304: CLI input path supplied by operator
 	f, err := os.Open(path)
 	if err != nil {
 		return err

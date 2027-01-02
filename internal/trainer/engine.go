@@ -37,8 +37,9 @@ func NewService(packs *PackStore, store *cache.Store) *Service {
 		packs = NewPackStore("")
 	}
 	return &Service{
-		packs:       packs,
-		store:       store,
+		packs: packs,
+		store: store,
+		//nolint:gosec // G404: non-cryptographic PRNG for double-blind drill randomization
 		rng:         rand.New(rand.NewSource(time.Now().UnixNano())),
 		packCache:   make(map[string][]Scenario),
 		scenIndex:   make(map[string]map[string]Scenario),
@@ -52,6 +53,7 @@ func NewService(packs *PackStore, store *cache.Store) *Service {
 func (s *Service) SetSeed(seed int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	//nolint:gosec // G404: deterministic non-cryptographic PRNG for drill tests
 	s.rng = rand.New(rand.NewSource(seed))
 }
 

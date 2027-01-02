@@ -261,6 +261,7 @@ func applyDesktopDaemonProfileWithExplicit(cfg *types.Config, explicitGateQuiet,
 }
 
 func detectExplicitDesktopKeys(cfgPath string) (explicitGateQuiet, explicitInPlay bool) {
+	//nolint:gosec // G304: config file path supplied via CLI flag
 	raw, err := os.ReadFile(cfgPath)
 	if err != nil {
 		return false, false

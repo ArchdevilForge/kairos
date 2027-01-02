@@ -47,7 +47,7 @@ func buildReadOnlyDSN(path string) string {
 // Open opens or creates the SQLite cache database at path with WAL mode enabled.
 func Open(path string) (*Store, error) {
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("cache mkdir %s: %w", dir, err)
 	}
 	writeDB, err := sql.Open("sqlite", path)
@@ -486,19 +486,26 @@ func (s *Store) migrateOpenPositionsPK(ctx context.Context, hasExchange bool) er
 		return fmt.Errorf("cache migrate open_positions create: %w", err)
 	}
 
-	exExpr := "'binance'"
-	if hasExchange {
-		exExpr = "CASE WHEN exchange = '' THEN 'binance' ELSE exchange END"
-	}
-	copySQL := fmt.Sprintf(`
+	copySQL := `
 		INSERT OR REPLACE INTO open_positions_new (
 			exchange, symbol, position_side, margin_mode, leverage, qty,
 			entry_price, mark_price, unrealized_pnl, liq_price, isolated_wallet, updated_at
 		)
-		SELECT %s, symbol, position_side, margin_mode, leverage, qty,
+		SELECT 'binance', symbol, position_side, margin_mode, leverage, qty,
 			entry_price, mark_price, unrealized_pnl, liq_price, isolated_wallet, updated_at
 		FROM open_positions;
-	`, exExpr)
+	`
+	if hasExchange {
+		copySQL = `
+			INSERT OR REPLACE INTO open_positions_new (
+				exchange, symbol, position_side, margin_mode, leverage, qty,
+				entry_price, mark_price, unrealized_pnl, liq_price, isolated_wallet, updated_at
+			)
+			SELECT CASE WHEN exchange = '' THEN 'binance' ELSE exchange END, symbol, position_side, margin_mode, leverage, qty,
+				entry_price, mark_price, unrealized_pnl, liq_price, isolated_wallet, updated_at
+			FROM open_positions;
+		`
+	}
 	if _, err := tx.ExecContext(ctx, copySQL); err != nil {
 		return fmt.Errorf("cache migrate open_positions copy: %w", err)
 	}
@@ -634,6 +641,7 @@ func (s *Store) GetKlinesForSource(ctx context.Context, symbol, tf, source strin
 		clauses = append(clauses, "time_sec < ?")
 		args = append(args, beforeSec)
 	}
+	//nolint:gosec // G202: clauses contains only static parameterized predicates
 	q := `SELECT time_sec, open, high, low, close, volume, quote_vol FROM klines WHERE ` + strings.Join(clauses, " AND ")
 	if source == "" {
 		q += ` GROUP BY time_sec`
@@ -664,6 +672,7 @@ func (s *Store) GetKlinesUpToForSource(ctx context.Context, symbol, tf, source s
 		clauses = append(clauses, "source = ?")
 		args = append(args, source)
 	}
+	//nolint:gosec // G202: clauses contains only static parameterized predicates
 	q := `SELECT time_sec, open, high, low, close, volume, quote_vol FROM klines WHERE ` + strings.Join(clauses, " AND ")
 	if source == "" {
 		q += ` GROUP BY time_sec`
@@ -691,6 +700,7 @@ func (s *Store) GetKlinesRangeForSource(ctx context.Context, symbol, tf, source 
 		clauses = append(clauses, "source = ?")
 		args = append(args, source)
 	}
+	//nolint:gosec // G202: clauses contains only static parameterized predicates
 	q := `SELECT time_sec, open, high, low, close, volume, quote_vol FROM klines WHERE ` + strings.Join(clauses, " AND ")
 	if source == "" {
 		q += ` GROUP BY time_sec`

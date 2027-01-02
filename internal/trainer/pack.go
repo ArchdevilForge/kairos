@@ -150,6 +150,7 @@ func (ps *PackStore) ReadManifest(packID string) (PackManifest, error) {
 	if err != nil {
 		return PackManifest{}, err
 	}
+	//nolint:gosec // G304: packDir is validated for path traversal by ps.packDir
 	raw, err := os.ReadFile(filepath.Join(packDir, "manifest.json"))
 	if err != nil {
 		return PackManifest{}, err
@@ -167,12 +168,13 @@ func (ps *PackStore) SavePack(manifest PackManifest, scenarios []Scenario) (Pack
 	if err != nil {
 		return PackManifest{}, err
 	}
-	if err := os.MkdirAll(packDir, 0o755); err != nil {
+	if err := os.MkdirAll(packDir, 0o750); err != nil {
 		return PackManifest{}, err
 	}
 
 	scenPath := filepath.Join(packDir, "scenarios.jsonl.gz")
 	tmpPath := scenPath + ".tmp"
+	//nolint:gosec // G304: packDir is validated for path traversal by ps.packDir
 	f, err := os.Create(tmpPath)
 	if err != nil {
 		return PackManifest{}, err
@@ -217,7 +219,7 @@ func (ps *PackStore) SavePack(manifest PackManifest, scenarios []Scenario) (Pack
 	if err != nil {
 		return PackManifest{}, err
 	}
-	if err := os.WriteFile(filepath.Join(packDir, "manifest.json"), mBytes, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(packDir, "manifest.json"), mBytes, 0o600); err != nil {
 		return PackManifest{}, err
 	}
 	return manifest, nil
@@ -230,6 +232,7 @@ func (ps *PackStore) LoadScenarios(packID string) ([]Scenario, error) {
 		return nil, err
 	}
 	scenPath := filepath.Join(packDir, "scenarios.jsonl.gz")
+	//nolint:gosec // G304: packDir is validated for path traversal by ps.packDir
 	f, err := os.Open(scenPath)
 	if err != nil {
 		return nil, err

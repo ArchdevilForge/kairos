@@ -38,7 +38,7 @@ func NewHintStore(cfg types.StorageConfig) (*HintStore, error) {
 	} else {
 		path = expandPath(path)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return nil, fmt.Errorf("hint store mkdir: %w", err)
 	}
 	retention := time.Duration(cfg.WatchHintRetentionHours) * time.Hour
@@ -107,7 +107,8 @@ func appendJSONLLine(path string, v any) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	//nolint:gosec // G304: path is resolved from trusted storage configuration
+	f, err := os.OpenFile(filepath.Clean(path), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -117,6 +118,7 @@ func appendJSONLLine(path string, v any) error {
 }
 
 func scanJSONLLines(path string, maxTokenSize int, fn func(line string)) error {
+	//nolint:gosec // G304: path is resolved from trusted storage configuration
 	f, err := os.Open(path)
 	if err != nil {
 		return err
