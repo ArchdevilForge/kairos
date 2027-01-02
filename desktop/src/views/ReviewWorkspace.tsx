@@ -1616,7 +1616,7 @@ export function ReviewWorkspace({
     [client, hideFuture, symbol, activeTf, sliceKey, activeDeliveryExchange],
   );
 
-  // Replay uses 0ms local slicing from fullBars/fullDrawings/subject fills — no per-tick getReplayState calls.
+  // Replay uses 0ms local slicing from fullBars/fullDrawings/subject fills — no per-tick server replay calls.
   const minCursorTs = fullBars[0]?.time ?? Math.max(0, cursorTs - 86400);
   const maxCursorTs =
     fullBars[fullBars.length - 1]?.time ?? Math.floor(Date.now() / 1000);

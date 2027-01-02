@@ -122,10 +122,6 @@ func groupFillsByTrade(fills []cache.TradeFill) map[string][]cache.TradeFill {
 	return out
 }
 
-func decisionConfigFromServer(s *Server) decision.BehaviorGateConfig {
-	return decision.BehaviorGateConfigFrom(s.activeConfig().RiskGate)
-}
-
 func round2(v float64) float64 {
 	return math.Round(v*100) / 100
 }

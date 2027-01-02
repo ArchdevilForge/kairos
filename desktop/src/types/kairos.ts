@@ -40,20 +40,6 @@ export type MarginMode = 'isolated' | 'cross' | string;
 export type DrawingKind = 'hline' | 'ruler' | 'trend' | 'ray' | 'region' | 'fib';
 export type ReviewSubjectType = 'ticket' | 'trade' | 'position';
 
-export type ReasonCode =
-  | 'structure_good'
-  | 'structure_bad'
-  | 'too_extended'
-  | 'not_real_leader'
-  | 'insufficient_room'
-  | 'counter_trend'
-  | 'market_breadth_weak'
-  | 'funding_crowded'
-  | 'late_to_event'
-  | 'emotional_skip'
-  | 'fear_of_loss'
-  | 'manual_override';
-
 export type SetupPoint =
   | 'POINT_1_BREAKOUT'
   | 'POINT_2_MINOR_DIV'
@@ -68,21 +54,6 @@ export type ExitReason =
   | 'STRUCTURAL_TRAIL'
   | 'TARGET_PARTIAL'
   | 'IMPULSE_EARLY';
-
-export type GateCode =
-  | 'GATE_CROSS_MARGIN'
-  | 'GATE_SCALP_LT_5M'
-  | 'GATE_COOLDOWN'
-  | 'GATE_COOLDOWN_24H_LOCK'
-  | 'GATE_COUNTER_CYCLE'
-  | 'GATE_OUTSIDE_WINDOW'
-  | 'GATE_RISK_TOO_LARGE'
-  | 'GATE_NO_STOP'
-  | 'GATE_NO_STOP_BASIS'
-  | 'GATE_LEVERAGE_EXCEEDED'
-  | 'GATE_NO_VALID_TICKET'
-  | 'GATE_CHURN_FLIP_LT_5M'
-  | 'GATE_SETUP_TRIAL_BUDGET';
 
 export interface Bar {
   time: number;
@@ -368,20 +339,6 @@ export interface CounterfactualOutcome {
   as_of_unix: number;
 }
 
-export interface ReviewAnnotation {
-  subject_type: ReviewSubjectType;
-  subject_id: string;
-  note: string;
-  setup_tags: string[];
-  error_tags: string[];
-  grade: string;
-  emotion: string;
-  planned_stop?: number | null;
-  planned_target?: number | null;
-  linked_ticket_id?: string;
-  updated_at: number;
-}
-
 export interface TradeFillItem {
   fill_id: string;
   order_id: string;
@@ -419,7 +376,6 @@ export interface SyncedTrade {
   status: 'open' | 'closed' | string;
   linked_ticket_id?: string;
   gate_code?: string;
-  review?: ReviewAnnotation | null;
   fills?: TradeFillItem[];
 }
 
@@ -442,7 +398,6 @@ export interface PositionSnapshot {
   cur_realised_pnl?: number;
   updated_at: number;
   linked_ticket_id?: string;
-  review?: ReviewAnnotation | null;
 }
 
 export interface TicketBundle {
@@ -450,7 +405,6 @@ export interface TicketBundle {
   decision?: DecisionRecord | null;
   outcome?: CounterfactualOutcome | null;
   annotations: GateAnnotation[];
-  review?: ReviewAnnotation | null;
   fills?: TradeFillItem[];
   linked_trade?: SyncedTrade | null;
 }
@@ -570,14 +524,6 @@ export interface BootstrapPayload {
   anomalies: AnomalyItem[];
 }
 
-export interface ExitAuditResult {
-  verdict: string;
-  code?: string;
-  is_violation: boolean;
-  score_delta: number;
-  suggestion?: string;
-}
-
 export interface ChartDrawingPoint {
   time: number;
   price: number;
@@ -603,20 +549,6 @@ export interface CreateDrawingRequest {
 export interface UpdateDrawingRequest {
   points: ChartDrawingPoint[];
   label?: string;
-}
-
-export interface ReplayStateResponse {
-  symbol: string;
-  cursor_ts: number;
-  bars_by_tf: Partial<Record<Timeframe, Bar[]>>;
-  drawings: ChartDrawingItem[];
-  anomalies: AnomalyItem[];
-  notices: Notice[];
-  tickets: TicketBundle[];
-  fills: TradeFillItem[];
-  market_cycle?: CycleMap | null;
-  symbol_cycle?: CycleMap | null;
-  box?: BoxPattern | null;
 }
 
 export interface UpdateSettingsRequest {
@@ -836,10 +768,6 @@ export type WsEvent =
       notice: Notice;
     }
   | {
-      type: 'ticket_updated';
-      bundle: TicketBundle;
-    }
-  | {
       type: 'account_updated';
       account: DeskStatus['account'];
       open_positions?: PositionSnapshot[];
@@ -902,259 +830,6 @@ export interface StatsWorkspaceProps {
   ) => void;
   syncingAccount?: boolean;
   onSyncAccount?: () => Promise<AccountSyncResponse | undefined>;
-}
-
-// -----------------------------------------------------------------------------
-// Double-Blind K-Line Trainer types (mirror internal/trainer/types.go)
-// -----------------------------------------------------------------------------
-
-export type TrainDrillMode = 'kairos' | 'naked';
-export type TrainDrillStage = 'context' | 'setup' | 'trigger' | 'committed' | 'revealed';
-export type TrainDecision = 'pass' | 'long' | 'short';
-export type TrainQuadrant = 'CLEAN_WIN' | 'RIGHTEOUS_LOSS' | 'TOXIC_WIN' | 'FATAL_LOSS';
-export type TrainScenarioBucket =
-  | 'chop_pass'
-  | 'trend_continuation'
-  | 'leader_pullback'
-  | 'fakeout_trap'
-  | 'liquidation_wick'
-  | 'own_trade_probe';
-
-export interface TrainPackManifest {
-  pack_id: string;
-  version: string;
-  created_at: number;
-  source: string;
-  symbols: string[];
-  months?: string[];
-  scenario_count: number;
-  bucket_counts: Record<string, number>;
-  sha256: string;
-}
-
-export interface TrainPeerSnapshot {
-  alias: string;
-  change_15m_pct: number;
-  change_1h_pct: number;
-  change_4h_pct: number;
-  series?: number[];
-}
-
-export interface TrainBenchmarkStrip {
-  up_breadth: number;
-  down_breadth: number;
-  median_return_1h: number;
-  benchmark_series?: number[];
-  rs_series?: number[];
-  relative_str_pct: number;
-  intraday_clock: string;
-  funding_hint: 'positive' | 'negative' | 'neutral' | string;
-  peers?: TrainPeerSnapshot[];
-}
-
-export interface TrainStage1Submission {
-  direction: CycleDirection;
-  phase: WavePhase;
-  tradeable: boolean;
-  elapsed_ms: number;
-  submitted_at?: number;
-}
-
-export interface TrainStage2Submission {
-  relative_role: 'leader' | 'neutral' | 'laggard';
-  hold_quality: 'strong_hold' | 'average' | 'weak_fade';
-  elapsed_ms: number;
-  submitted_at?: number;
-}
-
-export interface TrainCommitRequest {
-  attempt_id: string;
-  decision: TrainDecision;
-  stop_price_blind: number;
-  target_price_blind: number;
-  risk_usd: number;
-  reason_codes: string[];
-  stop_basis: string;
-  confidence: number;
-  elapsed_ms: number;
-  stop_widened?: boolean;
-}
-
-export interface TrainRiskPreview {
-  entry_price_blind: number;
-  stop_price_blind: number;
-  target_price_blind?: number;
-  stop_pct: number;
-  target_r?: number;
-  risk_usd: number;
-  notional_usd: number;
-  implied_leverage: number;
-  max_leverage: number;
-  fee_r: number;
-  funding_r: number;
-  liq_distance_pct: number;
-  hard_violations: string[];
-  warnings: string[];
-}
-
-export interface TrainProcessSubScores {
-  seq: number;
-  stop: number;
-  size: number;
-  exit: number;
-  patience: number;
-  review: number;
-}
-
-export interface TrainProcessScore {
-  stage: 'pre_reveal' | 'post_reveal' | string;
-  p0_failed: boolean;
-  p0_codes: string[];
-  total_score: number;
-  sub_scores: TrainProcessSubScores;
-  warnings: string[];
-  pass_verdict?: string;
-  pass_note?: string;
-  frozen_note?: string;
-}
-
-export interface TrainDrillPayload {
-  attempt_id: string;
-  session_id: string;
-  seq_no: number;
-  mode: TrainDrillMode;
-  stage: TrainDrillStage;
-  asset_alias: string;
-  price_decimals: number;
-  current_price: number;
-  unlocked_tfs: Timeframe[];
-  bars_by_tf: Record<string, Bar[]>;
-  benchmark?: TrainBenchmarkStrip | null;
-  stage1?: TrainStage1Submission | null;
-  stage2?: TrainStage2Submission | null;
-  process_pre_reveal?: TrainProcessScore | null;
-  risk_preview?: TrainRiskPreview | null;
-  contaminated: boolean;
-  block_progress: number;
-  block_size: number;
-}
-
-export interface TrainSessionConfig {
-  pack_id: string;
-  mode: TrainDrillMode;
-  focus_bucket?: TrainScenarioBucket | '';
-  batch_size: number;
-  bankroll_usd: number;
-  default_risk_usd: number;
-}
-
-export interface TrainSessionSummary {
-  id: string;
-  pack_id: string;
-  mode: TrainDrillMode;
-  focus_bucket?: string;
-  batch_size: number;
-  bankroll_usd: number;
-  default_risk_usd: number;
-  completed_drills: number;
-  consecutive_a_miss: number;
-  created_at: number;
-  updated_at: number;
-}
-
-export interface TrainClusterMeanStat {
-  n: number;
-  n_clusters: number;
-  mean: number;
-  cluster_se: number;
-  t_stat: number;
-  ci95_low: number;
-  ci95_high: number;
-}
-
-export interface TrainMachineGroundTruth {
-  actual_symbol: string;
-  actual_cursor_ts: number;
-  bucket: TrainScenarioBucket | string;
-  is_own_trade?: boolean;
-  own_trade_note?: string;
-  market_cycle: CycleMap;
-  symbol_cycle: CycleMap;
-  legacy_climate: string;
-  legacy_climate_display_only: boolean;
-  playbook_grade: string;
-  playbook_matched: boolean;
-  playbook_direction: CycleDirection;
-  playbook_trade_class: TradeClass;
-  doctrine_failures: string[];
-  data_missing_failures: string[];
-  playbook_reasons: string[];
-  playbook_warnings: string[];
-  mechanical_net_r: number;
-  policy_wave_net_r: number;
-  user_plan_net_r: number;
-  mfe_pct: number;
-  mae_pct: number;
-  max_realizable_r: number;
-  stop_hit_first: boolean;
-  target_hit_first: boolean;
-  machine_false_negative: boolean;
-}
-
-export interface TrainRevealResult {
-  attempt_id: string;
-  decision: TrainDecision;
-  quadrant: TrainQuadrant;
-  reward_frozen: boolean;
-  hide_single_net_r: boolean;
-  net_r: number;
-  toxic_violation_ci?: TrainClusterMeanStat | null;
-  process_score: TrainProcessScore;
-  future_bars_5m: Bar[];
-  ground_truth: TrainMachineGroundTruth;
-  block_ready: boolean;
-  block_progress: number;
-  block_size: number;
-}
-
-export interface TrainBlockEquityPoint {
-  seq_no: number;
-  attempt_id: string;
-  decision: string;
-  quadrant: TrainQuadrant;
-  process_score: number;
-  net_r: number;
-  cum_net_r: number;
-  reward_frozen: boolean;
-}
-
-export interface TrainBlockSummary {
-  session_id: string;
-  block_index: number;
-  total_drills: number;
-  valid_drills: number;
-  contaminated_count: number;
-  quadrants: Record<string, number>;
-  mean_process_score: number;
-  cumulative_net_r: number;
-  effective_net_r: number;
-  frozen_toxic_net_r: number;
-  pass_count: number;
-  pass_correct_rate: number;
-  fear_index: number;
-  aversion_bias: number;
-  attribution: {
-    pool_mean_mech: number;
-    selection_alpha: number;
-    timing_alpha: number;
-    management_alpha: number;
-    total_net_r: number;
-    residual: number;
-  };
-  machine_divergence_by_code: Record<string, number>;
-  machine_false_negative_rate: number;
-  equity_curve: TrainBlockEquityPoint[];
-  calibration_ece: number;
 }
 
 export type TraderSource = 'binance' | 'okx' | 'hyperliquid' | 'imported' | 'snapshot';

@@ -21,7 +21,6 @@ import (
 	"github.com/ArchdevilForge/kairos/internal/engine"
 	"github.com/ArchdevilForge/kairos/internal/exchange"
 	"github.com/ArchdevilForge/kairos/internal/storage"
-	"github.com/ArchdevilForge/kairos/internal/trainer"
 	"github.com/ArchdevilForge/kairos/internal/types"
 )
 
@@ -84,8 +83,6 @@ type Server struct {
 	traderRecSeq       uint64
 	traderListInFlight map[string]bool
 	traderRecInFlight  map[string]bool
-
-	trainer *trainer.Service
 
 	screener       *detector.ScreenerEngine
 	watchlistMu    sync.RWMutex
@@ -473,7 +470,6 @@ func NewServer(pipeline *engine.Pipeline, cacheStore *cache.Store, token string)
 		traderRecMem:         make(map[string]traderRecMemEntry),
 		traderListInFlight:   make(map[string]bool),
 		traderRecInFlight:    make(map[string]bool),
-		trainer:              trainer.NewService(trainer.NewPackStore(""), cacheStore),
 	}
 	s.screener = s.newScreenerEngine()
 	if pipeline != nil {
@@ -758,7 +754,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/traders/records", s.handleTraderRecords)
 	mux.HandleFunc("POST /api/v1/traders/import", s.handleImportTrader)
 	mux.HandleFunc("DELETE /api/v1/traders/import/{id}", s.handleDeleteImportedTrader)
-	mux.HandleFunc("GET /api/v1/replay/state", s.handleReplayState)
 	mux.HandleFunc("GET /api/v1/drawings", s.handleListDrawings)
 	mux.HandleFunc("POST /api/v1/drawings", s.handleCreateDrawing)
 	mux.HandleFunc("PUT /api/v1/drawings/{id}", s.handleUpdateDrawing)
@@ -773,7 +768,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/settings", s.handleUpdateSettings)
 	mux.HandleFunc("POST /api/v1/system/wake", s.handleSystemWake)
 	mux.HandleFunc("GET /api/v1/ws", s.handleWS)
-	s.registerTrainRoutes(mux)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
