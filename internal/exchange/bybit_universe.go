@@ -14,6 +14,8 @@ import (
 	"github.com/ArchdevilForge/kairos/internal/data"
 	"github.com/ArchdevilForge/kairos/internal/types"
 	"github.com/ArchdevilForge/kairos/internal/utils"
+	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -54,6 +56,8 @@ var bybitCryptoCache = struct {
 	allow     map[string]bool
 	sorted    []string
 }{}
+
+var bybitCryptoSF singleflight.Group
 
 var bybitTradableCache = struct {
 	mu        sync.Mutex
@@ -454,83 +458,119 @@ func FetchBybitCryptoPerpSymbols(ctx context.Context) ([]string, map[string]bool
 		ctx = context.Background()
 	}
 
-	var cachedAllow map[string]bool
 	bybitCryptoCache.mu.Lock()
-	if len(bybitCryptoCache.allow) > 0 && time.Since(bybitCryptoCache.fetchedAt) < cryptoCacheTTL {
-		allowCopy := make(map[string]bool, len(bybitCryptoCache.allow))
-		for k, v := range bybitCryptoCache.allow {
-			allowCopy[k] = v
-		}
-		if len(bybitCryptoCache.sorted) > 0 {
-			sortedCopy := append([]string(nil), bybitCryptoCache.sorted...)
-			bybitCryptoCache.mu.Unlock()
-			return sortedCopy, allowCopy, nil
-		}
-		cachedAllow = allowCopy
+	if len(bybitCryptoCache.allow) > 0 && time.Since(bybitCryptoCache.fetchedAt) < cryptoCacheTTL && len(bybitCryptoCache.sorted) > 0 {
+		sortedCopy := append([]string(nil), bybitCryptoCache.sorted...)
+		allowCopy := cloneBoolMap(bybitCryptoCache.allow)
+		bybitCryptoCache.mu.Unlock()
+		return sortedCopy, allowCopy, nil
 	}
 	bybitCryptoCache.mu.Unlock()
 
-	cli := newBybitPooledHTTPClient(bybitExchangeInfoTimeout)
-	restBase := strings.TrimRight(currentBybitRESTEndpoint(), "/")
-
-	allow := cachedAllow
-	if len(allow) == 0 {
-		meta, err := fetchBybitPerpMetaFrom(ctx, cli, restBase)
-		if err != nil {
-			return nil, nil, err
+	ch := bybitCryptoSF.DoChan("bybit_crypto_perp", func() (any, error) {
+		var cachedAllow map[string]bool
+		bybitCryptoCache.mu.Lock()
+		if len(bybitCryptoCache.allow) > 0 && time.Since(bybitCryptoCache.fetchedAt) < cryptoCacheTTL {
+			if len(bybitCryptoCache.sorted) > 0 {
+				res := cryptoPerpResult{
+					sorted: append([]string(nil), bybitCryptoCache.sorted...),
+					allow:  cloneBoolMap(bybitCryptoCache.allow),
+				}
+				bybitCryptoCache.mu.Unlock()
+				return res, nil
+			}
+			cachedAllow = cloneBoolMap(bybitCryptoCache.allow)
 		}
-		allow = make(map[string]bool, len(meta))
-		for sym := range meta {
-			allow[sym] = true
-		}
-		now := time.Now()
-		bybitUniverseInfoCache.mu.Lock()
-		bybitUniverseInfoCache.meta = meta
-		bybitUniverseInfoCache.fetchedAt = now
-		bybitUniverseInfoCache.mu.Unlock()
-	}
+		bybitCryptoCache.mu.Unlock()
 
-	vols := make(map[string]float64, len(allow))
-	var tickerResp struct {
-		RetCode int `json:"retCode"`
-		Result  struct {
-			List []struct {
-				Symbol      string `json:"symbol"`
-				Turnover24h string `json:"turnover24h"`
-			} `json:"list"`
-		} `json:"result"`
-	}
-	if err := httpGetJSON(ctx, cli, restBase+"/v5/market/tickers?category=linear", &tickerResp); err == nil && tickerResp.RetCode == 0 {
-		for _, r := range tickerResp.Result.List {
-			if canon := toCanonicalBybit(r.Symbol); canon != "" && allow[canon] {
-				vols[canon] = parseFloat(r.Turnover24h)
+		// Detach from any single caller's cancellation so one aborted request
+		// does not fail other waiting callers.
+		fetchCtx, cancel := context.WithTimeout(context.Background(), bybitExchangeInfoTimeout)
+		defer cancel()
+
+		cli := newBybitPooledHTTPClient(bybitExchangeInfoTimeout)
+		restBase := strings.TrimRight(currentBybitRESTEndpoint(), "/")
+
+		allow := cachedAllow
+		var tickerResp struct {
+			RetCode int `json:"retCode"`
+			Result  struct {
+				List []struct {
+					Symbol      string `json:"symbol"`
+					Turnover24h string `json:"turnover24h"`
+				} `json:"list"`
+			} `json:"result"`
+		}
+		var tickerErr error
+
+		g, gctx := errgroup.WithContext(fetchCtx)
+		if len(allow) == 0 {
+			g.Go(func() error {
+				meta, err := fetchBybitPerpMetaFrom(gctx, cli, restBase)
+				if err != nil {
+					return err
+				}
+				fetchedAllow := make(map[string]bool, len(meta))
+				for sym := range meta {
+					fetchedAllow[sym] = true
+				}
+				now := time.Now()
+				bybitUniverseInfoCache.mu.Lock()
+				bybitUniverseInfoCache.meta = meta
+				bybitUniverseInfoCache.fetchedAt = now
+				bybitUniverseInfoCache.mu.Unlock()
+				allow = fetchedAllow
+				return nil
+			})
+		}
+		g.Go(func() error {
+			tickerErr = httpGetJSON(gctx, cli, restBase+"/v5/market/tickers?category=linear", &tickerResp)
+			return nil // turnover sorting is optional
+		})
+		if err := g.Wait(); err != nil {
+			return nil, err
+		}
+
+		vols := make(map[string]float64, len(allow))
+		if tickerErr == nil && tickerResp.RetCode == 0 {
+			for _, r := range tickerResp.Result.List {
+				if canon := toCanonicalBybit(r.Symbol); canon != "" && allow[canon] {
+					vols[canon] = parseFloat(r.Turnover24h)
+				}
 			}
 		}
-	}
 
-	sorted := make([]string, 0, len(allow))
-	for sym := range allow {
-		sorted = append(sorted, sym)
-	}
-	sort.Slice(sorted, func(i, j int) bool {
-		vi, vj := vols[sorted[i]], vols[sorted[j]]
-		if vi != vj {
-			return vi > vj
+		sorted := make([]string, 0, len(allow))
+		for sym := range allow {
+			sorted = append(sorted, sym)
 		}
-		return sorted[i] < sorted[j]
+		sort.Slice(sorted, func(i, j int) bool {
+			vi, vj := vols[sorted[i]], vols[sorted[j]]
+			if vi != vj {
+				return vi > vj
+			}
+			return sorted[i] < sorted[j]
+		})
+
+		bybitCryptoCache.mu.Lock()
+		bybitCryptoCache.allow = allow
+		bybitCryptoCache.sorted = sorted
+		bybitCryptoCache.fetchedAt = time.Now()
+		bybitCryptoCache.mu.Unlock()
+
+		return cryptoPerpResult{sorted: sorted, allow: allow}, nil
 	})
 
-	bybitCryptoCache.mu.Lock()
-	bybitCryptoCache.allow = allow
-	bybitCryptoCache.sorted = sorted
-	bybitCryptoCache.fetchedAt = time.Now()
-	bybitCryptoCache.mu.Unlock()
-
-	allowCopy := make(map[string]bool, len(allow))
-	for k, v := range allow {
-		allowCopy[k] = v
+	select {
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, nil, res.Err
+		}
+		val := res.Val.(cryptoPerpResult)
+		return append([]string(nil), val.sorted...), cloneBoolMap(val.allow), nil
 	}
-	return append([]string(nil), sorted...), allowCopy, nil
 }
 
 // FilterBybitTop100Universe filters Bybit USDT linear tickers using MarketCap rank,

@@ -3,6 +3,8 @@ package opportunity
 import (
 	"context"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -233,5 +235,116 @@ func TestWatchAndEnrich_RefreshesUniverseBars5mSnapshot(t *testing.T) {
 	if tickets[0].SeasonRegime != types.SeasonRegimeWinter || tickets[0].WinterDefenseHint != types.DefaultWinterDefenseHint {
 		t.Fatalf("ticket got SeasonRegime=%q WinterDefenseHint=%q, want WINTER + default hint",
 			tickets[0].SeasonRegime, tickets[0].WinterDefenseHint)
+	}
+}
+
+func TestEnrichAndEvaluate_Reuses5mAndRunsConcurrently(t *testing.T) {
+	j := testJournal(t)
+	s := NewService(j, DefaultConfig())
+
+	evt := types.AnomalyEvent{
+		EventType: "market_impulse", EventID: "enrich-parallel-1", Timestamp: 1_700_000_000,
+		Data: map[string]any{
+			"direction": "up", "state_to": "IMPULSE_UP", "median_return_60s_pct": 1.0,
+			"leaders_detail": []any{
+				map[string]any{"symbol": "SOL/USDT:USDT", "return_pct": 6.0, "relative_pct": 5.0},
+				map[string]any{"symbol": "ETH/USDT:USDT", "return_pct": 5.0, "relative_pct": 4.0},
+				map[string]any{"symbol": "AVAX/USDT:USDT", "return_pct": 4.5, "relative_pct": 3.5},
+			},
+		},
+	}
+	if _, err := s.HandlePulseEvent(evt); err != nil {
+		t.Fatal(err)
+	}
+
+	var (
+		mu          sync.Mutex
+		counts      = make(map[string]int)
+		totalCalls  atomic.Int32
+		inFlight    atomic.Int32
+		maxInFlight atomic.Int32
+	)
+
+	fetcher := ohlcvFunc(func(ctx context.Context, symbol, timeframe string, limit int, beforeMs int64) ([]types.Candle, error) {
+		cur := inFlight.Add(1)
+		for {
+			prev := maxInFlight.Load()
+			if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		defer inFlight.Add(-1)
+
+		totalCalls.Add(1)
+		mu.Lock()
+		counts[symbol+"|"+timeframe]++
+		mu.Unlock()
+
+		time.Sleep(25 * time.Millisecond)
+		return (mockOHLCV{}).FetchOHLCV(ctx, symbol, timeframe, limit, beforeMs)
+	})
+
+	cfg := DefaultEnrichConfig()
+	cfg.AssumeSpreadOK = true
+	cfg.MinQuoteVol = 1
+	cfg.RequireInSessionPullback = false
+
+	res, err := s.EnrichAndEvaluate(context.Background(), EnrichRequest{
+		Event: evt, Fetcher: fetcher, Config: cfg, Equity: 10_000,
+	})
+	if err != nil {
+		t.Fatalf("EnrichAndEvaluate failed: %v", err)
+	}
+	if len(res.Tickets) == 0 {
+		t.Fatalf("expected tickets to be generated")
+	}
+
+	if got := totalCalls.Load(); got > 16 {
+		t.Fatalf("expected at most 16 FetchOHLCV calls (4 timeframes * (1 market + 3 candidates)), got %d", got)
+	}
+	if got := maxInFlight.Load(); got < 2 {
+		t.Fatalf("expected concurrent OHLCV fetches (maxInFlight >= 2), got %d", got)
+	}
+	if got := maxInFlight.Load(); got > defaultEnrichMaxConcurrency {
+		t.Fatalf("expected bounded concurrency <= %d, got %d", defaultEnrichMaxConcurrency, got)
+	}
+
+	for _, sym := range []string{"BTC/USDT:USDT", "SOL/USDT:USDT", "ETH/USDT:USDT", "AVAX/USDT:USDT"} {
+		if c := counts[sym+"|5m"]; c != 1 {
+			t.Fatalf("expected 5m fetched exactly once for %s, got %d", sym, c)
+		}
+	}
+}
+
+func TestBuildSymbolCycle_TimeframesConcurrent(t *testing.T) {
+	s := NewService(testJournal(t), DefaultConfig())
+	cfg := DefaultEnrichConfig()
+
+	var arrived atomic.Int32
+	allArrived := make(chan struct{})
+	fetcher := ohlcvFunc(func(ctx context.Context, symbol, timeframe string, limit int, beforeMs int64) ([]types.Candle, error) {
+		if arrived.Add(1) == int32(len(cfg.Timeframes)) {
+			close(allArrived)
+		}
+		select {
+		case <-allArrived:
+		case <-time.After(2 * time.Second):
+			return nil, fmt.Errorf("timeout waiting for concurrent timeframe fetches")
+		}
+		return (mockOHLCV{}).FetchOHLCV(ctx, symbol, timeframe, limit, beforeMs)
+	})
+
+	cm, closed5m, err := s.buildSymbolCycle(context.Background(), fetcher, "SOL/USDT:USDT", cfg)
+	if err != nil {
+		t.Fatalf("buildSymbolCycle failed: %v", err)
+	}
+	if arrived.Load() != int32(len(cfg.Timeframes)) {
+		t.Fatalf("expected all %d timeframes concurrent, got %d", len(cfg.Timeframes), arrived.Load())
+	}
+	if len(cm.Nodes) != len(cfg.Timeframes) {
+		t.Fatalf("expected %d cycle nodes, got %d", len(cfg.Timeframes), len(cm.Nodes))
+	}
+	if len(closed5m) == 0 {
+		t.Fatalf("expected buildSymbolCycle to return closed 5m candles")
 	}
 }

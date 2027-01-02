@@ -10,6 +10,7 @@ import (
 
 	"github.com/ArchdevilForge/kairos/internal/types"
 	"github.com/coder/websocket"
+	"golang.org/x/sync/errgroup"
 )
 
 // MetricsPoint represents historical futures metrics aligned to a bar timestamp (Unix seconds).
@@ -145,6 +146,55 @@ func fetchBinanceMetricsHistory(ctx context.Context, cli *http.Client, restBase,
 	}
 	period := mapBinanceOIPeriod(tf)
 
+	type oiRow struct {
+		SumOpenInterest      string `json:"sumOpenInterest"`
+		SumOpenInterestValue string `json:"sumOpenInterestValue"`
+		Timestamp            int64  `json:"timestamp"`
+	}
+	type fundingRow struct {
+		FundingTime int64  `json:"fundingTime"`
+		FundingRate string `json:"fundingRate"`
+	}
+
+	var (
+		oiRows      []oiRow
+		fundingRows []fundingRow
+	)
+
+	g, gctx := errgroup.WithContext(ctx)
+	if period != "" {
+		g.Go(func() error {
+			q := url.Values{
+				"symbol": {sym},
+				"period": {period},
+				"limit":  {fmt.Sprintf("%d", limit)},
+			}
+			if beforeMs > 0 {
+				q.Set("endTime", fmt.Sprintf("%d", beforeMs-1))
+			}
+			u := strings.TrimRight(restBase, "/") + "/futures/data/openInterestHist?" + q.Encode()
+			if body, err := doHTTPGet(gctx, cli, u); err == nil {
+				_ = json.Unmarshal(body, &oiRows)
+			}
+			return nil
+		})
+	}
+	g.Go(func() error {
+		fq := url.Values{
+			"symbol": {sym},
+			"limit":  {fmt.Sprintf("%d", minInt(limit, 200))},
+		}
+		if beforeMs > 0 {
+			fq.Set("endTime", fmt.Sprintf("%d", beforeMs-1))
+		}
+		fu := strings.TrimRight(restBase, "/") + "/fapi/v1/fundingRate?" + fq.Encode()
+		if body, err := doHTTPGet(gctx, cli, fu); err == nil {
+			_ = json.Unmarshal(body, &fundingRows)
+		}
+		return nil
+	})
+	_ = g.Wait()
+
 	byTime := make(map[int64]*MetricsPoint)
 	ensure := func(ts int64) *MetricsPoint {
 		if p, ok := byTime[ts]; ok {
@@ -155,72 +205,36 @@ func fetchBinanceMetricsHistory(ctx context.Context, cli *http.Client, restBase,
 		return p
 	}
 
-	if period != "" {
-		q := url.Values{
-			"symbol": {sym},
-			"period": {period},
-			"limit":  {fmt.Sprintf("%d", limit)},
+	var prevOI float64
+	for _, r := range oiRows {
+		if r.Timestamp <= 0 {
+			continue
 		}
-		if beforeMs > 0 {
-			q.Set("endTime", fmt.Sprintf("%d", beforeMs-1))
+		ts := r.Timestamp / 1000
+		oi := parseFloat(r.SumOpenInterestValue)
+		if oi <= 0 {
+			oi = parseFloat(r.SumOpenInterest)
 		}
-		u := strings.TrimRight(restBase, "/") + "/futures/data/openInterestHist?" + q.Encode()
-		if body, err := doHTTPGet(ctx, cli, u); err == nil {
-			var rows []struct {
-				SumOpenInterest      string `json:"sumOpenInterest"`
-				SumOpenInterestValue string `json:"sumOpenInterestValue"`
-				Timestamp            int64  `json:"timestamp"`
-			}
-			if json.Unmarshal(body, &rows) == nil {
-				var prevOI float64
-				for _, r := range rows {
-					if r.Timestamp <= 0 {
-						continue
-					}
-					ts := r.Timestamp / 1000
-					oi := parseFloat(r.SumOpenInterestValue)
-					if oi <= 0 {
-						oi = parseFloat(r.SumOpenInterest)
-					}
-					if oi <= 0 {
-						continue
-					}
-					pt := ensure(ts)
-					oiVal := oi
-					pt.OpenInterest = &oiVal
-					if prevOI > 0 {
-						chg := (oiVal - prevOI) / prevOI * 100.0
-						pt.OIChangePct = &chg
-					}
-					prevOI = oiVal
-				}
-			}
+		if oi <= 0 {
+			continue
 		}
+		pt := ensure(ts)
+		oiVal := oi
+		pt.OpenInterest = &oiVal
+		if prevOI > 0 {
+			chg := (oiVal - prevOI) / prevOI * 100.0
+			pt.OIChangePct = &chg
+		}
+		prevOI = oiVal
 	}
 
-	fq := url.Values{
-		"symbol": {sym},
-		"limit":  {fmt.Sprintf("%d", minInt(limit, 200))},
-	}
-	if beforeMs > 0 {
-		fq.Set("endTime", fmt.Sprintf("%d", beforeMs-1))
-	}
-	fu := strings.TrimRight(restBase, "/") + "/fapi/v1/fundingRate?" + fq.Encode()
-	if body, err := doHTTPGet(ctx, cli, fu); err == nil {
-		var rows []struct {
-			FundingTime int64  `json:"fundingTime"`
-			FundingRate string `json:"fundingRate"`
+	for _, r := range fundingRows {
+		if r.FundingTime <= 0 {
+			continue
 		}
-		if json.Unmarshal(body, &rows) == nil {
-			for _, r := range rows {
-				if r.FundingTime <= 0 {
-					continue
-				}
-				ts := r.FundingTime / 1000
-				if rate := parseFloatPtr(r.FundingRate); rate != nil {
-					ensure(ts).FundingRate = rate
-				}
-			}
+		ts := r.FundingTime / 1000
+		if rate := parseFloatPtr(r.FundingRate); rate != nil {
+			ensure(ts).FundingRate = rate
 		}
 	}
 
