@@ -86,7 +86,7 @@ func run(args []string) error {
 				netR = r.Outcome.NetR
 			}
 			fmt.Printf("%s  %s  dec=%s  grade=%s  class=%s  netR=%.2f  complete=%v\n",
-				r.Ticket.ID, r.Ticket.Symbol, r.Decision, r.Ticket.Grade, r.Ticket.TradeClass, netR, r.HasOut && r.Outcome.Complete)
+				r.Ticket.ID, r.Ticket.Symbol, r.Decision, r.Ticket.Grade, r.Ticket.TradeClass, netR, r.HasOut && r.Outcome.IsFinalized())
 		}
 		return nil
 
@@ -116,7 +116,7 @@ func run(args []string) error {
 				r5 = *o.Return5m
 			}
 			fmt.Printf("%s  %s  dec=%s  MFE=%.3f MAE=%.3f maxR=%.2f mechR=%.2f netR=%.2f complete=%v 5m=%.3f stop_first=%v\n",
-				o.TicketID, o.Symbol, o.Decision, o.MFE, o.MAE, o.MaxRealizableR, o.MechanicalR, o.NetR, o.Complete, r5, o.StopHitFirst)
+				o.TicketID, o.Symbol, o.Decision, o.MFE, o.MAE, o.MaxRealizableR, o.MechanicalR, o.NetR, o.IsFinalized(), r5, o.StopHitFirst)
 		}
 		if len(outs) == 0 {
 			fmt.Println("(no outcomes)")
