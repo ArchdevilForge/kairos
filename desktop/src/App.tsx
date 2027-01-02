@@ -193,6 +193,10 @@ function AppShell() {
   });
 
   const [activeView, setActiveView] = useState<WorkspaceTab>('watch');
+  const [trainMounted, setTrainMounted] = useState<boolean>(false);
+  useEffect(() => {
+    if (activeView === 'train') setTrainMounted(true);
+  }, [activeView]);
   const [activeSymbol, setActiveSymbol] = useState<string>(() => {
     try {
       return sanitizeSymbol(localStorage.getItem(SYMBOL_STORAGE_KEY));
@@ -1258,8 +1262,13 @@ function AppShell() {
             </div>
           ) : null}
 
-          {activeView === 'train' ? (
-            <div key="view-train" className="kairos-animate-view h-full w-full">
+          {trainMounted || activeView === 'train' ? (
+            <div
+              key="view-train"
+              hidden={activeView !== 'train'}
+              aria-hidden={activeView !== 'train'}
+              className={activeView === 'train' ? 'kairos-animate-view h-full w-full' : 'hidden h-full w-full'}
+            >
               <ErrorBoundary
                 variant="workspace"
                 surfaceName={t('boundary.surface.train')}
@@ -1272,6 +1281,8 @@ function AppShell() {
                     key={`train-${bootstrap.status.exchange}-${surfaceResetCounts.train}`}
                     client={client}
                     bootstrap={bootstrap}
+                    active={activeView === 'train'}
+                    onDrillDownReview={handleOpenInReview}
                   />
                 </Suspense>
               </ErrorBoundary>
