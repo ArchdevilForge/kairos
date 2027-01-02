@@ -6,7 +6,7 @@ import {
   BarChart3,
   Columns2,
   CornerDownLeft,
-  Dumbbell,
+  Crosshair,
   Eye,
   History,
   Keyboard,
@@ -188,7 +188,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         label: t('palette.action.trainLabel'),
         hint: t('palette.action.trainHint'),
         searchText: 'train drill replay paper naked-k 训练 裸k',
-        icon: <Dumbbell className="h-3.5 w-3.5" />,
+        icon: <Crosshair className="h-3.5 w-3.5" />,
         run: () => {
           onChangeView('train');
           onClose();

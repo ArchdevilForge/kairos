@@ -125,6 +125,15 @@ func Validate(cfg *types.Config) error {
 	if cfg.DataManager.FeedSilentWarnSeconds < 0 {
 		addf("dataManager.feedSilentWarnSeconds must be >= 0 (0 disables the silent-feed WARN), got %d", cfg.DataManager.FeedSilentWarnSeconds)
 	}
+	if cfg.DataManager.DeliveryWorkers < 0 {
+		addf("dataManager.deliveryWorkers must be >= 0 (0 uses default), got %d", cfg.DataManager.DeliveryWorkers)
+	}
+	if cfg.DataManager.DeliveryQueueSize < 0 {
+		addf("dataManager.deliveryQueueSize must be >= 0 (0 uses default), got %d", cfg.DataManager.DeliveryQueueSize)
+	}
+	if cfg.DataManager.DeliveryTimeoutSeconds < 0 {
+		addf("dataManager.deliveryTimeoutSeconds must be >= 0 (0 uses default), got %d", cfg.DataManager.DeliveryTimeoutSeconds)
+	}
 
 	// --- alert policy ---------------------------------------------------------
 	if cfg.AlertPolicy.Enabled {
