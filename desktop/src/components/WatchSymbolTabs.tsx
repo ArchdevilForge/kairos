@@ -35,6 +35,7 @@ export interface SymbolTabMeta {
 }
 
 export interface WatchSymbolTabsProps {
+  isActive?: boolean;
   tabs: readonly string[];
   pinnedKeys?: readonly string[];
   recentlyClosed?: readonly string[];
@@ -74,6 +75,7 @@ function isEditableElement(target: EventTarget | null): boolean {
 }
 
 export function WatchSymbolTabs({
+  isActive = true,
   tabs,
   pinnedKeys = [],
   recentlyClosed = [],
@@ -188,6 +190,7 @@ export function WatchSymbolTabs({
 
   // Global trader shortcuts for fast Watch tab switching without stealing text inputs.
   useEffect(() => {
+    if (!isActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (isEditableElement(e.target)) return;
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 't') {
@@ -217,7 +220,7 @@ export function WatchSymbolTabs({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [tabs, activeSymbol, pinnedSet, recentlyClosed.length, onSelectTab, onCloseTab, onReopenClosed]);
+  }, [isActive, tabs, activeSymbol, pinnedSet, recentlyClosed.length, onSelectTab, onCloseTab, onReopenClosed]);
 
   const updatePickerPos = useCallback(() => {
     const el = addBtnRef.current;

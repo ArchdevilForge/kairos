@@ -77,6 +77,7 @@ function calcLiqBufferPct(pos: PositionSnapshot): number | null {
 export function StatsWorkspace({
   client,
   bootstrap,
+  isActive = true,
   onDrillDownReview,
   syncingAccount = false,
   onSyncAccount,
@@ -92,37 +93,62 @@ export function StatsWorkspace({
   const [symbolPage, setSymbolPage] = useState(1);
   const [recentPage, setRecentPage] = useState(1);
   const statsGuardRef = useRef(createLatestRequestGuard());
+  const hasLoadedStatsRef = useRef(false);
+  const lastFetchedSigRef = useRef<string | null>(null);
 
   useEffect(() => {
     const guard = statsGuardRef.current;
     return () => guard.cancelAll();
   }, []);
 
-  const fetchStats = useCallback(async () => {
-    const token = statsGuardRef.current.begin();
-    setLoading(true);
-    setErrorState(null);
-    try {
-      const res = await client.getStats(token.signal);
-      if (!token.isCurrent()) return;
-      setStats(res);
-    } catch (err) {
-      if (!token.isCurrent()) return;
-      if (err instanceof Error && err.name === 'AbortError') return;
-      setErrorState({ raw: err instanceof Error ? err.message : null });
-    } finally {
-      if (token.isCurrent()) {
-        setLoading(false);
+  const accountSyncAt = bootstrap.status.account.last_sync_at;
+  const tradeCount = bootstrap.unplanned_trades?.length ?? 0;
+  const openPosCount = bootstrap.open_positions?.length ?? 0;
+  const ticketCount = bootstrap.tickets?.length ?? 0;
+  const statsSig = `${accountSyncAt}|${tradeCount}|${openPosCount}|${ticketCount}`;
+  const statsSigRef = useRef(statsSig);
+  statsSigRef.current = statsSig;
+
+  const fetchStats = useCallback(
+    async (sig = statsSigRef.current) => {
+      const token = statsGuardRef.current.begin();
+      lastFetchedSigRef.current = sig;
+      setLoading(true);
+      setErrorState(null);
+      try {
+        const res = await client.getStats(token.signal);
+        if (!token.isCurrent()) return;
+        hasLoadedStatsRef.current = true;
+        setStats(res);
+      } catch (err) {
+        if (!token.isCurrent()) return;
+        if (err instanceof Error && err.name === 'AbortError') return;
+        lastFetchedSigRef.current = null;
+        setErrorState({ raw: err instanceof Error ? err.message : null });
+      } finally {
+        if (token.isCurrent()) {
+          setLoading(false);
+        }
       }
-    }
-  }, [client]);
+    },
+    [client],
+  );
 
   const handleSyncAndRefresh = useCallback(async () => {
+    const prevSyncAt = bootstrap.status.account.last_sync_at;
     if (bootstrap.status.account.configured && onSyncAccount) {
-      await onSyncAccount();
+      const res = await onSyncAccount();
+      if (res?.account?.last_sync_at && res.account.last_sync_at !== prevSyncAt) {
+        return;
+      }
     }
-    await fetchStats();
-  }, [bootstrap.status.account.configured, onSyncAccount, fetchStats]);
+    await fetchStats(statsSigRef.current);
+  }, [
+    bootstrap.status.account.configured,
+    bootstrap.status.account.last_sync_at,
+    onSyncAccount,
+    fetchStats,
+  ]);
 
   const error = errorState
     ? errorState.raw !== null
@@ -130,14 +156,25 @@ export function StatsWorkspace({
       : t('stats.loadFailed')
     : null;
 
-  const accountSyncAt = bootstrap.status.account.last_sync_at;
-  const tradeCount = bootstrap.unplanned_trades?.length ?? 0;
-  const openPosCount = bootstrap.open_positions?.length ?? 0;
-  const ticketCount = bootstrap.tickets?.length ?? 0;
-
   useEffect(() => {
-    void fetchStats();
-  }, [fetchStats, accountSyncAt, tradeCount, openPosCount, ticketCount]);
+    if (!isActive) return;
+    if (hasLoadedStatsRef.current && statsSig === lastFetchedSigRef.current) {
+      return;
+    }
+    if (syncingAccount && hasLoadedStatsRef.current) {
+      return;
+    }
+    if (!hasLoadedStatsRef.current) {
+      void fetchStats(statsSig);
+      return;
+    }
+    // Defer background refresh by one tick so App's triggerAutoSync(20)
+    // can mark syncingAccount=true first and avoid duplicate getStats calls.
+    const timer = window.setTimeout(() => {
+      void fetchStats(statsSig);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [isActive, syncingAccount, statsSig, fetchStats]);
 
   const maxBucketCount = useMemo(() => {
     if (!stats?.r_distribution?.buckets?.length) return 1;

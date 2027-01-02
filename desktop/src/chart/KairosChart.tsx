@@ -200,6 +200,7 @@ export interface ChartTraderDelivery {
 
 export interface KairosChartProps {
   chartId?: string;
+  isActive?: boolean;
   symbol: string;
   timeframe: Timeframe;
   availableTimeframes?: readonly Timeframe[];
@@ -669,6 +670,7 @@ function toChartOptions(
 
 const KairosChart = memo(function KairosChart({
   chartId = 'main',
+  isActive = true,
   symbol,
   timeframe,
   availableTimeframes = TIMEFRAMES,
@@ -2102,6 +2104,18 @@ const KairosChart = memo(function KairosChart({
     paintOverlay();
   }, [drawings, timeAnnotations, cursorTs, theme, locale, t, paintOverlay]);
 
+  // Repaint overlay canvas when a hidden workspace becomes active again
+  const prevChartActiveRef = useRef<boolean>(isActive);
+  useEffect(() => {
+    const wasActive = prevChartActiveRef.current;
+    prevChartActiveRef.current = isActive;
+    if (!isActive || wasActive) return;
+    const rafId = requestAnimationFrame(() => {
+      paintOverlayRef.current();
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [isActive]);
+
   // Clear local transient drawing/selection state when switching symbol
   useEffect(() => {
     clearTransientRuler();
@@ -2908,6 +2922,7 @@ const KairosChart = memo(function KairosChart({
 
   // Escape exits active drawing/selection; Delete/Backspace removes selected drawing; Ctrl/Meta updates magnet preview
   useEffect(() => {
+    if (!isActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Control' || e.key === 'Meta') {
         if (lastPointerRef.current) {
@@ -2986,7 +3001,7 @@ const KairosChart = memo(function KairosChart({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('pointerdown', onPointerDownOutside, { capture: true });
     };
-  }, [clearTransientRuler, refreshMagnetPreview]);
+  }, [isActive, clearTransientRuler, refreshMagnetPreview]);
 
   const closeDrawMenu = useCallback((returnFocus = false) => {
     setDrawMenuOpen(false);

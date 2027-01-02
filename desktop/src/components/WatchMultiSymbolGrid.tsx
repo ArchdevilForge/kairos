@@ -15,6 +15,7 @@ import type { SymbolLeaderBadge } from './WatchSymbolTabs';
 import { TIMEFRAME_SECONDS } from '../utils/format';
 
 export interface WatchMultiSymbolGridProps {
+  isActive?: boolean;
   client: DeskClient;
   symbols: readonly [string, string, string, string];
   tfs: readonly [Timeframe, Timeframe, Timeframe, Timeframe];
@@ -244,6 +245,7 @@ function SlotSymbolPicker({
 }
 
 export function WatchMultiSymbolGrid({
+  isActive = true,
   client,
   symbols,
   tfs,
@@ -378,6 +380,7 @@ export function WatchMultiSymbolGrid({
           >
             <KairosChart
               chartId={`watch-multisym-${slotIdx}`}
+              isActive={isActive}
               symbol={sym}
               timeframe={tf}
               availableTimeframes={TIMEFRAMES}
