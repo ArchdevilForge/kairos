@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Bookmark, Plus, Trash2 } from 'lucide-react';
+import { ConfirmActionButton } from './ConfirmActionButton';
+import { FormFieldMessage, useFormFieldA11y } from './FormFieldError';
 import { ModalShell } from './ModalShell';
 import { useI18n } from '../i18n';
 import type { TrainEventTone, TrainKeyEvent } from '../utils/trainEvents';
@@ -61,9 +63,21 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
     ),
   );
   const [newTitle, setNewTitle] = useState('');
+  const [titleError, setTitleError] = useState(false);
   const [newNote, setNewNote] = useState('');
   const [newScope, setNewScope] = useState<'all' | 'symbol'>('all');
   const [newTone, setNewTone] = useState<TrainEventTone>('info');
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+
+  const titleA11y = useFormFieldA11y({
+    invalid: titleError,
+    describedBy: [],
+  });
+  const titleDescribedBy = titleError
+    ? titleA11y.errorId
+    : !newTitle.trim()
+      ? titleA11y.hintId
+      : undefined;
 
   if (!open) return null;
 
@@ -72,7 +86,13 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
     const ts =
       fromDateTimeLocalValue(newTime) ??
       (defaultTimeSec && defaultTimeSec > 0 ? defaultTimeSec : Math.floor(Date.now() / 1000));
-    if (!trimmed || ts <= 0) return;
+    if (!trimmed) {
+      setTitleError(true);
+      titleInputRef.current?.focus();
+      return;
+    }
+    if (ts <= 0) return;
+    setTitleError(false);
     onAddEvent({
       id: `custom-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       time: ts,
@@ -168,22 +188,36 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
         </div>
         <div className="flex items-center gap-1.5">
           <input
+            ref={titleInputRef}
             type="text"
             value={newTitle}
-            onChange={(e) => setNewTitle(e.target.value)}
+            onChange={(e) => {
+              setNewTitle(e.target.value);
+              if (titleError && e.target.value.trim()) {
+                setTitleError(false);
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                submitEvent();
+              }
+            }}
+            aria-required="true"
+            aria-invalid={titleError || undefined}
+            aria-describedby={titleDescribedBy}
             placeholder={t('train.eventsTitlePlaceholder')}
             className="min-w-0 flex-1 rounded border px-2 py-1 text-[11px]"
             style={{
               backgroundColor: 'var(--bg-surface)',
-              borderColor: 'var(--border-hairline)',
+              borderColor: titleError ? 'var(--candle-bear)' : 'var(--border-hairline)',
               color: 'var(--text-primary)',
             }}
           />
           <button
             type="button"
-            disabled={!newTitle.trim()}
             onClick={submitEvent}
-            className="kairos-press flex shrink-0 items-center gap-1 rounded px-2.5 py-1 text-[10px] font-semibold disabled:opacity-45"
+            className="kairos-press flex shrink-0 items-center gap-1 rounded px-2.5 py-1 text-[10px] font-semibold"
             style={{
               backgroundColor: 'var(--accent-brand)',
               color: 'var(--bg-canvas)',
@@ -193,6 +227,15 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
             <span>{t('train.eventsAddBtn')}</span>
           </button>
         </div>
+        {titleError ? (
+          <FormFieldMessage id={titleA11y.errorId} tone="error" live="alert" className="text-[10px]">
+            {t('train.eventsTitleRequiredErr')}
+          </FormFieldMessage>
+        ) : !newTitle.trim() ? (
+          <FormFieldMessage id={titleA11y.hintId} tone="info" live="off" className="text-[10px]">
+            {t('train.eventsTitleRequiredHint')}
+          </FormFieldMessage>
+        ) : null}
         <input
           type="text"
           value={newNote}
@@ -274,15 +317,17 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
                   {t('train.eventsJump')}
                 </button>
                 {!ev.builtin ? (
-                  <button
-                    type="button"
-                    aria-label="Delete"
-                    onClick={() => onDeleteEvent(ev.id)}
-                    className="rounded p-1"
+                  <ConfirmActionButton
+                    onConfirm={() => onDeleteEvent(ev.id)}
+                    label={<Trash2 className="h-3 w-3" />}
+                    confirmLabel={t('train.eventsDeleteConfirm')}
+                    ariaLabel={t('train.eventsDeleteAria', { title: ev.title })}
+                    confirmAriaLabel={t('train.eventsDeleteConfirmAria', { title: ev.title })}
+                    armedAnnouncement={t('train.eventsDeleteConfirmAria', { title: ev.title })}
+                    className="kairos-btn rounded border border-transparent p-1 text-[10px] font-medium"
+                    armedClassName="px-1.5 py-0.5"
                     style={{ color: 'var(--text-muted)' }}
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
+                  />
                 ) : null}
               </div>
             </div>

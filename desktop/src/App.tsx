@@ -1,5 +1,6 @@
-import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import { FormFieldMessage, useFormFieldA11y } from './components/FormFieldError';
 import { AppShellSkeleton, WorkspaceFallback } from './components/Skeleton';
 import { ToastProvider, useToast } from './components/ToastViewport';
 import { TopStatusBar, type WorkspaceTab } from './components/TopStatusBar';
@@ -862,6 +863,18 @@ function AppShell() {
     setLoading(false);
   };
 
+  const connAlertId = useId();
+  const connHintId = useId();
+  const hasConnError = Boolean(connError);
+  const manualUrlA11y = useFormFieldA11y({
+    invalid: hasConnError,
+    describedBy: [hasConnError ? connAlertId : connHintId],
+  });
+  const manualTokenA11y = useFormFieldA11y({
+    invalid: hasConnError,
+    describedBy: [hasConnError ? connAlertId : connHintId],
+  });
+
   if (loading && !bootstrap) {
     return <AppShellSkeleton label={t('app.loading')} />;
   }
@@ -879,34 +892,58 @@ function AppShell() {
               {t('app.daemonUnavailable')}
             </h1>
           </div>
-          <p
-            className="mb-4 text-[12px] leading-relaxed"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            {connError || t('app.daemonUnavailableDesc')}
-          </p>
+          {hasConnError ? (
+            <FormFieldMessage
+              id={connAlertId}
+              variant="banner"
+              tone="error"
+              live="alert"
+              className="mb-4 text-[12px] leading-relaxed"
+            >
+              <div>{connError}</div>
+              <div className="mt-1 text-[11px] opacity-90">{t('app.daemonConnectHint')}</div>
+            </FormFieldMessage>
+          ) : (
+            <p
+              id={connHintId}
+              className="mb-4 text-[12px] leading-relaxed"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              {t('app.daemonUnavailableDesc')}
+            </p>
+          )}
           <form onSubmit={(e) => void handleManualConnect(e)} className="space-y-2.5">
             <input
               type="text"
+              aria-label={t('app.daemonUrlPlaceholder')}
               value={manualApiUrl}
-              onChange={(e) => setManualApiUrl(e.target.value)}
+              onChange={(e) => {
+                setManualApiUrl(e.target.value);
+                if (connError) setConnError(null);
+              }}
+              {...manualUrlA11y.inputProps}
               placeholder={t('app.daemonUrlPlaceholder')}
               className="tabular-nums w-full rounded-[6px] border px-2.5 py-1.5 text-[12px] transition-colors duration-150 focus:border-[var(--accent-brand)]"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-hairline)',
+                borderColor: hasConnError ? 'var(--candle-bear)' : 'var(--border-hairline)',
                 color: 'var(--text-primary)',
               }}
             />
             <input
               type="password"
+              aria-label={t('app.tokenPlaceholder')}
               value={manualToken}
-              onChange={(e) => setManualToken(e.target.value)}
+              onChange={(e) => {
+                setManualToken(e.target.value);
+                if (connError) setConnError(null);
+              }}
+              {...manualTokenA11y.inputProps}
               placeholder={t('app.tokenPlaceholder')}
               className="tabular-nums w-full rounded-[6px] border px-2.5 py-1.5 text-[12px] transition-colors duration-150 focus:border-[var(--accent-brand)]"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-hairline)',
+                borderColor: hasConnError ? 'var(--candle-bear)' : 'var(--border-hairline)',
                 color: 'var(--text-primary)',
               }}
             />

@@ -10,6 +10,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { ConfirmActionButton } from './ConfirmActionButton';
 import { ModalShell } from './ModalShell';
 import { PaginationBar } from './PaginationBar';
 import { TraderRowSkeleton } from './Skeleton';
@@ -410,15 +411,18 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
               >
                 {t('traders.selectAll')}
               </button>
-              <button
-                type="button"
+              <ConfirmActionButton
                 disabled={selected.length === 0}
-                onClick={onClearTraders}
-                className="font-medium disabled:opacity-35 hover:underline"
+                onConfirm={onClearTraders}
+                label={t('traders.clearAll')}
+                confirmLabel={t('traders.clearAllConfirm')}
+                ariaLabel={t('traders.clearAll')}
+                confirmAriaLabel={t('traders.clearAllConfirmAria')}
+                armedAnnouncement={t('traders.clearAllConfirmAria')}
+                className="rounded-[4px] border border-transparent px-1.5 py-0.5 font-medium disabled:opacity-35 hover:underline"
+                armedClassName="no-underline hover:no-underline"
                 style={{ color: 'var(--text-secondary)' }}
-              >
-                {t('traders.clearAll')}
-              </button>
+              />
             </div>
           </div>
 

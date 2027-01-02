@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
@@ -7,6 +7,7 @@ import {
   Loader2,
   Upload,
 } from 'lucide-react';
+import { FormFieldMessage, useFormFieldA11y } from './FormFieldError';
 import { ModalShell } from './ModalShell';
 import { useI18n } from '../i18n';
 import type { DeskClient } from '../services/deskClient';
@@ -92,6 +93,12 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const nicknameInputRef = useRef<HTMLInputElement | null>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
+  const [nicknameInvalid, setNicknameInvalid] = useState(false);
+  const formAlertId = useId();
+  const nicknameA11y = useFormFieldA11y({
+    invalid: nicknameInvalid,
+    describedBy: [errorMsg ? formAlertId : undefined],
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -125,6 +132,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
     setWarningsOpen(false);
     setSubmitting(false);
     setErrorMsg(null);
+    setNicknameInvalid(false);
   }, [open]);
 
   const previewStats = useMemo(
@@ -134,6 +142,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
 
   const ingestFile = useCallback(async (file: File) => {
     setErrorMsg(null);
+    setNicknameInvalid(false);
     setWarningsOpen(false);
     try {
       const text = await file.text();
@@ -175,17 +184,20 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
     async (e: React.FormEvent) => {
       e.preventDefault();
       if (!parsed || parsed.deliveries.length === 0) {
+        setNicknameInvalid(false);
         setErrorMsg(t('review.import.noValidRows'));
         return;
       }
       const cleanName = nickname.trim();
       if (!cleanName) {
+        setNicknameInvalid(true);
         setErrorMsg(t('review.import.needNickname'));
         nicknameInputRef.current?.focus();
         return;
       }
       setSubmitting(true);
       setErrorMsg(null);
+      setNicknameInvalid(false);
       try {
         const res = await client.importTraderDeliveries({
           nickname: cleanName,
@@ -360,12 +372,20 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
               ref={nicknameInputRef}
               type="text"
               value={nickname}
-              onChange={(e) => setNickname(e.target.value)}
+              onChange={(e) => {
+                setNickname(e.target.value);
+                if (nicknameInvalid && e.target.value.trim()) {
+                  setNicknameInvalid(false);
+                  setErrorMsg(null);
+                }
+              }}
+              aria-required="true"
+              {...nicknameA11y.inputProps}
               placeholder={t('review.import.nicknamePlaceholder')}
               className="w-full rounded-[6px] border px-2.5 py-1.5 text-[12px] outline-none"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-hairline)',
+                borderColor: nicknameInvalid ? 'var(--candle-bear)' : 'var(--border-hairline)',
                 color: 'var(--text-primary)',
               }}
             />
@@ -596,19 +616,15 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
             </div>
           ) : null}
 
-          {errorMsg ? (
-            <div
-              className="rounded-[6px] border px-3 py-2 text-[11px]"
-              role="alert"
-              style={{
-                backgroundColor: 'var(--candle-bear-soft)',
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--pnl-neg)',
-              }}
-            >
-              {errorMsg}
-            </div>
-          ) : null}
+          <FormFieldMessage
+            id={formAlertId}
+            variant="banner"
+            tone="error"
+            live="alert"
+            className="text-[11px]"
+          >
+            {errorMsg}
+          </FormFieldMessage>
     </ModalShell>
   );
 };

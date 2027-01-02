@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   ChevronLeft,
@@ -24,6 +24,8 @@ import KairosChart, {
   type ChartTraderDelivery,
 } from '../chart/KairosChart';
 import { syncChartGroup, type SyncChartHandle } from '../chart/syncCharts';
+import { ConfirmActionButton } from '../components/ConfirmActionButton';
+import { FormFieldMessage, useFormFieldA11y } from '../components/FormFieldError';
 import { KeyEventsPopover } from '../components/KeyEventsPopover';
 import { ModalShell } from '../components/ModalShell';
 import { PaginationBar } from '../components/PaginationBar';
@@ -2156,6 +2158,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
   useEffect(() => {
     if (!active) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape' && pickTarget !== 'none') {
         e.preventDefault();
         resumeBlotterAfterPickRef.current = false;
@@ -2425,6 +2428,30 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
       }),
     [activeSym, balance, leverage, marginInput, trancheUsage.freeMargin],
   );
+  const tradeErrId = useId();
+  const isMarginBad = orderValidation.errorKey === 'train.err.badMargin';
+  const isLevBad = orderValidation.errorKey === 'train.err.badLeverage';
+  const marginFieldA11y = useFormFieldA11y({
+    invalid: isMarginBad,
+    describedBy: [tradeErr ? tradeErrId : undefined],
+  });
+  const leverageFieldA11y = useFormFieldA11y({
+    invalid: isLevBad,
+    describedBy: [tradeErr ? tradeErrId : undefined],
+  });
+  const marginDescribedBy = [
+    isMarginBad ? marginFieldA11y.errorId : undefined,
+    tradeErr ? tradeErrId : undefined,
+  ]
+    .filter(Boolean)
+    .join(' ') || undefined;
+  const leverageDescribedBy = [
+    isLevBad ? leverageFieldA11y.errorId : undefined,
+    orderValidation.exceedsRecommendedLev ? leverageFieldA11y.hintId : undefined,
+    tradeErr ? tradeErrId : undefined,
+  ]
+    .filter(Boolean)
+    .join(' ') || undefined;
   const plannedTranches =
     selectedTranches !== null
       ? selectedTranches
@@ -3011,6 +3038,14 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             pickTarget={pickTarget}
             drawModeActive={sharedDrawMode !== 'none'}
             tradeErr={tradeErr}
+            marginInvalid={isMarginBad}
+            marginErrorMsg={isMarginBad ? t('train.err.badMargin') : null}
+            leverageInvalid={isLevBad}
+            leverageWarnMsg={
+              orderValidation.exceedsRecommendedLev
+                ? t('train.levWarn', { max: orderValidation.recommendedMaxLev })
+                : null
+            }
             canStep={canStep}
             collapsedSignal={dockToggleSignal}
             position={
@@ -3106,16 +3141,28 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
               <span className="font-medium tracking-[0.02em]" style={{ color: 'var(--text-secondary)' }}>
                 {t('train.equity')}
               </span>
-              <button
-                type="button"
-                onClick={handleResetAccount}
-                className="kairos-btn flex items-center gap-1 rounded-[4px] border border-transparent px-1.5 py-0.5 text-[10px]"
-                style={{ color: 'var(--text-muted)' }}
+              <ConfirmActionButton
+                onConfirm={handleResetAccount}
+                label={
+                  <>
+                    <RotateCcw className="h-2.5 w-2.5" />
+                    <span>{t('train.resetAccount')}</span>
+                  </>
+                }
+                confirmLabel={
+                  <>
+                    <RotateCcw className="h-2.5 w-2.5" />
+                    <span>{t('train.resetAccountConfirm')}</span>
+                  </>
+                }
+                ariaLabel={t('train.resetAccount')}
+                confirmAriaLabel={t('train.resetAccountConfirmAria')}
+                armedAnnouncement={t('train.resetAccountConfirmAria')}
                 title={t('train.resetAccount')}
-              >
-                <RotateCcw className="h-2.5 w-2.5" />
-                <span>{t('train.resetAccount')}</span>
-              </button>
+                confirmTitle={t('train.resetAccountConfirmAria')}
+                className="kairos-btn flex items-center gap-1 rounded-[4px] border border-transparent px-1.5 py-0.5 text-[10px] font-medium"
+                style={{ color: 'var(--text-muted)' }}
+              />
             </div>
             <div className="flex items-baseline justify-between gap-2">
               <span className="editorial-figure text-[24px] leading-tight font-normal">
@@ -3251,18 +3298,15 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             </div>
           </div>
 
-          {tradeErr ? (
-            <div
-              className="rounded-[4px] border px-2.5 py-1.5 text-[10.5px]"
-              style={{
-                backgroundColor: 'var(--candle-bear-soft)',
-                borderColor: 'var(--candle-bear)',
-                color: 'var(--pnl-neg)',
-              }}
-            >
-              {tradeErr}
-            </div>
-          ) : null}
+          <FormFieldMessage
+            id={tradeErrId}
+            variant="banner"
+            tone="error"
+            live="alert"
+            className="rounded-[4px] px-2.5 py-1.5 text-[10.5px]"
+          >
+            {tradeErr}
+          </FormFieldMessage>
 
           {/* Current Mark Price */}
           <div
@@ -3739,20 +3783,26 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                   step="50"
                   value={marginText}
                   onChange={(e) => handleManualMarginChange(e.target.value)}
+                  aria-invalid={isMarginBad || undefined}
+                  aria-describedby={marginDescribedBy}
                   className="w-full rounded-[4px] border px-2.5 py-1.5 font-mono text-[11px] tabular-nums transition-colors duration-150 focus-visible:border-[var(--accent-brand)]"
                   style={{
                     backgroundColor: 'var(--bg-surface)',
-                    borderColor:
-                      orderValidation.errorKey === 'train.err.badMargin'
-                        ? 'var(--candle-bear)'
-                        : 'var(--border-hairline)',
+                    borderColor: isMarginBad
+                      ? 'var(--candle-bear)'
+                      : 'var(--border-hairline)',
                     color: 'var(--text-primary)',
                   }}
                 />
-                {orderValidation.errorKey === 'train.err.badMargin' ? (
-                  <div className="text-[10px]" style={{ color: 'var(--pnl-neg)' }}>
+                {isMarginBad ? (
+                  <FormFieldMessage
+                    id={marginFieldA11y.errorId}
+                    tone="error"
+                    live="alert"
+                    className="text-[10px]"
+                  >
                     {t('train.err.badMargin')}
-                  </div>
+                  </FormFieldMessage>
                 ) : null}
               </div>
 
@@ -3788,6 +3838,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                     <input
                       type="number"
                       aria-label={t('train.leverage')}
+                      aria-invalid={isLevBad || undefined}
+                      aria-describedby={leverageDescribedBy}
                       min={1}
                       max={MAX_PAPER_LEVERAGE}
                       step={1}
@@ -3796,16 +3848,31 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                       className="w-11 rounded-[4px] border px-1 py-0.5 text-center font-mono text-[10px] tabular-nums transition-colors duration-150 focus-visible:border-[var(--accent-brand)]"
                       style={{
                         backgroundColor: 'var(--bg-surface)',
-                        borderColor: 'var(--border-hairline)',
+                        borderColor: isLevBad ? 'var(--candle-bear)' : 'var(--border-hairline)',
                         color: 'var(--text-primary)',
                       }}
                     />
                   </div>
                 </div>
+                {isLevBad ? (
+                  <FormFieldMessage
+                    id={leverageFieldA11y.errorId}
+                    tone="error"
+                    live="alert"
+                    className="text-right text-[10px]"
+                  >
+                    {t('train.err.badLeverage')}
+                  </FormFieldMessage>
+                ) : null}
                 {orderValidation.exceedsRecommendedLev ? (
-                  <div className="text-right text-[10px]" style={{ color: 'var(--state-warn)' }}>
+                  <FormFieldMessage
+                    id={leverageFieldA11y.hintId}
+                    tone="warn"
+                    live="polite"
+                    className="text-right text-[10px]"
+                  >
                     {t('train.levWarn', { max: orderValidation.recommendedMaxLev })}
-                  </div>
+                  </FormFieldMessage>
                 ) : null}
               </div>
 

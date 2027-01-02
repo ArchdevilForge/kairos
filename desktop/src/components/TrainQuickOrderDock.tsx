@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -8,6 +8,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
+import { FormFieldMessage, useFormFieldA11y } from './FormFieldError';
 import { useI18n } from '../i18n';
 import { fmtPctPoints, fmtPrice, fmtUsd } from '../utils/format';
 import {
@@ -82,6 +83,10 @@ export interface TrainQuickOrderDockProps {
   pickTarget: 'none' | 'sl' | 'tp';
   drawModeActive: boolean;
   tradeErr: string | null;
+  marginInvalid?: boolean;
+  marginErrorMsg?: string | null;
+  leverageInvalid?: boolean;
+  leverageWarnMsg?: string | null;
   canStep: boolean;
   position: TrainQuickOrderDockPositionSummary | null;
   collapsedSignal?: number;
@@ -116,6 +121,10 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
   pickTarget,
   drawModeActive,
   tradeErr,
+  marginInvalid = false,
+  marginErrorMsg = null,
+  leverageInvalid = false,
+  leverageWarnMsg = null,
   canStep,
   position,
   collapsedSignal,
@@ -146,6 +155,21 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
   const [pos, setPos] = useState<DockPos | null>(() => loadSavedPos());
   const [collapsed, setCollapsed] = useState<boolean>(() => loadSavedCollapsed());
   const lastSignalRef = useRef<number | undefined>(collapsedSignal);
+  const tradeErrId = useId();
+  const marginA11y = useFormFieldA11y({
+    invalid: marginInvalid,
+    describedBy: [
+      marginErrorMsg ? `${tradeErrId}-margin` : undefined,
+      tradeErr ? tradeErrId : undefined,
+    ],
+  });
+  const leverageA11y = useFormFieldA11y({
+    invalid: leverageInvalid,
+    describedBy: [
+      leverageWarnMsg ? `${tradeErrId}-lev` : undefined,
+      tradeErr ? tradeErrId : undefined,
+    ],
+  });
 
   useEffect(() => {
     if (collapsedSignal === undefined || collapsedSignal === lastSignalRef.current) return;
@@ -439,26 +463,40 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
 
               {/* Margin & Leverage Inputs */}
               <div className="grid grid-cols-[1fr_70px] gap-1.5">
-                <label className="flex items-center gap-1 rounded-[5px] border px-2 py-1" style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}>
+                <label
+                  className="flex items-center gap-1 rounded-[5px] border px-2 py-1"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: marginInvalid ? 'var(--candle-bear)' : 'var(--border-hairline)',
+                  }}
+                >
                   <span className="shrink-0 text-[9.5px]" style={{ color: 'var(--text-muted)' }}>$</span>
                   <input
                     type="number"
                     min={0}
                     step="50"
                     aria-label={t('train.margin')}
+                    {...marginA11y.inputProps}
                     value={marginText}
                     onChange={(e) => onMarginChange(e.target.value)}
                     className="w-full bg-transparent font-mono text-[11px] tabular-nums outline-none"
                     style={{ color: 'var(--text-primary)' }}
                   />
                 </label>
-                <label className="flex items-center gap-0.5 rounded-[5px] border px-2 py-1" style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}>
+                <label
+                  className="flex items-center gap-0.5 rounded-[5px] border px-2 py-1"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: leverageInvalid ? 'var(--candle-bear)' : 'var(--border-hairline)',
+                  }}
+                >
                   <input
                     type="number"
                     min={1}
                     max={MAX_PAPER_LEVERAGE}
                     step={1}
                     aria-label={t('train.leverage')}
+                    {...leverageA11y.inputProps}
                     value={leverage}
                     onChange={(e) => onLeverageChange(e.target.value)}
                     className="w-full bg-transparent text-right font-mono text-[11px] tabular-nums outline-none"
@@ -467,6 +505,16 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                   <span className="shrink-0 font-mono text-[9.5px]" style={{ color: 'var(--text-muted)' }}>x</span>
                 </label>
               </div>
+              {marginErrorMsg ? (
+                <FormFieldMessage id={`${tradeErrId}-margin`} tone="error" live="alert" className="text-[9.5px]">
+                  {marginErrorMsg}
+                </FormFieldMessage>
+              ) : null}
+              {leverageWarnMsg ? (
+                <FormFieldMessage id={`${tradeErrId}-lev`} tone="warn" live="polite" className="text-[9.5px]">
+                  {leverageWarnMsg}
+                </FormFieldMessage>
+              ) : null}
               <div
                 className="flex items-center justify-between font-mono text-[9.5px] tabular-nums"
                 style={{ color: 'var(--text-muted)' }}
@@ -577,17 +625,15 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
             ) : null}
           </div>
 
-          {tradeErr ? (
-            <div
-              className="rounded-[5px] px-2 py-1 text-[10px]"
-              style={{
-                backgroundColor: 'var(--candle-bear-soft)',
-                color: 'var(--pnl-neg)',
-              }}
-            >
-              {tradeErr}
-            </div>
-          ) : null}
+          <FormFieldMessage
+            id={tradeErrId}
+            variant="banner"
+            tone="error"
+            live="alert"
+            className="rounded-[5px] px-2 py-1 text-[10px]"
+          >
+            {tradeErr}
+          </FormFieldMessage>
 
           {/* Primary Actions */}
           {position ? (

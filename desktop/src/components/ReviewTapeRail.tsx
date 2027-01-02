@@ -11,6 +11,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { ConfirmActionButton } from './ConfirmActionButton';
 import { ModalShell } from './ModalShell';
 import { ListRowSkeleton } from './Skeleton';
 import { SegmentedControl, type SegmentedOption } from './SegmentedControl';
@@ -249,7 +250,6 @@ export function ReviewTapeRail({
 }: ReviewTapeRailProps) {
   const { t } = useI18n();
   const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deliverySort, setDeliverySort] = useState<DeliverySortMode>('time');
   const [deliveryFilter, setDeliveryFilter] = useState<DeliveryFilterMode>('all');
   const [durationFilter, setDurationFilter] = useState<DeliveryDurationFilter>('all');
@@ -265,7 +265,6 @@ export function ReviewTapeRail({
 
   useEffect(() => {
     if (!dropdownOpen) {
-      setConfirmDeleteId(null);
       return;
     }
     const timer = window.setTimeout(() => searchInputRef.current?.focus(), 10);
@@ -275,7 +274,7 @@ export function ReviewTapeRail({
       }
     };
     const onEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
         e.stopPropagation();
         setDropdownOpen(false);
       }
@@ -947,7 +946,6 @@ export function ReviewTapeRail({
                         const isCur = activeTrader?.id === tr.id;
                         const isImported = tr.source === 'imported' && !tr.snapshot;
                         const isSnapshot = Boolean(tr.snapshot || tr.source === 'snapshot');
-                        const isConfirmingDelete = confirmDeleteId === tr.id;
                         return (
                           <div
                             key={tr.id}
@@ -1022,46 +1020,19 @@ export function ReviewTapeRail({
                               </div>
                             </button>
                             {isImported && onDeleteImportedTrader ? (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (isConfirmingDelete) {
-                                    setConfirmDeleteId(null);
-                                    onDeleteImportedTrader(tr);
-                                  } else {
-                                    setConfirmDeleteId(tr.id);
-                                  }
-                                }}
-                                title={
-                                  isConfirmingDelete
-                                    ? t('review.tape.deleteConfirm')
-                                    : t('review.tape.deleteImported')
-                                }
-                                aria-label={
-                                  isConfirmingDelete
-                                    ? t('review.tape.deleteConfirm')
-                                    : t('review.tape.deleteImported')
-                                }
-                                className="kairos-btn shrink-0 rounded-[4px] border px-1 py-0.5 text-[9px] font-medium"
-                                style={{
-                                  backgroundColor: isConfirmingDelete
-                                    ? 'var(--candle-bear-soft)'
-                                    : 'transparent',
-                                  borderColor: isConfirmingDelete
-                                    ? 'var(--border-hairline)'
-                                    : 'transparent',
-                                  color: isConfirmingDelete
-                                    ? 'var(--pnl-neg)'
-                                    : 'var(--text-muted)',
-                                }}
-                              >
-                                {isConfirmingDelete ? (
-                                  t('review.tape.deleteConfirm')
-                                ) : (
-                                  <Trash2 className="h-3 w-3" />
-                                )}
-                              </button>
+                              <ConfirmActionButton
+                                stopPropagation
+                                onConfirm={() => onDeleteImportedTrader(tr)}
+                                label={<Trash2 className="h-3 w-3" />}
+                                confirmLabel={t('review.tape.deleteConfirm')}
+                                title={t('review.tape.deleteImported')}
+                                confirmTitle={t('review.tape.deleteConfirmAria', { name: tr.nickname })}
+                                ariaLabel={t('review.tape.deleteImported')}
+                                confirmAriaLabel={t('review.tape.deleteConfirmAria', { name: tr.nickname })}
+                                armedAnnouncement={t('review.tape.deleteConfirmAria', { name: tr.nickname })}
+                                className="kairos-btn shrink-0 rounded-[4px] border border-transparent px-1 py-0.5 text-[9px] font-medium"
+                                style={{ color: 'var(--text-muted)' }}
+                              />
                             ) : null}
                           </div>
                         );
