@@ -1,11 +1,33 @@
 package deskapi
 
 import (
+	"errors"
+	"io/fs"
 	"net/http"
+	"os"
 	"strings"
 
 	"github.com/ArchdevilForge/kairos/internal/trainer"
 )
+
+func sanitizeTrainerError(err error, fallback string) string {
+	switch {
+	case errors.Is(err, trainer.ErrInvalidPackID):
+		return "invalid pack_id"
+	case errors.Is(err, fs.ErrNotExist):
+		return "training pack not found"
+	default:
+		var pathErr *fs.PathError
+		if errors.As(err, &pathErr) {
+			return fallback
+		}
+		var linkErr *os.LinkError
+		if errors.As(err, &linkErr) {
+			return fallback
+		}
+		return err.Error()
+	}
+}
 
 // SetTrainerService replaces the server's trainer service (primarily for tests with custom pack dirs).
 func (s *Server) SetTrainerService(svc *trainer.Service) {
@@ -35,7 +57,7 @@ func (s *Server) handleTrainListPacks(w http.ResponseWriter, _ *http.Request) {
 	}
 	packs, err := s.trainer.ListPacks()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error(), "TRAIN_PACK_ERROR")
+		writeError(w, http.StatusInternalServerError, sanitizeTrainerError(err, "failed to list training packs"), "TRAIN_PACK_ERROR")
 		return
 	}
 	if packs == nil {
@@ -62,6 +84,10 @@ func (s *Server) handleTrainBootstrapPack(w http.ResponseWriter, r *http.Request
 	}
 	m, err := s.trainer.BootstrapLocalPack(r.Context(), req.PackID, src)
 	if err != nil {
+		if errors.Is(err, trainer.ErrInvalidPackID) {
+			writeError(w, http.StatusBadRequest, "invalid pack_id", "TRAIN_BOOTSTRAP_FAILED")
+			return
+		}
 		// Fallback to any source if active exchange cache was empty.
 		if src != "" {
 			if m2, err2 := s.trainer.BootstrapLocalPack(r.Context(), req.PackID, ""); err2 == nil {
@@ -69,7 +95,7 @@ func (s *Server) handleTrainBootstrapPack(w http.ResponseWriter, r *http.Request
 				return
 			}
 		}
-		writeError(w, http.StatusBadRequest, err.Error(), "TRAIN_BOOTSTRAP_FAILED")
+		writeError(w, http.StatusBadRequest, sanitizeTrainerError(err, "failed to bootstrap training pack"), "TRAIN_BOOTSTRAP_FAILED")
 		return
 	}
 	writeJSON(w, http.StatusCreated, m)
@@ -87,7 +113,7 @@ func (s *Server) handleTrainCreateSession(w http.ResponseWriter, r *http.Request
 	}
 	sess, err := s.trainer.CreateSession(r.Context(), req)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error(), "TRAIN_SESSION_ERROR")
+		writeError(w, http.StatusBadRequest, sanitizeTrainerError(err, "failed to load training pack"), "TRAIN_SESSION_ERROR")
 		return
 	}
 	writeJSON(w, http.StatusCreated, sess)

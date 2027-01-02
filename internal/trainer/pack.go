@@ -10,12 +10,15 @@ import (
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -31,6 +34,22 @@ const (
 	PackFormatVersion = "train_pack.v1"
 	visionBaseURL     = "https://data.binance.vision/data/futures/um/monthly/klines"
 )
+
+// ErrInvalidPackID is returned when a training pack ID is empty or unsafe for filesystem paths.
+var ErrInvalidPackID = errors.New("invalid pack_id: must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+var validPackIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+
+// ValidatePackID verifies that packID is a safe single-segment directory name.
+func ValidatePackID(packID string) error {
+	if packID == "" || strings.ContainsAny(packID, `/\`) || packID == "." || packID == ".." {
+		return ErrInvalidPackID
+	}
+	if !validPackIDRe.MatchString(packID) {
+		return ErrInvalidPackID
+	}
+	return nil
+}
 
 // DefaultVisionSymbols returns a curated 32-symbol universe including delisted coins (FTT, LUNA)
 // to eliminate survivorship bias in double-blind training.
@@ -70,6 +89,34 @@ func NewPackStore(baseDir string) *PackStore {
 	return &PackStore{BaseDir: baseDir}
 }
 
+// packDir validates packID, resolves its absolute path inside ps.BaseDir,
+// verifies path containment, and rejects symlinked pack directories.
+func (ps *PackStore) packDir(packID string) (string, error) {
+	if err := ValidatePackID(packID); err != nil {
+		return "", err
+	}
+	baseAbs, err := filepath.Abs(ps.BaseDir)
+	if err != nil {
+		return "", err
+	}
+	targetAbs, err := filepath.Abs(filepath.Join(baseAbs, packID))
+	if err != nil {
+		return "", err
+	}
+	rel, err := filepath.Rel(baseAbs, targetAbs)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) || strings.ContainsAny(rel, `/\`) {
+		return "", ErrInvalidPackID
+	}
+	if info, lstatErr := os.Lstat(targetAbs); lstatErr == nil {
+		if info.Mode()&fs.ModeSymlink != 0 {
+			return "", fmt.Errorf("%w: symlink not allowed", ErrInvalidPackID)
+		}
+	} else if !errors.Is(lstatErr, fs.ErrNotExist) {
+		return "", lstatErr
+	}
+	return targetAbs, nil
+}
+
 // ListPacks enumerates all valid offline training packs on disk.
 func (ps *PackStore) ListPacks() ([]PackManifest, error) {
 	entries, err := os.ReadDir(ps.BaseDir)
@@ -81,7 +128,10 @@ func (ps *PackStore) ListPacks() ([]PackManifest, error) {
 	}
 	var out []PackManifest
 	for _, e := range entries {
-		if !e.IsDir() {
+		if e.Type()&fs.ModeSymlink != 0 || !e.IsDir() {
+			continue
+		}
+		if err := ValidatePackID(e.Name()); err != nil {
 			continue
 		}
 		m, err := ps.ReadManifest(e.Name())
@@ -96,7 +146,11 @@ func (ps *PackStore) ListPacks() ([]PackManifest, error) {
 
 // ReadManifest loads manifest.json for a pack.
 func (ps *PackStore) ReadManifest(packID string) (PackManifest, error) {
-	raw, err := os.ReadFile(filepath.Join(ps.BaseDir, packID, "manifest.json"))
+	packDir, err := ps.packDir(packID)
+	if err != nil {
+		return PackManifest{}, err
+	}
+	raw, err := os.ReadFile(filepath.Join(packDir, "manifest.json"))
 	if err != nil {
 		return PackManifest{}, err
 	}
@@ -109,7 +163,10 @@ func (ps *PackStore) ReadManifest(packID string) (PackManifest, error) {
 
 // SavePack writes scenarios.jsonl.gz and manifest.json atomically with SHA-256 verification.
 func (ps *PackStore) SavePack(manifest PackManifest, scenarios []Scenario) (PackManifest, error) {
-	packDir := filepath.Join(ps.BaseDir, manifest.PackID)
+	packDir, err := ps.packDir(manifest.PackID)
+	if err != nil {
+		return PackManifest{}, err
+	}
 	if err := os.MkdirAll(packDir, 0o755); err != nil {
 		return PackManifest{}, err
 	}
@@ -168,7 +225,11 @@ func (ps *PackStore) SavePack(manifest PackManifest, scenarios []Scenario) (Pack
 
 // LoadScenarios reads all scenarios from a pack's scenarios.jsonl.gz file.
 func (ps *PackStore) LoadScenarios(packID string) ([]Scenario, error) {
-	scenPath := filepath.Join(ps.BaseDir, packID, "scenarios.jsonl.gz")
+	packDir, err := ps.packDir(packID)
+	if err != nil {
+		return nil, err
+	}
+	scenPath := filepath.Join(packDir, "scenarios.jsonl.gz")
 	f, err := os.Open(scenPath)
 	if err != nil {
 		return nil, err
