@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,20 +26,79 @@ type DingTalkClient struct {
 	httpClient *http.Client
 }
 
-// NewDingTalkClient builds a client. webhookURL is required; secret enables 加签.
+// NewDingTalkClient builds a client. webhookURL is required and must be an
+// https:// URL with a non-empty host and no embedded userinfo; secret enables 加签.
 func NewDingTalkClient(webhookURL, secret string) (*DingTalkClient, error) {
 	webhookURL = strings.TrimSpace(webhookURL)
 	if webhookURL == "" {
 		return nil, fmt.Errorf("DINGTALK_WEBHOOK_URL is required")
 	}
-	if _, err := url.ParseRequestURI(webhookURL); err != nil {
-		return nil, fmt.Errorf("invalid DINGTALK_WEBHOOK_URL: %w", err)
+	u, err := url.Parse(webhookURL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid DINGTALK_WEBHOOK_URL: %w", sanitizeURLError(err))
+	}
+	if u.Scheme != "https" {
+		return nil, fmt.Errorf("invalid DINGTALK_WEBHOOK_URL: scheme must be https")
+	}
+	if u.Hostname() == "" {
+		return nil, fmt.Errorf("invalid DINGTALK_WEBHOOK_URL: host is required")
+	}
+	if u.User != nil {
+		return nil, fmt.Errorf("invalid DINGTALK_WEBHOOK_URL: userinfo is not allowed")
 	}
 	return &DingTalkClient{
 		webhookURL: webhookURL,
 		secret:     strings.TrimSpace(secret),
-		httpClient: &http.Client{Timeout: 10 * time.Second},
+		httpClient: &http.Client{
+			Timeout:       10 * time.Second,
+			CheckRedirect: noRedirect,
+		},
 	}, nil
+}
+
+// SetHTTPClient replaces the underlying HTTP client while preserving redirect
+// blocking so webhook credentials are never forwarded on 3xx responses.
+func (d *DingTalkClient) SetHTTPClient(client *http.Client) {
+	if d == nil || client == nil {
+		return
+	}
+	cloned := *client
+	if cloned.Timeout == 0 {
+		cloned.Timeout = 10 * time.Second
+	}
+	cloned.CheckRedirect = noRedirect
+	d.httpClient = &cloned
+}
+
+func noRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+func sanitizeWebhookURL(rawURL string) string {
+	if rawURL == "" {
+		return ""
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme == "" || u.Hostname() == "" {
+		return "[redacted]"
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.ForceQuery = false
+	u.Fragment = ""
+	u.RawFragment = ""
+	return u.String()
+}
+
+func sanitizeURLError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return fmt.Errorf("%s %q: %w", urlErr.Op, sanitizeWebhookURL(urlErr.URL), sanitizeURLError(urlErr.Err))
+	}
+	return err
 }
 
 // IsConfigured reports whether a webhook is present.
@@ -83,16 +143,16 @@ func (d *DingTalkClient) sendMarkdown(ctx context.Context, title, text string) e
 	}
 	endpoint, err := d.signedURL()
 	if err != nil {
-		return err
+		return sanitizeURLError(err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return sanitizeURLError(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := d.httpClient.Do(req)
 	if err != nil {
-		return err
+		return sanitizeURLError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -152,189 +212,5 @@ func dingTalkSign(timestamp, secret string) (string, error) {
 // ---------------------------------------------------------------------------
 
 func formatDingTalkEvent(event types.AlertEvent) (title, body string) {
-	symbol := shortSymbol(event.Symbol)
-	eventName := eventNameZh(event.Event)
-	severity := severityZh(string(event.Severity))
-	ts := formatTimestamp(event.Timestamp)
-
-	switch event.Event {
-	case "resonance":
-		return formatDingTalkResonance(event, symbol, severity, ts)
-	case "liquidation":
-		return formatDingTalkLiquidation(event, symbol, severity, ts)
-	case "long_short_ratio":
-		return formatDingTalkLongShort(event, symbol, severity, ts)
-	case "market_impulse", "market_trend", "market_stress", "market_decay":
-		return formatDingTalkMarketPulse(event, severity, ts)
-	case "market_data_stale", "market_data_recovered":
-		return formatDingTalkDataHealth(event, ts)
-	}
-
-	title = fmt.Sprintf("[%s] %s %s", severity, symbol, eventName)
-	var b strings.Builder
-	b.WriteString(fmt.Sprintf("### %s\n\n", title))
-	b.WriteString("**非指令** " + manualFooter + "\n\n")
-	b.WriteString(fmt.Sprintf("**价/变**: %.2f / %+.2f%% | %s UTC\n\n", event.Price, event.ChangePct, ts))
-	b.WriteString(fmt.Sprintf("**触发**: %s\n", event.Condition))
-	if event.Exchange != "" {
-		b.WriteString(fmt.Sprintf("\n**交易所**: %s\n", event.Exchange))
-	}
-	return title, strings.TrimRight(b.String(), "\n")
-}
-
-func formatDingTalkResonance(event types.AlertEvent, symbol, severity, ts string) (string, string) {
-	data := event.Data
-	if data == nil {
-		data = map[string]any{}
-	}
-	dims := resonanceDimensions(data)
-	dimCount := len(dims)
-	if n := anyInt(data, "dimension_count"); n > 0 {
-		dimCount = n
-	}
-	score := anyFloat(data, "signal_score")
-	title := fmt.Sprintf("[%s] %s 信号质量=%.0f", severity, symbol, score)
-	var b strings.Builder
-	b.WriteString(fmt.Sprintf("### %s\n\n", title))
-	b.WriteString("**非指令** " + manualFooter + "\n\n")
-	b.WriteString(fmt.Sprintf("**维度**: %d个 | %s UTC\n\n", dimCount, ts))
-	for _, dimStr := range dims {
-		dimZh := eventNameZh(dimStr)
-		dimData, _ := data[dimStr+"_data"].(map[string]any)
-		if dimData == nil {
-			dimData = map[string]any{}
-		}
-		switch dimStr {
-		case "price_velocity":
-			b.WriteString(fmt.Sprintf("- %s: %s%% / %ss\n", dimZh, formatField(dimData, "change_pct", "?"), formatField(dimData, "window_seconds", "?")))
-		case "volume_spike":
-			b.WriteString(fmt.Sprintf("- %s: %sx\n", dimZh, formatField(dimData, "ratio", "?")))
-		case "open_interest_change":
-			b.WriteString(fmt.Sprintf("- %s: %s%%\n", dimZh, formatField(dimData, "change_pct", "?")))
-		case "funding_rate_anomaly":
-			b.WriteString(fmt.Sprintf("- %s: %s\n", dimZh, formatField(dimData, "funding_rate", "?")))
-		case "long_short_ratio":
-			b.WriteString(fmt.Sprintf("- %s: 多%s%% / 空%s%%\n", dimZh, formatField(dimData, "long_rate", "?"), formatField(dimData, "short_rate", "?")))
-		case "liquidation":
-			b.WriteString(fmt.Sprintf("- %s: $%sM\n", dimZh, formatField(dimData, "total_liquidation_millions", "?")))
-		default:
-			b.WriteString(fmt.Sprintf("- %s\n", dimZh))
-		}
-	}
-	return title, strings.TrimRight(b.String(), "\n")
-}
-
-func formatDingTalkLiquidation(event types.AlertEvent, symbol, severity, ts string) (string, string) {
-	data := event.Data
-	if data == nil {
-		data = map[string]any{}
-	}
-	title := fmt.Sprintf("[%s] %s 爆仓异动", severity, symbol)
-	zsText := optionalZ(data)
-	reason := fmt.Sprint(data["reason"])
-	if reason == "<nil>" {
-		reason = "?"
-	}
-	var b strings.Builder
-	b.WriteString(fmt.Sprintf("### %s\n\n", title))
-	b.WriteString("**非指令** " + manualFooter + "\n\n")
-	b.WriteString(fmt.Sprintf("**金额**: $%sM%s | %s UTC\n\n", formatField(data, "total_liquidation_millions", "0"), zsText, ts))
-	b.WriteString(fmt.Sprintf("**多/空**: %s%% / %s%%\n\n", formatField(data, "long_liquidation_pct", "50"), formatField(data, "short_liquidation_pct", "50")))
-	b.WriteString(fmt.Sprintf("**原因**: %s\n", reason))
-	return title, strings.TrimRight(b.String(), "\n")
-}
-
-func formatDingTalkLongShort(event types.AlertEvent, symbol, severity, ts string) (string, string) {
-	data := event.Data
-	if data == nil {
-		data = map[string]any{}
-	}
-	title := fmt.Sprintf("[%s] %s 多空比异动", severity, symbol)
-	zsText := optionalZ(data)
-	reason := fmt.Sprint(data["reason"])
-	if reason == "<nil>" {
-		reason = "?"
-	}
-	var b strings.Builder
-	b.WriteString(fmt.Sprintf("### %s\n\n", title))
-	b.WriteString("**非指令** " + manualFooter + "\n\n")
-	b.WriteString(fmt.Sprintf("**多/空**: %s%% / %s%% (比=%s)%s | %s UTC\n\n",
-		formatField(data, "long_rate", "?"), formatField(data, "short_rate", "?"),
-		formatField(data, "ls_ratio", "?"), zsText, ts))
-	b.WriteString(fmt.Sprintf("**原因**: %s\n", reason))
-	return title, strings.TrimRight(b.String(), "\n")
-}
-
-// formatDingTalkDataHealth mirrors formatDataHealth in DingTalk markup.
-func formatDingTalkDataHealth(event types.AlertEvent, ts string) (string, string) {
-	data := event.Data
-	if data == nil {
-		data = map[string]any{}
-	}
-	mins := int(anyFloat(data, "outage_seconds") / 60)
-	valid := anyInt(data, "valid_symbols")
-	universe := anyInt(data, "universe_size")
-	coverage := anyFloat(data, "coverage") * 100
-
-	title := "[告警] 大盘检测器数据不足"
-	if event.Event == "market_data_recovered" {
-		title = "[恢复] 大盘检测器数据已恢复"
-	}
-	var b strings.Builder
-	b.WriteString(fmt.Sprintf("### %s\n\n", title))
-	if event.Event == "market_data_recovered" {
-		b.WriteString(fmt.Sprintf("中断时长：约 %d 分钟\n\n", mins))
-		b.WriteString(fmt.Sprintf("当前样本：%d / %d（覆盖率 %.0f%%）\n\n", valid, universe, coverage))
-	} else {
-		b.WriteString(fmt.Sprintf("已持续：约 %d 分钟，期间不会产生大盘告警\n\n", mins))
-		b.WriteString(fmt.Sprintf("原因：%s\n\n", formatField(data, "gate_reason", "unknown")))
-		b.WriteString(fmt.Sprintf("样本：%d / %d（覆盖率 %.0f%%，要求 ≥%d 且 ≥%.0f%%）\n\n",
-			valid, universe, coverage,
-			anyInt(data, "min_valid"), anyFloat(data, "min_fresh_ratio")*100))
-	}
-	b.WriteString(fmt.Sprintf("%s UTC\n", ts))
-	return title, strings.TrimRight(b.String(), "\n")
-}
-
-func formatDingTalkMarketPulse(event types.AlertEvent, severity, ts string) (string, string) {
-	v := parseMarketPulse(event)
-
-	var b strings.Builder
-	b.WriteString(fmt.Sprintf("### %s\n\n", v.Title))
-	b.WriteString("**非指令** " + manualFooter + "\n\n")
-	if v.From != "" && v.To != "" {
-		b.WriteString(fmt.Sprintf("状态：%s → %s\n\n", v.From, v.To))
-	}
-	switch event.Event {
-	case "market_trend":
-		b.WriteString(fmt.Sprintf("%s：%+.2f%%\n\n", v.TrendLabel, v.Med300))
-		b.WriteString(fmt.Sprintf("%s：%.0f%%\n\n", v.BreadthLabel, v.Breadth*100))
-	default:
-		b.WriteString(fmt.Sprintf("%s：%+.2f%%\n\n", v.Med60Label, v.Med60))
-		b.WriteString(fmt.Sprintf("广度：%.0f%%（%d / %d）\n\n", v.Breadth*100, v.Count, v.Valid))
-		if v.MedZ != 0 {
-			b.WriteString(fmt.Sprintf("标准化强度：%+.2fσ\n\n", v.MedZ))
-		}
-	}
-	if v.Universe > 0 && v.Coverage > 0 && v.Coverage < 0.99 {
-		b.WriteString(fmt.Sprintf("样本覆盖：%d / %d（%.0f%%）\n\n", v.Valid, v.Universe, v.Coverage*100))
-	}
-	if v.BTC != nil {
-		b.WriteString(fmt.Sprintf("BTC：%+.2f%%\n\n", *v.BTC))
-	}
-	if v.ETH != nil {
-		b.WriteString(fmt.Sprintf("ETH：%+.2f%%\n\n", *v.ETH))
-	}
-	if len(v.Movers) > 0 {
-		b.WriteString(v.MoversHead + "：\n\n")
-		for _, s := range v.Movers {
-			b.WriteString(fmt.Sprintf("- %s\n", shortSymbol(s)))
-		}
-		b.WriteString("\n")
-	}
-	if v.Conclusion != "" {
-		b.WriteString(v.Conclusion + "\n\n")
-	}
-	b.WriteString(fmt.Sprintf("%s UTC | [%s]\n", ts, severity))
-	return v.Title, strings.TrimRight(b.String(), "\n")
+	return renderDingTalkMarkdown(buildAlertDoc(event))
 }

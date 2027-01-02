@@ -1186,11 +1186,11 @@ func TestBybitAccountClient_SyncToCache_EndToEnd_And_Coexistence(t *testing.T) {
 	}
 
 	// Verify seeded binance:* meta and legacy fallback.
-	if v, err := store.GetExchangeMeta(ctx, "binance", "wallet_balance_usd"); err != nil || v != "888.5" {
-		t.Fatalf("expected seeded binance wallet_balance_usd=888.5, got %q err=%v", v, err)
+	if bncMeta, err := store.GetAllExchangeMeta(ctx, "binance"); err != nil || bncMeta["wallet_balance_usd"] != "888.5" {
+		t.Fatalf("expected seeded binance wallet_balance_usd=888.5, got %+v err=%v", bncMeta, err)
 	}
-	if setting, err := store.GetAccountMeta(ctx, "setting_bankroll_usd"); err != nil || setting != "2500" {
-		t.Fatalf("expected global setting preserved, got %q err=%v", setting, err)
+	if allMeta, err := store.GetAllAccountMeta(ctx); err != nil || allMeta["setting_bankroll_usd"] != "2500" {
+		t.Fatalf("expected global setting preserved, got %+v err=%v", allMeta, err)
 	}
 
 	// 2. Prepare DecisionJournal with an accepted ticket matching the Bybit BTC trade.

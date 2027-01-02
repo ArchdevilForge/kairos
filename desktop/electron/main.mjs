@@ -6,24 +6,62 @@ import {
   Tray,
   ipcMain,
   nativeImage,
+  net,
   powerMonitor,
+  protocol,
+  session,
 } from 'electron';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  APP_PROTOCOL_SCHEME,
+  attachNavigationGuards,
+  buildContentSecurityPolicy,
+  configureSessionCsp,
+  configureSessionPermissions,
+  createTrustedUiTarget,
+  isTrustedIpcEvent,
+  isTrustedUiUrl,
+  resolveAppAssetPath,
+} from './security.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DESKTOP_ROOT = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(DESKTOP_ROOT, '..');
+const DIST_INDEX_PATH = path.join(DESKTOP_ROOT, 'dist', 'index.html');
+const trustedUiTarget = createTrustedUiTarget({
+  distIndexPath: DIST_INDEX_PATH,
+  devUrl: process.env.KAIROS_UI_DEV_URL,
+  isPackaged: app.isPackaged,
+});
+if (process.env.KAIROS_UI_DEV_URL && trustedUiTarget.mode !== 'dev') {
+  console.warn(
+    '[kairos-desk] Ignoring KAIROS_UI_DEV_URL: only loopback http/https URLs are allowed in unpackaged builds.',
+  );
+}
 
 if (process.platform === 'linux') {
   app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
   app.commandLine.appendSwitch('enable-features', 'WaylandWindowDecorations');
 }
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: APP_PROTOCOL_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+]);
 
 let mainWindow = null;
 let tray = null;
@@ -210,12 +248,25 @@ function startDaemon() {
   const binPath = resolveKairosdBinary();
   const cfgPath = resolveConfigPath();
 
+  const spawnEnv = { ...process.env };
+  if (trustedUiTarget.mode === 'dev' && trustedUiTarget.origin) {
+    const existing = (spawnEnv.KAIROS_DESK_ALLOWED_ORIGINS || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!existing.includes(trustedUiTarget.origin)) {
+      existing.push(trustedUiTarget.origin);
+    }
+    spawnEnv.KAIROS_DESK_ALLOWED_ORIGINS = existing.join(',');
+  }
+
   return new Promise((resolve, reject) => {
     const proc = spawn(
       binPath,
       ['--desk-listen', '127.0.0.1:0', '--config', cfgPath],
       {
         cwd: REPO_ROOT,
+        env: spawnEnv,
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     );
@@ -314,11 +365,12 @@ function connectDaemonNotifications() {
   }
   if (wsClient || isQuitting) return;
 
-  const sep = deskConfig.wsUrl.includes('?') ? '&' : '?';
-  const url = `${deskConfig.wsUrl}${sep}token=${encodeURIComponent(deskConfig.token)}`;
-
   try {
-    const ws = new WebSocket(url);
+    const ws = new WebSocket(deskConfig.wsUrl, {
+      headers: {
+        Authorization: `Bearer ${deskConfig.token}`,
+      },
+    });
     wsClient = ws;
 
     ws.onopen = () => {
@@ -481,13 +533,16 @@ function createMainWindow() {
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
-      preload: path.join(__dirname, 'preload.mjs'),
+      preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
   mainWindow.setMenuBarVisibility(false);
+  attachNavigationGuards(mainWindow.webContents, (url) =>
+    isTrustedUiUrl(url, trustedUiTarget),
+  );
 
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show();
@@ -500,12 +555,7 @@ function createMainWindow() {
     }
   });
 
-  const devUrl = process.env.KAIROS_UI_DEV_URL;
-  if (devUrl) {
-    mainWindow.loadURL(devUrl);
-  } else {
-    mainWindow.loadFile(path.join(DESKTOP_ROOT, 'dist', 'index.html'));
-  }
+  mainWindow.loadURL(trustedUiTarget.url);
 }
 
 function createTray() {
@@ -589,21 +639,31 @@ async function stopDaemonGracefully() {
   }
 }
 
-ipcMain.handle('kairos:get-config', () => deskConfig);
-ipcMain.handle('kairos:sync-now', async () => {
-  await callDaemon('/api/v1/account/sync', 'POST');
+function isTrustedIpcSender(event) {
+  return isTrustedIpcEvent(event, {
+    mainWindow,
+    trustedTarget: trustedUiTarget,
+  });
+}
+
+ipcMain.handle('kairos:get-config', (event) => {
+  if (!isTrustedIpcSender(event)) {
+    throw new Error('Untrusted IPC sender');
+  }
+  return deskConfig;
 });
-ipcMain.on('kairos:notify', (_evt, payload) => {
-  if (!payload || !payload.title) return;
-  showNotification(payload.id, payload.title, payload.body || '', payload.symbol);
-});
-ipcMain.on('kairos:set-zoom', (_evt, rawFactor) => {
+ipcMain.on('kairos:set-zoom', (event, rawFactor) => {
+  if (!isTrustedIpcSender(event)) return;
   const factor = Number(rawFactor);
   if (!Number.isFinite(factor)) return;
   const clamped = Math.max(0.85, Math.min(1.45, factor));
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.setZoomFactor(clamped);
   }
+});
+
+app.on('web-contents-created', (_event, contents) => {
+  attachNavigationGuards(contents, (url) => isTrustedUiUrl(url, trustedUiTarget));
 });
 
 const singleLock = app.requestSingleInstanceLock();
@@ -613,6 +673,23 @@ if (!singleLock) {
   app.on('second-instance', () => showMainWindow());
 
   app.whenReady().then(async () => {
+    configureSessionPermissions(session.defaultSession);
+    configureSessionCsp(session.defaultSession, trustedUiTarget);
+    session.defaultSession.protocol.handle(APP_PROTOCOL_SCHEME, async (request) => {
+      const filePath = resolveAppAssetPath(request.url, trustedUiTarget.distDir);
+      if (!filePath || !fs.existsSync(filePath)) {
+        return new Response('Not Found', { status: 404 });
+      }
+      const res = await net.fetch(pathToFileURL(filePath).href);
+      const headers = new Headers(res.headers);
+      headers.set('Content-Security-Policy', buildContentSecurityPolicy({ allowInlineScript: false }));
+      return new Response(res.body, {
+        status: res.status,
+        statusText: res.statusText,
+        headers,
+      });
+    });
+
     try {
       deskConfig = await startDaemon();
     } catch (err) {

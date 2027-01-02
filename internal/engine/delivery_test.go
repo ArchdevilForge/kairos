@@ -2,9 +2,12 @@ package engine
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,7 +27,7 @@ type dingTestServer struct {
 
 func newDingTestServer() *dingTestServer {
 	d := &dingTestServer{}
-	d.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	d.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		d.requests.Add(1)
 		buf := make([]byte, 8192)
 		n, _ := r.Body.Read(buf)
@@ -47,8 +50,8 @@ func newDeliveryPipeline(t *testing.T, cfg *types.Config) (*Pipeline, *dingTestS
 	if err != nil {
 		t.Fatal(err)
 	}
+	client.SetHTTPClient(ding.srv.Client())
 	p := NewPipeline(cfg, nil)
-	p.hints = nil // avoid writing watch-hints.jsonl into the repo during tests
 	p.SetDingTalk(client)
 	return p, ding
 }
@@ -331,4 +334,309 @@ func TestOperationalAlerts_BypassAllowList(t *testing.T) {
 	if isResonanceInput("market_data_stale") || isResonanceInput("market_data_recovered") {
 		t.Fatal("health events must not feed the resonance scorer")
 	}
+}
+
+type fakeAlertChannel struct {
+	delay time.Duration
+	err   error
+	calls atomic.Int32
+}
+
+func (f *fakeAlertChannel) IsConfigured() bool { return true }
+
+func (f *fakeAlertChannel) SendEvent(ctx context.Context, _ types.AlertEvent) error {
+	f.calls.Add(1)
+	if f.delay > 0 {
+		timer := time.NewTimer(f.delay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return f.err
+}
+
+func (f *fakeAlertChannel) SendText(ctx context.Context, _ string) error {
+	return f.SendEvent(ctx, types.AlertEvent{})
+}
+
+func TestSendToChannels_ParallelFanOutAndBoundedTimeout(t *testing.T) {
+	p := NewPipeline(&types.Config{}, nil)
+	tg := &fakeAlertChannel{delay: 150 * time.Millisecond}
+	dt := &fakeAlertChannel{delay: 120 * time.Millisecond}
+	p.tg = tg
+	p.dingTalk = dt
+	p.channelSendTimeout = 500 * time.Millisecond
+
+	start := time.Now()
+	ok := p.sendToChannels(context.Background(), types.AlertEvent{Symbol: "BTC/USDT:USDT", Event: "price_velocity"})
+	elapsed := time.Since(start)
+	if !ok {
+		t.Fatal("expected sendToChannels to succeed")
+	}
+	if elapsed >= 230*time.Millisecond {
+		t.Fatalf("expected parallel fan-out near max(150ms,120ms), took %s", elapsed)
+	}
+
+	// Slow channel hits per-channel timeout while healthy channel succeeds cleanly.
+	p.tg = &fakeAlertChannel{delay: 2 * time.Second}
+	p.dingTalk = &fakeAlertChannel{delay: 20 * time.Millisecond}
+	p.channelSendTimeout = 120 * time.Millisecond
+
+	start = time.Now()
+	ok = p.sendToChannels(context.Background(), types.AlertEvent{Symbol: "ETH/USDT:USDT", Event: "price_velocity"})
+	elapsed = time.Since(start)
+	if !ok {
+		t.Fatal("expected healthy DingTalk channel to keep sendToChannels succeeding")
+	}
+	if elapsed >= 400*time.Millisecond {
+		t.Fatalf("expected per-channel timeout ~120ms, took %s", elapsed)
+	}
+}
+
+func TestDeliverEvent_ConcurrentWorkersEnforceDedupCooldownAndBudget(t *testing.T) {
+	cfg := &types.Config{
+		MarketPulse: types.MarketPulseConfig{MaxAlertsPerDay: 1},
+	}
+	p := NewPipeline(cfg, nil)
+	p.dedupWindowSeconds = 0 // isolate in-flight symbol cooldown and market budget
+	p.symbolCooldownSeconds = 3600
+
+	ch := &fakeAlertChannel{delay: 60 * time.Millisecond}
+	p.dingTalk = ch
+
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	// 4 concurrent workers sending the SAME symbol with distinct event types.
+	eventTypes := []string{"price_velocity", "volume_spike", "open_interest_change", "funding_rate_anomaly"}
+	for _, et := range eventTypes {
+		et := et
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			p.deliverEvent(context.Background(), annotateEvent(types.AnomalyEvent{
+				Symbol:    "SOL/USDT:USDT",
+				EventType: et,
+				Severity:  types.SeverityHigh,
+				Data:      map[string]any{"change_pct": 2.0, "price_to": 100.0},
+			}, "okx"))
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if got := ch.calls.Load(); got != 1 {
+		t.Fatalf("concurrent same-symbol deliveries must enforce cooldown, got %d sends", got)
+	}
+
+	// 4 concurrent workers sending routine market alerts with budget=1.
+	ch.calls.Store(0)
+	start = make(chan struct{})
+	dirs := []string{"up", "down", "flat", "rebound"}
+	for _, dir := range dirs {
+		dir := dir
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			p.deliverEvent(context.Background(), annotateEvent(types.AnomalyEvent{
+				Symbol:    "MARKET",
+				EventType: "market_impulse",
+				Severity:  types.SeverityHigh,
+				Data:      map[string]any{"direction": dir},
+			}, "okx"))
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if got := ch.calls.Load(); got != 1 {
+		t.Fatalf("concurrent market deliveries must enforce budget=1, got %d sends", got)
+	}
+}
+
+func TestDeliveryQueue_PriorityAndOverflow(t *testing.T) {
+	p := NewPipeline(&types.Config{}, nil)
+	buf := &syncTestLogBuffer{}
+	p.log = slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	q := newDeliveryQueue(2)
+	// Fill normal queue.
+	if !p.enqueueDelivery(q, types.AnomalyEvent{Symbol: "A", EventType: "price_velocity"}) {
+		t.Fatal("first normal enqueue failed")
+	}
+	if !p.enqueueDelivery(q, types.AnomalyEvent{Symbol: "B", EventType: "price_velocity"}) {
+		t.Fatal("second normal enqueue failed")
+	}
+	// Overflow normal queue: must drop non-blockingly and log WARN.
+	if p.enqueueDelivery(q, types.AnomalyEvent{Symbol: "C", EventType: "price_velocity"}) {
+		t.Fatal("expected normal overflow drop")
+	}
+	if q.dropped.Load() != 1 || !strings.Contains(buf.String(), "delivery queue full, dropping event") {
+		t.Fatalf("expected drop counter=1 and WARN log, dropped=%d logs=%s", q.dropped.Load(), buf.String())
+	}
+
+	// Operational and market_stress alerts bypass normal overflow into q.high.
+	if !p.enqueueDelivery(q, types.AnomalyEvent{Symbol: "MARKET", EventType: "market_data_stale"}) {
+		t.Fatal("operational event must enqueue")
+	}
+	if !p.enqueueDelivery(q, types.AnomalyEvent{Symbol: "MARKET", EventType: "market_stress"}) {
+		t.Fatal("market_stress event must enqueue")
+	}
+	if len(q.high) != 2 {
+		t.Fatalf("expected 2 high-priority events queued, got %d", len(q.high))
+	}
+
+	// Worker must drain high-priority alerts before normal events.
+	ch := &fakeAlertChannel{}
+	var orderMu sync.Mutex
+	var order []string
+	p.dingTalk = &orderCapturingChannel{
+		fakeAlertChannel: ch,
+		onEvent: func(e types.AlertEvent) {
+			orderMu.Lock()
+			order = append(order, e.Event)
+			orderMu.Unlock()
+		},
+	}
+	p.cfg.DataManager.DeliveryWorkers = 1
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.runDeliveryPool(ctx, q)
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		orderMu.Lock()
+		n := len(order)
+		orderMu.Unlock()
+		if n >= 4 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	orderMu.Lock()
+	defer orderMu.Unlock()
+	if len(order) != 4 || order[0] != "market_data_stale" || order[1] != "market_stress" {
+		t.Fatalf("expected high-priority alerts delivered first, got order=%v", order)
+	}
+}
+
+type orderCapturingChannel struct {
+	*fakeAlertChannel
+	onEvent func(types.AlertEvent)
+}
+
+func (o *orderCapturingChannel) SendEvent(ctx context.Context, evt types.AlertEvent) error {
+	o.onEvent(evt)
+	return o.fakeAlertChannel.SendEvent(ctx, evt)
+}
+
+func TestDeliveryBurst_NoAggregatorStallOrDetectorDrops(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &types.Config{
+		Storage: types.StorageConfig{DatabasePath: dir + "/kairos.db"},
+		DataManager: types.DataManagerConfig{
+			DeliveryWorkers:        8,
+			DeliveryQueueSize:      256,
+			DeliveryTimeoutSeconds: 3,
+		},
+		Notice: types.NoticeConfig{
+			Enabled:               true,
+			SymbolCooldownMinutes: 0,
+			MaxNoticesPerDay:      0,
+			EventDedupSeconds:     0,
+		},
+	}
+	suppress := false
+	cfg.Notice.SuppressInsideBox = &suppress
+
+	p := NewPipeline(cfg, nil)
+	p.dedupWindowSeconds = 0
+	p.symbolCooldownSeconds = 0
+	p.cfg.Exchanges.Primary = "mock"
+
+	// Artificial 2-second delays on FetchOHLCV, Telegram, and DingTalk.
+	p.exchanges["mock"] = newNoticeFetchMockExchange(2 * time.Second)
+	p.tg = &fakeAlertChannel{delay: 2 * time.Second}
+	p.dingTalk = &fakeAlertChannel{delay: 2 * time.Second}
+
+	q := newDeliveryQueue(p.deliveryQueueSize())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Two 64-slot channels mirroring VolumeSpikeDetector and PriceVelocityDetector buffers.
+	volCh := make(chan types.AnomalyEvent, 64)
+	velCh := make(chan types.AnomalyEvent, 64)
+
+	aggDone := make(chan struct{})
+	go func() {
+		defer close(aggDone)
+		p.eventAggregatorQueue(ctx, []eventSource{
+			{ch: volCh, origin: "mock"},
+			{ch: velCh, origin: "mock"},
+		}, q)
+	}()
+
+	poolDone := make(chan struct{})
+	go func() {
+		defer close(poolDone)
+		p.runDeliveryPool(ctx, q)
+	}()
+
+	// Let mergeChannels start reading before bursting 200 events.
+	time.Sleep(20 * time.Millisecond)
+
+	// Emit 200 anomaly events rapidly while external endpoints are stalled for 2s.
+	droppedOnDetector := 0
+	start := time.Now()
+	for i := 0; i < 200; i++ {
+		et := "volume_spike"
+		dst := volCh
+		if i%2 == 1 {
+			et = "price_velocity"
+			dst = velCh
+		}
+		evt := types.AnomalyEvent{
+			Symbol:    fmt.Sprintf("BURST%03d/USDT:USDT", i),
+			EventType: et,
+			Severity:  types.SeverityHigh,
+			EventID:   fmt.Sprintf("burst-%d", i),
+			Timestamp: float64(time.Now().Unix()),
+			Data:      map[string]any{"price": 100.0, "price_to": 100.0, "ratio": 7.0, "change_pct": 2.5},
+		}
+		select {
+		case dst <- evt:
+		default:
+			droppedOnDetector++
+		}
+		if i%16 == 15 {
+			time.Sleep(time.Millisecond)
+		}
+	}
+	close(volCh)
+	close(velCh)
+
+	select {
+	case <-aggDone:
+	case <-time.After(1 * time.Second):
+		t.Fatal("eventAggregator stalled waiting on slow delivery workers")
+	}
+	elapsed := time.Since(start)
+	if droppedOnDetector != 0 {
+		t.Fatalf("expected 0 dropped detector events, got %d", droppedOnDetector)
+	}
+	if q.dropped.Load() != 0 {
+		t.Fatalf("expected 0 dropped queue events, got %d", q.dropped.Load())
+	}
+	if elapsed >= 1*time.Second {
+		t.Fatalf("expected burst ingestion < 1s despite 2s endpoint delays, took %s", elapsed)
+	}
+
+	cancel()
+	<-poolDone
 }

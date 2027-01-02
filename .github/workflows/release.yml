@@ -12,7 +12,11 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   # Never publish binaries that were not verified. A tag push used to go
@@ -20,22 +24,49 @@ jobs:
   check:
     name: verify
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+      semver: ${{ steps.ver.outputs.semver }}
     steps:
-      - uses: actions/checkout@v4
-
       - name: Verify release tag format
+        id: ver
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ github.event.inputs.tag }}"
+          set -euo pipefail
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${INPUT_TAG}"
           else
             TAG="${GITHUB_REF_NAME}"
           fi
-          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Invalid release tag '$TAG' (expected vMAJOR.MINOR.PATCH)" >&2
+          TAG_REGEX='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?$'
+          if [[ ! "$TAG" =~ $TAG_REGEX ]]; then
+            echo "Invalid release tag '$TAG' (expected SemVer vMAJOR.MINOR.PATCH[-prerelease])" >&2
             exit 1
           fi
+          SEMVER="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "semver=${SEMVER}" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', steps.ver.outputs.tag) || '' }}
+
+      - name: Verify desktop/package.json version matches tag
+        env:
+          RELEASE_TAG: ${{ steps.ver.outputs.tag }}
+          RELEASE_SEMVER: ${{ steps.ver.outputs.semver }}
+        run: |
+          set -euo pipefail
+          PKG_VERSION="$(jq -r '.version // empty' desktop/package.json)"
+          if [ "${PKG_VERSION}" != "${RELEASE_SEMVER}" ]; then
+            echo "Version mismatch: desktop/package.json has '${PKG_VERSION}', expected '${RELEASE_SEMVER}' for tag '${RELEASE_TAG}'" >&2
+            exit 1
+          fi
+          echo "Verified desktop/package.json version matches release tag: ${PKG_VERSION}"
+
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -46,6 +77,15 @@ jobs:
       - run: make check
 
       - run: make cover-check
+
+      - name: Install govulncheck
+        run: go install golang.org/x/vuln/cmd/govulncheck@latest
+
+      - run: make vuln
+
+      - uses: astral-sh/setup-uv@v7
+
+      - run: make check-python
 
       - uses: pnpm/action-setup@v4
         with:
@@ -58,6 +98,11 @@ jobs:
           cache-dependency-path: desktop/pnpm-lock.yaml
 
       - run: pnpm --dir desktop install --frozen-lockfile
+
+      # Fail on high/critical advisories across all dependencies (including
+      # devDependencies, since electron and electron-builder ship/package releases).
+      - name: Audit desktop dependencies
+        run: pnpm --dir desktop audit --audit-level=high
 
       - run: pnpm --dir desktop run typecheck
 
@@ -72,8 +117,6 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      CSC_IDENTITY_AUTO_DISCOVERY: "false"
     strategy:
       fail-fast: false
       matrix:
@@ -82,24 +125,29 @@ jobs:
             goos: linux
             goarch: amd64
             bin_name: kairosd
+            resources_dir: desktop/release/linux-unpacked/resources
             eb_args: "--linux AppImage tar.gz --x64"
             artifact_name: kairos-desk-linux-x64
           - os: windows-latest
             goos: windows
             goarch: amd64
             bin_name: kairosd.exe
+            resources_dir: desktop/release/win-unpacked/resources
             eb_args: "--win nsis zip --x64"
             artifact_name: kairos-desk-win-x64
           - os: macos-latest
             goos: darwin
             goarch: arm64
             bin_name: kairosd
+            resources_dir: desktop/release/mac-arm64/Kairos.app/Contents/Resources
             eb_args: "--mac dmg zip --arm64"
             artifact_name: kairos-desk-mac-arm64
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', needs.check.outputs.tag) || '' }}
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -113,18 +161,6 @@ jobs:
           node-version: 22
           cache: pnpm
           cache-dependency-path: desktop/pnpm-lock.yaml
-
-      - name: Resolve version
-        id: ver
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ github.event.inputs.tag }}"
-          else
-            TAG="${GITHUB_REF_NAME}"
-          fi
-          SEMVER="${TAG#v}"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "semver=${SEMVER}" >> "$GITHUB_OUTPUT"
 
       - name: Build kairosd sidecar
         env:
@@ -145,18 +181,58 @@ jobs:
           pnpm --dir desktop install --frozen-lockfile
           pnpm --dir desktop run build
 
+      - name: Configure code signing
+        env:
+          TARGET_GOOS: ${{ matrix.goos }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+        run: |
+          set -euo pipefail
+          HAS_SIGNING="false"
+          if [ "${TARGET_GOOS}" = "darwin" ] && [ -n "${CSC_LINK:-}" ]; then
+            HAS_SIGNING="true"
+          elif [ "${TARGET_GOOS}" = "windows" ] && { [ -n "${WIN_CSC_LINK:-}" ] || [ -n "${CSC_LINK:-}" ]; }; then
+            HAS_SIGNING="true"
+          fi
+          if [ "${HAS_SIGNING}" = "true" ]; then
+            echo "CSC_IDENTITY_AUTO_DISCOVERY=true" >> "$GITHUB_ENV"
+            echo "Code signing enabled for ${TARGET_GOOS}"
+          else
+            echo "CSC_IDENTITY_AUTO_DISCOVERY=false" >> "$GITHUB_ENV"
+            echo "No signing credentials configured for ${TARGET_GOOS}; packaging unsigned"
+          fi
+
       - name: Package desktop app
+        env:
+          RELEASE_SEMVER: ${{ needs.check.outputs.semver }}
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.CSC_KEY_PASSWORD }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
           pnpm --dir desktop exec electron-builder \
             ${{ matrix.eb_args }} \
             --config electron-builder.json \
-            -c.extraMetadata.version="${{ steps.ver.outputs.semver }}" \
+            -c.extraMetadata.version="${RELEASE_SEMVER}" \
             --publish never
           ls -lh desktop/release/
 
+      - name: Smoke-test packaged desktop resources
+        env:
+          RESOURCES_DIR: ${{ matrix.resources_dir }}
+          BIN_NAME: ${{ matrix.bin_name }}
+        run: |
+          set -euo pipefail
+          node desktop/scripts/smoke-package.mjs \
+            --resources-dir "${RESOURCES_DIR}" \
+            --bin-name "${BIN_NAME}"
+
       - name: Upload desktop artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.artifact_name }}
           path: |
@@ -168,19 +244,25 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [desktop]
+    needs: [check, desktop]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && format('refs/tags/{0}', needs.check.outputs.tag) || '' }}
 
-      - name: Resolve version
-        id: ver
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          fi
+      - name: Generate SPDX SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: kairos-${{ needs.check.outputs.tag }}.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
 
       - name: Download artifacts
         uses: actions/download-artifact@v4
@@ -188,18 +270,58 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Compute SHA256SUMS
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/*.AppImage
+            dist/*.tar.gz
+            dist/*.exe
+            dist/*.dmg
+            dist/*.zip
+
+      - name: Attest SPDX SBOM
+        uses: actions/attest-sbom@v2
+        with:
+          subject-path: |
+            dist/*.AppImage
+            dist/*.tar.gz
+            dist/*.exe
+            dist/*.dmg
+            dist/*.zip
+          sbom-path: kairos-${{ needs.check.outputs.tag }}.spdx.json
+
+      - name: Stage SBOM and compute SHA256SUMS
+        env:
+          RELEASE_TAG: ${{ needs.check.outputs.tag }}
         run: |
           set -euo pipefail
+          mv "kairos-${RELEASE_TAG}.spdx.json" dist/
           (cd dist && sha256sum * > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.ver.outputs.tag }}
-          name: ${{ steps.ver.outputs.tag }}
+          tag_name: ${{ needs.check.outputs.tag }}
+          name: ${{ needs.check.outputs.tag }}
           generate_release_notes: true
+          body: |
+            ### Verify Release Artifacts
+
+            Verify any downloaded desktop installer's build provenance with the [GitHub CLI](https://cli.github.com/):
+
+            ```bash
+            gh attestation verify <installer-file> --owner ArchdevilForge
+            ```
+
+            Verify the SPDX SBOM attestation (`kairos-${{ needs.check.outputs.tag }}.spdx.json`):
+
+            ```bash
+            gh attestation verify <installer-file> --owner ArchdevilForge --predicate-type https://spdx.dev/Document
+            ```
+
+            Checksums for all release assets are also published in `SHA256SUMS.txt`.
           files: dist/*
           draft: false
-          prerelease: ${{ contains(steps.ver.outputs.tag, '-') }}
+          prerelease: ${{ contains(needs.check.outputs.tag, '-') }}
