@@ -68,11 +68,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v5
         with:
           version: 10
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 22
           cache: pnpm
@@ -91,7 +91,7 @@ jobs:
 
       - run: pnpm --dir desktop run verify:tokens
 
-  check:
+  go-lint-and-static:
     needs: changes
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
@@ -106,21 +106,53 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Install golangci-lint v2
-        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+      - run: make build vet fmt-check mod-check
 
-      - run: make check
-
-      - run: make cover-check
-
-      # Proves every command still packages for every release target, so the
-      # release job cannot break at tag time.
-      - run: make cross-check
+      - name: Run golangci-lint v2
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.16.0
 
       - name: Install govulncheck
         run: go install golang.org/x/vuln/cmd/govulncheck@latest
 
       - run: make vuln
+
+  go-test-and-cover:
+    needs: changes
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      needs.changes.outputs.workflow == 'true' ||
+      needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - run: make test-cover-check
+
+  go-cross-check:
+    needs: changes
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      needs.changes.outputs.workflow == 'true' ||
+      needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Proves kairosd still packages for every desktop release target, so the
+      # release job cannot break at tag time.
+      - run: make cross-check
 
   python-check:
     needs: changes
@@ -145,7 +177,7 @@ jobs:
       needs.changes.outputs.docker == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Verify Go version parity between go.mod and Dockerfile
         run: |
@@ -176,7 +208,14 @@ jobs:
           cache-to: type=gha,mode=max
 
   ci-gate:
-    needs: [changes, desktop-light, check, python-check, docker-build]
+    needs:
+      - changes
+      - desktop-light
+      - go-lint-and-static
+      - go-test-and-cover
+      - go-cross-check
+      - python-check
+      - docker-build
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -184,17 +223,21 @@ jobs:
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           DESKTOP_RESULT: ${{ needs.desktop-light.result }}
-          CHECK_RESULT: ${{ needs.check.result }}
+          GO_LINT_RESULT: ${{ needs.go-lint-and-static.result }}
+          GO_TEST_RESULT: ${{ needs.go-test-and-cover.result }}
+          GO_CROSS_RESULT: ${{ needs.go-cross-check.result }}
           PYTHON_RESULT: ${{ needs.python-check.result }}
           DOCKER_RESULT: ${{ needs.docker-build.result }}
         run: |
           set -euo pipefail
           echo "changes=${CHANGES_RESULT}"
           echo "desktop-light=${DESKTOP_RESULT}"
-          echo "check=${CHECK_RESULT}"
+          echo "go-lint-and-static=${GO_LINT_RESULT}"
+          echo "go-test-and-cover=${GO_TEST_RESULT}"
+          echo "go-cross-check=${GO_CROSS_RESULT}"
           echo "python-check=${PYTHON_RESULT}"
           echo "docker-build=${DOCKER_RESULT}"
-          for result in "$CHANGES_RESULT" "$DESKTOP_RESULT" "$CHECK_RESULT" "$PYTHON_RESULT" "$DOCKER_RESULT"; do
+          for result in "$CHANGES_RESULT" "$DESKTOP_RESULT" "$GO_LINT_RESULT" "$GO_TEST_RESULT" "$GO_CROSS_RESULT" "$PYTHON_RESULT" "$DOCKER_RESULT"; do
             if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
               echo "CI gate failed: unexpected job result '$result'" >&2
               exit 1

@@ -56,7 +56,7 @@ func TestOrthogonalHumanAlphaZeroResidual(t *testing.T) {
 			Outcome: storage.CounterfactualOutcome{
 				TicketID: "t1", Symbol: "SOL/USDT:USDT", Decision: types.DecisionAccepted,
 				ExitPrice: 103.5, PolicyWaveR: &w1,
-				MechanicalR: 0.52, NetR: 1.42, Complete: true,
+				MechanicalR: 0.52, NetR: 1.42, Finalized: true,
 			},
 			HasOut: true,
 		},
@@ -70,7 +70,7 @@ func TestOrthogonalHumanAlphaZeroResidual(t *testing.T) {
 			Decision: types.DecisionRejected,
 			Outcome: storage.CounterfactualOutcome{
 				TicketID: "t2", Symbol: "ARB/USDT:USDT", Decision: types.DecisionRejected,
-				PolicyWaveR: &w2, MechanicalR: -1.08, NetR: -1.08, Complete: true,
+				PolicyWaveR: &w2, MechanicalR: -1.08, NetR: -1.08, Finalized: true,
 			},
 			HasOut: true,
 		},
@@ -86,7 +86,7 @@ func TestOrthogonalHumanAlphaZeroResidual(t *testing.T) {
 			Outcome: storage.CounterfactualOutcome{
 				TicketID: "t3", Symbol: "BTC/USDT:USDT", Decision: types.DecisionAccepted,
 				ExitPrice: 39_580, PolicyWaveR: &w3,
-				MechanicalR: -1.05, NetR: -1.05, Complete: true,
+				MechanicalR: -1.05, NetR: -1.05, Finalized: true,
 				StopHitFirst: true, TouchedPresetStop: true,
 			},
 			HasOut: true,

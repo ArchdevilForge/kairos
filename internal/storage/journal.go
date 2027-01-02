@@ -397,6 +397,12 @@ type CounterfactualOutcome struct {
 	AsOfUnix      int64 `json:"as_of_unix"`
 }
 
+// IsFinalized reports whether the outcome reached stop, target, or time-exit.
+// It accepts the legacy Complete alias so historical journal rows remain readable.
+func (o CounterfactualOutcome) IsFinalized() bool {
+	return o.Finalized || o.Complete
+}
+
 // CounterfactualSchemaVersion is the outcome contract version.
 const CounterfactualSchemaVersion = "counterfactual_outcome.v1"
 
@@ -471,7 +477,7 @@ func SameSymbolCooldownStatsFromOutcomes(outs []CounterfactualOutcome, symbol st
 	var accepted []timedOutcome
 	for i := range outs {
 		o := &outs[i]
-		if o.Symbol != symbol || o.Decision != types.DecisionAccepted || !o.Finalized {
+		if o.Symbol != symbol || o.Decision != types.DecisionAccepted || !o.IsFinalized() {
 			continue
 		}
 		end := o.PathEndUnix
@@ -907,7 +913,7 @@ func RelapseHistoryStatsFromSnapshot(
 
 	for i := range outcomes {
 		o := &outcomes[i]
-		if o.TicketID == excludeTicketID || o.Decision != types.DecisionAccepted || !o.Finalized {
+		if o.TicketID == excludeTicketID || o.Decision != types.DecisionAccepted || !o.IsFinalized() {
 			continue
 		}
 		end := o.PathEndUnix

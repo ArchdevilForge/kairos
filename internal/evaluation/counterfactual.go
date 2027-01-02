@@ -285,6 +285,5 @@ func ComputeOutcome(in PathInput, hz HorizonBars) storage.CounterfactualOutcome 
 	if !stopFirst && !targetFirst && len(in.Bars) >= timeExit {
 		o.Finalized = true
 	}
-	o.Complete = o.Finalized
 	return o
 }

@@ -66,7 +66,7 @@ func TestEvalGateReauditZeroMisclassificationOnProtectiveStop(t *testing.T) {
 		StopHitFirst: true,
 		NetR:         -1.08,
 		MechanicalR:  -1.08,
-		Complete:     true,
+		Finalized:    true,
 	})
 
 	if err := run([]string{"-journal", dir, "-json", "gate"}); err != nil {

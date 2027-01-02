@@ -83,8 +83,8 @@ func TestSummarize_SelectionAlphaOnNetR(t *testing.T) {
 	_ = j.SaveTicket(types.DecisionTicket{ID: "b", Status: types.TicketStatusRejected, TradeClass: types.TradeClassAlignedLong, Grade: types.TicketGradeB, PlaybookID: "leader_pullback_v1", Direction: types.CycleDirectionUp})
 	_ = j.SaveDecision(types.DecisionRecord{TicketID: "a", Decision: types.DecisionAccepted})
 	_ = j.SaveDecision(types.DecisionRecord{TicketID: "b", Decision: types.DecisionRejected})
-	_ = j.SaveOutcome(storage.CounterfactualOutcome{TicketID: "a", Complete: true, NetR: 1.5, MechanicalR: 1.6, MaxRealizableR: 2.0, Return5m: fp(1.2)})
-	_ = j.SaveOutcome(storage.CounterfactualOutcome{TicketID: "b", Complete: true, NetR: -1.0, MechanicalR: -1.0, MaxRealizableR: 0.5, Return5m: fp(-0.8)})
+	_ = j.SaveOutcome(storage.CounterfactualOutcome{TicketID: "a", Finalized: true, NetR: 1.5, MechanicalR: 1.6, MaxRealizableR: 2.0, Return5m: fp(1.2)})
+	_ = j.SaveOutcome(storage.CounterfactualOutcome{TicketID: "b", Finalized: true, NetR: -1.0, MechanicalR: -1.0, MaxRealizableR: 0.5, Return5m: fp(-0.8)})
 
 	rows, err := BuildRows(j)
 	if err != nil {
@@ -99,7 +99,7 @@ func TestSummarize_SelectionAlphaOnNetR(t *testing.T) {
 	}
 	// incomplete should not dilute
 	_ = j.SaveTicket(types.DecisionTicket{ID: "c", Status: types.TicketStatusOpen})
-	_ = j.SaveOutcome(storage.CounterfactualOutcome{TicketID: "c", Complete: false, NetR: 99})
+	_ = j.SaveOutcome(storage.CounterfactualOutcome{TicketID: "c", Finalized: false, NetR: 99})
 	rows, _ = BuildRows(j)
 	rep2 := Summarize(rows)
 	if rep2.AllQualified.NComplete != 2 {
