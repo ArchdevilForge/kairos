@@ -12,6 +12,7 @@ import {
   Link2,
   Maximize2,
   Radar,
+  RefreshCw,
   Search,
   Star,
   Users,
@@ -541,6 +542,7 @@ export function WatchWorkspace({
   onToggleMultiTf,
   activeTf,
   onSelectTf,
+  onRefreshBootstrap,
 }: WatchWorkspaceProps) {
   const { t, locale } = useI18n();
   const { pushToast } = useToast();
@@ -548,6 +550,7 @@ export function WatchWorkspace({
   // Queue drawer closed by default for 100% chart breathing room
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [queueTab, setQueueTab] = useState<QueueTab>('all');
+  const [refreshingQueue, setRefreshingQueue] = useState(false);
   const [queuePage, setQueuePage] = useState(1);
   const [selectedQueueId, setSelectedQueueId] = useState<string>('');
   const queueToggleBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -3390,10 +3393,50 @@ export function WatchWorkspace({
         >
           {!drawerOpen ? null : queueItems.length === 0 ? (
             <div
-              className="px-3 py-10 text-center text-xs"
+              className="flex flex-col items-center justify-center gap-3 px-3 py-10 text-center text-xs"
               style={{ color: 'var(--text-muted)' }}
             >
-              {t('watch.queue.empty')}
+              <span>{t('watch.queue.empty')}</span>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                {onRefreshBootstrap ? (
+                  <button
+                    type="button"
+                    disabled={refreshingQueue}
+                    onClick={() => {
+                      setRefreshingQueue(true);
+                      Promise.resolve(onRefreshBootstrap()).finally(() => {
+                        setRefreshingQueue(false);
+                      });
+                    }}
+                    className="kairos-btn inline-flex items-center gap-1.5 rounded-[6px] border px-3 py-1 text-[11.5px] font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <RefreshCw className={`h-3 w-3 ${refreshingQueue ? 'animate-spin' : ''}`} />
+                    <span>{t('recovery.refresh')}</span>
+                  </button>
+                ) : null}
+                {queueTab !== 'all' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQueueTab('all');
+                      setQueuePage(1);
+                    }}
+                    className="kairos-btn rounded-[6px] border px-3 py-1 text-[11.5px] font-medium hover:bg-[var(--bg-hover)]"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    {t('recovery.resetFilters')}
+                  </button>
+                ) : null}
+              </div>
             </div>
           ) : (
             visibleQueueItems.map((item) => {
@@ -3929,6 +3972,19 @@ export function WatchWorkspace({
                       loading={slice.loading}
                       loadingMore={Boolean(slice.loadingMore)}
                       error={slotError}
+                      onRetry={() =>
+                        void refreshLatestFor(
+                          activeSymbol,
+                          tf,
+                          makeMultiSetter(tf),
+                          () =>
+                            paneRef.current.multiTfMode &&
+                            sameSymbol(paneRef.current.activeSymbol, activeSymbol) &&
+                            paneRef.current.uniqueMultiTfs.includes(tf),
+                          true,
+                          500,
+                        )
+                      }
                       followLatest
                       onLoadMoreHistory={multiSlotLoadMoreHandlers[slotIdx]}
                       onUserDrawing={handleUserDrawing}
@@ -3971,6 +4027,18 @@ export function WatchWorkspace({
                 loading={primarySlice.loading}
                 loadingMore={Boolean(primarySlice.loadingMore)}
                 error={primaryError}
+                onRetry={() =>
+                  void refreshLatestFor(
+                    activeSymbol,
+                    activeTf,
+                    updatePrimarySlice,
+                    () =>
+                      !paneRef.current.multiTfMode &&
+                      sameSymbol(paneRef.current.activeSymbol, activeSymbol) &&
+                      paneRef.current.activeTf === activeTf,
+                    true,
+                  )
+                }
                 followLatest={!watchVisibleRange}
                 onLoadMoreHistory={loadMorePrimary}
                 onUserDrawing={handleUserDrawing}
@@ -4061,6 +4129,19 @@ export function WatchWorkspace({
                 loading={compareSlice.loading}
                 loadingMore={Boolean(compareSlice.loadingMore)}
                 error={compareError}
+                onRetry={() =>
+                  void refreshLatestFor(
+                    compareSymbol,
+                    compareTf,
+                    updateCompareSlice,
+                    () =>
+                      !paneRef.current.multiTfMode &&
+                      paneRef.current.splitMode &&
+                      sameSymbol(paneRef.current.compareSymbol, compareSymbol) &&
+                      paneRef.current.compareTf === compareTf,
+                    true,
+                  )
+                }
                 followLatest
                 onLoadMoreHistory={loadMoreCompare}
                 onUserDrawing={handleCompareDrawing}
@@ -4091,6 +4172,18 @@ export function WatchWorkspace({
             loading={primarySlice.loading}
             loadingMore={Boolean(primarySlice.loadingMore)}
             error={primaryError}
+            onRetry={() =>
+              void refreshLatestFor(
+                activeSymbol,
+                activeTf,
+                updatePrimarySlice,
+                () =>
+                  !paneRef.current.multiTfMode &&
+                  sameSymbol(paneRef.current.activeSymbol, activeSymbol) &&
+                  paneRef.current.activeTf === activeTf,
+                true,
+              )
+            }
             followLatest={!watchVisibleRange}
             onLoadMoreHistory={loadMorePrimary}
             onUserDrawing={handleUserDrawing}

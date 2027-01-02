@@ -2,8 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   BellOff,
+  Check,
+  Copy,
+  ExternalLink,
   Eye,
   EyeOff,
+  FileText,
   Globe,
   Lock,
   Maximize2,
@@ -25,9 +29,11 @@ import {
 import { useI18n, type Locale } from '../i18n';
 import type {
   AccountSyncResponse,
+  DaemonStatusPayload,
   DeskStatus,
   UpdateSettingsRequest,
 } from '../types/kairos';
+import { copyDiagnosticsReport, openIssueReport } from '../utils/diagnostics';
 import {
   formatExchangeLabel,
   resolveAccountExchange,
@@ -51,6 +57,9 @@ export interface SettingsModalProps {
     req: UpdateSettingsRequest,
     syncAfter: boolean,
   ) => Promise<AccountSyncResponse | undefined>;
+  daemonStatus?: DaemonStatusPayload | null;
+  restartingDaemon?: boolean;
+  onRestartDaemon?: () => Promise<void> | void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -64,6 +73,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   syncingAccount,
   onSyncAccount,
   onSaveSettings,
+  daemonStatus = null,
+  restartingDaemon = false,
+  onRestartDaemon,
 }) => {
   const { locale, setLocale, t } = useI18n();
   const displayPrefs = useDisplayPrefs();
@@ -78,10 +90,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [apiSecret, setApiSecret] = useState('');
   const [apiPassphrase, setApiPassphrase] = useState('');
   const [showSecret, setShowSecret] = useState(false);
-  const [section, setSection] = useState<'display' | 'market' | 'account' | 'prefs' | 'appearance' | 'network'>('display');
+  const [section, setSection] = useState<
+    'display' | 'market' | 'account' | 'prefs' | 'appearance' | 'network' | 'diagnostics'
+  >('display');
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [diagCopied, setDiagCopied] = useState(false);
+  const [diagLogPath, setDiagLogPath] = useState<string>('');
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
 
@@ -136,6 +152,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     status.timezone,
     status.proxy_url,
   ]);
+
+  useEffect(() => {
+    if (!open || section !== 'diagnostics') return;
+    let active = true;
+    void window.kairosDesktop?.getDiagnostics?.().then((res) => {
+      if (active && res?.logPath) {
+        setDiagLogPath(res.logPath);
+      }
+    }).catch(() => {
+      // ignore
+    });
+    return () => {
+      active = false;
+    };
+  }, [open, section]);
 
   if (!open) return null;
 
@@ -294,8 +325,44 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const handleCopyDiagnostics = async () => {
+    const res = await copyDiagnosticsReport(
+      `Exchange: market=${marketExchange}, account=${accountExchange}`,
+    );
+    if (res.logPath) setDiagLogPath(res.logPath);
+    if (res.ok) {
+      setDiagCopied(true);
+      window.setTimeout(() => setDiagCopied(false), 2400);
+    }
+  };
+
+  const handleReportIssue = () => {
+    void openIssueReport(
+      'Kairos Desktop feedback / issue',
+      daemonStatus?.lastError || undefined,
+    );
+  };
+
+  const daemonStateLabel = (() => {
+    if (daemonStatus?.external) return t('diag.state.external');
+    switch (daemonStatus?.state) {
+      case 'starting':
+        return t('diag.state.starting');
+      case 'running':
+        return t('diag.state.running');
+      case 'restarting':
+        return t('diag.state.restarting');
+      case 'halted':
+        return t('diag.state.halted');
+      case 'stopped':
+        return t('diag.state.stopped');
+      default:
+        return t('diag.state.running');
+    }
+  })();
+
   const navItems: Array<{
-    id: 'display' | 'market' | 'account' | 'prefs' | 'appearance' | 'network';
+    id: 'display' | 'market' | 'account' | 'prefs' | 'appearance' | 'network' | 'diagnostics';
     label: string;
     pageTitle: string;
     icon: React.ReactNode;
@@ -335,6 +402,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       label: t('settings.section.network'),
       pageTitle: t('settings.section.network'),
       icon: <RefreshCw className="h-3.5 w-3.5" />,
+    },
+    {
+      id: 'diagnostics',
+      label: t('diag.sectionLabel'),
+      pageTitle: t('diag.sectionTitle'),
+      icon: <FileText className="h-3.5 w-3.5" />,
     },
   ];
 
@@ -926,6 +999,125 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               color: 'var(--text-primary)',
             }}
           />
+        </div>
+      ) : null}
+
+      {section === 'diagnostics' ? (
+        <div className="space-y-4">
+          <p className="text-[12px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            {t('diag.sectionDesc')}
+          </p>
+
+          <div
+            className="divide-y rounded-[8px] border text-[12px]"
+            style={{
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-hairline)',
+            }}
+          >
+            <div
+              className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+              style={{ borderColor: 'var(--border-hairline)' }}
+            >
+              <span style={{ color: 'var(--text-muted)' }}>{t('diag.statusLabel')}</span>
+              <span
+                className="font-mono font-medium"
+                style={{
+                  color:
+                    daemonStatus?.state === 'halted'
+                      ? 'var(--pnl-neg)'
+                      : daemonStatus?.state === 'restarting'
+                        ? 'var(--state-warn)'
+                        : 'var(--pnl-pos)',
+                }}
+              >
+                {daemonStateLabel}
+              </span>
+            </div>
+
+            {daemonStatus ? (
+              <div
+                className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+                style={{ borderColor: 'var(--border-hairline)' }}
+              >
+                <span style={{ color: 'var(--text-muted)' }}>{t('diag.restartsLabel')}</span>
+                <span className="font-mono tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                  {daemonStatus.restartCount} / {daemonStatus.maxRestarts}
+                </span>
+              </div>
+            ) : null}
+
+            {diagLogPath ? (
+              <div
+                className="flex items-center justify-between gap-3 px-3.5 py-2.5"
+                style={{ borderColor: 'var(--border-hairline)' }}
+              >
+                <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>
+                  {t('diag.logPathLabel')}
+                </span>
+                <span
+                  className="min-w-0 truncate font-mono text-[11px]"
+                  style={{ color: 'var(--text-secondary)' }}
+                  title={diagLogPath}
+                >
+                  {diagLogPath}
+                </span>
+              </div>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => void handleCopyDiagnostics()}
+              className="kairos-btn flex items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-[12px] font-medium hover:bg-[var(--bg-hover)]"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              {diagCopied ? (
+                <Check className="h-3.5 w-3.5" style={{ color: 'var(--pnl-pos)' }} />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+              <span>{diagCopied ? t('diag.copied') : t('diag.copyDiagnostics')}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleReportIssue}
+              className="kairos-btn flex items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-[12px] font-medium hover:bg-[var(--bg-hover)]"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              <span>{t('diag.reportIssue')}</span>
+            </button>
+
+            {onRestartDaemon ? (
+              <button
+                type="button"
+                disabled={restartingDaemon}
+                onClick={() => void onRestartDaemon()}
+                className="kairos-btn flex items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-[12px] font-medium hover:bg-[var(--bg-hover)] disabled:opacity-60"
+                style={{
+                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-hairline)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${restartingDaemon ? 'animate-spin' : ''}`} />
+                <span>
+                  {restartingDaemon ? t('app.restartingDaemon') : t('app.restartDaemon')}
+                </span>
+              </button>
+            ) : null}
+          </div>
         </div>
       ) : null}
 

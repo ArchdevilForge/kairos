@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowUpRight, RefreshCw } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, RefreshCw, Settings } from 'lucide-react';
 import EquityCurve from '../chart/EquityCurve';
 import { PaginationBar } from '../components/PaginationBar';
 import { StatsSkeleton } from '../components/Skeleton';
@@ -80,6 +80,7 @@ export function StatsWorkspace({
   onDrillDownReview,
   syncingAccount = false,
   onSyncAccount,
+  onOpenSettings,
 }: StatsWorkspaceProps) {
   const { t, locale } = useI18n();
   const activeExchange = resolveAccountExchange(bootstrap.status);
@@ -600,6 +601,9 @@ export function StatsWorkspace({
               equity: fmtUsd(equityVal),
               unrealized: fmtUsd(recon.unrealized_pnl_usd, true),
             })}
+            syncingAccount={syncingAccount}
+            onSyncAccount={onSyncAccount}
+            onOpenSettings={onOpenSettings}
           />
 
         {/* Live Open Positions */}
@@ -827,10 +831,45 @@ export function StatsWorkspace({
 
             {bySymbol.length === 0 ? (
               <div
-                className="py-12 text-center text-xs"
+                className="flex flex-col items-center justify-center gap-3 py-10 text-center text-xs"
                 style={{ color: 'var(--text-muted)' }}
               >
-                {t('stats.bySymbol.empty')}
+                <span>{t('stats.bySymbol.empty')}</span>
+                {onSyncAccount || onOpenSettings ? (
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {onSyncAccount ? (
+                      <button
+                        type="button"
+                        disabled={syncingAccount}
+                        onClick={() => void onSyncAccount()}
+                        className="kairos-btn inline-flex items-center gap-1.5 rounded-[6px] border px-3 py-1 text-[11.5px] font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-hairline)',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        <RefreshCw className={`h-3 w-3 ${syncingAccount ? 'animate-spin' : ''}`} />
+                        <span>{t('recovery.syncNow')}</span>
+                      </button>
+                    ) : null}
+                    {onOpenSettings ? (
+                      <button
+                        type="button"
+                        onClick={onOpenSettings}
+                        className="kairos-btn inline-flex items-center gap-1.5 rounded-[6px] border px-3 py-1 text-[11.5px] font-medium hover:bg-[var(--bg-hover)]"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-hairline)',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        <Settings className="h-3 w-3" />
+                        <span>{t('recovery.openSettings')}</span>
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -948,10 +987,45 @@ export function StatsWorkspace({
 
             {recentRecords.length === 0 ? (
               <div
-                className="py-12 text-center text-xs"
+                className="flex flex-col items-center justify-center gap-3 py-10 text-center text-xs"
                 style={{ color: 'var(--text-muted)' }}
               >
-                {t('stats.recent.empty')}
+                <span>{t('stats.recent.empty')}</span>
+                {onSyncAccount || onOpenSettings ? (
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    {onSyncAccount ? (
+                      <button
+                        type="button"
+                        disabled={syncingAccount}
+                        onClick={() => void onSyncAccount()}
+                        className="kairos-btn inline-flex items-center gap-1.5 rounded-[6px] border px-3 py-1 text-[11.5px] font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-hairline)',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        <RefreshCw className={`h-3 w-3 ${syncingAccount ? 'animate-spin' : ''}`} />
+                        <span>{t('recovery.syncNow')}</span>
+                      </button>
+                    ) : null}
+                    {onOpenSettings ? (
+                      <button
+                        type="button"
+                        onClick={onOpenSettings}
+                        className="kairos-btn inline-flex items-center gap-1.5 rounded-[6px] border px-3 py-1 text-[11.5px] font-medium hover:bg-[var(--bg-hover)]"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-hairline)',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        <Settings className="h-3 w-3" />
+                        <span>{t('recovery.openSettings')}</span>
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             ) : (
               <div className="divide-y divide-[var(--border-hairline)]">

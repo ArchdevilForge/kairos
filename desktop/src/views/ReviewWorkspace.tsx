@@ -524,6 +524,7 @@ export function ReviewWorkspace({
   const [barsLoading, setBarsLoading] = useState(false);
   const [loadingMoreBars, setLoadingMoreBars] = useState(false);
   const [barsErrorState, setBarsErrorState] = useState<{ raw: string | null } | null>(null);
+  const [barsReloadNonce, setBarsReloadNonce] = useState(0);
   const reviewHistoryRef = useRef<{ key: string; inFlight: boolean; exhausted: boolean }>({
     key: '',
     inFlight: false,
@@ -1410,6 +1411,7 @@ export function ReviewWorkspace({
     selectedBounds.entrySec,
     selectedBounds.exitSec,
     tfStepSec,
+    barsReloadNonce,
   ]);
 
   // Non-blocking entry-time BTC 1h/4h anchor (strictly closed bars before open_time, zero lookahead)
@@ -3574,6 +3576,7 @@ export function ReviewWorkspace({
         deliveriesError={deliveriesError}
         deliveriesHidden={deliveriesHidden}
         onRefreshDeliveries={handleRefreshDeliveries}
+        onRetryTraders={() => setTradersRefreshNonce((n) => n + 1)}
         onOpenImport={() => setImportModalOpen(true)}
         onDeleteImportedTrader={handleDeleteImportedTrader}
         isDeliveryCached={isDeliveryCached}
@@ -3800,6 +3803,7 @@ export function ReviewWorkspace({
             loading={barsLoading}
             loadingMore={loadingMoreBars}
             error={barsError}
+            onRetry={() => setBarsReloadNonce((n) => n + 1)}
             onLoadMoreHistory={hideFuture ? undefined : handleLoadMoreHistory}
             cursorTs={hideFuture ? cursorTs : null}
             onCursorDrag={(ts) => {

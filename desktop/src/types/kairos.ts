@@ -873,6 +873,7 @@ export interface WatchWorkspaceProps {
   onToggleMultiTf: () => void;
   activeTf: Timeframe;
   onSelectTf: (tf: Timeframe) => void;
+  onRefreshBootstrap?: () => Promise<void> | void;
 }
 
 export interface ReviewWorkspaceProps {
@@ -902,6 +903,7 @@ export interface StatsWorkspaceProps {
   ) => void;
   syncingAccount?: boolean;
   onSyncAccount?: () => Promise<AccountSyncResponse | undefined>;
+  onOpenSettings?: () => void;
 }
 
 // -----------------------------------------------------------------------------
@@ -1368,13 +1370,59 @@ export interface ScreenerResponse {
   error?: string;
 }
 
+export type DaemonSupervisorState =
+  | 'idle'
+  | 'starting'
+  | 'running'
+  | 'restarting'
+  | 'halted'
+  | 'stopped';
+
+export interface DaemonConfigPayload {
+  url: string;
+  wsUrl: string;
+  token: string;
+}
+
+export interface DaemonStatusPayload {
+  state: DaemonSupervisorState;
+  external?: boolean;
+  restartCount: number;
+  maxRestarts: number;
+  windowMs: number;
+  nextRetryMs: number;
+  lastError: string | null;
+  lastExitCode: number | null;
+  lastExitSignal: string | null;
+  updatedAt: number;
+  config?: DaemonConfigPayload;
+}
+
+export interface DiagnosticsPayload {
+  report: string;
+  logPath: string;
+  status: DaemonStatusPayload;
+}
+
+export interface RestartDaemonResult {
+  ok: boolean;
+  config?: DaemonConfigPayload;
+  error?: string;
+  status: DaemonStatusPayload;
+}
+
 export interface KairosDesktopBridge {
-  getConfig: () => Promise<{ url: string; wsUrl: string; token: string }>;
+  getConfig: () => Promise<DaemonConfigPayload | null>;
+  getDaemonStatus?: () => Promise<DaemonStatusPayload>;
+  restartDaemon?: () => Promise<RestartDaemonResult>;
+  getDiagnostics?: (extraContext?: string) => Promise<DiagnosticsPayload>;
+  openExternal?: (url: string) => Promise<boolean>;
   syncNow: () => Promise<void>;
   notify: (payload: { id?: string; title: string; body: string; symbol?: string }) => void;
   setZoomFactor?: (factor: number) => void;
   onTriggerSync?: (cb: () => void) => () => void;
   onFocusSymbol?: (cb: (symbol: string) => void) => () => void;
+  onDaemonStatus?: (cb: (status: DaemonStatusPayload) => void) => () => void;
 }
 
 declare global {

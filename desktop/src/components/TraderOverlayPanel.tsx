@@ -110,6 +110,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
   const [loadingBoard, setLoadingBoard] = useState(true);
   const [boardLoaded, setBoardLoaded] = useState(false);
   const [boardErr, setBoardErr] = useState<string | null>(null);
+  const [boardReloadTick, setBoardReloadTick] = useState(0);
   const [customSource, setCustomSource] = useState<TraderSource>('hyperliquid');
   const [customId, setCustomId] = useState('');
   const [onlyCurrentSymbol, setOnlyCurrentSymbol] = useState(false);
@@ -151,7 +152,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
       window.clearTimeout(timer);
       ac.abort();
     };
-  }, [client, open, searchQuery, sortBy, sourceFilter]);
+  }, [client, open, searchQuery, sortBy, sourceFilter, boardReloadTick]);
 
   const selectedMap = useMemo(() => {
     const m = new Map<string, SelectedTraderEntry>();
@@ -437,8 +438,24 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
             {(loadingBoard || !boardLoaded) && boardList.length === 0 ? (
               <TraderRowSkeleton count={6} />
             ) : boardList.length === 0 ? (
-              <div className="py-10 text-center text-[12px]" style={{ color: 'var(--text-muted)' }}>
-                {boardErr ? `${boardErr}` : t('traders.emptyBoard')}
+              <div className="flex flex-col items-center justify-center gap-2.5 px-5 py-10 text-center text-[12px]">
+                <span style={{ color: boardErr ? 'var(--pnl-neg)' : 'var(--text-muted)' }}>
+                  {boardErr ? `${boardErr}` : t('traders.emptyBoard')}
+                </span>
+                <button
+                  type="button"
+                  disabled={loadingBoard}
+                  onClick={() => setBoardReloadTick((v) => v + 1)}
+                  className="kairos-btn inline-flex items-center gap-1.5 rounded-[6px] border px-3 py-1 text-[11.5px] font-medium hover:bg-[var(--bg-hover)] disabled:opacity-50"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <RefreshCw className={`h-3 w-3 ${loadingBoard ? 'animate-spin' : ''}`} />
+                  <span>{boardErr ? t('recovery.retry') : t('recovery.refresh')}</span>
+                </button>
               </div>
             ) : (
               pageBoard.map((tr) => {
