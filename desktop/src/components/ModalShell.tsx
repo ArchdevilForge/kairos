@@ -55,7 +55,7 @@ export function ModalShell({
   footer,
   closeAriaLabel = 'Close',
   size = 'md',
-  maxHeightClass = 'max-h-[86dvh]',
+  maxHeightClass = 'max-h-[90dvh]',
   heightClass = '',
   zIndexClass = 'z-[60]',
   panelRef,
@@ -103,13 +103,13 @@ export function ModalShell({
   const mainColumn = (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div
-        className="flex min-h-[54px] shrink-0 items-center justify-between gap-3 border-b px-5 py-3"
+        className="flex min-h-[3.375rem] shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5 sm:px-5 sm:py-3"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-hairline)',
         }}
       >
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
           {icon ? (
             <span
               aria-hidden="true"
@@ -119,23 +119,23 @@ export function ModalShell({
               {icon}
             </span>
           ) : null}
-          <div className="min-w-0">
-            <div className="flex min-w-0 items-center gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
               <h2
-                className="truncate text-[15px] font-semibold tracking-[-0.015em] leading-snug"
+                className="break-words text-title-sm font-semibold tracking-[-0.015em] leading-snug"
                 style={{ color: 'var(--text-primary)' }}
               >
                 {title}
               </h2>
               {titleMeta ? (
-                <div className="flex shrink-0 items-center gap-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5 text-ui-xs" style={{ color: 'var(--text-muted)' }}>
                   {titleMeta}
                 </div>
               ) : null}
             </div>
             {subtitle ? (
               <p
-                className="mt-0.5 truncate text-[12px]"
+                className="mt-0.5 break-words text-xs"
                 style={{ color: 'var(--text-muted)' }}
               >
                 {subtitle}
@@ -177,7 +177,7 @@ export function ModalShell({
 
   const content = (
     <div
-      className={`kairos-glass-backdrop kairos-animate-backdrop fixed inset-0 ${zIndexClass} flex items-center justify-center p-4`}
+      className={`kairos-glass-backdrop kairos-animate-backdrop fixed inset-0 ${zIndexClass} flex items-center justify-center p-2 sm:p-4`}
       onClick={onClose}
     >
       <div
@@ -185,14 +185,14 @@ export function ModalShell({
         role="dialog"
         aria-modal="true"
         aria-label={ariaLabel ?? (typeof title === 'string' ? title : undefined)}
-        className={`kairos-floating kairos-animate-modal kairos-contain-panel flex ${maxHeightClass} ${heightClass} w-full overflow-hidden rounded-[12px]`}
+        className={`kairos-floating kairos-animate-modal kairos-contain-panel flex flex-col md:flex-row ${maxHeightClass} ${heightClass} w-full overflow-hidden rounded-[12px]`}
         style={{ backgroundColor: 'var(--bg-surface)', maxWidth: `${maxWidthPx}px` }}
         onClick={(e) => e.stopPropagation()}
       >
         {sidebar ? (
           <>
             <div
-              className="flex w-[204px] shrink-0 flex-col border-r p-3 select-none"
+              className="flex w-full shrink-0 flex-col border-b p-2.5 select-none md:w-[204px] md:overflow-y-auto md:border-r md:border-b-0 md:p-3"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',

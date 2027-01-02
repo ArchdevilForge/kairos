@@ -26,10 +26,10 @@ export function PaginationBar({
 
   return (
     <div
-      className={`flex shrink-0 items-center justify-between gap-2 border-t px-4 py-2 text-[11px] ${className}`}
+      className={`flex shrink-0 items-center justify-between gap-2 border-t px-4 py-2 text-ui-xs ${className}`}
       style={{ borderColor: 'var(--border-hairline)' }}
     >
-      <span className="font-mono text-[10.5px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+      <span className="font-mono text-label tabular-nums" style={{ color: 'var(--text-muted)' }}>
         {locale === 'zh'
           ? `${startIdx}-${endIdx} / 共 ${totalItems} 条`
           : `${startIdx}-${endIdx} of ${totalItems}`}
@@ -40,14 +40,14 @@ export function PaginationBar({
           disabled={safePage <= 1}
           onClick={() => onChangePage(safePage - 1)}
           aria-label={locale === 'zh' ? '上一页' : 'Previous page'}
-          className="flex h-6 items-center gap-0.5 rounded-[5px] px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-35"
+          className="flex h-6 items-center gap-0.5 rounded-[5px] px-2 text-ui-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-35"
           style={{ color: 'var(--text-secondary)' }}
         >
           <ChevronLeft className="h-3.5 w-3.5" />
           <span>{locale === 'zh' ? '上一页' : 'Prev'}</span>
         </button>
         <span
-          className="min-w-[44px] text-center font-mono text-[10.5px] tabular-nums"
+          className="min-w-[44px] text-center font-mono text-label tabular-nums"
           style={{ color: 'var(--text-primary)' }}
         >
           {safePage} / {totalPages}
@@ -57,7 +57,7 @@ export function PaginationBar({
           disabled={safePage >= totalPages}
           onClick={() => onChangePage(safePage + 1)}
           aria-label={locale === 'zh' ? '下一页' : 'Next page'}
-          className="flex h-6 items-center gap-0.5 rounded-[5px] px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-35"
+          className="flex h-6 items-center gap-0.5 rounded-[5px] px-2 text-ui-xs font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-35"
           style={{ color: 'var(--text-secondary)' }}
         >
           <span>{locale === 'zh' ? '下一页' : 'Next'}</span>

@@ -1,4 +1,5 @@
-import { Activity, X } from 'lucide-react';
+import { useState } from 'react';
+import { Activity, ChevronDown, ChevronUp, X } from 'lucide-react';
 import { useI18n } from '../i18n';
 import type { BtcCycleSnapshot, CursorAccountSnapshot, DailyAnchorSnapshot } from '../utils/reviewCampaigns';
 import { fmtPctPoints, fmtPrice, fmtUsd } from '../utils/format';
@@ -38,6 +39,7 @@ export function ReviewFloatingHud({
   btcCycle = null,
 }: ReviewFloatingHudProps) {
   const { t } = useI18n();
+  const [narrowCollapsed, setNarrowCollapsed] = useState(false);
   if (!open) return null;
 
   const effColor =
@@ -62,21 +64,21 @@ export function ReviewFloatingHud({
 
   return (
     <div
-      className="kairos-floating pointer-events-auto absolute top-11 right-[76px] z-20 w-[212px] rounded-[8px] px-2.5 py-2 text-[10.5px] backdrop-blur-md"
+      className="kairos-floating pointer-events-auto relative mx-2 my-2 z-20 w-auto max-w-full rounded-[8px] px-2.5 py-2 text-label backdrop-blur-md md:absolute md:top-11 md:right-[76px] md:m-0 md:w-[212px] md:max-w-[calc(100%-1rem)]"
       style={{
         backgroundColor: 'color-mix(in srgb, var(--bg-surface) 84%, transparent)',
         borderColor: 'var(--border-hairline)',
       }}
     >
-      <div className="flex items-center justify-between gap-1.5">
-        <span className="truncate font-semibold" style={{ color: 'var(--text-primary)' }}>
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <span className="min-w-0 break-words font-semibold" style={{ color: 'var(--text-primary)' }}>
           {traderName}
         </span>
         <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
             onClick={onOpenModal}
-            className="kairos-btn flex items-center gap-0.5 rounded-[4px] border px-1.5 py-0.5 text-[9.5px] font-medium"
+            className="kairos-btn flex items-center gap-0.5 rounded-[4px] border px-1.5 py-0.5 text-micro font-medium"
             style={{
               backgroundColor: 'var(--accent-brand-soft)',
               borderColor: 'var(--accent-brand)',
@@ -85,6 +87,16 @@ export function ReviewFloatingHud({
           >
             <Activity className="h-2.5 w-2.5" />
             <span>{t('review.hud.openLedger')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setNarrowCollapsed((v) => !v)}
+            aria-expanded={!narrowCollapsed}
+            aria-label={narrowCollapsed ? t('train.dock.expand') : t('train.dock.collapse')}
+            className="kairos-btn rounded p-0.5 md:hidden"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            {narrowCollapsed ? <ChevronDown className="h-3 w-3" /> : <ChevronUp className="h-3 w-3" />}
           </button>
           <button
             type="button"
@@ -98,13 +110,15 @@ export function ReviewFloatingHud({
         </div>
       </div>
 
+      <div className={narrowCollapsed ? 'hidden md:block' : 'block'}>
+
       {/* Live Equity + Multiple */}
       <div className="mt-1.5 flex items-baseline justify-between gap-1 font-mono tabular-nums">
-        <span className="text-[13px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+        <span className="text-ui-base font-semibold" style={{ color: 'var(--text-primary)' }}>
           {fmtUsd(account.equity)}
         </span>
         <span
-          className="text-[10px] font-medium"
+          className="text-caption font-medium"
           style={{ color: account.multiple >= 1 ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
         >
           ×{account.multiple.toFixed(account.multiple >= 10 ? 1 : 2)}
@@ -113,7 +127,7 @@ export function ReviewFloatingHud({
 
       {/* Real Effective Leverage vs Nominal Leverage */}
       <div
-        className="mt-1 flex items-center justify-between gap-1 rounded-[5px] border px-1.5 py-1 font-mono text-[9.5px] tabular-nums"
+        className="mt-1 flex items-center justify-between gap-1 rounded-[5px] border px-1.5 py-1 font-mono text-micro tabular-nums"
         style={{
           backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 75%, transparent)',
           borderColor: 'var(--border-hairline)',
@@ -131,7 +145,7 @@ export function ReviewFloatingHud({
       </div>
 
       {/* Live Open Position or Last Closed Result */}
-      <div className="mt-1.5 font-mono text-[9.5px] tabular-nums">
+      <div className="mt-1.5 font-mono text-micro tabular-nums">
         {account.primaryOpen ? (
           <div className="flex items-center justify-between gap-1">
             <span style={{ color: account.primaryOpen.side === 'long' ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}>
@@ -168,7 +182,7 @@ export function ReviewFloatingHud({
           className="mt-1.5 border-t pt-1.5"
           style={{ borderColor: 'var(--border-hairline)' }}
         >
-          <div className="mb-0.5 flex items-center justify-between text-[9px]">
+          <div className="mb-0.5 flex items-center justify-between text-2xs">
             <span style={{ color: 'var(--text-muted)' }}>{t('review.hud.dailyEma')}</span>
             <span
               className="font-mono tabular-nums"
@@ -215,7 +229,7 @@ export function ReviewFloatingHud({
 
       {btcCycle ? (
         <div
-          className="mt-1 flex items-center justify-between gap-1 border-t pt-1 text-[9.5px]"
+          className="mt-1 flex items-center justify-between gap-1 border-t pt-1 text-micro"
           style={{ borderColor: 'var(--border-hairline)' }}
         >
           <span
@@ -243,6 +257,7 @@ export function ReviewFloatingHud({
           </span>
         </div>
       ) : null}
+      </div>
     </div>
   );
 }

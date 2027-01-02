@@ -145,7 +145,21 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
 
   const [pos, setPos] = useState<DockPos | null>(() => loadSavedPos());
   const [collapsed, setCollapsed] = useState<boolean>(() => loadSavedCollapsed());
+  const [isNarrow, setIsNarrow] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 767px)').matches
+      : false,
+  );
   const lastSignalRef = useRef<number | undefined>(collapsedSignal);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mql = window.matchMedia('(max-width: 767px)');
+    const onChange = (evt: MediaQueryListEvent) => setIsNarrow(evt.matches);
+    setIsNarrow(mql.matches);
+    mql.addEventListener('change', onChange);
+    return () => mql.removeEventListener('change', onChange);
+  }, []);
 
   useEffect(() => {
     if (collapsedSignal === undefined || collapsedSignal === lastSignalRef.current) return;
@@ -209,6 +223,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
   }, []);
 
   const handleHeaderPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isNarrow) return;
     if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
     const el = dockRef.current;
     const parent = el?.offsetParent as HTMLElement | null;
@@ -260,16 +275,20 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
   const isSlActive = !drawModeActive && pickTarget === 'sl';
   const isTpActive = !drawModeActive && pickTarget === 'tp';
 
-  const positionStyle: React.CSSProperties = pos
-    ? { left: `${pos.x}px`, top: `${pos.y}px` }
-    : { right: '88px', bottom: '28px' };
+  const positionStyle: React.CSSProperties = isNarrow
+    ? {}
+    : pos
+      ? { left: `${pos.x}px`, top: `${pos.y}px` }
+      : { right: '88px', bottom: '28px' };
 
   return (
     <div
       ref={dockRef}
       data-testid="train-quick-dock"
-      className={`kairos-floating pointer-events-auto absolute z-30 rounded-[10px] backdrop-blur-md select-none ${
-        collapsed ? 'w-auto' : 'w-[258px]'
+      className={`kairos-floating pointer-events-auto z-30 rounded-[10px] backdrop-blur-md select-none ${
+        isNarrow
+          ? 'relative mx-2 my-2 w-auto max-w-full'
+          : `absolute max-w-[calc(100%-1rem)] ${collapsed ? 'w-auto' : 'w-[258px]'}`
       }`}
       style={{
         ...positionStyle,
@@ -283,7 +302,9 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
       {/* Drag Handle Header */}
       <div
         onPointerDown={handleHeaderPointerDown}
-        className="flex cursor-grab items-center justify-between gap-2 px-2.5 py-1.5 active:cursor-grabbing"
+        className={`flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 ${
+          isNarrow ? '' : 'cursor-grab active:cursor-grabbing'
+        }`}
         style={{
           borderBottom: collapsed ? undefined : '1px solid var(--border-hairline)',
         }}
@@ -292,14 +313,14 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
           <GripHorizontal className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
           {position ? (
             <span
-              className="truncate font-mono text-[10.5px] font-semibold tabular-nums"
+              className="truncate font-mono text-label font-semibold tabular-nums"
               style={{ color: position.side === 'long' ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
             >
               {position.side === 'long' ? t('train.dirLong') : t('train.dirShort')}{' '}
               {position.leverage}x · {formatTrancheCount(position.tranches)}/3
             </span>
           ) : (
-            <span className="truncate text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+            <span className="truncate text-ui-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
               {t('train.dock.title')}
             </span>
           )}
@@ -310,7 +331,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
             <button
               type="button"
               onClick={onCloseAll}
-              className="rounded-[4px] px-1.5 py-0.5 text-[10px] font-semibold transition-colors"
+              className="rounded-[4px] px-1.5 py-0.5 text-caption font-semibold transition-colors"
               style={{
                 backgroundColor: 'var(--accent-brand)',
                 color: 'var(--bg-canvas)',
@@ -324,7 +345,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenPosition('long')}
-                className="rounded-[4px] px-1.5 py-0.5 text-[10px] font-semibold"
+                className="rounded-[4px] px-1.5 py-0.5 text-caption font-semibold"
                 style={{
                   backgroundColor: 'var(--candle-bull-soft)',
                   color: 'var(--pnl-pos)',
@@ -335,7 +356,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenPosition('short')}
-                className="rounded-[4px] px-1.5 py-0.5 text-[10px] font-semibold"
+                className="rounded-[4px] px-1.5 py-0.5 text-caption font-semibold"
                 style={{
                   backgroundColor: 'var(--candle-bear-soft)',
                   color: 'var(--pnl-neg)',
@@ -369,13 +390,13 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
       </div>
 
       {!collapsed ? (
-        <div className="space-y-2.5 px-2.5 py-2.5 text-[11px]">
+        <div className="space-y-2.5 px-2.5 py-2.5 text-ui-xs">
           {position ? (
             <>
               {/* Live PnL + Entry/Liq */}
               <div className="flex items-baseline justify-between gap-2 font-mono tabular-nums">
                 <span
-                  className="text-[13.5px] font-semibold"
+                  className="text-ui-lg font-semibold"
                   style={{
                     color:
                       position.netPnl > 0
@@ -388,7 +409,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                   {fmtUsd(position.netPnl, true)}
                 </span>
                 <span
-                  className="text-[11px] font-medium"
+                  className="text-ui-xs font-medium"
                   style={{
                     color:
                       position.netPnl > 0
@@ -402,7 +423,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                 </span>
               </div>
               <div
-                className="flex items-center justify-between font-mono text-[10px] tabular-nums"
+                className="flex items-center justify-between font-mono text-caption tabular-nums"
                 style={{ color: 'var(--text-muted)' }}
               >
                 <span>
@@ -425,7 +446,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                       type="button"
                       aria-pressed={active}
                       onClick={() => onSelectTranche(preset)}
-                      className="kairos-press flex-1 rounded-[5px] py-1 font-mono text-[10.5px] font-semibold tabular-nums transition-colors"
+                      className="kairos-press flex-1 rounded-[5px] py-1 font-mono text-label font-semibold tabular-nums transition-colors"
                       style={{
                         backgroundColor: active ? 'var(--accent-brand-soft)' : 'var(--bg-canvas)',
                         color: active ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
@@ -440,7 +461,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
               {/* Margin & Leverage Inputs */}
               <div className="grid grid-cols-[1fr_70px] gap-1.5">
                 <label className="flex items-center gap-1 rounded-[5px] border px-2 py-1" style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}>
-                  <span className="shrink-0 text-[9.5px]" style={{ color: 'var(--text-muted)' }}>$</span>
+                  <span className="shrink-0 text-micro" style={{ color: 'var(--text-muted)' }}>$</span>
                   <input
                     type="number"
                     min={0}
@@ -448,7 +469,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                     aria-label={t('train.margin')}
                     value={marginText}
                     onChange={(e) => onMarginChange(e.target.value)}
-                    className="w-full bg-transparent font-mono text-[11px] tabular-nums outline-none"
+                    className="w-full bg-transparent font-mono text-ui-xs tabular-nums outline-none"
                     style={{ color: 'var(--text-primary)' }}
                   />
                 </label>
@@ -461,14 +482,14 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                     aria-label={t('train.leverage')}
                     value={leverage}
                     onChange={(e) => onLeverageChange(e.target.value)}
-                    className="w-full bg-transparent text-right font-mono text-[11px] tabular-nums outline-none"
+                    className="w-full bg-transparent text-right font-mono text-ui-xs tabular-nums outline-none"
                     style={{ color: 'var(--text-primary)' }}
                   />
-                  <span className="shrink-0 font-mono text-[9.5px]" style={{ color: 'var(--text-muted)' }}>x</span>
+                  <span className="shrink-0 font-mono text-micro" style={{ color: 'var(--text-muted)' }}>x</span>
                 </label>
               </div>
               <div
-                className="flex items-center justify-between font-mono text-[9.5px] tabular-nums"
+                className="flex items-center justify-between font-mono text-micro tabular-nums"
                 style={{ color: 'var(--text-muted)' }}
               >
                 <span>{t('train.notional')} {fmtUsd(notional)}</span>
@@ -482,7 +503,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
             className="space-y-1 border-t pt-2"
             style={{ borderColor: 'var(--border-hairline)' }}
           >
-            <div className="flex items-center justify-between gap-1 text-[10px]">
+            <div className="flex items-center justify-between gap-1 text-caption">
               <button
                 type="button"
                 aria-pressed={isSlActive}
@@ -516,7 +537,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                   type="button"
                   onClick={onSetBreakevenSl}
                   title={t('train.dock.breakevenTitle')}
-                  className="shrink-0 rounded-[4px] px-1.5 py-0.5 text-[9.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                  className="shrink-0 rounded-[4px] px-1.5 py-0.5 text-micro font-medium transition-colors hover:bg-[var(--bg-hover)]"
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   {t('train.dock.breakeven')}
@@ -525,7 +546,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
             </div>
             {slDistPct != null ? (
               <div
-                className="flex items-center gap-1 px-1.5 font-mono text-[9.5px] tabular-nums"
+                className="flex items-center gap-1 px-1.5 font-mono text-micro tabular-nums"
                 style={{ color: slIsWide ? 'var(--state-warn)' : 'var(--text-muted)' }}
               >
                 <span>{fmtPctPoints(slDistPct)}</span>
@@ -534,7 +555,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
               </div>
             ) : null}
 
-            <div className="flex items-center justify-between gap-1 text-[10px]">
+            <div className="flex items-center justify-between gap-1 text-caption">
               <button
                 type="button"
                 aria-pressed={isTpActive}
@@ -566,7 +587,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
             </div>
             {tpDistPct != null ? (
               <div
-                className="flex items-center gap-1 px-1.5 font-mono text-[9.5px] tabular-nums"
+                className="flex items-center gap-1 px-1.5 font-mono text-micro tabular-nums"
                 style={{ color: 'var(--text-muted)' }}
               >
                 <span>{fmtPctPoints(tpDistPct)}</span>
@@ -579,7 +600,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
 
           {tradeErr ? (
             <div
-              className="rounded-[5px] px-2 py-1 text-[10px]"
+              className="rounded-[5px] px-2 py-1 text-caption"
               style={{
                 backgroundColor: 'var(--candle-bear-soft)',
                 color: 'var(--pnl-neg)',
@@ -596,7 +617,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                 <button
                   type="button"
                   onClick={onCloseHalf}
-                  className="kairos-press rounded-[6px] py-1.5 text-[10.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                  className="kairos-press rounded-[6px] py-1.5 text-label font-medium transition-colors hover:bg-[var(--bg-hover)]"
                   style={{
                     backgroundColor: 'var(--bg-canvas)',
                     color: 'var(--text-primary)',
@@ -607,7 +628,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                 <button
                   type="button"
                   onClick={onCloseAll}
-                  className="kairos-press rounded-[6px] py-1.5 text-[10.5px] font-semibold"
+                  className="kairos-press rounded-[6px] py-1.5 text-label font-semibold"
                   style={{
                     backgroundColor: 'var(--accent-brand)',
                     color: 'var(--bg-canvas)',
@@ -621,7 +642,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                   <button
                     type="button"
                     onClick={onAddOneTranche}
-                    className="kairos-press flex-1 rounded-[5px] py-1 text-[10px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                    className="kairos-press flex-1 rounded-[5px] py-1 text-caption font-medium transition-colors hover:bg-[var(--bg-hover)]"
                     style={{
                       backgroundColor: 'var(--bg-canvas)',
                       color: 'var(--text-secondary)',
@@ -634,7 +655,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
                   type="button"
                   disabled={!canStep || (!position.hasSl && !position.hasTp)}
                   onClick={onFastForward}
-                  className="kairos-press flex flex-1 items-center justify-center gap-1 rounded-[5px] py-1 text-[10px] font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                  className="kairos-press flex flex-1 items-center justify-center gap-1 rounded-[5px] py-1 text-caption font-medium transition-colors hover:bg-[var(--bg-hover)] disabled:cursor-not-allowed disabled:opacity-40"
                   style={{
                     backgroundColor: 'var(--bg-canvas)',
                     color: 'var(--text-secondary)',
@@ -650,7 +671,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenPosition('long')}
-                className="kairos-press rounded-[6px] py-1.5 text-[11px] font-semibold"
+                className="kairos-press rounded-[6px] py-1.5 text-ui-xs font-semibold"
                 style={{
                   backgroundColor: 'var(--candle-bull)',
                   color: 'var(--bg-canvas)',
@@ -661,7 +682,7 @@ export const TrainQuickOrderDock: React.FC<TrainQuickOrderDockProps> = ({
               <button
                 type="button"
                 onClick={() => onOpenPosition('short')}
-                className="kairos-press rounded-[6px] py-1.5 text-[11px] font-semibold"
+                className="kairos-press rounded-[6px] py-1.5 text-ui-xs font-semibold"
                 style={{
                   backgroundColor: 'var(--candle-bear)',
                   color: 'var(--bg-canvas)',

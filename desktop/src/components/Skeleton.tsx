@@ -40,8 +40,8 @@ export function CandlestickLoader({
             <span
               className={
                 size === 'sm'
-                  ? 'text-[11.5px] font-medium tracking-[-0.01em]'
-                  : 'text-[12.5px] font-medium tracking-[-0.01em]'
+                  ? 'text-ui-sm font-medium tracking-[-0.01em]'
+                  : 'text-ui-md font-medium tracking-[-0.01em]'
               }
               style={{ color: 'var(--text-secondary)' }}
             >
@@ -50,7 +50,7 @@ export function CandlestickLoader({
           ) : null}
           {sublabel ? (
             <span
-              className="max-w-[280px] truncate font-mono text-[11px] tabular-nums"
+              className="max-w-[280px] truncate font-mono text-ui-xs tabular-nums"
               style={{ color: 'var(--text-muted)' }}
             >
               {sublabel}

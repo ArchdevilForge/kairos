@@ -476,7 +476,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               setSelectedIndex(0);
             }}
             placeholder={t('palette.searchPlaceholder')}
-            className="w-full bg-transparent text-[13px] outline-none"
+            className="w-full bg-transparent text-ui-base outline-none"
             style={{ color: 'var(--text-primary)' }}
           />
           <kbd className="kairos-kbd shrink-0">ESC</kbd>
@@ -485,7 +485,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         <div className="max-h-[380px] overflow-y-auto p-1.5">
           {items.length === 0 ? (
             <div
-              className="px-3 py-8 text-center text-[12px]"
+              className="px-3 py-8 text-center text-xs"
               style={{ color: 'var(--text-muted)' }}
             >
               {t('palette.empty')}
@@ -499,7 +499,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 <React.Fragment key={item.id}>
                   {showGroupHeader ? (
                     <div
-                      className={`px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider ${
+                      className={`px-2.5 pb-1 text-caption font-semibold uppercase tracking-wider ${
                         idx > 0 ? 'mt-2 pt-1.5 border-t' : 'pt-1'
                       }`}
                       style={{
@@ -542,12 +542,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                         {item.icon}
                       </span>
                       <div className="min-w-0">
-                        <div className="tabular-nums truncate text-[13px] font-medium">
+                        <div className="tabular-nums truncate text-ui-base font-medium">
                           {item.label}
                         </div>
                         {item.hint ? (
                           <div
-                            className="tabular-nums truncate text-[11px]"
+                            className="tabular-nums truncate text-ui-xs"
                             style={{ color: 'var(--text-secondary)' }}
                           >
                             {item.hint}
@@ -572,7 +572,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         </div>
 
         <div
-          className="flex items-center justify-between border-t px-3.5 py-2 text-[10px]"
+          className="flex items-center justify-between border-t px-3.5 py-2 text-caption"
           style={{
             backgroundColor: 'var(--bg-canvas)',
             borderColor: 'var(--border-hairline)',

@@ -133,7 +133,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose })
               }}
             >
               <div
-                className="mb-2 text-[10px] font-semibold uppercase tracking-wider"
+                className="mb-2 text-caption font-semibold uppercase tracking-wider"
                 style={{ color: 'var(--text-muted)' }}
               >
                 {group.title}
@@ -142,7 +142,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose })
                 {group.rows.map((row) => (
                   <div
                     key={row.label}
-                    className="flex items-center justify-between gap-2 text-[12px]"
+                    className="flex items-center justify-between gap-2 text-xs"
                   >
                     <span
                       className="truncate"
@@ -155,7 +155,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose })
                         k === '...' ? (
                           <span
                             key={idx}
-                            className="text-[10px]"
+                            className="text-caption"
                             style={{ color: 'var(--text-muted)' }}
                           >
                             –

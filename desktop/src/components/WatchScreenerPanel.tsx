@@ -435,10 +435,10 @@ export function WatchScreenerPanel({
       closeAriaLabel={t('watch.screener.closeAria')}
       closeBtnRef={closeBtnRef}
       panelRef={drawerRef as React.Ref<HTMLDivElement> | undefined}
-      bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden"
+      bodyClassName="flex min-h-0 flex-1 flex-col overflow-y-auto"
       subHeader={
         <div
-          className="flex shrink-0 items-center gap-5 border-b px-5 text-[12px]"
+          className="flex shrink-0 flex-wrap items-center gap-x-5 gap-y-1 border-b px-4 text-xs sm:px-5"
           style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
         >
           {(
@@ -459,7 +459,7 @@ export function WatchScreenerPanel({
                 style={{ color: active ? 'var(--text-primary)' : 'var(--text-muted)' }}
               >
                 <span>{item.label}</span>
-                <span className="font-mono text-[10.5px] tabular-nums opacity-70">{item.count}</span>
+                <span className="font-mono text-label tabular-nums opacity-70">{item.count}</span>
                 {active ? (
                   <span
                     aria-hidden="true"
@@ -475,7 +475,7 @@ export function WatchScreenerPanel({
       titleMeta={
         screener?.market_pulse_state ? (
           <span
-            className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[9.5px] font-medium"
+            className="shrink-0 rounded px-1.5 py-0.5 font-mono text-micro font-medium"
             style={{
               backgroundColor: 'var(--bg-elevated)',
               color: 'var(--text-secondary)',
@@ -489,7 +489,7 @@ export function WatchScreenerPanel({
         <>
           {screener ? (
             <span
-              className="font-mono text-[10.5px] tabular-nums"
+              className="font-mono text-label tabular-nums"
               style={{ color: toneForPct(screener.btc_change_24h_pct) }}
               title={t('watch.screener.btc24h')}
             >
@@ -500,7 +500,7 @@ export function WatchScreenerPanel({
             type="button"
             onClick={handleManualRefresh}
             disabled={isUpdating}
-            className="kairos-btn flex items-center gap-1 rounded-[6px] border px-2 py-1 text-[11px] font-medium disabled:opacity-50"
+            className="kairos-btn flex items-center gap-1 rounded-[6px] border px-2 py-1 text-ui-xs font-medium disabled:opacity-50"
             style={{
               backgroundColor: 'var(--bg-canvas)',
               borderColor: 'var(--border-hairline)',
@@ -516,7 +516,7 @@ export function WatchScreenerPanel({
         {/* Status / error banner */}
         {bannerError || screener?.stale ? (
           <div
-            className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 text-[10.5px]"
+            className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 text-label"
             style={{
               backgroundColor:
                 bannerError && !screener?.items.length
@@ -531,7 +531,7 @@ export function WatchScreenerPanel({
               {bannerError ?? t('watch.screener.staleBadge')}
             </span>
             {screener?.stale ? (
-              <span className="shrink-0 font-mono text-[9.5px] opacity-90">
+              <span className="shrink-0 font-mono text-micro opacity-90">
                 {screener.refreshing
                   ? t('watch.screener.refreshing')
                   : t('watch.screener.staleBadge')}
@@ -540,8 +540,8 @@ export function WatchScreenerPanel({
           </div>
         ) : null}
 
-        {/* Tabbed body (no stacked full-modal scroll) */}
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        {/* Tabbed body */}
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           {/* Section A: Deribit Options Volatility & Key Walls */}
           {panelTab === 'options' ? (
           <section
@@ -550,13 +550,13 @@ export function WatchScreenerPanel({
             <div className="mb-2.5 flex items-center justify-between gap-2">
               <div className="flex min-w-0 items-center gap-2">
                 <h3
-                  className="truncate text-[12px] font-medium"
+                  className="truncate text-xs font-medium"
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   {t('watch.screener.optionsTitle')}
                 </h3>
                 <span
-                  className="shrink-0 font-mono text-[10.5px]"
+                  className="shrink-0 font-mono text-label"
                   style={{ color: 'var(--text-muted)' }}
                 >
                   {t('watch.screener.optionsScope')}
@@ -577,7 +577,7 @@ export function WatchScreenerPanel({
                 <OptionsPairSkeleton />
               ) : (
                 <div
-                  className="py-2 text-[12px]"
+                  className="py-2 text-xs"
                   style={{ color: 'var(--text-muted)' }}
                 >
                   {loading ? t('watch.screener.radarLoading') : t('watch.screener.optionsEmpty')}
@@ -607,32 +607,32 @@ export function WatchScreenerPanel({
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex min-w-0 items-baseline gap-2">
                           <span
-                            className="font-mono text-[12.5px] font-semibold"
+                            className="font-mono text-ui-md font-semibold"
                             style={{ color: 'var(--text-primary)' }}
                           >
                             {opt.currency}
                           </span>
                           <span
-                            className="truncate font-mono text-[11px] tabular-nums"
+                            className="truncate font-mono text-ui-xs tabular-nums"
                             style={{ color: 'var(--text-muted)' }}
                           >
                             {fmtStrike(opt.spot)}
                           </span>
                         </div>
                         <span
-                          className="shrink-0 text-[11px] font-medium"
+                          className="shrink-0 text-ui-xs font-medium"
                           style={{ color: opt.vol_expansion_hint ? 'var(--state-warn)' : dvolStateColor }}
                         >
                           {opt.vol_expansion_hint ? t('watch.screener.volExpansion') : dvolStateLabel}
                         </span>
                       </div>
 
-                      <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 font-mono text-[11px] tabular-nums">
+                      <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 font-mono text-ui-xs tabular-nums">
                         <div className="flex min-w-0 items-baseline justify-between gap-1">
                           <span style={{ color: 'var(--text-muted)' }}>DVOL</span>
                           <span className="truncate" style={{ color: 'var(--text-primary)' }}>
                             {Number.isFinite(opt.dvol) ? opt.dvol.toFixed(1) : '—'}
-                            <span className="ml-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                            <span className="ml-1 text-caption" style={{ color: 'var(--text-muted)' }}>
                               {Math.round(opt.dvol_pctile_30d)}%
                             </span>
                           </span>
@@ -652,7 +652,7 @@ export function WatchScreenerPanel({
                           </span>
                           <span style={{ color: opt.near_wall ? 'var(--state-warn)' : 'var(--pnl-neg)' }}>
                             {fmtStrike(opt.call_wall_strike)}{' '}
-                            <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                            <span className="text-caption" style={{ color: 'var(--text-muted)' }}>
                               {fmtPctPoints(opt.call_wall_dist_pct, 1, true)}
                             </span>
                           </span>
@@ -664,7 +664,7 @@ export function WatchScreenerPanel({
                           </span>
                           <span style={{ color: opt.near_wall ? 'var(--state-warn)' : 'var(--pnl-pos)' }}>
                             {fmtStrike(opt.put_wall_strike)}{' '}
-                            <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                            <span className="text-caption" style={{ color: 'var(--text-muted)' }}>
                               {fmtPctPoints(opt.put_wall_dist_pct, 1, true)}
                             </span>
                           </span>
@@ -690,18 +690,18 @@ export function WatchScreenerPanel({
           {/* Section B: Tier-1 Watchlist */}
           {panelTab === 'watchlist' ? (
           <section
-            className="flex min-h-0 flex-1 flex-col overflow-hidden px-5 pt-3"
+            className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-3 sm:px-5"
           >
             <div className="mb-1.5 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <h3
-                  className="text-[12px] font-medium"
+                  className="text-xs font-medium"
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   {t('watch.screener.watchlistTitle')}
                 </h3>
                 <span
-                  className="font-mono text-[11px] tabular-nums"
+                  className="font-mono text-ui-xs tabular-nums"
                   style={{ color: 'var(--text-muted)' }}
                 >
                   {watchlist.length}
@@ -710,7 +710,7 @@ export function WatchScreenerPanel({
             </div>
 
             {watchlist.length === 0 ? (
-              <div className="py-2 text-[12px]" style={{ color: 'var(--text-muted)' }}>
+              <div className="py-2 text-xs" style={{ color: 'var(--text-muted)' }}>
                 {t('watch.screener.watchlistEmpty')}
               </div>
             ) : (() => {
@@ -720,7 +720,7 @@ export function WatchScreenerPanel({
               const pageItems = watchlist.slice((safePage - 1) * pageSize, safePage * pageSize);
               return (
               <>
-              <div className="-mx-5 min-h-0 flex-1 overflow-hidden border-t" style={{ borderColor: 'var(--border-hairline)' }}>
+              <div className="-mx-4 min-h-0 flex-1 overflow-y-auto border-t sm:-mx-5" style={{ borderColor: 'var(--border-hairline)' }}>
                 {pageItems.map((item) => {
                   const key = normalizeSymbolKey(item.symbol);
                   const live = radarByKey.get(key);
@@ -753,14 +753,14 @@ export function WatchScreenerPanel({
                     >
                       <div className="flex min-w-0 items-center gap-2.5">
                         <span
-                          className="truncate font-mono text-[12.5px] font-semibold"
+                          className="truncate font-mono text-ui-md font-semibold"
                           style={{ color: 'var(--text-primary)' }}
                         >
                           {baseTicker(item.symbol)}
                         </span>
                         {live ? (
                           <span
-                            className="font-mono text-[11px] tabular-nums"
+                            className="font-mono text-ui-xs tabular-nums"
                             style={{ color: 'var(--text-muted)' }}
                           >
                             {fmtPrice(live.price)}
@@ -768,7 +768,7 @@ export function WatchScreenerPanel({
                         ) : null}
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-3 font-mono text-[11.5px] tabular-nums">
+                      <div className="flex shrink-0 items-center gap-3 font-mono text-ui-sm tabular-nums">
                         {live ? (
                           <>
                             <span style={{ color: toneForPct(live.change_24h_pct) }}>
@@ -814,18 +814,18 @@ export function WatchScreenerPanel({
 
           {/* Section C: Algorithmic Screener Radar */}
           {panelTab === 'radar' ? (
-          <section className="flex min-h-0 flex-1 flex-col overflow-hidden px-5 pt-3">
+          <section className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-3 sm:px-5">
             <div className="mb-2 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <h3
-                  className="text-[12px] font-medium"
+                  className="text-xs font-medium"
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   {t('watch.screener.radarTitle')}
                 </h3>
                 {screener ? (
                   <span
-                    className="font-mono text-[11px] tabular-nums"
+                    className="font-mono text-ui-xs tabular-nums"
                     style={{ color: 'var(--text-muted)' }}
                   >
                     {filteredItems.length}/{screener.items.length}
@@ -834,7 +834,7 @@ export function WatchScreenerPanel({
               </div>
               {screener?.updated_at ? (
                 <span
-                  className="font-mono text-[10.5px] tabular-nums"
+                  className="font-mono text-label tabular-nums"
                   style={{ color: 'var(--text-muted)' }}
                 >
                   {t('watch.screener.updatedAt', { time: fmtTimeHm(screener.updated_at) })}
@@ -854,7 +854,7 @@ export function WatchScreenerPanel({
                       setFilter(chip.id);
                       setRadarPage(1);
                     }}
-                    className="whitespace-nowrap rounded-[6px] px-2.5 py-1 text-[11.5px] font-medium transition-colors"
+                    className="whitespace-nowrap rounded-[6px] px-2.5 py-1 text-ui-sm font-medium transition-colors"
                     style={{
                       backgroundColor: active ? 'var(--bg-active)' : 'transparent',
                       color: active ? 'var(--text-primary)' : 'var(--text-muted)',
@@ -871,7 +871,7 @@ export function WatchScreenerPanel({
                 <ListRowSkeleton count={6} />
               </div>
             ) : filteredItems.length === 0 ? (
-              <div className="py-10 text-center text-[12px]" style={{ color: 'var(--text-muted)' }}>
+              <div className="py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                 {t('watch.screener.radarEmpty')}
               </div>
             ) : (() => {
@@ -881,7 +881,7 @@ export function WatchScreenerPanel({
               const pageItems = filteredItems.slice((safePage - 1) * pageSize, safePage * pageSize);
               return (
               <>
-              <div className="-mx-5 min-h-0 flex-1 overflow-hidden border-t" style={{ borderColor: 'var(--border-hairline)' }}>
+              <div className="-mx-4 min-h-0 flex-1 overflow-y-auto border-t sm:-mx-5" style={{ borderColor: 'var(--border-hairline)' }}>
                 {pageItems.map((item, idx) => {
                   const key = normalizeSymbolKey(item.symbol);
                   const starred = watchlistKeys.has(key);
@@ -974,19 +974,19 @@ export function WatchScreenerPanel({
                             />
                           </button>
                           <span
-                            className="w-6 shrink-0 font-mono text-[10.5px] tabular-nums"
+                            className="w-6 shrink-0 font-mono text-label tabular-nums"
                             style={{ color: 'var(--text-muted)' }}
                           >
                             {rank}
                           </span>
                           <span
-                            className="font-mono text-[12.5px] font-semibold tracking-[-0.01em]"
+                            className="font-mono text-ui-md font-semibold tracking-[-0.01em]"
                             style={{ color: 'var(--text-primary)' }}
                           >
                             {base}
                           </span>
                           <span
-                            className="truncate text-[11px]"
+                            className="truncate text-ui-xs"
                             style={{ color: 'var(--text-muted)' }}
                           >
                             {[
@@ -1009,7 +1009,7 @@ export function WatchScreenerPanel({
                           </span>
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-3 font-mono text-[11.5px] tabular-nums">
+                        <div className="flex shrink-0 items-center gap-3 font-mono text-ui-sm tabular-nums">
                           <span
                             title={scoreTip}
                             style={{ color: tierFg, fontWeight: tier === 'top' ? 600 : 400 }}
@@ -1026,7 +1026,7 @@ export function WatchScreenerPanel({
                       </div>
 
                       <div
-                        className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-5 font-mono text-[9.5px] tabular-nums"
+                        className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-5 font-mono text-micro tabular-nums"
                         style={{ color: 'var(--text-muted)' }}
                       >
                         <span>
