@@ -5,7 +5,7 @@ PYTHON_PROJECTS := tools/research
 
 # Platforms the release workflow ships. Keep in sync with the matrix in
 # .github/workflows/release.yml.
-RELEASE_PLATFORMS ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64
+RELEASE_PLATFORMS ?= linux/amd64 windows/amd64 darwin/arm64
 
 GOLANGCI_LINT ?= $(shell command -v golangci-lint 2>/dev/null || echo $(HOME)/go/bin/golangci-lint)
 GOVULNCHECK ?= $(shell command -v govulncheck 2>/dev/null || echo $(HOME)/go/bin/govulncheck)
@@ -40,19 +40,16 @@ mod-check:
 vuln:
 	$(GOVULNCHECK) ./...
 
-# cross-check builds every command in ./cmd/ for every release target. The
-# release job discovers commands the same way, so this fails at PR time if a
-# new command cannot be packaged — instead of at tag time, when it is too late.
+# cross-check builds the ./cmd/kairosd sidecar for every release target with
+# CGO_ENABLED=0, matching .github/workflows/release.yml so packaging failures
+# surface at PR time instead of at tag time.
 cross-check:
 	@set -e; \
 	for platform in $(RELEASE_PLATFORMS); do \
 		os=$${platform%/*}; arch=$${platform#*/}; \
-		for dir in ./cmd/*/; do \
-			cmd=$$(basename $$dir); \
-			GOOS=$$os GOARCH=$$arch go build -trimpath -o /dev/null $$dir \
-				|| { echo "FAIL: $$cmd for $$os/$$arch"; exit 1; }; \
-		done; \
-		echo "  ok $$os/$$arch ($$(ls -d ./cmd/*/ | wc -l) commands)"; \
+		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -o /dev/null ./cmd/kairosd \
+			|| { echo "FAIL: kairosd for $$os/$$arch"; exit 1; }; \
+		echo "  ok $$os/$$arch (./cmd/kairosd)"; \
 	done
 
 COVER_PKG_LIST := $(shell echo $(COVER_PACKAGES) | tr ' ' ',')

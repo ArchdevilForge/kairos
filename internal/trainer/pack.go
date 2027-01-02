@@ -439,7 +439,7 @@ func MineScenariosFromSeries(series5m map[string][]types.Candle, opts MineOption
 		// Start after warmup; leave ForwardHorizonBars5m for reveal outcome.
 		startIdx := opts.HistoryBars5m
 		if startIdx > len(bars)-opts.ForwardHorizonBars5m-2 {
-			startIdx = maxInt(60, len(bars)/3)
+			startIdx = max(60, len(bars)/3)
 		}
 		endIdx := len(bars) - opts.ForwardHorizonBars5m - 1
 		if endIdx <= startIdx {
@@ -970,13 +970,6 @@ func tfDurationSec(tf string) int64 {
 	default:
 		return 300
 	}
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
 }
 
 // BuildCycleMapWarmed runs a bar-by-bar hysteresis warmup over the tail bars so CycleMap matches live Service.

@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"math/rand"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,7 +59,7 @@ func synthTrendAndChopSeries(startTS int64, count int, basePrice float64, mode s
 }
 
 func TestBlindProfileAndAntiLeakageInvariants(t *testing.T) {
-	rng := rand.New(rand.NewSource(42))
+	rng := rand.New(rand.NewPCG(42, 42^0x9e3779b97f4a7c15))
 	cursorTS := int64(1710483900) // 2024-03-15 06:25:00 UTC
 
 	seenAnchors := make(map[float64]bool)

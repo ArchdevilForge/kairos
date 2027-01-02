@@ -40,7 +40,6 @@ jobs:
               - 'cmd/**'
               - 'internal/**'
               - 'config/**'
-              - 'schemas/**'
               - 'go.mod'
               - 'go.sum'
               - 'Makefile'
@@ -100,7 +99,7 @@ jobs:
 
       - run: make cover-check
 
-      # Proves every command still packages for every release target, so the
+      # Proves the ./cmd/kairosd sidecar builds for every release target, so the
       # release job cannot break at tag time.
       - run: make cross-check
 

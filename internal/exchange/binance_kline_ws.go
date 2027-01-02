@@ -200,7 +200,7 @@ func fetchBinanceMetricsHistory(ctx context.Context, cli *http.Client, restBase,
 
 	fq := url.Values{
 		"symbol": {sym},
-		"limit":  {fmt.Sprintf("%d", minInt(limit, 200))},
+		"limit":  {fmt.Sprintf("%d", min(limit, 200))},
 	}
 	if beforeMs > 0 {
 		fq.Set("endTime", fmt.Sprintf("%d", beforeMs-1))
@@ -253,11 +253,4 @@ func sortMetricsPoints(pts []MetricsPoint) {
 		}
 		pts[j+1] = x
 	}
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }
