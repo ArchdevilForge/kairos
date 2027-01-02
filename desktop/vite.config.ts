@@ -24,8 +24,19 @@ export default defineConfig({
     emptyOutDir: true,
     rollupOptions: {
       output: {
-        manualChunks: {
-          charts: ['lightweight-charts'],
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (id.includes('lightweight-charts')) return 'charts';
+            if (id.includes('lucide-react')) return 'icons';
+            if (
+              id.includes('/react-dom/') ||
+              id.includes('/react/') ||
+              id.includes('/scheduler/')
+            ) {
+              return 'react';
+            }
+          }
+          return undefined;
         },
       },
     },

@@ -3,7 +3,7 @@ import { AlertTriangle } from 'lucide-react';
 import { AppShellSkeleton, WorkspaceFallback } from './components/Skeleton';
 import { ToastProvider, useToast } from './components/ToastViewport';
 import { TopStatusBar, type WorkspaceTab } from './components/TopStatusBar';
-import { t as i18nT, useI18n } from './i18n';
+import { loadI18nSlice, t as i18nT, useI18n } from './i18n';
 import { DeskClient } from './services/deskClient';
 import type {
   AccountSyncResponse,
@@ -34,16 +34,23 @@ import {
   normalizeThemeId,
   type ThemeId,
 } from './utils/themes';
-import { WatchWorkspace } from './views/WatchWorkspace';
-
+const WatchWorkspace = lazy(() =>
+  import('./views/WatchWorkspace').then((m) => ({ default: m.WatchWorkspace })),
+);
 const ReviewWorkspace = lazy(() =>
-  import('./views/ReviewWorkspace').then((m) => ({ default: m.ReviewWorkspace })),
+  Promise.all([import('./views/ReviewWorkspace'), loadI18nSlice('review')]).then(([m]) => ({
+    default: m.ReviewWorkspace,
+  })),
 );
 const StatsWorkspace = lazy(() =>
-  import('./views/StatsWorkspace').then((m) => ({ default: m.StatsWorkspace })),
+  Promise.all([import('./views/StatsWorkspace'), loadI18nSlice('review')]).then(([m]) => ({
+    default: m.StatsWorkspace,
+  })),
 );
 const TrainWorkspace = lazy(() =>
-  import('./views/TrainWorkspace').then((m) => ({ default: m.TrainWorkspace })),
+  Promise.all([import('./views/TrainWorkspace'), loadI18nSlice('train')]).then(([m]) => ({
+    default: m.TrainWorkspace,
+  })),
 );
 const CommandPalette = lazy(() =>
   import('./components/CommandPalette').then((m) => ({ default: m.CommandPalette })),
@@ -339,6 +346,8 @@ function AppShell() {
 
     async function init() {
       setLoading(true);
+      // Warm the lazy WatchWorkspace chunk in parallel with daemon/bootstrap startup.
+      void import('./views/WatchWorkspace');
       try {
         const c = await DeskClient.createFromEnvironment();
         if (cancelled) return;
@@ -520,8 +529,37 @@ function AppShell() {
           }
         });
 
-        await refreshBootstrap(c);
+        // Start WebSocket connection, initial primary symbol bar prefetch, and bootstrap concurrently.
         c.connectWs();
+        const initialSymbol = activeSymbol;
+        const initialTf = activeTf;
+        void c
+          .getMarketBars({
+            symbol: initialSymbol,
+            tf: initialTf,
+            limit: 240,
+            useWindowCache: true,
+          })
+          .then((res) => {
+            if (cancelled) return;
+            const loaded = res.bars ?? [];
+            if (loaded.length === 0) return;
+            const cacheEntry = {
+              bars: loaded,
+              marketCycle: res.market_cycle ?? null,
+              symbolCycle: res.symbol_cycle ?? null,
+              fullLoaded: loaded.length >= 500,
+            };
+            c.setCachedBars(initialSymbol, initialTf, cacheEntry);
+            const resolvedSym = res.symbol?.trim();
+            if (resolvedSym && resolvedSym.toUpperCase() !== initialSymbol.toUpperCase()) {
+              c.setCachedBars(resolvedSym, initialTf, cacheEntry);
+            }
+          })
+          .catch(() => {
+            // Non-fatal prefetch: WatchWorkspace fetches on mount if needed.
+          });
+        await refreshBootstrap(c);
       } catch (err) {
         if (!cancelled) {
           setConnError(
@@ -845,7 +883,6 @@ function AppShell() {
 
   const handleManualConnect = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!client) return;
     const rawApiUrl = manualApiUrl.trim();
     let validatedApiUrl: string | undefined;
     if (rawApiUrl) {
@@ -864,14 +901,23 @@ function AppShell() {
     } catch {
       // ignore storage errors
     }
-    client.updateCredentials({
-      baseUrl: validatedApiUrl,
-      token: manualToken.trim() || undefined,
-    });
+    let targetClient = client;
+    if (!targetClient) {
+      targetClient = new DeskClient({
+        baseUrl: validatedApiUrl,
+        token: manualToken.trim() || undefined,
+      });
+      setClient(targetClient);
+    } else {
+      targetClient.updateCredentials({
+        baseUrl: validatedApiUrl,
+        token: manualToken.trim() || undefined,
+      });
+    }
     setLoading(true);
-    await refreshBootstrap(client);
-    client.disconnectWs();
-    client.connectWs();
+    targetClient.disconnectWs();
+    targetClient.connectWs();
+    await refreshBootstrap(targetClient);
     setLoading(false);
   };
 
@@ -990,19 +1036,21 @@ function AppShell() {
         <main className="min-h-0 flex-1 overflow-hidden">
           {activeView === 'watch' ? (
             <div key="view-watch" className="kairos-animate-view h-full w-full">
-              <WatchWorkspace
-                key={`watch-${bootstrap.status.exchange}`}
-                client={client}
-                bootstrap={bootstrap}
-                activeSymbol={activeSymbol}
-                onSelectSymbol={selectTradeableSymbol}
-                splitMode={splitMode}
-                onToggleSplit={handleToggleSplit}
-                multiTfMode={multiTfMode}
-                onToggleMultiTf={handleToggleMultiTf}
-                activeTf={activeTf}
-                onSelectTf={setActiveTf}
-              />
+              <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
+                <WatchWorkspace
+                  key={`watch-${bootstrap.status.exchange}`}
+                  client={client}
+                  bootstrap={bootstrap}
+                  activeSymbol={activeSymbol}
+                  onSelectSymbol={selectTradeableSymbol}
+                  splitMode={splitMode}
+                  onToggleSplit={handleToggleSplit}
+                  multiTfMode={multiTfMode}
+                  onToggleMultiTf={handleToggleMultiTf}
+                  activeTf={activeTf}
+                  onSelectTf={setActiveTf}
+                />
+              </Suspense>
             </div>
           ) : null}
 

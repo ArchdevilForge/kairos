@@ -69,6 +69,7 @@ let daemonProc = null;
 let tempBuiltBin = null;
 let isQuitting = false;
 let deskConfig = null;
+let deskConfigPromise = null;
 let wsClient = null;
 let wsReconnectTimer = null;
 let cleanupDone = false;
@@ -646,11 +647,15 @@ function isTrustedIpcSender(event) {
   });
 }
 
-ipcMain.handle('kairos:get-config', (event) => {
+ipcMain.handle('kairos:get-config', async (event) => {
   if (!isTrustedIpcSender(event)) {
     throw new Error('Untrusted IPC sender');
   }
-  return deskConfig;
+  if (deskConfig) return deskConfig;
+  if (!deskConfigPromise) {
+    throw new Error('Kairos daemon startup has not been initiated');
+  }
+  return await deskConfigPromise;
 });
 ipcMain.on('kairos:set-zoom', (event, rawFactor) => {
   if (!isTrustedIpcSender(event)) return;
@@ -672,7 +677,7 @@ if (!singleLock) {
 } else {
   app.on('second-instance', () => showMainWindow());
 
-  app.whenReady().then(async () => {
+  app.whenReady().then(() => {
     configureSessionPermissions(session.defaultSession);
     configureSessionCsp(session.defaultSession, trustedUiTarget);
     session.defaultSession.protocol.handle(APP_PROTOCOL_SCHEME, async (request) => {
@@ -690,18 +695,20 @@ if (!singleLock) {
       });
     });
 
-    try {
-      deskConfig = await startDaemon();
-    } catch (err) {
-      console.error('[kairos-desk] failed to start kairosd:', err);
-      app.exit(1);
-      return;
-    }
-
     Menu.setApplicationMenu(null);
     createTray();
     createMainWindow();
-    connectDaemonNotifications();
+
+    deskConfigPromise = Promise.resolve()
+      .then(() => startDaemon())
+      .then((cfg) => {
+        deskConfig = cfg;
+        connectDaemonNotifications();
+        return cfg;
+      });
+    deskConfigPromise.catch((err) => {
+      console.error('[kairos-desk] failed to start kairosd:', err);
+    });
 
     powerMonitor.on('resume', () => {
       void callDaemon('/api/v1/system/wake', 'POST');

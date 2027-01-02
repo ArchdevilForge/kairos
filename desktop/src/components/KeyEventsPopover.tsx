@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Bookmark, Plus, Trash2 } from 'lucide-react';
 import { ModalShell } from './ModalShell';
-import { useI18n } from '../i18n';
+import { useI18n, useI18nSlice } from '../i18n';
 import type { TrainEventTone, TrainKeyEvent } from '../utils/trainEvents';
 
 export interface KeyEventsPopoverProps {
@@ -55,6 +55,7 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
   onJumpEvent,
 }) => {
   const { t } = useI18n();
+  useI18nSlice('train');
   const [newTime, setNewTime] = useState<string>(() =>
     toDateTimeLocalValue(
       defaultTimeSec && defaultTimeSec > 0 ? defaultTimeSec : Math.floor(Date.now() / 1000),

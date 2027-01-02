@@ -1,8 +1,8 @@
-import { chartZh } from './slices/chart';
-import { reviewZh } from './slices/review';
-import { shellZh } from './slices/shell';
-import { trainZh } from './slices/train';
-import { watchZh } from './slices/watch';
+import { chartZh } from './slices/chart.zh';
+import { reviewZh } from './slices/review.zh';
+import { shellZh } from './slices/shell.zh';
+import { trainZh } from './slices/train.zh';
+import { watchZh } from './slices/watch.zh';
 
 export const zh = {
   ...shellZh,

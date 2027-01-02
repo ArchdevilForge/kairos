@@ -3,7 +3,7 @@ import { AlertTriangle, ArrowUpRight, RefreshCw } from 'lucide-react';
 import EquityCurve from '../chart/EquityCurve';
 import { PaginationBar } from '../components/PaginationBar';
 import { StatsSkeleton } from '../components/Skeleton';
-import { useI18n } from '../i18n';
+import { useI18n, useI18nSlice } from '../i18n';
 import type {
   PositionSnapshot,
   ReviewSubjectType,
@@ -82,6 +82,7 @@ export function StatsWorkspace({
   onSyncAccount,
 }: StatsWorkspaceProps) {
   const { t, locale } = useI18n();
+  useI18nSlice('review');
   const activeExchange = resolveAccountExchange(bootstrap.status);
   const exchangeLabel = formatExchangeLabel(activeExchange, locale);
   const [stats, setStats] = useState<StatsPayload | null>(null);
