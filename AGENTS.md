@@ -49,9 +49,19 @@ go build -o kairos-oiscan ./cmd/kairos-oiscan   # 全市场 OI 异动扫描 → 
 ./kairosd --config config/config.yaml               # Realtime hard-data Telegram alerts
 go run ./cmd/kairos-desk gate <ticket-id>           # BehaviorGate dry-run 判定
 go run ./cmd/kairos-eval gate                       # gate 合规报告
+make check-fast                                     # build + vet + fmt-check + mod-check (fast local)
 make check                                          # build + vet + lint + test -race
 make check-python                                   # tools/research
 ```
+
+### Git Hooks (`pre-commit`)
+Install all three hook stages (`pre-commit`, `commit-msg`, `pre-push`) in one command:
+```bash
+pre-commit install --hook-type pre-commit --hook-type commit-msg --hook-type pre-push
+```
+- `pre-commit`: path-scoped fast checks — Go (`gofmt`, `go vet`, `go mod tidy -diff`, managed `golangci-lint` v2), `desktop/` (`typecheck`, `verify:tokens`), Python (`ruff`), YAML/JSON syntax, and `actionlint` on `.github/workflows/`.
+- `commit-msg`: enforces Conventional Commits types (`feat|fix|refactor|docs|test|chore`) and `<= 72` char subject limit.
+- `pre-push`: path-scoped heavy suites — `make test-race` (Go) and `make check-python` (`tools/research`).
 
 ### Risk Constraints
 - Altcoins: 33% position, max 5x leverage

@@ -480,3 +480,20 @@ func TestValidate_RejectsNegativeRiskBudget(t *testing.T) {
 		t.Fatal("negative risk budget must fail validation")
 	}
 }
+
+func TestLoadString_IgnoresLegacyWatchHintKeys(t *testing.T) {
+	yamlCfg := `
+storage:
+  databasePath: "/tmp/kairos.db"
+  watchHintsPath: "/tmp/watch-hints.jsonl"
+  watchHintRetentionHours: 48
+  watchHintScoreBoost: 1.25
+`
+	cfg, err := LoadString(yamlCfg)
+	if err != nil {
+		t.Fatalf("LoadString with legacy watch hint keys failed: %v", err)
+	}
+	if cfg.Storage.DatabasePath != "/tmp/kairos.db" {
+		t.Fatalf("storage.databasePath: got %q want /tmp/kairos.db", cfg.Storage.DatabasePath)
+	}
+}

@@ -5,11 +5,14 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ArchdevilForge/kairos/internal/types"
 )
@@ -68,7 +71,7 @@ func TestDingTalkClient_SendMarkdown(t *testing.T) {
 	t.Parallel()
 	var gotPath string
 	var gotBody string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath = r.URL.RawQuery
 		buf := make([]byte, 4096)
 		n, _ := r.Body.Read(buf)
@@ -82,6 +85,7 @@ func TestDingTalkClient_SendMarkdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	c.SetHTTPClient(srv.Client())
 	if err := c.SendText(context.Background(), "hello ding"); err != nil {
 		t.Fatal(err)
 	}
@@ -226,4 +230,207 @@ func TestNewDingTalkClient_RequiresURL(t *testing.T) {
 	if _, err := NewDingTalkClient("", ""); err == nil {
 		t.Fatal("expected error")
 	}
+}
+
+func TestNewDingTalkClient_URLValidationAndRedaction(t *testing.T) {
+	cases := []struct {
+		name       string
+		webhookURL string
+		forbid     []string
+	}{
+		{
+			name:       "rejects_http_scheme",
+			webhookURL: "http://oapi.dingtalk.com/robot/send?access_token=secret-http-tok",
+			forbid:     []string{"secret-http-tok", "access_token"},
+		},
+		{
+			name:       "rejects_missing_host",
+			webhookURL: "https:///robot/send?access_token=secret-nohost-tok",
+			forbid:     []string{"secret-nohost-tok", "access_token"},
+		},
+		{
+			name:       "rejects_port_only_host",
+			webhookURL: "https://:443/robot/send?access_token=secret-port-tok",
+			forbid:     []string{"secret-port-tok", "access_token"},
+		},
+		{ //nolint:gosec // G101: test fixture URL with dummy userinfo
+			name:       "rejects_embedded_userinfo",
+			webhookURL: "https://alice:superpass@oapi.dingtalk.com/robot/send?access_token=secret-user-tok",
+			forbid:     []string{"alice", "superpass", "secret-user-tok", "access_token"},
+		},
+		{
+			name:       "redacts_parse_error",
+			webhookURL: "https://oapi.dingtalk.com/robot/send?access_token=secret-parse-tok\x7f",
+			forbid:     []string{"secret-parse-tok", "access_token"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := NewDingTalkClient(tc.webhookURL, ""); err == nil {
+				t.Fatalf("expected error for %q", tc.webhookURL)
+			} else {
+				msg := err.Error()
+				for _, leak := range tc.forbid {
+					if strings.Contains(msg, leak) {
+						t.Fatalf("error leaked %q: %s", leak, msg)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestDingTalkClient_BlocksRedirects(t *testing.T) {
+	var targetHits atomic.Int32
+	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"errcode":0,"errmsg":"ok"}`))
+	}))
+	defer target.Close()
+
+	redirector := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/steal", http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	c, err := NewDingTalkClient(redirector.URL+"/robot/send?access_token=secret-redir-tok", "SECabc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Even if a custom client with permissive redirects is passed, SetHTTPClient must keep redirect blocking.
+	customClient := redirector.Client()
+	customClient.CheckRedirect = func(*http.Request, []*http.Request) error { return nil }
+	c.SetHTTPClient(customClient)
+
+	err = c.SendText(context.Background(), "hello")
+	if err == nil {
+		t.Fatal("expected non-2xx error on redirect response")
+	}
+	if !strings.Contains(err.Error(), "dingtalk http 302") {
+		t.Fatalf("expected HTTP 302 error, got: %v", err)
+	}
+	if targetHits.Load() != 0 {
+		t.Fatalf("redirect target must not be contacted, got %d hits", targetHits.Load())
+	}
+}
+
+func TestDingTalkClient_SanitizesTransportAndContextErrors(t *testing.T) {
+	t.Run("transport_error_redacts_secrets", func(t *testing.T) {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		addr := srv.URL
+		client := srv.Client()
+		srv.Close() // force connection refused
+
+		c, err := NewDingTalkClient(addr+"/robot/send?access_token=secret-transport-tok#frag", "SECsecret")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.SetHTTPClient(client)
+
+		err = c.SendText(context.Background(), "hello")
+		if err == nil {
+			t.Fatal("expected transport error")
+		}
+		msg := err.Error()
+		for _, leak := range []string{"secret-transport-tok", "access_token", "timestamp=", "sign=", "#frag"} {
+			if strings.Contains(msg, leak) {
+				t.Fatalf("transport error leaked %q: %s", leak, msg)
+			}
+		}
+		if !strings.Contains(msg, "/robot/send") {
+			t.Fatalf("expected sanitized URL path in error, got: %s", msg)
+		}
+	})
+
+	t.Run("preserves_context_canceled", func(t *testing.T) {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			<-r.Context().Done()
+		}))
+		defer srv.Close()
+
+		c, err := NewDingTalkClient(srv.URL+"/robot/send?access_token=secret-cancel-tok", "SECsecret")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.SetHTTPClient(srv.Client())
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		err = c.SendText(ctx, "hello")
+		if err == nil {
+			t.Fatal("expected canceled error")
+		}
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("expected errors.Is(err, context.Canceled), got: %v", err)
+		}
+		if strings.Contains(err.Error(), "secret-cancel-tok") || strings.Contains(err.Error(), "access_token") {
+			t.Fatalf("canceled error leaked token: %s", err.Error())
+		}
+	})
+
+	t.Run("preserves_context_deadline_exceeded", func(t *testing.T) {
+		unblock := make(chan struct{})
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-unblock:
+			case <-r.Context().Done():
+			}
+		}))
+		defer srv.Close()
+		defer close(unblock)
+
+		c, err := NewDingTalkClient(srv.URL+"/robot/send?access_token=secret-timeout-tok", "SECsecret")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.SetHTTPClient(srv.Client())
+
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancel()
+
+		err = c.SendText(ctx, "hello")
+		if err == nil {
+			t.Fatal("expected deadline exceeded error")
+		}
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected errors.Is(err, context.DeadlineExceeded), got: %v", err)
+		}
+		if strings.Contains(err.Error(), "secret-timeout-tok") || strings.Contains(err.Error(), "access_token") {
+			t.Fatalf("timeout error leaked token: %s", err.Error())
+		}
+	})
+
+	t.Run("sanitizes_signedURL_and_request_parse_errors", func(t *testing.T) {
+		c := &DingTalkClient{ //nolint:gosec // G101: test fixture URL with dummy userinfo
+			webhookURL: "https://user:pass@oapi.dingtalk.com/robot/send?access_token=secret-bad-tok\n",
+			secret:     "SECsecret",
+			httpClient: &http.Client{CheckRedirect: noRedirect},
+		}
+		err := c.SendText(context.Background(), "hello")
+		if err == nil {
+			t.Fatal("expected parse error from signedURL")
+		}
+		for _, leak := range []string{"secret-bad-tok", "access_token", "user", "pass"} {
+			if strings.Contains(err.Error(), leak) {
+				t.Fatalf("signedURL error leaked %q: %s", leak, err.Error())
+			}
+		}
+
+		cNoSecret := &DingTalkClient{ //nolint:gosec // G101: test fixture URL with dummy userinfo
+			webhookURL: "https://user:pass@oapi.dingtalk.com/robot/send?access_token=secret-req-tok\n",
+			httpClient: &http.Client{CheckRedirect: noRedirect},
+		}
+		err = cNoSecret.SendText(context.Background(), "hello")
+		if err == nil {
+			t.Fatal("expected parse error from NewRequestWithContext")
+		}
+		for _, leak := range []string{"secret-req-tok", "access_token", "user", "pass"} {
+			if strings.Contains(err.Error(), leak) {
+				t.Fatalf("request error leaked %q: %s", leak, err.Error())
+			}
+		}
+	})
 }

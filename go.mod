@@ -3,12 +3,12 @@ module github.com/ArchdevilForge/kairos
 go 1.26.12
 
 require (
-	github.com/coder/websocket v1.8.15
-	github.com/go-telegram/bot v1.21.0
+	github.com/coder/websocket v1.8.17
+	github.com/go-telegram/bot v1.33.0
 	github.com/spf13/viper v1.21.0
-	go.yaml.in/yaml/v3 v3.0.4
+	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/sync v0.25.0
-	modernc.org/sqlite v1.62.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (

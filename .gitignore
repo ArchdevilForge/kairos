@@ -58,7 +58,6 @@ monitoring_report.json
 .cursor/
 .ace-tool/
 openspec.planning/
-watch-hints.jsonl
 
 # Desktop (Electron + Vite)
 desktop/node_modules/
