@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AreaSeries,
   ColorType,
@@ -10,6 +10,15 @@ import {
   type TickMarkType,
   type Time,
 } from 'lightweight-charts';
+import {
+  ChevronLeft,
+  ChevronRight,
+  RotateCcw,
+  Table2,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import { SegmentedControl, type SegmentedOption } from '../components/SegmentedControl';
 import { useI18n, type Locale } from '../i18n';
 import type { EquityPoint } from '../types/kairos';
@@ -22,6 +31,13 @@ import {
   fmtR,
   fmtUsd,
 } from '../utils/format';
+import {
+  computeNextCursorIndex,
+  panLogicalRange,
+  summarizeEquityPoints,
+  zoomLogicalRange,
+} from './chartA11yUtils';
+import { useThrottledAnnouncement } from './useChartA11y';
 
 export interface EquityCurveProps {
   points: EquityPoint[];
@@ -53,6 +69,11 @@ export default function EquityCurve({
 
   const [mode, setMode] = useState<'equity' | 'drawdown'>('equity');
   const [theme, setTheme] = useState<ChartTheme>(() => readChartTheme());
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [kbdCursorIdx, setKbdCursorIdx] = useState<number | null>(null);
+  const drawerId = useId();
+  const drawerToggleRef = useRef<HTMLButtonElement>(null);
+  const { announcement, announce } = useThrottledAnnouncement(180);
   const themeRef = useRef<ChartTheme>(theme);
   themeRef.current = theme;
   const localeRef = useRef<Locale>(locale);
@@ -345,6 +366,148 @@ export default function EquityCurve({
     [t],
   );
 
+  const chartAriaLabel = useMemo(() => {
+    const summary = summarizeEquityPoints(sortedPoints);
+    if (!summary) return t('equity.title');
+    return t('equity.canvasAriaSummary', {
+      title: t('equity.title'),
+      mode: mode === 'equity' ? t('equity.modeEquity') : t('equity.modeDrawdown'),
+      count: sortedPoints.length,
+      from: fmtDateTimeSec(summary.first.time),
+      to: fmtDateTimeSec(summary.latest.time),
+      bankroll: fmtUsd(summary.latest.bankroll_usd),
+      cumR: fmtR(summary.latest.cumulative_r),
+      maxDd: fmtPctPoints(-summary.maxDrawdownPct, 2, false),
+    });
+  }, [sortedPoints, mode, t]);
+
+  const focusPointByIndex = useCallback(
+    (idx: number) => {
+      const list = pointsRef.current;
+      if (list.length === 0) return;
+      const clamped = Math.max(0, Math.min(list.length - 1, idx));
+      const pt = list[clamped];
+      setKbdCursorIdx(clamped);
+      hoveredTimeRef.current = pt.time;
+      updateReadoutRef.current(pt);
+
+      const chart = chartRef.current;
+      const series = mode === 'equity' ? bankrollRef.current : ddRef.current;
+      if (chart && series) {
+        try {
+          const val = mode === 'equity' ? pt.bankroll_usd : -Math.abs(pt.drawdown_pct);
+          chart.setCrosshairPosition(val, pt.time as Time, series);
+          const lr = chart.timeScale().getVisibleLogicalRange();
+          if (lr && (clamped < lr.from || clamped > lr.to)) {
+            const span = Math.max(6, lr.to - lr.from);
+            chart.timeScale().setVisibleLogicalRange({
+              from: clamped - span / 2,
+              to: clamped + span / 2,
+            });
+          }
+        } catch {
+          // Ignore chart positioning error while unmounted.
+        }
+      }
+
+      const hasWallet = pt.wallet_usd != null && Number.isFinite(pt.wallet_usd);
+      announce(
+        t('equity.announcePoint', {
+          time: fmtDateTimeSec(pt.time),
+          bankroll: fmtUsd(pt.bankroll_usd),
+          wallet: hasWallet ? fmtUsd(pt.wallet_usd) : '—',
+          pnl: fmtUsd(pt.trade_pnl_usd, true),
+          cumR: fmtR(pt.cumulative_r),
+          dd: fmtPctPoints(-Math.abs(pt.drawdown_pct), 2, false),
+        }),
+      );
+    },
+    [mode, announce, t],
+  );
+
+  const handleViewportZoom = useCallback(
+    (factor: number) => {
+      const chart = chartRef.current;
+      if (!chart) return;
+      try {
+        const lr = chart.timeScale().getVisibleLogicalRange();
+        if (!lr) return;
+        chart.timeScale().setVisibleLogicalRange(zoomLogicalRange(lr, factor, 4, 2000));
+        announce(factor < 1 ? t('chart.announceZoomIn') : t('chart.announceZoomOut'), true);
+      } catch {
+        // Ignore range error.
+      }
+    },
+    [announce, t],
+  );
+
+  const handleViewportPan = useCallback(
+    (direction: -1 | 1) => {
+      const chart = chartRef.current;
+      if (!chart) return;
+      try {
+        const lr = chart.timeScale().getVisibleLogicalRange();
+        if (!lr) return;
+        chart.timeScale().setVisibleLogicalRange(panLogicalRange(lr, direction, 0.25));
+        announce(direction < 0 ? t('chart.announcePanLeft') : t('chart.announcePanRight'), true);
+      } catch {
+        // Ignore range error.
+      }
+    },
+    [announce, t],
+  );
+
+  const handleViewportReset = useCallback(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    try {
+      chart.timeScale().fitContent();
+      announce(t('chart.announceResetView'), true);
+    } catch {
+      // Ignore reset error.
+    }
+  }, [announce, t]);
+
+  const handleChartKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      const list = pointsRef.current;
+      if (list.length === 0) return;
+
+      const nextIdx = computeNextCursorIndex(kbdCursorIdx, list.length, e.key, 5);
+      if (nextIdx != null) {
+        e.preventDefault();
+        e.stopPropagation();
+        focusPointByIndex(nextIdx);
+        return;
+      }
+
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        handleViewportZoom(0.75);
+      } else if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        handleViewportZoom(1.33);
+      } else if (e.key === '0') {
+        e.preventDefault();
+        handleViewportReset();
+      } else if (e.key === 'Escape' && kbdCursorIdx != null) {
+        e.preventDefault();
+        setKbdCursorIdx(null);
+        hoveredTimeRef.current = null;
+        chartRef.current?.clearCrosshairPosition();
+        updateReadoutRef.current(list[list.length - 1]);
+      }
+    },
+    [kbdCursorIdx, focusPointByIndex, handleViewportZoom, handleViewportReset],
+  );
+
+  const closeDrawer = useCallback((returnFocus = false) => {
+    setDrawerOpen(false);
+    if (returnFocus) {
+      requestAnimationFrame(() => drawerToggleRef.current?.focus());
+    }
+  }, []);
+
   if (!hasEnoughPoints) {
     return (
       <section className="flex flex-col">
@@ -409,12 +572,90 @@ export default function EquityCurve({
           )}
         </div>
 
-        <SegmentedControl<'equity' | 'drawdown'>
-          options={modeOptions}
-          value={mode}
-          onChange={setMode}
-          size="xs"
-        />
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div
+            className="flex items-center gap-0.5 border-r pr-1.5"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <button
+              type="button"
+              aria-label={t('chart.zoomIn')}
+              title={t('chart.zoomIn')}
+              onClick={() => handleViewportZoom(0.75)}
+              className="kairos-btn rounded-[5px] border border-transparent p-1"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <ZoomIn className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label={t('chart.zoomOut')}
+              title={t('chart.zoomOut')}
+              onClick={() => handleViewportZoom(1.33)}
+              className="kairos-btn rounded-[5px] border border-transparent p-1"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <ZoomOut className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label={t('chart.panLeft')}
+              title={t('chart.panLeft')}
+              onClick={() => handleViewportPan(-1)}
+              className="kairos-btn rounded-[5px] border border-transparent p-1"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label={t('chart.panRight')}
+              title={t('chart.panRight')}
+              onClick={() => handleViewportPan(1)}
+              className="kairos-btn rounded-[5px] border border-transparent p-1"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label={t('chart.resetView')}
+              title={t('chart.resetView')}
+              onClick={handleViewportReset}
+              className="kairos-btn rounded-[5px] border border-transparent p-1"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <button
+            ref={drawerToggleRef}
+            type="button"
+            aria-expanded={drawerOpen}
+            aria-controls={drawerId}
+            aria-label={t('equity.dataDrawerToggle')}
+            title={t('equity.dataDrawerToggle')}
+            onClick={() => setDrawerOpen((v) => !v)}
+            className="kairos-btn inline-flex items-center gap-1 rounded-[5px] border px-2 py-0.5 text-[11px] font-medium"
+            style={{
+              backgroundColor: drawerOpen ? 'var(--accent-brand-soft)' : 'transparent',
+              borderColor: drawerOpen ? 'var(--accent-brand)' : 'var(--border-hairline)',
+              color: drawerOpen ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
+            }}
+          >
+            <Table2 className="h-3 w-3" />
+            <span>{t('equity.dataDrawer')}</span>
+          </button>
+
+          <SegmentedControl<'equity' | 'drawdown'>
+            options={modeOptions}
+            value={mode}
+            onChange={setMode}
+            size="xs"
+            ariaLabel={t('equity.title')}
+          />
+        </div>
       </div>
 
       {walletSummaryParts.length > 0 ? (
@@ -445,8 +686,141 @@ export default function EquityCurve({
       </div>
 
       <div className="pt-2 pb-1">
-        <div ref={containerRef} style={{ height }} className="w-full" />
+        <div
+          ref={containerRef}
+          role="img"
+          tabIndex={0}
+          aria-label={chartAriaLabel}
+          onKeyDown={handleChartKeyDown}
+          style={{ height }}
+          className="kairos-chart-focus w-full rounded-[4px]"
+        />
       </div>
+
+      {/* Polite live region for keyboard cursor stepping and viewport changes */}
+      <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {announcement}
+      </div>
+
+      {/* Lazy-mounted collapsible Equity Data Drawer */}
+      {drawerOpen ? (
+        <section
+          id={drawerId}
+          role="region"
+          aria-label={t('equity.dataDrawerRegion')}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              e.stopPropagation();
+              closeDrawer(true);
+            }
+          }}
+          className="mt-2 flex max-h-[240px] flex-col rounded-[6px] border text-[11px]"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--border-hairline)',
+            color: 'var(--text-primary)',
+          }}
+        >
+          <div
+            className="flex shrink-0 items-center justify-between border-b px-2.5 py-1.5"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>
+              {t('equity.tableCaption', { count: sortedPoints.length })}
+            </span>
+            <button
+              type="button"
+              aria-label={t('chart.drawerClose')}
+              title={t('chart.drawerClose')}
+              onClick={() => closeDrawer(true)}
+              className="kairos-btn rounded-[5px] border border-transparent p-1"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-auto px-2.5 py-1.5">
+            <table className="w-full border-collapse text-left font-mono text-[11px] tabular-nums">
+              <caption className="sr-only">
+                {t('equity.tableCaption', { count: sortedPoints.length })}
+              </caption>
+              <thead>
+                <tr
+                  className="border-b text-[10px]"
+                  style={{
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-muted)',
+                  }}
+                >
+                  <th scope="col" className="py-1 pr-2 font-medium">{t('equity.colTime')}</th>
+                  <th scope="col" className="py-1 pr-2 text-right font-medium">{t('equity.colBankroll')}</th>
+                  <th scope="col" className="py-1 pr-2 text-right font-medium">{t('equity.colWallet')}</th>
+                  <th scope="col" className="py-1 pr-2 text-right font-medium">{t('equity.colTradePnl')}</th>
+                  <th scope="col" className="py-1 pr-2 text-right font-medium">{t('equity.colCumR')}</th>
+                  <th scope="col" className="py-1 pr-2 text-right font-medium">{t('equity.colDrawdown')}</th>
+                  <th scope="col" className="py-1 text-right font-medium">{t('chart.colAction')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sortedPoints.map((pt, idx) => {
+                  const isActive = kbdCursorIdx === idx;
+                  const hasWallet = pt.wallet_usd != null && Number.isFinite(pt.wallet_usd);
+                  return (
+                    <tr
+                      key={pt.time}
+                      className="border-b"
+                      style={{
+                        borderColor: 'var(--border-hairline)',
+                        backgroundColor: isActive ? 'var(--accent-brand-soft)' : 'transparent',
+                      }}
+                    >
+                      <td className="py-1 pr-2 whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+                        {fmtDateTimeSec(pt.time)}
+                      </td>
+                      <td className="py-1 pr-2 text-right">{fmtUsd(pt.bankroll_usd)}</td>
+                      <td
+                        className="py-1 pr-2 text-right"
+                        style={{ color: hasWallet ? 'var(--accent-info)' : 'var(--text-muted)' }}
+                      >
+                        {hasWallet ? fmtUsd(pt.wallet_usd) : '—'}
+                      </td>
+                      <td
+                        className="py-1 pr-2 text-right"
+                        style={{ color: pt.trade_pnl_usd >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
+                      >
+                        {fmtUsd(pt.trade_pnl_usd, true)}
+                      </td>
+                      <td
+                        className="py-1 pr-2 text-right"
+                        style={{ color: pt.cumulative_r >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
+                      >
+                        {fmtR(pt.cumulative_r)}
+                      </td>
+                      <td className="py-1 pr-2 text-right" style={{ color: 'var(--pnl-neg)' }}>
+                        {fmtPctPoints(-Math.abs(pt.drawdown_pct), 2, false)}
+                      </td>
+                      <td className="py-1 text-right">
+                        <button
+                          type="button"
+                          onClick={() => focusPointByIndex(idx)}
+                          className="kairos-btn rounded border px-1.5 py-0.5 font-sans text-[10px]"
+                          style={{
+                            borderColor: 'var(--border-hairline)',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          {t('chart.inspectBar')}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
     </section>
   );
 }
