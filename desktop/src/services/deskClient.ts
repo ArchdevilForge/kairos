@@ -1,4 +1,9 @@
 import { t } from '../i18n';
+import {
+  resolveEnvironmentEndpoints,
+  validateLoopbackHttpUrl,
+  validateLoopbackWsUrl,
+} from '../utils/deskUrl';
 import type {
   AccountSyncResponse,
   Bar,
@@ -122,50 +127,59 @@ export class DeskClient {
   private inFlightBars = new Map<string, Promise<MarketBarsResponse>>();
 
   constructor(opts: DeskClientOptions = {}) {
-    this.baseUrl = (opts.baseUrl ?? '').replace(/\/+$/, '');
+    this.baseUrl = opts.baseUrl ? (validateLoopbackHttpUrl(opts.baseUrl) ?? '') : '';
     this.token = opts.token ?? '';
-    this.wsUrl = opts.wsUrl ?? '';
+    this.wsUrl = opts.wsUrl ? (validateLoopbackWsUrl(opts.wsUrl) ?? '') : '';
   }
 
   static async createFromEnvironment(): Promise<DeskClient> {
+    const envCfg =
+      typeof window !== 'undefined'
+        ? resolveEnvironmentEndpoints(window)
+        : { baseUrl: '', wsUrl: '', token: '' };
+
     if (typeof window !== 'undefined' && window.kairosDesktop) {
       const cfg = await window.kairosDesktop.getConfig();
       if (cfg && cfg.url) {
         return new DeskClient({
-          baseUrl: cfg.url,
-          wsUrl: cfg.wsUrl,
-          token: cfg.token,
+          baseUrl: validateLoopbackHttpUrl(cfg.url) ?? '',
+          wsUrl: validateLoopbackWsUrl(cfg.wsUrl) ?? '',
+          token: cfg.token ?? '',
         });
       }
     }
 
-    let token = '';
-    let baseUrl = '';
-    let wsUrl = '';
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      token =
-        params.get('token') ??
-        window.localStorage.getItem('kairos.desk.token') ??
-        '';
-      baseUrl =
-        params.get('api') ??
-        window.localStorage.getItem('kairos.desk.apiUrl') ??
-        '';
-      wsUrl =
-        params.get('ws') ??
-        window.localStorage.getItem('kairos.desk.wsUrl') ??
-        '';
-    }
-    return new DeskClient({ baseUrl, wsUrl, token });
+    return new DeskClient(envCfg);
   }
 
   updateCredentials(opts: DeskClientOptions): void {
     if (opts.baseUrl !== undefined) {
-      this.baseUrl = opts.baseUrl.replace(/\/+$/, '');
+      const trimmed = opts.baseUrl.trim();
+      if (!trimmed) {
+        this.baseUrl = '';
+      } else {
+        const validated = validateLoopbackHttpUrl(trimmed);
+        if (!validated) {
+          throw new Error(
+            'Invalid daemon URL: only loopback hosts (127.0.0.1, localhost, [::1]) are allowed',
+          );
+        }
+        this.baseUrl = validated;
+      }
     }
     if (opts.wsUrl !== undefined) {
-      this.wsUrl = opts.wsUrl;
+      const trimmed = opts.wsUrl.trim();
+      if (!trimmed) {
+        this.wsUrl = '';
+      } else {
+        const validated = validateLoopbackWsUrl(trimmed);
+        if (!validated) {
+          throw new Error(
+            'Invalid WebSocket URL: only loopback hosts (127.0.0.1, localhost, [::1]) are allowed',
+          );
+        }
+        this.wsUrl = validated;
+      }
     }
     if (opts.token !== undefined) {
       this.token = opts.token;
