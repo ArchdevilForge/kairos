@@ -3,6 +3,7 @@ import { Bookmark, Plus, Trash2 } from 'lucide-react';
 import { ModalShell } from './ModalShell';
 import { useI18n } from '../i18n';
 import type { TrainEventTone, TrainKeyEvent } from '../utils/trainEvents';
+import { classifyReviewKeyEvent, type LoadedBarWindow } from '../utils/eventNavigation';
 
 export interface KeyEventsPopoverProps {
   open: boolean;
@@ -12,6 +13,8 @@ export interface KeyEventsPopoverProps {
   showOnChart: boolean;
   onToggleShowOnChart: (next: boolean) => void;
   defaultTimeSec?: number;
+  /** Loaded candle window bounds in Review; when set, flags out-of-window & cross-symbol events. */
+  loadedWindow?: LoadedBarWindow | null;
   onAddEvent: (ev: TrainKeyEvent) => void;
   onDeleteEvent: (id: string) => void;
   onJumpEvent: (ev: TrainKeyEvent) => void;
@@ -50,6 +53,7 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
   showOnChart,
   onToggleShowOnChart,
   defaultTimeSec,
+  loadedWindow,
   onAddEvent,
   onDeleteEvent,
   onJumpEvent,
@@ -218,6 +222,10 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
                 : ev.tone === 'warn'
                   ? 'var(--state-warn)'
                   : 'var(--accent-info)';
+          const reviewClass =
+            loadedWindow !== undefined
+              ? classifyReviewKeyEvent(ev, activeSymbol, loadedWindow)
+              : null;
           return (
             <div
               key={ev.id}
@@ -253,6 +261,30 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
                   >
                     {ev.builtin ? t('train.eventsBuiltinBadge') : t('train.eventsCustomBadge')}
                   </span>
+                  {reviewClass?.isOutOfWindow ? (
+                    <span
+                      className="rounded px-1 py-0.5 text-[9px] font-medium"
+                      style={{
+                        backgroundColor: 'var(--state-warn-soft)',
+                        color: 'var(--state-warn)',
+                      }}
+                      title={t('review.events.loadWindowTooltip')}
+                    >
+                      {t('review.events.outOfWindowBadge')}
+                    </span>
+                  ) : null}
+                  {reviewClass?.isCrossSymbol ? (
+                    <span
+                      className="rounded px-1 py-0.5 text-[9px] font-medium"
+                      style={{
+                        backgroundColor: 'var(--accent-info-soft)',
+                        color: 'var(--accent-info)',
+                      }}
+                      title={t('review.events.loadWindowTooltip')}
+                    >
+                      {t('review.events.crossSymbolBadge')}
+                    </span>
+                  ) : null}
                 </div>
                 {ev.note ? (
                   <div className="leading-snug" style={{ color: 'var(--text-secondary)' }}>
@@ -264,11 +296,22 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
                 <button
                   type="button"
                   onClick={() => onJumpEvent(ev)}
+                  title={
+                    reviewClass?.needsOnDemandFetch
+                      ? t('review.events.loadWindowTooltip')
+                      : undefined
+                  }
                   className="kairos-press rounded border px-2 py-0.5 text-[10px] font-medium"
                   style={{
-                    backgroundColor: 'var(--bg-elevated)',
-                    borderColor: 'var(--border-hairline)',
-                    color: 'var(--accent-info)',
+                    backgroundColor: reviewClass?.needsOnDemandFetch
+                      ? 'var(--state-warn-soft)'
+                      : 'var(--bg-elevated)',
+                    borderColor: reviewClass?.needsOnDemandFetch
+                      ? 'var(--state-warn)'
+                      : 'var(--border-hairline)',
+                    color: reviewClass?.needsOnDemandFetch
+                      ? 'var(--state-warn)'
+                      : 'var(--accent-info)',
                   }}
                 >
                   {t('train.eventsJump')}

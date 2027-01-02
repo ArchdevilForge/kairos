@@ -199,6 +199,11 @@ export const watchZh = {
   'watch.screener.tagActive': '高活跃',
   'watch.screener.starAddAria': '将 {symbol} 加入自选',
   'watch.screener.starRemoveAria': '将 {symbol} 移出自选',
+
+  'watch.historical.badge': '历史回溯',
+  'watch.historical.returnToLive': '返回实时',
+  'watch.historical.closeAria': '退出历史回溯并返回实时行情',
+  'watch.historical.unavailable': '该历史节点暂无可用 K 线数据',
 } as const;
 
 export const watchEn: Record<keyof typeof watchZh, string> = {
@@ -402,4 +407,9 @@ export const watchEn: Record<keyof typeof watchZh, string> = {
   'watch.screener.tagActive': 'Active',
   'watch.screener.starAddAria': 'Pin {symbol} to watchlist',
   'watch.screener.starRemoveAria': 'Remove {symbol} from watchlist',
+
+  'watch.historical.badge': 'Historical',
+  'watch.historical.returnToLive': 'Return to live',
+  'watch.historical.closeAria': 'Close historical inspection and return to live',
+  'watch.historical.unavailable': 'Historical candles unavailable for this event',
 };

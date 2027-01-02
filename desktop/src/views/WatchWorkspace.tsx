@@ -4,6 +4,7 @@ import {
   Activity,
   Bookmark,
   ChevronDown,
+  ChevronsRight,
   Columns2,
   Grid2x2,
   GripHorizontal,
@@ -22,6 +23,7 @@ import KairosChart, {
   type ChartPriceLineSpec,
   type ChartTimeAnnotation,
   type ChartTraderDelivery,
+  type ChartVisibleRangeRequest,
 } from '../chart/KairosChart';
 import { syncChartGroup, type SyncChartHandle } from '../chart/syncCharts';
 import { KeyEventsPopover } from '../components/KeyEventsPopover';
@@ -274,7 +276,7 @@ interface ChartSliceState {
   loading: boolean;
   loadingMore?: boolean;
   error: string | null;
-  errorKey?: 'watch.error.loadBars' | 'watch.error.loadCompareBars' | null;
+  errorKey?: 'watch.error.loadBars' | 'watch.error.loadCompareBars' | 'watch.historical.unavailable' | null;
 }
 
 const EMPTY_SLICE: ChartSliceState = {
@@ -1224,8 +1226,16 @@ export function WatchWorkspace({
       return true;
     }
   });
-  const [watchVisibleRange, setWatchVisibleRange] = useState<{ from: Time; to: Time } | null>(null);
+  const [watchVisibleRange, setWatchVisibleRange] = useState<ChartVisibleRangeRequest | null>(null);
   const [pinnedWatchEvent, setPinnedWatchEvent] = useState<TrainKeyEvent | null>(null);
+  const [historicalInspection, setHistoricalInspection] = useState<{
+    event: TrainKeyEvent;
+    symbol: string;
+    tf: Timeframe;
+    priorLayout: 'single' | 'split' | 'multiTf' | 'multiSym' | null;
+  } | null>(null);
+  const historicalInspectionRef = useRef(historicalInspection);
+  historicalInspectionRef.current = historicalInspection;
 
   useEffect(() => {
     const syncEvents = () => setCustomEvents(loadCustomTrainEvents());
@@ -1246,7 +1256,18 @@ export function WatchWorkspace({
   }, [showEventContext]);
 
   useEffect(() => {
+    const pendingJump = pendingJumpRef.current;
+    if (
+      pendingJump &&
+      sameSymbol(pendingJump.symbol, activeSymbol) &&
+      pendingJump.tf === activeTf
+    ) {
+      return;
+    }
     setPinnedWatchEvent(null);
+    setHistoricalInspection(null);
+    historicalInspectionRef.current = null;
+    setWatchVisibleRange(null);
   }, [activeSymbol, activeTf]);
   const multiHandlesRef = useRef<Map<number, SyncChartHandle>>(new Map());
   const multiSyncCallbacksRef = useRef<Map<number, (handle: SyncChartHandle | null) => void>>(
@@ -1311,6 +1332,10 @@ export function WatchWorkspace({
       pendingJump.tf === activeTf
     ) {
       pendingJumpRef.current = null;
+      return;
+    }
+    const activeHist = historicalInspectionRef.current;
+    if (activeHist && sameSymbol(activeHist.symbol, activeSymbol) && activeHist.tf === activeTf) {
       return;
     }
     let cancelled = false;
@@ -1926,6 +1951,7 @@ export function WatchWorkspace({
       setter: SliceUpdater,
       isCurrent: () => boolean,
       limit = 800,
+      writeCache = true,
     ) => {
       const key = `${sym}|${tf}`;
       let guard = getGuard();
@@ -1951,13 +1977,15 @@ export function WatchWorkspace({
           const prevCached = getCachedSlice(sym, tf);
           setter((prev) => {
             const nextBars = older.length > 0 ? mergeBarsAscending(older, prev.bars) : prev.bars;
-            setCachedSlice(sym, tf, {
-              bars: nextBars,
-              marketCycle: prev.marketCycle,
-              symbolCycle: prev.symbolCycle,
-              fullLoaded: prevCached?.fullLoaded || nextBars.length >= FULL_BARS_THRESHOLD,
-              updatedAt: prevCached?.updatedAt,
-            });
+            if (writeCache) {
+              setCachedSlice(sym, tf, {
+                bars: nextBars,
+                marketCycle: prev.marketCycle,
+                symbolCycle: prev.symbolCycle,
+                fullLoaded: prevCached?.fullLoaded || nextBars.length >= FULL_BARS_THRESHOLD,
+                updatedAt: prevCached?.updatedAt,
+              });
+            }
             return {
               ...prev,
               bars: nextBars,
@@ -1993,6 +2021,8 @@ export function WatchWorkspace({
           !paneRef.current.multiTfMode &&
           sameSymbol(paneRef.current.activeSymbol, activeSymbol) &&
           paneRef.current.activeTf === activeTf,
+        800,
+        !historicalInspectionRef.current,
       );
     },
     [loadOlderWithGuard, activeSymbol, activeTf, updatePrimarySlice],
@@ -2171,6 +2201,7 @@ export function WatchWorkspace({
     const compareTfSec = TIMEFRAME_SECONDS[compareTf] ?? 300;
     const isPrimaryCurrent = () =>
       !paneRef.current.multiTfMode &&
+      !historicalInspectionRef.current &&
       sameSymbol(paneRef.current.activeSymbol, activeSymbol) &&
       paneRef.current.activeTf === activeTf;
     const isCompareCurrent = () =>
@@ -2269,7 +2300,9 @@ export function WatchWorkspace({
           return;
         }
         if (sameSymbol(evt.symbol, activeSymbol) && evt.tf === activeTf) {
-          applyBarsUpdate(activeSymbol, updatePrimarySlice);
+          if (!historicalInspectionRef.current) {
+            applyBarsUpdate(activeSymbol, updatePrimarySlice);
+          }
         }
         if (splitMode && sameSymbol(evt.symbol, compareSymbol) && evt.tf === compareTf) {
           applyBarsUpdate(compareSymbol, updateCompareSlice);
@@ -2292,15 +2325,35 @@ export function WatchWorkspace({
         return;
       }
       if (sameSymbol(evt.symbol, activeSymbol) && evt.tf === activeTf) {
-        applyWsKline(
-          activeSymbol,
-          activeTf,
-          primaryTfSec,
-          primaryLastTimeRef.current,
-          evt.bar,
-          updatePrimarySlice,
-          isPrimaryCurrent,
-        );
+        if (historicalInspectionRef.current) {
+          // Keep background live cache fresh without mutating the frozen historical slice.
+          const prevCached = getCachedSlice(activeSymbol, activeTf);
+          if (prevCached && prevCached.bars.length > 0) {
+            const cachedLastTime = prevCached.bars[prevCached.bars.length - 1]?.time ?? 0;
+            if (cachedLastTime > 0 && evt.bar.time - cachedLastTime <= primaryTfSec * 1.5) {
+              const nextCachedBars = upsertBar(prevCached.bars, evt.bar, primaryTfSec, false);
+              if (nextCachedBars !== prevCached.bars) {
+                setCachedSlice(activeSymbol, activeTf, {
+                  bars: nextCachedBars,
+                  marketCycle: prevCached.marketCycle,
+                  symbolCycle: prevCached.symbolCycle,
+                  fullLoaded: prevCached.fullLoaded || nextCachedBars.length >= FULL_BARS_THRESHOLD,
+                  updatedAt: prevCached.updatedAt,
+                });
+              }
+            }
+          }
+        } else {
+          applyWsKline(
+            activeSymbol,
+            activeTf,
+            primaryTfSec,
+            primaryLastTimeRef.current,
+            evt.bar,
+            updatePrimarySlice,
+            isPrimaryCurrent,
+          );
+        }
       }
       if (splitMode && sameSymbol(evt.symbol, compareSymbol) && evt.tf === compareTf) {
         applyWsKline(
@@ -2330,8 +2383,10 @@ export function WatchWorkspace({
         }
         return;
       }
-      gapFallbackAnchorRef.current.delete(`${activeSymbol}|${activeTf}`);
-      refreshLatestFor(activeSymbol, activeTf, updatePrimarySlice, isPrimaryCurrent, true);
+      if (!historicalInspectionRef.current) {
+        gapFallbackAnchorRef.current.delete(`${activeSymbol}|${activeTf}`);
+        refreshLatestFor(activeSymbol, activeTf, updatePrimarySlice, isPrimaryCurrent, true);
+      }
       if (splitMode && compareSymbol) {
         gapFallbackAnchorRef.current.delete(`${compareSymbol}|${compareTf}`);
         refreshLatestFor(compareSymbol, compareTf, updateCompareSlice, isCompareCurrent, true);
@@ -2352,7 +2407,11 @@ export function WatchWorkspace({
         }
         return;
       }
-      if (primaryLastTimeRef.current > 0 && nowSec - primaryLastTimeRef.current >= primaryTfSec) {
+      if (
+        !historicalInspectionRef.current &&
+        primaryLastTimeRef.current > 0 &&
+        nowSec - primaryLastTimeRef.current >= primaryTfSec
+      ) {
         gapFallbackAnchorRef.current.delete(`${activeSymbol}|${activeTf}`);
         refreshLatestFor(activeSymbol, activeTf, updatePrimarySlice, isPrimaryCurrent);
       }
@@ -2484,16 +2543,19 @@ export function WatchWorkspace({
       }
       return;
     }
-    refreshLatestFor(
-      p.activeSymbol,
-      p.activeTf,
-      updatePrimarySlice,
-      () =>
-        !paneRef.current.multiTfMode &&
-        sameSymbol(paneRef.current.activeSymbol, p.activeSymbol) &&
-        paneRef.current.activeTf === p.activeTf,
-      true,
-    );
+    if (!historicalInspectionRef.current) {
+      refreshLatestFor(
+        p.activeSymbol,
+        p.activeTf,
+        updatePrimarySlice,
+        () =>
+          !paneRef.current.multiTfMode &&
+          !historicalInspectionRef.current &&
+          sameSymbol(paneRef.current.activeSymbol, p.activeSymbol) &&
+          paneRef.current.activeTf === p.activeTf,
+        true,
+      );
+    }
     if (p.splitMode && p.compareSymbol) {
       refreshLatestFor(
         p.compareSymbol,
@@ -2865,6 +2927,7 @@ export function WatchWorkspace({
   }, [activeSymbol, allKeyEvents, showEventContext]);
 
   const watchActiveContextEvent = useMemo<TrainKeyEvent | null>(() => {
+    if (historicalInspection) return historicalInspection.event;
     if (!showEventContext) return null;
     if (pinnedWatchEvent) return pinnedWatchEvent;
     const latestTs =
@@ -2880,7 +2943,7 @@ export function WatchWorkspace({
           latestTs - ev.time <= 14 * 86400,
       ) ?? null
     );
-  }, [activeSymbol, allKeyEvents, pinnedWatchEvent, primarySlice.bars, showEventContext]);
+  }, [activeSymbol, allKeyEvents, historicalInspection, pinnedWatchEvent, primarySlice.bars, showEventContext]);
 
   const handleAddWatchEvent = useCallback((ev: TrainKeyEvent) => {
     setCustomEvents((prev) => {
@@ -2898,21 +2961,110 @@ export function WatchWorkspace({
     });
   }, []);
 
+  const handleReturnToLive = useCallback(() => {
+    // Invalidate any in-flight historical event fetch.
+    jumpGuardRef.current.begin();
+    const priorLayout = historicalInspectionRef.current?.priorLayout ?? null;
+    pendingJumpRef.current = null;
+    historicalInspectionRef.current = null;
+    setHistoricalInspection(null);
+    setPinnedWatchEvent(null);
+    setWatchVisibleRange(null);
+
+    if (priorLayout === 'multiSym') {
+      setMultiSymbolMode(true);
+      if (splitMode) onToggleSplit();
+      if (multiTfMode) onToggleMultiTf();
+      return;
+    }
+    if (priorLayout === 'multiTf') {
+      setMultiSymbolMode(false);
+      if (splitMode) onToggleSplit();
+      if (!multiTfMode) onToggleMultiTf();
+      return;
+    }
+
+    const cached = getCachedSlice(activeSymbol, activeTf);
+    if (cached && cached.bars.length > 0) {
+      updatePrimarySlice((prev) => ({
+        ...prev,
+        bars: cached.bars,
+        marketCycle: cached.marketCycle,
+        symbolCycle: cached.symbolCycle,
+        loading: false,
+        loadingMore: false,
+        error: null,
+        errorKey: null,
+      }));
+    } else {
+      updatePrimarySlice(() => ({ ...EMPTY_SLICE, loading: true }));
+    }
+    gapFallbackAnchorRef.current.delete(`${activeSymbol}|${activeTf}`);
+    refreshLatestFor(
+      activeSymbol,
+      activeTf,
+      updatePrimarySlice,
+      () =>
+        !paneRef.current.multiTfMode &&
+        !historicalInspectionRef.current &&
+        sameSymbol(paneRef.current.activeSymbol, activeSymbol) &&
+        paneRef.current.activeTf === activeTf,
+      true,
+    );
+  }, [
+    activeSymbol,
+    activeTf,
+    getCachedSlice,
+    multiTfMode,
+    onToggleMultiTf,
+    onToggleSplit,
+    refreshLatestFor,
+    splitMode,
+    updatePrimarySlice,
+  ]);
+
   const handleJumpWatchEvent = useCallback(
     async (ev: TrainKeyEvent) => {
       const token = jumpGuardRef.current.begin();
-      setEventsPanelOpen(false);
-      setShowEventContext(true);
-      setPinnedWatchEvent(ev);
+      const prevPriorLayout = historicalInspectionRef.current?.priorLayout ?? null;
+      const priorLayout: 'single' | 'split' | 'multiTf' | 'multiSym' | null = multiSymbolMode
+        ? 'multiSym'
+        : multiTfMode
+          ? 'multiTf'
+          : prevPriorLayout;
+      const wasMultiTf = multiTfMode;
+      const wasMultiSym = multiSymbolMode;
+
       const targetSym = ev.symbol || activeSymbol;
       const tfSec = TIMEFRAME_SECONDS[activeTf] ?? 300;
       const switchedSymbol = !sameSymbol(targetSym, activeSymbol);
-      if (switchedSymbol) {
+
+      const nextHist = {
+        event: ev,
+        symbol: targetSym,
+        tf: activeTf,
+        priorLayout,
+      };
+      historicalInspectionRef.current = nextHist;
+      setHistoricalInspection(nextHist);
+      setEventsPanelOpen(false);
+      setShowEventContext(true);
+      setPinnedWatchEvent(ev);
+
+      if (switchedSymbol || wasMultiTf) {
         pendingJumpRef.current = { symbol: targetSym, tf: activeTf };
-        // Clear previous symbol's bars immediately so targetSym never shows old candles.
-        updatePrimarySlice(() => ({ ...EMPTY_SLICE, loading: true }));
+      }
+      if (wasMultiSym) {
+        setMultiSymbolMode(false);
+      }
+      if (wasMultiTf) {
+        onToggleMultiTf();
+      }
+      updatePrimarySlice(() => ({ ...EMPTY_SLICE, loading: true }));
+      if (switchedSymbol) {
         onSelectSymbol(targetSym);
       }
+
       try {
         const res = await client.getMarketBars({
           symbol: targetSym,
@@ -2923,38 +3075,52 @@ export function WatchWorkspace({
         if (!token.isCurrent()) return;
         const bars = res.bars ?? [];
         if (bars.length > 0) {
+          primaryHistoryRef.current = {
+            key: `${targetSym}|${activeTf}`,
+            inFlight: false,
+            exhausted: false,
+          };
           updatePrimarySlice((prev) => ({
             ...prev,
             bars,
             loading: false,
+            loadingMore: false,
             error: null,
             errorKey: null,
           }));
           setWatchVisibleRange({
             from: (ev.time - tfSec * 80) as Time,
             to: (ev.time + tfSec * 80) as Time,
+            requestKey: `hist|${ev.id}|${targetSym}|${activeTf}|${Date.now()}`,
           });
-        } else if (switchedSymbol) {
+        } else {
           updatePrimarySlice(() => ({
             ...EMPTY_SLICE,
             loading: false,
             error: null,
-            errorKey: 'watch.error.loadBars',
+            errorKey: 'watch.historical.unavailable',
           }));
         }
       } catch (err) {
         if (!token.isCurrent()) return;
-        if (switchedSymbol) {
-          updatePrimarySlice(() => ({
-            ...EMPTY_SLICE,
-            loading: false,
-            error: err instanceof Error ? err.message : null,
-            errorKey: err instanceof Error ? null : 'watch.error.loadBars',
-          }));
-        }
+        updatePrimarySlice(() => ({
+          ...EMPTY_SLICE,
+          loading: false,
+          error: err instanceof Error ? err.message : null,
+          errorKey: err instanceof Error ? null : 'watch.error.loadBars',
+        }));
       }
     },
-    [activeSymbol, activeTf, client, onSelectSymbol, updatePrimarySlice],
+    [
+      activeSymbol,
+      activeTf,
+      client,
+      multiSymbolMode,
+      multiTfMode,
+      onSelectSymbol,
+      onToggleMultiTf,
+      updatePrimarySlice,
+    ],
   );
 
   // Live trader delivery markers & open position price lines for Watch
@@ -3037,6 +3203,12 @@ export function WatchWorkspace({
 
   const setLayoutMode = useCallback(
     (next: 'single' | 'split' | 'multiTf' | 'multiSym') => {
+      if ((next === 'multiSym' || next === 'multiTf') && historicalInspectionRef.current) {
+        historicalInspectionRef.current = null;
+        setHistoricalInspection(null);
+        setPinnedWatchEvent(null);
+        setWatchVisibleRange(null);
+      }
       if (next === 'multiSym') {
         setMultiSymbolMode(true);
         if (splitMode) onToggleSplit();
@@ -3715,46 +3887,96 @@ export function WatchWorkspace({
         />
         {watchActiveContextEvent ? (
           <div
-            className="kairos-animate-view flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1 text-[11px]"
-            style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-hairline)' }}
+            data-testid="watch-event-banner"
+            className="kairos-animate-view flex h-9 shrink-0 items-center justify-between gap-3 border-b px-3 text-[11px]"
+            style={
+              historicalInspection
+                ? {
+                    backgroundColor: 'var(--state-warn-soft)',
+                    borderColor: 'var(--state-warn)',
+                  }
+                : {
+                    backgroundColor: 'var(--bg-elevated)',
+                    borderColor: 'var(--border-hairline)',
+                  }
+            }
           >
-            <div className="flex min-w-0 items-center gap-2">
+            <div className="flex min-w-0 items-center gap-2.5">
+              {historicalInspection ? (
+                <span
+                  className="inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold"
+                  style={{
+                    backgroundColor: 'var(--state-warn-soft)',
+                    borderColor: 'var(--state-warn)',
+                    color: 'var(--state-warn)',
+                  }}
+                >
+                  {t('watch.historical.badge')}
+                </span>
+              ) : (
+                <span
+                  className="inline-block h-2 w-2 shrink-0 rounded-full"
+                  style={{
+                    backgroundColor:
+                      watchActiveContextEvent.tone === 'bear'
+                        ? 'var(--candle-bear)'
+                        : watchActiveContextEvent.tone === 'bull'
+                          ? 'var(--candle-bull)'
+                          : watchActiveContextEvent.tone === 'warn'
+                            ? 'var(--state-warn)'
+                            : 'var(--accent-info)',
+                  }}
+                />
+              )}
               <span
-                className="inline-block h-2 w-2 shrink-0 rounded-full"
-                style={{
-                  backgroundColor:
-                    watchActiveContextEvent.tone === 'bear'
-                      ? 'var(--candle-bear)'
-                      : watchActiveContextEvent.tone === 'bull'
-                        ? 'var(--candle-bull)'
-                        : watchActiveContextEvent.tone === 'warn'
-                          ? 'var(--state-warn)'
-                          : 'var(--accent-info)',
-                }}
-              />
-              <span className="shrink-0 font-mono text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                className="shrink-0 font-mono text-[11px] tabular-nums"
+                style={{ color: historicalInspection ? 'var(--state-warn)' : 'var(--text-muted)' }}
+              >
                 {fmtDateTimeSec(watchActiveContextEvent.time)}
               </span>
-              <span className="shrink-0 font-semibold" style={{ color: 'var(--text-primary)' }}>
+              <span className="shrink-0 text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
                 {watchActiveContextEvent.title}
               </span>
               {watchActiveContextEvent.note ? (
-                <span className="truncate text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                <span className="truncate text-[11px]" style={{ color: 'var(--text-secondary)' }}>
                   {watchActiveContextEvent.note}
                 </span>
               ) : null}
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setPinnedWatchEvent(null);
-                setWatchVisibleRange(null);
-              }}
-              className="kairos-btn grid h-6 w-6 shrink-0 place-items-center rounded-[5px] border border-transparent"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              {historicalInspection ? (
+                <button
+                  type="button"
+                  data-testid="watch-return-to-live"
+                  onClick={handleReturnToLive}
+                  className="kairos-btn inline-flex items-center gap-1.5 rounded-[5px] border px-2.5 py-1 text-[11px] font-medium"
+                  style={{
+                    backgroundColor: 'var(--state-warn-soft)',
+                    borderColor: 'var(--state-warn)',
+                    color: 'var(--state-warn)',
+                  }}
+                >
+                  <ChevronsRight className="h-3 w-3" />
+                  <span>{t('watch.historical.returnToLive')}</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                aria-label={historicalInspection ? t('watch.historical.closeAria') : undefined}
+                onClick={() => {
+                  if (historicalInspection) {
+                    handleReturnToLive();
+                  } else {
+                    setPinnedWatchEvent(null);
+                    setWatchVisibleRange(null);
+                  }
+                }}
+                className="kairos-btn grid h-6 w-6 shrink-0 place-items-center rounded-[5px] border border-transparent"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         ) : null}
 
@@ -3971,7 +4193,7 @@ export function WatchWorkspace({
                 loading={primarySlice.loading}
                 loadingMore={Boolean(primarySlice.loadingMore)}
                 error={primaryError}
-                followLatest={!watchVisibleRange}
+                followLatest={!watchVisibleRange && !historicalInspection}
                 onLoadMoreHistory={loadMorePrimary}
                 onUserDrawing={handleUserDrawing}
                 onUpdateDrawing={handleUpdateDrawing}
@@ -4091,7 +4313,7 @@ export function WatchWorkspace({
             loading={primarySlice.loading}
             loadingMore={Boolean(primarySlice.loadingMore)}
             error={primaryError}
-            followLatest={!watchVisibleRange}
+            followLatest={!watchVisibleRange && !historicalInspection}
             onLoadMoreHistory={loadMorePrimary}
             onUserDrawing={handleUserDrawing}
             onUpdateDrawing={handleUpdateDrawing}
