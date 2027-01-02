@@ -246,7 +246,7 @@ func TestExportAndVerifyContractFixtures(t *testing.T) {
 			Status:       "closed",
 		},
 	})
-	_ = store.UpsertTradeFills(ctx, []cache.TradeFill{
+	_ = store.UpsertTradeFillsForExchange(ctx, "bybit", []cache.TradeFill{
 		{
 			Exchange:        "bybit",
 			FillID:          "fill-contract-1",

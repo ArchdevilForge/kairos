@@ -57,6 +57,48 @@ var enrichPulse = func(p *Pipeline, evt types.AnomalyEvent) {
 // Pipeline
 // ────────────────────────────────────────────────────────────────
 
+// telegramChannel abstracts Telegram delivery for Pipeline (test seam).
+type telegramChannel interface {
+	IsConfigured() bool
+	SendEvent(ctx context.Context, event types.AlertEvent) error
+	SendText(ctx context.Context, text string) error
+}
+
+// alertChannel abstracts optional mirror delivery channels such as DingTalk.
+type alertChannel interface {
+	IsConfigured() bool
+	SendEvent(ctx context.Context, event types.AlertEvent) error
+}
+
+const (
+	defaultDeliveryWorkers    = 4
+	defaultDeliveryQueueSize  = 256
+	defaultPriorityQueueSize  = 32
+	defaultChannelSendTimeout = 10 * time.Second
+)
+
+// deliveryQueue decouples eventAggregator from bounded delivery workers with a
+// dedicated high-priority lane for operational and market_stress alerts.
+type deliveryQueue struct {
+	high    chan types.AnomalyEvent
+	normal  chan types.AnomalyEvent
+	dropped atomic.Int64
+}
+
+func newDeliveryQueue(normalSize int) *deliveryQueue {
+	if normalSize <= 0 {
+		normalSize = defaultDeliveryQueueSize
+	}
+	return &deliveryQueue{
+		high:   make(chan types.AnomalyEvent, defaultPriorityQueueSize),
+		normal: make(chan types.AnomalyEvent, normalSize),
+	}
+}
+
+func isHighPriorityDeliveryEvent(eventType string) bool {
+	return isOperationalEvent(eventType) || eventType == "market_stress"
+}
+
 // Pipeline orchestrates exchange WebSocket feeds → detectors → Delivery Channels.
 type Pipeline struct {
 	cfgMu sync.RWMutex
@@ -91,14 +133,12 @@ type Pipeline struct {
 	watchlistFn func(symbol string) bool
 
 	// Delivery channels (optional, independent).
-	tg       *notify.TelegramClient
-	dingTalk *notify.DingTalkClient
+	tg                 telegramChannel
+	dingTalk           alertChannel
+	channelSendTimeout time.Duration
 
 	// Blacklist
 	blacklist *utils.Blacklist
-
-	// Watch hints for scanner boosting (cross-runtime).
-	hints *storage.HintStore
 
 	// Market pulse event log (JSONL; works in shadow mode).
 	mpStore *storage.MarketPulseStore
@@ -110,8 +150,9 @@ type Pipeline struct {
 	oppCtx context.Context
 
 	// Independent Phase 3c opportunity notice layer (notice-journal.jsonl + Telegram).
-	noticeJournal *storage.NoticeJournal
-	notice        *notice.Service
+	noticeJournal     *storage.NoticeJournal
+	notice            *notice.Service
+	noticeCandleCache *candleCache
 
 	// Derived desktop SQLite cache (optional; attached when --desk-listen is enabled).
 	cacheStore *cache.Store
@@ -138,13 +179,16 @@ type Pipeline struct {
 	// ("symbol__event_type[__direction]") and commits on every attempt so a
 	// failing channel cannot be hammered. cooldownLast is per symbol and
 	// commits only after at least one channel delivered successfully, so a
-	// transient outage does not burn the long cooldown.
-	dedupMu      sync.Mutex
-	dedupLast    map[string]float64
-	cooldownLast map[string]float64
+	// transient outage does not burn the long cooldown. symbolInFlight and
+	// marketInFlight reserve capacity while concurrent workers run network I/O.
+	dedupMu        sync.Mutex
+	dedupLast      map[string]float64
+	cooldownLast   map[string]float64
+	symbolInFlight map[string]bool
 	// marketAlertTimes is the rolling 24h record of delivered market-wide
 	// alerts, used to enforce the attention budget.
 	marketAlertTimes []float64
+	marketInFlight   int
 
 	// Config-derived thresholds (cached from alertPolicy)
 	allowedEventTypes     map[string]bool // nil means all allowed
@@ -215,14 +259,18 @@ func NewPipeline(cfg *types.Config, tg *notify.TelegramClient) *Pipeline {
 		exchangeStates:        make(map[string]*exchangeState),
 		dedupLast:             make(map[string]float64),
 		cooldownLast:          make(map[string]float64),
+		symbolInFlight:        make(map[string]bool),
 		desktopAnomDedup:      make(map[string]float64),
 		marketCapByCoin:       make(map[string]float64),
 		marketCapEntries:      make(map[string]data.MarketCapEntry),
-		tg:                    tg,
 		blacklist:             utils.NewBlacklist(),
 		seasonFeed:            newSeasonFeed(log),
+		noticeCandleCache:     newCandleCache(defaultNoticeCandleCacheTTL),
 		dedupWindowSeconds:    5,
 		symbolCooldownSeconds: 1800,
+	}
+	if tg != nil {
+		p.tg = tg
 	}
 
 	dm := cfg.DataManager
@@ -265,13 +313,6 @@ func NewPipeline(cfg *types.Config, tg *notify.TelegramClient) *Pipeline {
 		p.minFundingRateChange = 0.0003
 	}
 
-	hints, err := storage.NewHintStore(cfg.Storage)
-	if err != nil {
-		log.Warn("hint store disabled", "error", err)
-	} else {
-		p.hints = hints
-	}
-
 	if cfg.MarketPulse.Enabled {
 		mpStore, err := storage.NewMarketPulseStore(cfg.Storage)
 		if err != nil {
@@ -310,11 +351,6 @@ func NewPipeline(cfg *types.Config, tg *notify.TelegramClient) *Pipeline {
 	}
 
 	p.initNoticeService()
-	if cfg.Notice.Enabled {
-		if nj, err := storage.NewNoticeJournal(cfg.Storage); err == nil {
-			p.noticeJournal = nj
-		}
-	}
 
 	return p
 }
@@ -491,10 +527,11 @@ func (p *Pipeline) Start(ctx context.Context) error {
 	}
 
 	// 5f. Event aggregator: merges all detector event channels into one,
-	// feeds resonance scorer, and sends alertable events to the delivery channel.
-	deliveryCh := make(chan types.AnomalyEvent, 128)
+	// feeds resonance scorer, and non-blockingly enqueues events into the
+	// prioritized delivery queue.
+	deliveryQ := newDeliveryQueue(p.deliveryQueueSize())
 	g.Go(func() error {
-		p.eventAggregator(gCtx, eventChs, deliveryCh)
+		p.eventAggregatorQueue(gCtx, eventChs, deliveryQ)
 		return nil
 	})
 
@@ -506,9 +543,10 @@ func (p *Pipeline) Start(ctx context.Context) error {
 		})
 	}
 
-	// 5h. Telegram deliverer: reads deliveryCh, applies dedup + alert policy, sends.
+	// 5h. Bounded delivery worker pool: consumes deliveryQ concurrently,
+	// applying dedup + alert policy + parallel channel fan-out.
 	g.Go(func() error {
-		p.telegramDeliverer(gCtx, deliveryCh)
+		p.runDeliveryPool(gCtx, deliveryQ)
 		return nil
 	})
 
@@ -579,7 +617,7 @@ func (p *Pipeline) Start(ctx context.Context) error {
 		p.inPlayScanner = scanner
 		p.watchlistMu.Unlock()
 		g.Go(func() error {
-			p.inPlayLoop(gCtx, deliveryCh)
+			p.inPlayLoop(gCtx, deliveryQ)
 			return nil
 		})
 		p.log.Info("in_play scanner started",
@@ -605,10 +643,6 @@ func (p *Pipeline) Start(ctx context.Context) error {
 	}
 	if p.noticeJournal != nil {
 		p.seedSeenNotices()
-		g.Go(func() error {
-			p.desktopNoticeLoop(gCtx)
-			return nil
-		})
 	}
 
 	p.log.Info("pipeline started",
@@ -1333,12 +1367,110 @@ func (p *Pipeline) pollLiquidations(ctx context.Context) {
 
 // ── Event Aggregator ───────────────────────────────────────────
 
+func (p *Pipeline) deliveryWorkerCount() int {
+	if p != nil && p.cfg != nil && p.cfg.DataManager.DeliveryWorkers > 0 {
+		return p.cfg.DataManager.DeliveryWorkers
+	}
+	return defaultDeliveryWorkers
+}
+
+func (p *Pipeline) deliveryQueueSize() int {
+	if p != nil && p.cfg != nil && p.cfg.DataManager.DeliveryQueueSize > 0 {
+		return p.cfg.DataManager.DeliveryQueueSize
+	}
+	return defaultDeliveryQueueSize
+}
+
+func (p *Pipeline) deliveryChannelTimeout() time.Duration {
+	if p != nil && p.channelSendTimeout > 0 {
+		return p.channelSendTimeout
+	}
+	if p != nil && p.cfg != nil && p.cfg.DataManager.DeliveryTimeoutSeconds > 0 {
+		return time.Duration(p.cfg.DataManager.DeliveryTimeoutSeconds) * time.Second
+	}
+	return defaultChannelSendTimeout
+}
+
+func (p *Pipeline) enqueueDelivery(q *deliveryQueue, evt types.AnomalyEvent) bool {
+	if q == nil {
+		return false
+	}
+	if isHighPriorityDeliveryEvent(evt.EventType) {
+		select {
+		case q.high <- evt:
+			return true
+		default:
+		}
+		select {
+		case q.normal <- evt:
+			p.log.Warn("high-priority delivery queue full, fell back to normal queue",
+				"event", evt.EventType, "symbol", evt.Symbol)
+			return true
+		default:
+		}
+		// Evict one normal-priority item so operational/stress alerts are protected.
+		select {
+		case evicted := <-q.normal:
+			q.dropped.Add(1)
+			p.log.Warn("delivery queue full, evicted low-priority event for high-priority alert",
+				"evicted_event", evicted.EventType, "evicted_symbol", evicted.Symbol,
+				"priority_event", evt.EventType, "priority_symbol", evt.Symbol)
+		default:
+		}
+		select {
+		case q.high <- evt:
+			return true
+		case q.normal <- evt:
+			return true
+		default:
+			q.dropped.Add(1)
+			p.log.Warn("delivery queues saturated, dropping high-priority alert",
+				"event", evt.EventType, "symbol", evt.Symbol)
+			return false
+		}
+	}
+	select {
+	case q.normal <- evt:
+		return true
+	default:
+		q.dropped.Add(1)
+		p.log.Warn("delivery queue full, dropping event",
+			"event", evt.EventType, "symbol", evt.Symbol, "dropped_total", q.dropped.Load())
+		return false
+	}
+}
+
 // eventAggregator merges all detector event channels, feeds the resonance
-// scorer, and sends alertable events to the delivery channel.
+// scorer, and non-blockingly sends alertable events to deliveryCh.
 func (p *Pipeline) eventAggregator(
 	ctx context.Context,
 	eventChs []eventSource,
 	deliveryCh chan<- types.AnomalyEvent,
+) {
+	p.eventAggregatorWithEnqueue(ctx, eventChs, func(evt types.AnomalyEvent) {
+		select {
+		case deliveryCh <- evt:
+		default:
+			p.log.Warn("delivery channel full, dropping event",
+				"event", evt.EventType, "symbol", evt.Symbol)
+		}
+	})
+}
+
+func (p *Pipeline) eventAggregatorQueue(
+	ctx context.Context,
+	eventChs []eventSource,
+	q *deliveryQueue,
+) {
+	p.eventAggregatorWithEnqueue(ctx, eventChs, func(evt types.AnomalyEvent) {
+		p.enqueueDelivery(q, evt)
+	})
+}
+
+func (p *Pipeline) eventAggregatorWithEnqueue(
+	ctx context.Context,
+	eventChs []eventSource,
+	enqueue func(types.AnomalyEvent),
 ) {
 	// Merge all event channels using goroutines.
 	merged := p.mergeChannels(ctx, eventChs)
@@ -1398,12 +1530,8 @@ func (p *Pipeline) eventAggregator(
 				p.emitDesktopPulse()
 			}
 
-			// Send to delivery channel (dedup + policy applied downstream).
-			select {
-			case deliveryCh <- evt:
-			case <-ctx.Done():
-				return
-			}
+			// Non-blocking enqueue to delivery pool (dedup + policy applied downstream).
+			enqueue(evt)
 		}
 	}
 }
@@ -1455,7 +1583,7 @@ func isInPlayEvent(eventType string) bool {
 	return eventType == detector.EventTypeInPlayBreakout || eventType == detector.EventTypeInPlayWatch
 }
 
-func (p *Pipeline) inPlayLoop(ctx context.Context, deliveryCh chan<- types.AnomalyEvent) {
+func (p *Pipeline) inPlayLoop(ctx context.Context, deliveryQ *deliveryQueue) {
 	if p == nil || p.inPlayScanner == nil {
 		return
 	}
@@ -1491,11 +1619,7 @@ func (p *Pipeline) inPlayLoop(ctx context.Context, deliveryCh chan<- types.Anoma
 				continue
 			}
 			evt = annotateEvent(evt, ex.Name())
-			select {
-			case deliveryCh <- evt:
-			case <-ctx.Done():
-				return
-			}
+			p.enqueueDelivery(deliveryQ, evt)
 		}
 	}
 
@@ -1590,36 +1714,58 @@ func (p *Pipeline) resonanceDeliverer(ctx context.Context) {
 
 // SetDingTalk attaches an optional DingTalk Delivery Channel (mirror fan-out).
 func (p *Pipeline) SetDingTalk(d *notify.DingTalkClient) {
-	p.dingTalk = d
+	if d != nil {
+		p.dingTalk = d
+	} else {
+		p.dingTalk = nil
+	}
 }
 
 func (p *Pipeline) hasDeliveryChannel() bool {
 	return (p.tg != nil && p.tg.IsConfigured()) || (p.dingTalk != nil && p.dingTalk.IsConfigured())
 }
 
-// sendToChannels fans out one AlertEvent to every configured channel.
-// Failures are independent; returns true if any channel succeeded.
+// sendToChannels fans out one AlertEvent concurrently to every configured channel
+// with bounded per-channel timeouts. Failures are independent; returns true if
+// any channel succeeded.
 func (p *Pipeline) sendToChannels(ctx context.Context, alert types.AlertEvent) bool {
-	anyOK := false
+	var (
+		wg      sync.WaitGroup
+		anyOK   atomic.Bool
+		timeout = p.deliveryChannelTimeout()
+	)
 	if p.tg != nil && p.tg.IsConfigured() {
-		if err := p.tg.SendEvent(ctx, alert); err != nil {
-			p.log.Warn("telegram send failed", "symbol", alert.Symbol, "event", alert.Event, "error", err)
-		} else {
-			anyOK = true
-			p.log.Info("telegram sent", "symbol", alert.Symbol, "event", alert.Event,
-				"severity", alert.Severity, "change_pct", alert.ChangePct)
-		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			chCtx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			if err := p.tg.SendEvent(chCtx, alert); err != nil {
+				p.log.Warn("telegram send failed", "symbol", alert.Symbol, "event", alert.Event, "error", err)
+			} else {
+				anyOK.Store(true)
+				p.log.Info("telegram sent", "symbol", alert.Symbol, "event", alert.Event,
+					"severity", alert.Severity, "change_pct", alert.ChangePct)
+			}
+		}()
 	}
 	if p.dingTalk != nil && p.dingTalk.IsConfigured() {
-		if err := p.dingTalk.SendEvent(ctx, alert); err != nil {
-			p.log.Warn("dingtalk send failed", "symbol", alert.Symbol, "event", alert.Event, "error", err)
-		} else {
-			anyOK = true
-			p.log.Info("dingtalk sent", "symbol", alert.Symbol, "event", alert.Event,
-				"severity", alert.Severity)
-		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			chCtx, cancel := context.WithTimeout(ctx, timeout)
+			defer cancel()
+			if err := p.dingTalk.SendEvent(chCtx, alert); err != nil {
+				p.log.Warn("dingtalk send failed", "symbol", alert.Symbol, "event", alert.Event, "error", err)
+			} else {
+				anyOK.Store(true)
+				p.log.Info("dingtalk sent", "symbol", alert.Symbol, "event", alert.Event,
+					"severity", alert.Severity)
+			}
+		}()
 	}
-	return anyOK
+	wg.Wait()
+	return anyOK.Load()
 }
 
 // sendResonanceAlert converts a ResonanceEvent into a normal AnomalyEvent and
@@ -1669,14 +1815,45 @@ func (p *Pipeline) sendResonanceAlert(ctx context.Context, re detector.Resonance
 
 // ── Alert Deliverer ────────────────────────────────────────────
 
-// telegramDeliverer reads from the delivery channel, applies dedup + alert
-// policy, and fans out qualifying events to Delivery Channels.
-func (p *Pipeline) telegramDeliverer(ctx context.Context, deliveryCh <-chan types.AnomalyEvent) {
+// runDeliveryPool starts a bounded pool of workers draining deliveryQ with
+// priority given to operational and market_stress alerts.
+func (p *Pipeline) runDeliveryPool(ctx context.Context, q *deliveryQueue) {
+	if q == nil {
+		return
+	}
+	workers := p.deliveryWorkerCount()
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer wg.Done()
+			p.deliveryWorker(ctx, q)
+		}()
+	}
+	wg.Wait()
+}
+
+func (p *Pipeline) deliveryWorker(ctx context.Context, q *deliveryQueue) {
 	for {
+		select {
+		case evt, ok := <-q.high:
+			if !ok {
+				return
+			}
+			p.deliverEvent(ctx, evt)
+			continue
+		default:
+		}
+
 		select {
 		case <-ctx.Done():
 			return
-		case evt, ok := <-deliveryCh:
+		case evt, ok := <-q.high:
+			if !ok {
+				return
+			}
+			p.deliverEvent(ctx, evt)
+		case evt, ok := <-q.normal:
 			if !ok {
 				return
 			}
@@ -1685,20 +1862,43 @@ func (p *Pipeline) telegramDeliverer(ctx context.Context, deliveryCh <-chan type
 	}
 }
 
+// telegramDeliverer reads from the delivery channel using a bounded worker pool,
+// applies dedup + alert policy, and fans out qualifying events to Delivery Channels.
+func (p *Pipeline) telegramDeliverer(ctx context.Context, deliveryCh <-chan types.AnomalyEvent) {
+	workers := p.deliveryWorkerCount()
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case evt, ok := <-deliveryCh:
+					if !ok {
+						return
+					}
+					p.deliverEvent(ctx, evt)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}
+
 func (p *Pipeline) deliverEvent(ctx context.Context, evt types.AnomalyEvent) {
 	if isInPlayEvent(evt.EventType) {
 		// Scheme B in_play signals are strictly desktop-only (never Telegram/DingTalk).
 		p.maybeRecordDesktopAnomaly(evt)
 		if evt.EventType == detector.EventTypeInPlayBreakout && p.notice != nil && p.shouldDeliverNotice(evt) {
 			p.deliverNotice(ctx, evt)
-			p.emitNewNotices()
 		}
 		return
 	}
 	p.maybeRecordDesktopAnomaly(evt)
 	if p.notice != nil && p.shouldDeliverNotice(evt) {
 		p.deliverNotice(ctx, evt)
-		p.emitNewNotices()
 	}
 	if !p.hasDeliveryChannel() {
 		return
@@ -1746,12 +1946,9 @@ func (p *Pipeline) deliverEvent(ctx context.Context, evt types.AnomalyEvent) {
 	// Market-level events skip the symbol cooldown entirely: MarketPulse has
 	// its own direction/state-aware cooldowns, and an up-impulse must not
 	// silence a legitimate down-impulse minutes later.
+	// In-flight reservations prevent concurrent workers from overshooting
+	// per-symbol cooldown or the market attention budget during network I/O.
 	market := isMarketPulseEvent(evt.EventType)
-	if market && !p.marketBudgetAllows(evt, float64(time.Now().Unix())) {
-		p.log.Info("alert gated", "reason", "attention_budget",
-			"event", evt.EventType, "quota", p.cfg.MarketPulse.MaxAlertsPerDay)
-		return
-	}
 	dedupKey := fmt.Sprintf("%s__%s", evt.Symbol, evt.EventType)
 	if market {
 		if dir, ok := evt.Data["direction"].(string); ok && dir != "" {
@@ -1759,50 +1956,64 @@ func (p *Pipeline) deliverEvent(ctx context.Context, evt types.AnomalyEvent) {
 		}
 	}
 	now := float64(time.Now().Unix())
+	quota := p.cfg.MarketPulse.MaxAlertsPerDay
+	trackMarketBudget := market && quota > 0 && evt.EventType != "market_stress"
 
+	var reservedMarket, reservedSymbol bool
 	p.dedupMu.Lock()
+	if trackMarketBudget && !p.marketBudgetAllowsLocked(now, quota) {
+		p.dedupMu.Unlock()
+		p.log.Info("alert gated", "reason", "attention_budget",
+			"event", evt.EventType, "quota", quota)
+		return
+	}
 	if now-p.dedupLast[dedupKey] < p.dedupWindowSeconds {
 		p.dedupMu.Unlock()
 		p.log.Info("alert gated", "reason", "dedup", "symbol", evt.Symbol, "event", evt.EventType)
 		return
 	}
-	if !market && now-p.cooldownLast[evt.Symbol] < p.symbolCooldownSeconds {
+	if !market && (p.symbolInFlight[evt.Symbol] || now-p.cooldownLast[evt.Symbol] < p.symbolCooldownSeconds) {
 		p.dedupMu.Unlock()
 		p.log.Info("alert gated", "reason", "cooldown", "symbol", evt.Symbol, "event", evt.EventType)
 		return
 	}
 	p.dedupLast[dedupKey] = now
+	if trackMarketBudget {
+		p.marketInFlight++
+		reservedMarket = true
+	} else if !market {
+		if p.symbolInFlight == nil {
+			p.symbolInFlight = make(map[string]bool)
+		}
+		p.symbolInFlight[evt.Symbol] = true
+		reservedSymbol = true
+	}
 	p.dedupMu.Unlock()
 
 	alert := p.buildAlert(evt)
 
+	sent := false
 	select {
 	case <-ctx.Done():
 	default:
-		if p.sendToChannels(ctx, alert) {
-			p.dedupMu.Lock()
-			if market {
-				p.marketAlertTimes = append(p.marketAlertTimes, now)
-			} else {
-				p.cooldownLast[evt.Symbol] = now
-			}
-			p.dedupMu.Unlock()
-			p.recordWatchHint(evt.Symbol, evt.EventType, evt.Exchange)
+		sent = p.sendToChannels(ctx, alert)
+	}
+
+	p.dedupMu.Lock()
+	if sent {
+		if market {
+			p.marketAlertTimes = append(p.marketAlertTimes, now)
+		} else {
+			p.cooldownLast[evt.Symbol] = now
 		}
 	}
-}
-
-func (p *Pipeline) recordWatchHint(symbol, eventType, exchange string) {
-	if p.hints == nil || symbol == "" {
-		return
+	if reservedMarket {
+		p.marketInFlight--
 	}
-	// MARKET is not a tradeable symbol for scanner boost.
-	if symbol == "MARKET" || isMarketPulseEvent(eventType) {
-		return
+	if reservedSymbol {
+		delete(p.symbolInFlight, evt.Symbol)
 	}
-	if err := p.hints.Record(symbol, eventType, exchange); err != nil {
-		p.log.Warn("watch hint record failed", "symbol", symbol, "error", err)
-	}
+	p.dedupMu.Unlock()
 }
 
 func isMarketPulseEvent(eventType string) bool {
@@ -1851,6 +2062,10 @@ func (p *Pipeline) marketBudgetAllows(evt types.AnomalyEvent, now float64) bool 
 	}
 	p.dedupMu.Lock()
 	defer p.dedupMu.Unlock()
+	return p.marketBudgetAllowsLocked(now, quota)
+}
+
+func (p *Pipeline) marketBudgetAllowsLocked(now float64, quota int) bool {
 	cutoff := now - 86400
 	kept := p.marketAlertTimes[:0]
 	for _, t := range p.marketAlertTimes {
@@ -1859,7 +2074,7 @@ func (p *Pipeline) marketBudgetAllows(evt types.AnomalyEvent, now float64) bool 
 		}
 	}
 	p.marketAlertTimes = kept
-	return len(kept) < quota
+	return len(kept)+p.marketInFlight < quota
 }
 
 // passesMarketEventPolicy applies severity allow-list only — no liquidity weight.
@@ -2763,17 +2978,28 @@ func (p *Pipeline) emitNewNotices() {
 	}
 }
 
-func (p *Pipeline) desktopNoticeLoop(ctx context.Context) {
-	ticker := time.NewTicker(10 * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			p.emitNewNotices()
-		}
+func (p *Pipeline) emitNotice(n types.Notice) {
+	if p == nil {
+		return
 	}
+	obs := p.getDesktopObserver()
+	if obs == nil || obs.OnNotice == nil {
+		return
+	}
+	p.seenNoticeMu.Lock()
+	if p.seenNoticeIDs == nil {
+		p.seenNoticeIDs = make(map[string]struct{})
+	}
+	if _, seen := p.seenNoticeIDs[n.NoticeID]; seen {
+		p.seenNoticeMu.Unlock()
+		return
+	}
+	p.seenNoticeIDs[n.NoticeID] = struct{}{}
+	p.seenNoticeMu.Unlock()
+	if n.DeliveryStatus == types.NoticeStatusSuppressed {
+		return
+	}
+	obs.OnNotice(n)
 }
 
 // CatchUpAndBackfill backfills REST kline gaps in desktop-cache.db, refreshes the
