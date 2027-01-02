@@ -39,6 +39,20 @@ var (
 	findKairosRootFn = computeKairosRoot
 )
 
+// fetchCoinGlassViaPython calls scripts/coinglass_fetch.py (ArchdevilForge coinglass-decrypt)
+// and decodes the unwrapped JSON payload into an untyped value.
+func fetchCoinGlassViaPython(ctx context.Context, path string, params map[string]string, timeout time.Duration) (any, error) {
+	raw, err := fetchCoinGlassViaPythonRaw(ctx, path, params, timeout)
+	if err != nil {
+		return nil, err
+	}
+	var payload any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil, fmt.Errorf("coinglass python json: %w", err)
+	}
+	return payload, nil
+}
+
 // fetchCoinGlassViaPythonRaw calls scripts/coinglass_fetch.py (ArchdevilForge coinglass-decrypt)
 // and returns the unwrapped JSON payload.
 func fetchCoinGlassViaPythonRaw(ctx context.Context, path string, params map[string]string, timeout time.Duration) (json.RawMessage, error) {
@@ -72,7 +86,7 @@ func fetchCoinGlassViaPythonRaw(ctx context.Context, path string, params map[str
 	paramStr := encodeCoinGlassParams(params)
 	cmd := exec.CommandContext(reqCtx, python, script, "--path", path, "--params", paramStr, "--timeout", fmt.Sprintf("%d", timeoutSecs))
 	cmd.WaitDelay = 200 * time.Millisecond
-	cmd.Env = append(os.Environ(), envCoinGlassDecrypt+"="+decryptRoot)
+	cmd.Env = buildCoinGlassPythonEnv(decryptRoot)
 
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -92,14 +106,37 @@ func fetchCoinGlassViaPythonRaw(ctx context.Context, path string, params map[str
 	return unwrapped, nil
 }
 
+var coinGlassPythonEnvAllowlist = []string{
+	"PATH",
+	"HOME",
+	"TMPDIR",
+	"HTTP_PROXY",
+	"HTTPS_PROXY",
+	"NO_PROXY",
+	"http_proxy",
+	"https_proxy",
+	"no_proxy",
+	"SSL_CERT_FILE",
+	"SSL_CERT_DIR",
+}
+
+func buildCoinGlassPythonEnv(decryptRoot string) []string {
+	env := make([]string, 0, len(coinGlassPythonEnvAllowlist)+1)
+	for _, key := range coinGlassPythonEnvAllowlist {
+		if val, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+val)
+		}
+	}
+	env = append(env, envCoinGlassDecrypt+"="+decryptRoot)
+	return env
+}
+
 func coinGlassUsePython() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(envCoinGlassUsePy))) {
-	case "0", "false", "no", "off":
-		return false
 	case "1", "true", "yes", "on":
 		return true
 	default:
-		return resolveCoinGlassDecryptRoot() != ""
+		return false
 	}
 }
 
