@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   BellOff,
@@ -36,6 +36,7 @@ import {
 } from '../utils/doctrine';
 import { THEME_OPTIONS, type ThemeId } from '../utils/themes';
 import { SegmentedControl, type SegmentedOption } from './SegmentedControl';
+import { FormFieldMessage, useFormFieldA11y } from './FormFieldError';
 
 export interface SettingsModalProps {
   open: boolean;
@@ -81,9 +82,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [section, setSection] = useState<'display' | 'market' | 'account' | 'prefs' | 'appearance' | 'network'>('display');
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [invalidFields, setInvalidFields] = useState<{
+    apiKey?: boolean;
+    apiSecret?: boolean;
+    apiPassphrase?: boolean;
+  }>({});
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
+  const apiKeyInputRef = useRef<HTMLInputElement | null>(null);
+  const apiSecretInputRef = useRef<HTMLInputElement | null>(null);
+  const apiPassphraseInputRef = useRef<HTMLInputElement | null>(null);
+  const formAlertId = useId();
+
+  const apiKeyA11y = useFormFieldA11y({
+    invalid: Boolean(invalidFields.apiKey),
+    describedBy: [errorMsg && invalidFields.apiKey ? formAlertId : undefined],
+  });
+  const apiSecretA11y = useFormFieldA11y({
+    invalid: Boolean(invalidFields.apiSecret),
+    describedBy: [errorMsg && invalidFields.apiSecret ? formAlertId : undefined],
+  });
+  const apiPassphraseA11y = useFormFieldA11y({
+    invalid: Boolean(invalidFields.apiPassphrase),
+    describedBy: [errorMsg && invalidFields.apiPassphrase ? formAlertId : undefined],
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -128,6 +151,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setApiPassphrase('');
     setShowSecret(false);
     setErrorMsg(null);
+    setInvalidFields({});
     setSuccessMsg(null);
   }, [
     open,
@@ -168,21 +192,43 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setApiPassphrase('');
     setShowSecret(false);
     setErrorMsg(null);
+    setInvalidFields({});
     setSuccessMsg(null);
   };
 
   const handleApiKeyChange = (value: string) => {
     setErrorMsg(null);
+    setInvalidFields((prev) => (prev.apiKey ? { ...prev, apiKey: false } : prev));
     setSuccessMsg(null);
     if (accountExchange !== 'okx' && apiSecret === '') {
       const parts = value.trim().split(/\s+/);
       if (parts.length === 2 && parts[0].length >= 16 && parts[1].length >= 16) {
         setApiKey(parts[0]);
         setApiSecret(parts[1]);
+        setInvalidFields({});
         return;
       }
     }
     setApiKey(value);
+  };
+
+  const focusFirstInvalidCredential = (nextInvalid: {
+    apiKey?: boolean;
+    apiSecret?: boolean;
+    apiPassphrase?: boolean;
+  }) => {
+    if (section !== 'account') {
+      setSection('account');
+    }
+    requestAnimationFrame(() => {
+      if (nextInvalid.apiKey) {
+        apiKeyInputRef.current?.focus();
+      } else if (nextInvalid.apiSecret) {
+        apiSecretInputRef.current?.focus();
+      } else if (nextInvalid.apiPassphrase) {
+        apiPassphraseInputRef.current?.focus();
+      }
+    });
   };
 
   const buildSettingsRequest = (): UpdateSettingsRequest | null => {
@@ -195,13 +241,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
     if (accountExchange === 'okx') {
       if (!acctConfigured && (hasKey || hasSecret || hasPass) && !(hasKey && hasSecret && hasPass)) {
+        const nextInvalid = {
+          apiKey: !hasKey,
+          apiSecret: !hasSecret,
+          apiPassphrase: !hasPass,
+        };
+        setInvalidFields(nextInvalid);
         setErrorMsg(t('settings.err.okxCredsRequired'));
+        focusFirstInvalidCredential(nextInvalid);
         return null;
       }
     } else if (!acctConfigured && hasKey !== hasSecret) {
+      const nextInvalid = {
+        apiKey: !hasKey,
+        apiSecret: !hasSecret,
+      };
+      setInvalidFields(nextInvalid);
       setErrorMsg(t('settings.err.keySecretRequired'));
+      focusFirstInvalidCredential(nextInvalid);
       return null;
     }
+
+    setInvalidFields({});
 
     const req: UpdateSettingsRequest = {
       timezone: timezone.trim() || 'Asia/Shanghai',
@@ -425,6 +486,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </>
       }
     >
+      {successMsg ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="kairos-animate-view tabular-nums mb-4 rounded-[7px] px-3 py-2 text-[12px]"
+          style={{
+            backgroundColor: 'var(--candle-bull-soft)',
+            color: 'var(--pnl-pos)',
+          }}
+        >
+          {successMsg}
+        </div>
+      ) : null}
+
+      <FormFieldMessage
+        id={formAlertId}
+        variant="banner"
+        tone="error"
+        live="alert"
+        className="kairos-animate-view mb-4 rounded-[7px] text-[12px]"
+      >
+        {errorMsg}
+      </FormFieldMessage>
+
       {section === 'display' ? (
         <div>
           <div
@@ -658,6 +743,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
 
             <input
+              ref={apiKeyInputRef}
               type="text"
               value={apiKey}
               onChange={(e) => handleApiKeyChange(e.target.value)}
@@ -667,29 +753,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   : t('settings.apiKeyPlaceholder', { envPrefix })
               }
               autoComplete="off"
+              {...apiKeyA11y.inputProps}
               className="tabular-nums w-full rounded-[7px] border px-3 py-2 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-hairline)',
+                borderColor: invalidFields.apiKey ? 'var(--candle-bear)' : 'var(--border-hairline)',
                 color: 'var(--text-primary)',
               }}
             />
 
             <div className="relative">
               <input
+                ref={apiSecretInputRef}
                 type={showSecret ? 'text' : 'password'}
                 value={apiSecret}
                 onChange={(e) => {
                   setErrorMsg(null);
+                  setInvalidFields((prev) => (prev.apiSecret ? { ...prev, apiSecret: false } : prev));
                   setSuccessMsg(null);
                   setApiSecret(e.target.value);
                 }}
                 placeholder={t('settings.apiSecretPlaceholder', { envPrefix })}
                 autoComplete="new-password"
+                {...apiSecretA11y.inputProps}
                 className="tabular-nums w-full rounded-[7px] border py-2 pr-9 pl-3 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
                 style={{
                   backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-hairline)',
+                  borderColor: invalidFields.apiSecret ? 'var(--candle-bear)' : 'var(--border-hairline)',
                   color: 'var(--text-primary)',
                 }}
               />
@@ -710,19 +800,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {accountExchange === 'okx' ? (
               <input
+                ref={apiPassphraseInputRef}
                 type={showSecret ? 'text' : 'password'}
                 value={apiPassphrase}
                 onChange={(e) => {
                   setErrorMsg(null);
+                  setInvalidFields((prev) =>
+                    prev.apiPassphrase ? { ...prev, apiPassphrase: false } : prev,
+                  );
                   setSuccessMsg(null);
                   setApiPassphrase(e.target.value);
                 }}
                 placeholder={t('settings.apiPassphrasePlaceholder')}
                 autoComplete="new-password"
+                {...apiPassphraseA11y.inputProps}
                 className="tabular-nums w-full rounded-[7px] border px-3 py-2 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
                 style={{
                   backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-hairline)',
+                  borderColor: invalidFields.apiPassphrase ? 'var(--candle-bear)' : 'var(--border-hairline)',
                   color: 'var(--text-primary)',
                 }}
               />
@@ -926,30 +1021,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               color: 'var(--text-primary)',
             }}
           />
-        </div>
-      ) : null}
-
-      {successMsg ? (
-        <div
-          className="kairos-animate-view tabular-nums mt-4 rounded-[7px] px-3 py-2 text-[12px]"
-          style={{
-            backgroundColor: 'var(--candle-bull-soft)',
-            color: 'var(--pnl-pos)',
-          }}
-        >
-          {successMsg}
-        </div>
-      ) : null}
-
-      {errorMsg ? (
-        <div
-          className="kairos-animate-view mt-4 rounded-[7px] px-3 py-2 text-[12px]"
-          style={{
-            backgroundColor: 'var(--candle-bear-soft)',
-            color: 'var(--pnl-neg)',
-          }}
-        >
-          {errorMsg}
         </div>
       ) : null}
     </ModalShell>

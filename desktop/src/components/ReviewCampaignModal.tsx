@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Activity, BarChart3, Layers, ListOrdered, Play, TrendingUp } from 'lucide-react';
+import { FormFieldMessage, useFormFieldA11y } from './FormFieldError';
 import { ModalShell } from './ModalShell';
 import { useI18n } from '../i18n';
 import type { Bar, TraderDelivery } from '../types/kairos';
@@ -76,6 +77,18 @@ export function ReviewCampaignModal({
   const [tab, setTab] = useState<ModalTab>('density');
   const [sort, setSort] = useState<CampaignSort>('time');
   const [densitySort, setDensitySort] = useState<DensitySort>('dense');
+  const [startCapText, setStartCapText] = useState(() => String(startCapital));
+  const [startCapInvalid, setStartCapInvalid] = useState(false);
+
+  useEffect(() => {
+    setStartCapText(String(startCapital));
+    setStartCapInvalid(false);
+  }, [startCapital, open]);
+
+  const startCapA11y = useFormFieldA11y({
+    invalid: startCapInvalid,
+    describedBy: [],
+  });
 
   const sortedCampaigns = useMemo(() => {
     const copy = [...campaigns];
@@ -172,15 +185,30 @@ export function ReviewCampaignModal({
             <input
               type="number"
               min={10}
-              value={startCapital}
+              value={startCapText}
+              aria-invalid={startCapInvalid || undefined}
+              aria-describedby={startCapInvalid ? startCapA11y.errorId : undefined}
               onChange={(e) => {
-                const v = Number(e.target.value);
-                if (Number.isFinite(v) && v >= 10) onChangeStartCapital(v);
+                const raw = e.target.value;
+                setStartCapText(raw);
+                const v = Number(raw);
+                if (raw.trim() !== '' && Number.isFinite(v) && v >= 10) {
+                  setStartCapInvalid(false);
+                  onChangeStartCapital(v);
+                } else {
+                  setStartCapInvalid(true);
+                }
+              }}
+              onBlur={() => {
+                if (startCapInvalid) {
+                  setStartCapText(String(startCapital));
+                  setStartCapInvalid(false);
+                }
               }}
               className="w-[68px] rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] tabular-nums outline-none"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-hairline)',
+                borderColor: startCapInvalid ? 'var(--candle-bear)' : 'var(--border-hairline)',
                 color: 'var(--text-primary)',
               }}
             />
@@ -188,6 +216,18 @@ export function ReviewCampaignModal({
         </>
       }
       subHeader={
+        <>
+        {startCapInvalid ? (
+          <FormFieldMessage
+            id={startCapA11y.errorId}
+            variant="banner"
+            tone="error"
+            live="alert"
+            className="mx-4 mt-2 rounded-[5px] px-2.5 py-1 text-[10.5px]"
+          >
+            {t('review.camp.startCapErr')}
+          </FormFieldMessage>
+        ) : null}
         <div
           className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5 text-[11px]"
           style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
@@ -275,6 +315,7 @@ export function ReviewCampaignModal({
             </div>
           ) : null}
         </div>
+        </>
       }
     >
           {tab === 'density' ? (

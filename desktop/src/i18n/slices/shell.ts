@@ -8,11 +8,15 @@ export const shellZh = {
   'app.connectRetry': '连接并重试',
   'app.daemonWarning': '守护进程告警：{message}',
   'app.retry': '重试',
-  'app.err.unreachable': '无法连接到 kairosd API',
+  'app.err.unreachable': '无法连接到 kairosd API，请确认守护进程已启动并检查地址与 Token 后重试',
   'app.err.invalidLoopbackUrl': '守护进程地址仅允许本地回环地址（127.0.0.1、localhost 或 [::1]）',
-  'app.err.initFailed': '初始化失败',
+  'app.err.initFailed': '初始化失败，请检查守护进程地址和 Bearer Token 后重试',
   'app.err.syncFailed': '账户同步失败',
-  'app.err.timeout': '请求超时，请稍后重试',
+  'app.err.timeout': '请求超时，请检查守护进程状态或网络代理后重试',
+  'app.daemonConnectHint': '请核对守护进程地址（如 http://127.0.0.1:9530）和 Bearer Token 后重试。',
+
+  // Shared confirmation primitives
+  'confirm.cancelHint': '再次点击确认，按 Esc 取消',
 
   // TopStatusBar
   'top.workspaceSwitcherAria': '工作区切换',
@@ -134,8 +138,8 @@ export const shellZh = {
   'settings.saveAndSync': '保存并同步',
   'settings.syncSuccess': '同步成功',
   'settings.syncSuccessDetail': '同步成功：余额 ${balance} · 归集 {trades} 笔交易 / {fills} 笔成交',
-  'settings.err.keySecretRequired': '首次配置请同时填写 API Key 和 API Secret',
-  'settings.err.okxCredsRequired': '首次配置 OKX 只读账户须同时填写 API Key、Secret 和 Passphrase',
+  'settings.err.keySecretRequired': '首次配置请同时填写 API Key 和 API Secret，补全缺失项后再保存。',
+  'settings.err.okxCredsRequired': '首次配置 OKX 只读账户须同时填写 API Key、API Secret 和 Passphrase，请补全缺失项后再保存。',
   'settings.err.syncFailed': '账户同步失败',
   'settings.err.saveFailed': '保存设置失败',
 
@@ -211,6 +215,8 @@ export const shellZh = {
   'traders.emptySelected': '默认叠加榜单前 {count} 位交易员；可勾选或手动添加，也可清空后重选',
   'traders.selectAll': '全选',
   'traders.clearAll': '清空',
+  'traders.clearAllConfirm': '确认清空？',
+  'traders.clearAllConfirmAria': '确认清空所有已选交易员叠加，按 Esc 取消',
   'traders.removeTrader': '移除 {name}',
   'traders.hiddenRecords': '该交易员隐藏了实盘明细',
   'traders.filterSymbol': '仅当前币种',
@@ -234,11 +240,15 @@ export const shellEn: Record<keyof typeof shellZh, string> = {
   'app.connectRetry': 'Connect & Retry',
   'app.daemonWarning': 'Daemon warning: {message}',
   'app.retry': 'Retry',
-  'app.err.unreachable': 'Unable to reach kairosd API',
+  'app.err.unreachable': 'Unable to reach kairosd API. Verify kairosd is running, check the URL and Bearer token, then retry.',
   'app.err.invalidLoopbackUrl': 'Daemon URL must use a loopback host (127.0.0.1, localhost, or [::1])',
-  'app.err.initFailed': 'Initialization failed',
+  'app.err.initFailed': 'Initialization failed. Check the daemon URL and Bearer token, then retry.',
   'app.err.syncFailed': 'Account sync failed',
-  'app.err.timeout': 'Request timed out, please try again later',
+  'app.err.timeout': 'Request timed out. Check daemon status or network proxy, then try again.',
+  'app.daemonConnectHint': 'Check the daemon URL (e.g. http://127.0.0.1:9530) and Bearer token, then retry.',
+
+  // Shared confirmation primitives
+  'confirm.cancelHint': 'Press again to confirm, or press Escape to cancel',
 
   // TopStatusBar
   'top.workspaceSwitcherAria': 'Workspace switcher',
@@ -360,8 +370,8 @@ export const shellEn: Record<keyof typeof shellZh, string> = {
   'settings.saveAndSync': 'Save & Sync',
   'settings.syncSuccess': 'Sync succeeded',
   'settings.syncSuccessDetail': 'Synced: Balance ${balance} · {trades} trades / {fills} fills',
-  'settings.err.keySecretRequired': 'Please provide both API Key and API Secret for initial setup.',
-  'settings.err.okxCredsRequired': 'OKX read-only setup requires API Key, Secret, and Passphrase.',
+  'settings.err.keySecretRequired': 'Enter both API Key and API Secret for initial setup, then save again.',
+  'settings.err.okxCredsRequired': 'OKX read-only setup requires API Key, API Secret, and Passphrase. Fill in the missing field(s) and save again.',
   'settings.err.syncFailed': 'Account sync failed',
   'settings.err.saveFailed': 'Failed to save settings',
 
@@ -438,6 +448,8 @@ export const shellEn: Record<keyof typeof shellZh, string> = {
     'The top {count} leaderboard traders are overlaid by default; pick rows or add an ID, or clear and re-select',
   'traders.selectAll': 'Select All',
   'traders.clearAll': 'Clear',
+  'traders.clearAllConfirm': 'Confirm Clear?',
+  'traders.clearAllConfirmAria': 'Confirm clearing all selected trader overlays, or press Escape to cancel',
   'traders.removeTrader': 'Remove {name}',
   'traders.hiddenRecords': 'Trader disabled public position sharing',
   'traders.filterSymbol': 'Current Pair',
