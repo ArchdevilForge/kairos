@@ -46,9 +46,16 @@ func buildReadOnlyDSN(path string) string {
 
 // Open opens or creates the SQLite cache database at path with WAL mode enabled.
 func Open(path string) (*Store, error) {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, fmt.Errorf("cache mkdir %s: %w", dir, err)
+	if path != ":memory:" && !strings.Contains(path, "mode=memory") {
+		dir := filepath.Dir(path)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, fmt.Errorf("cache mkdir %s: %w", dir, err)
+		}
+		if dir != "." && dir != string(filepath.Separator) {
+			if err := os.Chmod(dir, 0o700); err != nil {
+				return nil, fmt.Errorf("cache chmod %s: %w", dir, err)
+			}
+		}
 	}
 	writeDB, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -1465,6 +1472,15 @@ func (s *Store) SetAccountMeta(ctx context.Context, key, value string) error {
 		INSERT INTO account_meta (key, value) VALUES (?, ?)
 		ON CONFLICT(key) DO UPDATE SET value = excluded.value
 	`, key, value)
+	return err
+}
+
+// DeleteAccountMeta removes a key from account_meta.
+func (s *Store) DeleteAccountMeta(ctx context.Context, key string) error {
+	if s == nil {
+		return nil
+	}
+	_, err := s.writeDB.ExecContext(ctx, `DELETE FROM account_meta WHERE key = ?`, key)
 	return err
 }
 

@@ -1,6 +1,7 @@
 package data
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -202,6 +203,70 @@ func TestFetchMarketCapRankEntries_FailurePaths(t *testing.T) {
 	cancel()
 	if _, err := FetchMarketCapRankEntries(ctx, time.Second); err == nil {
 		t.Fatal("expected cancelled error")
+	}
+}
+
+func TestFetchCoinGeckoMarketCapEntries_OversizedBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		chunk := bytes.Repeat([]byte(" "), 64*1024)
+		remaining := int(maxHTTPResponseBytes) + 1
+		for remaining > 0 {
+			n := len(chunk)
+			if remaining < n {
+				n = remaining
+			}
+			if _, err := w.Write(chunk[:n]); err != nil {
+				return
+			}
+			remaining -= n
+		}
+	}))
+	defer srv.Close()
+	withMockDefaultTransport(t, srv)
+
+	_, err := fetchCoinGeckoMarketCapEntries(context.Background(), 5*time.Second)
+	if err == nil {
+		t.Fatal("expected error for oversized CoinGecko response, got nil")
+	}
+	if !strings.Contains(err.Error(), "exceeds limit") {
+		t.Errorf("unexpected error message: %v", err)
+	}
+}
+
+func TestFetchCoinGeckoMarketCapEntries_RejectsUnsafeRedirects(t *testing.T) {
+	cases := []struct {
+		name     string
+		location string
+		wantSub  string
+	}{
+		{
+			name:     "cross-host redirect",
+			location: "https://evil.example.com/api/v3/coins/markets",
+			wantSub:  "cross-host redirect",
+		},
+		{
+			name:     "https to http downgrade",
+			location: "http://api.coingecko.com/api/v3/coins/markets",
+			wantSub:  "downgrade",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				http.Redirect(w, r, tc.location, http.StatusFound)
+			}))
+			defer srv.Close()
+			withMockDefaultTransport(t, srv)
+
+			_, err := fetchCoinGeckoMarketCapEntries(context.Background(), 5*time.Second)
+			if err == nil {
+				t.Fatalf("expected error for %s, got nil", tc.name)
+			}
+			if !strings.Contains(err.Error(), tc.wantSub) {
+				t.Errorf("unexpected error message: %v (want substring %q)", err, tc.wantSub)
+			}
+		})
 	}
 }
 

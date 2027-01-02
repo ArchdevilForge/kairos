@@ -1,4 +1,4 @@
-.PHONY: build vet test test-race lint fmt-check mod-check vuln check check-python check-all cover cover-check cross-check
+.PHONY: build vet test test-race lint fmt-check mod-check vuln check check-fast check-python check-all cover cover-check cross-check
 
 # 仍留在本仓的 Python: tools/research 研究查询与评测层。其它已回到独立仓。
 PYTHON_PROJECTS := tools/research
@@ -66,13 +66,15 @@ cover-check: cover
 	echo "internal coverage: $$pct% (min $(COVERAGE_MIN)%)"; \
 	awk -v p="$$pct" -v m="$(COVERAGE_MIN)" 'BEGIN { if (p+0 < m+0) { exit 1 } }'
 
-# 每个 Python 子项目: uv sync(含 dev 组) + pytest。CI 与本地共用。
+# 每个 Python 子项目: uv sync(含 dev 组) + ruff + pytest。CI 与本地共用。
 check-python:
 	@set -e; for d in $(PYTHON_PROJECTS); do \
 		echo "== $$d"; \
-		(cd $$d && uv sync --quiet && (uv run pytest -q || test $$? -eq 5)); \
+		(cd $$d && uv sync --quiet && uv run ruff check . && uv run ruff format --check . && uv run pytest -q); \
 	done
 
 check-all: check check-python
+
+check-fast: build vet fmt-check mod-check
 
 check: build vet fmt-check mod-check lint test-race

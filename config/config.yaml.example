@@ -137,12 +137,9 @@ exchanges:
 
 # databasePath anchors the storage directory. Sidecar JSONL next to it:
 #   market-pulse-events.jsonl / market-pulse-outcomes.jsonl /
-#   market-pulse-snapshots.jsonl (60s cross-section for lift_5m baselines) /
-#   watch hints.
+#   market-pulse-snapshots.jsonl (60s cross-section for lift_5m baselines).
 storage:
   databasePath: "~/.local/share/kairos/kairos.db"
-  watchHintRetentionHours: 24
-  watchHintScoreBoost: 0.5
 
 # MarketPulse: cross-sectional market state detector (primary product).
 # Defaults stay disabled; set enabled=true and shadowMode=false to send Telegram.
