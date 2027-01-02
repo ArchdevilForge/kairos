@@ -6,7 +6,9 @@ import {
   Tray,
   ipcMain,
   nativeImage,
+  net,
   powerMonitor,
+  protocol,
   session,
 } from 'electron';
 import { execFileSync, spawn } from 'node:child_process';
@@ -14,14 +16,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
+  APP_PROTOCOL_SCHEME,
   attachNavigationGuards,
+  buildContentSecurityPolicy,
+  configureSessionCsp,
   configureSessionPermissions,
   createTrustedUiTarget,
   isTrustedIpcEvent,
   isTrustedUiUrl,
-  validateNotifyPayload,
+  resolveAppAssetPath,
 } from './security.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -44,6 +49,19 @@ if (process.platform === 'linux') {
   app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
   app.commandLine.appendSwitch('enable-features', 'WaylandWindowDecorations');
 }
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: APP_PROTOCOL_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+]);
 
 let mainWindow = null;
 let tray = null;
@@ -230,12 +248,25 @@ function startDaemon() {
   const binPath = resolveKairosdBinary();
   const cfgPath = resolveConfigPath();
 
+  const spawnEnv = { ...process.env };
+  if (trustedUiTarget.mode === 'dev' && trustedUiTarget.origin) {
+    const existing = (spawnEnv.KAIROS_DESK_ALLOWED_ORIGINS || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!existing.includes(trustedUiTarget.origin)) {
+      existing.push(trustedUiTarget.origin);
+    }
+    spawnEnv.KAIROS_DESK_ALLOWED_ORIGINS = existing.join(',');
+  }
+
   return new Promise((resolve, reject) => {
     const proc = spawn(
       binPath,
       ['--desk-listen', '127.0.0.1:0', '--config', cfgPath],
       {
         cwd: REPO_ROOT,
+        env: spawnEnv,
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     );
@@ -334,11 +365,12 @@ function connectDaemonNotifications() {
   }
   if (wsClient || isQuitting) return;
 
-  const sep = deskConfig.wsUrl.includes('?') ? '&' : '?';
-  const url = `${deskConfig.wsUrl}${sep}token=${encodeURIComponent(deskConfig.token)}`;
-
   try {
-    const ws = new WebSocket(url);
+    const ws = new WebSocket(deskConfig.wsUrl, {
+      headers: {
+        Authorization: `Bearer ${deskConfig.token}`,
+      },
+    });
     wsClient = ws;
 
     ws.onopen = () => {
@@ -523,11 +555,7 @@ function createMainWindow() {
     }
   });
 
-  if (trustedUiTarget.mode === 'dev' && trustedUiTarget.url) {
-    mainWindow.loadURL(trustedUiTarget.url);
-  } else {
-    mainWindow.loadFile(trustedUiTarget.filePath);
-  }
+  mainWindow.loadURL(trustedUiTarget.url);
 }
 
 function createTray() {
@@ -624,18 +652,6 @@ ipcMain.handle('kairos:get-config', (event) => {
   }
   return deskConfig;
 });
-ipcMain.handle('kairos:sync-now', async (event) => {
-  if (!isTrustedIpcSender(event)) {
-    throw new Error('Untrusted IPC sender');
-  }
-  await callDaemon('/api/v1/account/sync', 'POST');
-});
-ipcMain.on('kairos:notify', (event, payload) => {
-  if (!isTrustedIpcSender(event)) return;
-  const validated = validateNotifyPayload(payload);
-  if (!validated) return;
-  showNotification(validated.id, validated.title, validated.body, validated.symbol);
-});
 ipcMain.on('kairos:set-zoom', (event, rawFactor) => {
   if (!isTrustedIpcSender(event)) return;
   const factor = Number(rawFactor);
@@ -658,6 +674,21 @@ if (!singleLock) {
 
   app.whenReady().then(async () => {
     configureSessionPermissions(session.defaultSession);
+    configureSessionCsp(session.defaultSession, trustedUiTarget);
+    session.defaultSession.protocol.handle(APP_PROTOCOL_SCHEME, async (request) => {
+      const filePath = resolveAppAssetPath(request.url, trustedUiTarget.distDir);
+      if (!filePath || !fs.existsSync(filePath)) {
+        return new Response('Not Found', { status: 404 });
+      }
+      const res = await net.fetch(pathToFileURL(filePath).href);
+      const headers = new Headers(res.headers);
+      headers.set('Content-Security-Policy', buildContentSecurityPolicy({ allowInlineScript: false }));
+      return new Response(res.body, {
+        status: res.status,
+        statusText: res.statusText,
+        headers,
+      });
+    });
 
     try {
       deskConfig = await startDaemon();

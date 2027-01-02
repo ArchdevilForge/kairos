@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Phase 3c Notice Offline Evaluation Skeleton (§3 B5).
 
 口径说明:
@@ -8,11 +7,12 @@
 - 严格样本门槛: 当任一组已结案样本数 < min_trades_per_arm (默认 30) 时，只输出客观计数，
   明确拒绝产出任何评估结论。
 """
+
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-import json
 from pathlib import Path
 from statistics import median
 from typing import Any
@@ -77,7 +77,9 @@ def _parse_iso_to_unix(val: Any) -> int:
         return 0
 
 
-def load_notice_journal(notice_journal_path: str | Path | None) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+def load_notice_journal(
+    notice_journal_path: str | Path | None,
+) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
     """Load last-write-wins notices and feedbacks from notice-journal.jsonl."""
     notices: dict[str, dict[str, Any]] = {}
     feedbacks: dict[str, dict[str, Any]] = {}
@@ -126,7 +128,9 @@ def _compute_realized_r(
     exit_px = float(decision.get("exit_price") or ticket.get("exit_price") or 0.0)
     one_r = abs(entry - stop)
     if entry <= 0 or one_r <= 0 or exit_px <= 0:
-        if (decision.get("exit_reason") or ticket.get("exit_reason")) == "PROTECTIVE_STOP" or decision.get("touched_preset_stop"):
+        if (
+            decision.get("exit_reason") or ticket.get("exit_reason")
+        ) == "PROTECTIVE_STOP" or decision.get("touched_preset_stop"):
             return -1.0
         return None
 
@@ -136,14 +140,20 @@ def _compute_realized_r(
     else:
         gross_r = (exit_px - entry) / one_r
 
-    funding_usd = float(decision.get("realized_funding_usd") or ticket.get("realized_funding_usd") or 0.0)
+    funding_usd = float(
+        decision.get("realized_funding_usd")
+        or ticket.get("realized_funding_usd")
+        or 0.0
+    )
     notional = float(rp.get("suggested_notional") or 0.0)
     one_r_usd = notional * (one_r / entry) if notional > 0 else 0.0
     funding_r = (funding_usd / one_r_usd) if one_r_usd > 0 else 0.0
     return gross_r - funding_r
 
 
-def load_closed_owner_trades(trading_journal_path: str | Path | None) -> list[ClosedOwnerTrade]:
+def load_closed_owner_trades(
+    trading_journal_path: str | Path | None,
+) -> list[ClosedOwnerTrade]:
     """Load closed owner-accepted trades from trading-journal.jsonl."""
     if not trading_journal_path:
         return []
@@ -235,7 +245,9 @@ def evaluate_notice_cohorts(
         elif status == "suppressed":
             summary.suppressed_notices += 1
             reason = str(ntc.get("suppress_reason") or "unspecified")
-            summary.suppressed_by_reason[reason] = summary.suppressed_by_reason.get(reason, 0) + 1
+            summary.suppressed_by_reason[reason] = (
+                summary.suppressed_by_reason.get(reason, 0) + 1
+            )
 
         fb = feedbacks.get(nid)
         if status in ("sent", "dry_run"):
@@ -267,7 +279,11 @@ def evaluate_notice_cohorts(
     max_lag_sec = int(max(0.0, link_window_hours) * 3600)
     for tr in trades:
         linked_nid = explicit_ticket_to_notice.get(tr.ticket_id)
-        if not linked_nid and tr.symbol in acted_notices_by_symbol and tr.created_at_sec > 0:
+        if (
+            not linked_nid
+            and tr.symbol in acted_notices_by_symbol
+            and tr.created_at_sec > 0
+        ):
             for n_ts, nid in reversed(acted_notices_by_symbol[tr.symbol]):
                 if 0 <= tr.created_at_sec - n_ts <= max_lag_sec:
                     linked_nid = nid
@@ -287,12 +303,16 @@ def _arm_stats_row(label: str, trades: list[ClosedOwnerTrade]) -> str:
     mean_r = sum(rs) / n
     med_r = median(rs)
     total_r = sum(rs)
-    stop_hits = sum(1 for t in trades if t.exit_reason == "PROTECTIVE_STOP" or t.realized_r <= -0.95)
+    stop_hits = sum(
+        1 for t in trades if t.exit_reason == "PROTECTIVE_STOP" or t.realized_r <= -0.95
+    )
     stop_rate = stop_hits / n * 100.0
     return f"| {label} | {n} | {mean_r:+.3f}R | {med_r:+.3f}R | {total_r:+.2f}R | {stop_rate:.1f}% |"
 
 
-def format_notice_eval_markdown(summary: NoticeEvalSummary, generated_date: str | None = None) -> str:
+def format_notice_eval_markdown(
+    summary: NoticeEvalSummary, generated_date: str | None = None
+) -> str:
     """Format offline Notice cohort summary; strictly count-only when sample is insufficient."""
     day = generated_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     sup_parts = [f"{k}={v}" for k, v in sorted(summary.suppressed_by_reason.items())]
