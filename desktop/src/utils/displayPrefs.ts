@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-export type UiScale = 0.9 | 1 | 1.1 | 1.15 | 1.25 | 1.35;
+export type UiScale = 0.9 | 1 | 1.1 | 1.15 | 1.25 | 1.35 | 1.5 | 1.75 | 2;
 export type ChartFontSize = 11 | 12 | 13 | 14;
 export type ModalScale = 'compact' | 'standard' | 'wide';
 
@@ -12,7 +12,7 @@ export interface DisplayPrefs {
   reducedMotion: boolean;
 }
 
-export const UI_SCALE_OPTIONS: readonly UiScale[] = [0.9, 1, 1.1, 1.15, 1.25, 1.35];
+export const UI_SCALE_OPTIONS: readonly UiScale[] = [0.9, 1, 1.1, 1.15, 1.25, 1.35, 1.5, 1.75, 2];
 export const CHART_FONT_SIZE_OPTIONS: readonly ChartFontSize[] = [11, 12, 13, 14];
 
 export const DEFAULT_DISPLAY_PREFS: DisplayPrefs = {

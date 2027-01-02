@@ -211,20 +211,20 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
 
   return (
     <header
-      className="flex h-[44px] shrink-0 items-center justify-between gap-2 border-b px-3 select-none sm:gap-4 sm:px-5"
+      className="flex min-h-[2.75rem] shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-3 py-1 select-none sm:gap-x-4 sm:px-5"
       style={{
         backgroundColor: 'var(--bg-canvas)',
         borderColor: 'var(--border-hairline)',
       }}
     >
       {/* Left: Brand + WS Link + Editorial Underline Tabs + Command Trigger */}
-      <div className="flex h-full min-w-0 items-center gap-2 sm:gap-4">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:gap-x-4">
         <div
           className="hidden items-center gap-2 pr-1 min-[440px]:flex sm:pr-2"
           title={wsConnected ? t('top.wsConnectedTitle') : t('top.wsDisconnectedTitle')}
         >
           <span
-            className="font-editorial text-[17px] font-medium tracking-[-0.02em]"
+            className="font-editorial text-title-md font-medium tracking-[-0.02em]"
             style={{ color: 'var(--text-primary)' }}
           >
             Kairos
@@ -234,7 +234,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
         <nav
           role="tablist"
           aria-label={t('top.workspaceSwitcherAria')}
-          className="flex h-full shrink-0 items-stretch gap-1 sm:gap-3"
+          className="flex flex-wrap items-stretch gap-x-1 gap-y-0.5 sm:gap-x-3"
         >
           {tabOptions.map((opt, idx) => {
             const active = opt.value === activeView;
@@ -250,7 +250,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
                 tabIndex={active ? 0 : -1}
                 onClick={() => onChangeView(opt.value)}
                 onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                className="relative inline-flex h-full shrink-0 items-center gap-1.5 px-1.5 text-[12px] whitespace-nowrap transition-colors duration-150 hover:text-[var(--text-primary)] sm:px-2"
+                className="relative inline-flex min-h-[2rem] items-center gap-1.5 px-1.5 py-1 text-xs transition-colors duration-150 hover:text-[var(--text-primary)] sm:px-2"
                 style={{
                   color: active ? 'var(--text-primary)' : 'var(--text-muted)',
                   fontWeight: active ? 600 : 400,
@@ -278,7 +278,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
         <button
           type="button"
           onClick={onOpenCommandPalette}
-          className="kairos-btn flex h-[27px] min-w-0 items-center gap-1.5 rounded-[5px] border border-transparent px-2 text-[12px]"
+          className="kairos-btn flex min-h-[1.6875rem] min-w-0 items-center gap-1.5 rounded-[5px] border border-transparent px-2 py-0.5 text-xs"
           style={{
             backgroundColor: 'transparent',
             color: 'var(--text-primary)',
@@ -289,7 +289,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
             className="hidden h-3 w-3 shrink-0 sm:inline-block"
             style={{ color: 'var(--text-muted)' }}
           />
-          <span className="tabular-nums truncate font-medium">
+          <span className="tabular-nums break-words font-medium">
             {cleanSymbol(activeSymbol)}
           </span>
           <kbd className="kairos-kbd hidden shrink-0 gap-0.5 sm:inline-flex">
@@ -301,7 +301,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
         <button
           type="button"
           onClick={onOpenSettings}
-          className="kairos-btn hidden h-[27px] shrink-0 items-center gap-1 rounded-[5px] border border-transparent px-1.5 font-mono text-[10px] font-medium uppercase tracking-wider sm:inline-flex"
+          className="kairos-btn hidden min-h-[1.6875rem] shrink-0 items-center gap-1 rounded-[5px] border border-transparent px-1.5 py-0.5 font-mono text-caption font-medium uppercase tracking-wider sm:inline-flex"
           style={{
             color: 'var(--text-muted)',
           }}
@@ -320,7 +320,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
         {/* Compact pulse badge for < md viewports when active or locked */}
         {alertPill.live ? (
           <div
-            className="flex shrink-0 items-center gap-1 rounded-[6px] px-2 py-0.5 text-[11px] font-medium tabular-nums md:hidden"
+            className="flex shrink-0 items-center gap-1 rounded-[6px] px-2 py-0.5 text-ui-xs font-medium tabular-nums md:hidden"
             style={{
               backgroundColor: alertPill.bg,
               color: alertPill.color,
@@ -343,7 +343,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
 
         {/* Full pulse capsule on md+ */}
         <div
-          className="hidden shrink-0 items-center gap-1.5 rounded-[6px] px-2.5 py-0.5 text-[11px] font-medium tabular-nums transition-colors duration-150 md:flex"
+          className="hidden shrink-0 items-center gap-1.5 rounded-[6px] px-2.5 py-0.5 text-ui-xs font-medium tabular-nums transition-colors duration-150 md:flex"
           style={{
             backgroundColor: alertPill.bg,
             color: alertPill.color,
@@ -379,7 +379,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
                   key={chip.symbol}
                   type="button"
                   onClick={() => onSelectSymbol?.(chip.symbol)}
-                  className="kairos-btn tabular-nums flex shrink-0 items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-[11px]"
+                  className="kairos-btn tabular-nums flex shrink-0 items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-ui-xs"
                   style={{
                     backgroundColor: isSelected ? 'var(--bg-elevated)' : 'var(--bg-canvas)',
                     borderColor: isSelected ? 'var(--accent-brand)' : 'var(--border-hairline)',
@@ -403,11 +403,11 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
       </div>
 
       {/* Right: Language, Shortcuts, Theme & Settings */}
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1">
         <button
           type="button"
           onClick={toggleLocale}
-          className="kairos-btn flex h-7 items-center gap-0.5 rounded-[5px] border border-transparent px-2 text-[11px] font-medium"
+          className="kairos-btn flex min-h-7 items-center gap-0.5 rounded-[5px] border border-transparent px-2 py-0.5 text-ui-xs font-medium"
           title={t('top.langToggleTitle')}
           aria-label={t('top.langToggleAria')}
         >

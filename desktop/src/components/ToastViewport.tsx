@@ -152,14 +152,14 @@ function ToastCard({
       />
       <div className="min-w-0 flex-1">
         <div
-          className="text-[12px] font-medium leading-snug"
+          className="text-xs font-medium leading-snug"
           style={{ color: 'var(--text-primary)' }}
         >
           {toast.title}
         </div>
         {toast.description ? (
           <div
-            className="mt-0.5 line-clamp-3 break-words text-[11px] leading-relaxed tabular-nums"
+            className="mt-0.5 line-clamp-3 break-words text-ui-xs leading-relaxed tabular-nums"
             style={{ color: 'var(--text-secondary)' }}
           >
             {toast.description}

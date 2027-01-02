@@ -14,6 +14,7 @@ const BANNED_ORDER_CTA_RE =
   /(?:\b(?:place[_\s-]?order|submit[_\s-]?order|auto[_\s-]?(?:order|trade)|execute[_\s-]?(?:order|trade)|market[_\s-]?(?:buy|sell)|buy[_\s-]?now|sell[_\s-]?now|one[_\s-]?click[_\s-]?(?:buy|sell|order))\b|自动下单|一键下单|市价买入|市价卖出|立即买入|立即卖出)/gi;
 const BANNED_BUTTON_BUY_SELL_RE =
   /<(?:button|a)\b[^>]*>\s*(?:buy|sell|place\s+order|submit\s+order|下单|买入|卖出)\s*<\/(?:button|a)>/gi;
+const BANNED_PIXEL_FONT_RE = /\btext-\[\d+(?:\.\d+)?px\]/g;
 
 const REQUIRED_TOKENS = [
   '--bg-canvas',
@@ -30,6 +31,8 @@ const REQUIRED_TOKENS = [
   '--state-warn',
   '[data-theme="light"]',
   '.tabular-nums',
+  '--text-ui-xs',
+  '--text-caption',
 ];
 
 function walkFiles(dir) {
@@ -87,9 +90,38 @@ function main() {
     violations.push(...collectMatches(file, content, BANNED_MASTER_RE));
     violations.push(...collectMatches(file, content, BANNED_ORDER_CTA_RE));
     violations.push(...collectMatches(file, content, BANNED_BUTTON_BUY_SELL_RE));
+    violations.push(...collectMatches(file, content, BANNED_PIXEL_FONT_RE));
 
     if (!file.endsWith('theme.css') && /\btabular-nums\b/.test(content)) {
       tabularUsageCount += 1;
+    }
+  }
+
+  // Guard against unguarded root overflow: hidden locks in theme.css (html/body/#root)
+  const rootBlockMatch = cssText.match(/html,\s*body,\s*#root\s*\{([^}]*)\}/s);
+  if (rootBlockMatch && /\boverflow\s*:\s*hidden\b/.test(rootBlockMatch[1])) {
+    violations.push(
+      'styles/theme.css -> unguarded root `overflow: hidden` lock in html, body, #root block',
+    );
+  }
+
+  // Guard against unguarded root overflow-hidden locks in App.tsx (<main> or root shell)
+  const appPath = path.resolve(SRC_DIR, 'App.tsx');
+  if (fs.existsSync(appPath)) {
+    const appText = fs.readFileSync(appPath, 'utf8');
+    const appLines = appText.split('\n');
+    for (let idx = 0; idx < appLines.length; idx += 1) {
+      const line = appLines[idx];
+      if (/<main\b[^>]*className="[^"]*(?<![:\w-])overflow-hidden\b/.test(line)) {
+        violations.push(
+          `App.tsx:${idx + 1} -> unguarded root overflow-hidden lock on <main>`,
+        );
+      }
+      if (/className="[^"]*\bh-full\b[^"]*(?<![:\w-])overflow-hidden\b/.test(line)) {
+        violations.push(
+          `App.tsx:${idx + 1} -> unguarded root h-full overflow-hidden shell lock`,
+        );
+      }
     }
   }
 

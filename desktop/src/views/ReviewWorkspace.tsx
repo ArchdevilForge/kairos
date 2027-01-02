@@ -2976,7 +2976,7 @@ export function ReviewWorkspace({
         <div
           role="group"
           aria-label={t('review.plotMode.all')}
-          className="flex shrink-0 items-center rounded-[5px] p-0.5 text-[11px]"
+          className="flex shrink-0 items-center rounded-[5px] p-0.5 text-ui-xs"
           style={{ backgroundColor: 'var(--bg-canvas)' }}
         >
           <button
@@ -3011,7 +3011,7 @@ export function ReviewWorkspace({
           type="button"
           onClick={() => setCampaignModalOpen(true)}
           aria-pressed={campaignModalOpen}
-          className="flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          className="flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-ui-sm font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           style={{
             backgroundColor: campaignModalOpen ? 'var(--bg-active)' : 'transparent',
             color: campaignModalOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -3051,7 +3051,7 @@ export function ReviewWorkspace({
 
       {syncingAccount ? (
         <span
-          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px]"
+          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-caption"
           style={{ color: 'var(--text-muted)' }}
         >
           <RefreshCw className="h-3 w-3 animate-spin" />
@@ -3069,7 +3069,7 @@ export function ReviewWorkspace({
     const sourceFallbackBadge = activeSourceInfo?.fallbackFrom && activeSourceInfo.source ? (
       <span
         title={t('review.tape.sourceFallbackTitle', { source: activeSourceInfo.source.toUpperCase() })}
-        className="inline-flex shrink-0 items-center whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[9.5px] font-medium"
+        className="inline-flex shrink-0 items-center whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-micro font-medium"
         style={{
           backgroundColor: 'var(--state-warn-soft)',
           color: 'var(--state-warn)',
@@ -3082,7 +3082,7 @@ export function ReviewWorkspace({
     const btcAnchorBadge = activeBtcAnchor ? (
       <span
         title={t('review.tape.btcAnchorTitle')}
-        className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[9.5px] tabular-nums lg:inline-flex"
+        className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-micro tabular-nums lg:inline-flex"
         style={{
           backgroundColor: 'var(--bg-elevated)',
           color: 'var(--text-secondary)',
@@ -3110,7 +3110,7 @@ export function ReviewWorkspace({
 
     const cacheBadge = activeLoadBadge ? (
       <span
-        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
+        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-caption tabular-nums"
         style={{
           backgroundColor: activeLoadBadge.fromCache
             ? 'var(--accent-info-soft)'
@@ -3132,7 +3132,7 @@ export function ReviewWorkspace({
         type="button"
         onClick={handleToggleHideFuture}
         aria-pressed={hideFuture}
-        className="kairos-btn flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 py-0.5 text-[11px] font-medium"
+        className="kairos-btn flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 py-0.5 text-ui-xs font-medium"
         style={{
           backgroundColor: hideFuture ? 'var(--accent-brand-soft)' : 'var(--bg-canvas)',
           borderColor: hideFuture ? 'var(--accent-brand)' : 'var(--border-hairline)',
@@ -3196,16 +3196,16 @@ export function ReviewWorkspace({
 
       return (
         <div
-          className="flex h-9 shrink-0 items-center justify-between gap-2 overflow-hidden border-b px-2.5 text-[11px]"
+          className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-2.5 py-1 text-ui-xs"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-hairline)',
           }}
         >
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden whitespace-nowrap font-mono tabular-nums">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1 font-mono tabular-nums">
             {expandRailBtn}
             <span
-              className="shrink-0 rounded px-1 py-0.5 text-[9px] font-semibold"
+              className="shrink-0 rounded px-1 py-0.5 text-2xs font-semibold"
               style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}
             >
               {sourceShort(
@@ -3215,7 +3215,7 @@ export function ReviewWorkspace({
               )}
             </span>
             <span
-              className="min-w-0 max-w-[100px] truncate font-sans font-medium"
+              className="min-w-0 break-words font-sans font-medium"
               style={{ color: 'var(--text-primary)' }}
             >
               {d.trader_name}
@@ -3225,7 +3225,7 @@ export function ReviewWorkspace({
               {cleanSymbol(d.symbol)}
             </span>
             <span
-              className="shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold"
+              className="shrink-0 rounded border px-1.5 py-0.5 text-caption font-semibold"
               style={{
                 backgroundColor: isShort ? 'var(--candle-bear-soft)' : 'var(--candle-bull-soft)',
                 borderColor: isShort
@@ -3240,7 +3240,7 @@ export function ReviewWorkspace({
               <>
                 <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>·</span>
                 <span
-                  className="shrink-0 text-[10.5px]"
+                  className="shrink-0 text-label"
                   style={{ color: 'var(--text-secondary)' }}
                   title={t('review.tape.marginSizeTooltip', {
                     notional: fmtUsdSizing(posSize.notionalUsd),
@@ -3279,7 +3279,7 @@ export function ReviewWorkspace({
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             {sourceFallbackBadge}
             {btcAnchorBadge}
             {cacheBadge}
@@ -3309,19 +3309,19 @@ export function ReviewWorkspace({
 
       return (
         <div
-          className="flex h-9 shrink-0 items-center justify-between gap-2 overflow-hidden border-b px-2.5 text-[11px]"
+          className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-2.5 py-1 text-ui-xs"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-hairline)',
           }}
         >
-          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap font-mono tabular-nums">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 font-mono tabular-nums">
             {expandRailBtn}
             <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
               {cleanSymbol(pos.symbol)}
             </span>
             <span
-              className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+              className="rounded px-1.5 py-0.5 text-caption font-semibold"
               style={{
                 backgroundColor: isShort ? 'var(--candle-bear-soft)' : 'var(--candle-bull-soft)',
                 color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
@@ -3385,19 +3385,19 @@ export function ReviewWorkspace({
 
       return (
         <div
-          className="flex h-9 shrink-0 items-center justify-between gap-2 overflow-hidden border-b px-2.5 text-[11px]"
+          className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-2.5 py-1 text-ui-xs"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-hairline)',
           }}
         >
-          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap font-mono tabular-nums">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 font-mono tabular-nums">
             {expandRailBtn}
             <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
               {cleanSymbol(tr.symbol)}
             </span>
             <span
-              className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+              className="rounded px-1.5 py-0.5 text-caption font-semibold"
               style={{
                 backgroundColor: isShort ? 'var(--candle-bear-soft)' : 'var(--candle-bull-soft)',
                 color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
@@ -3481,19 +3481,19 @@ export function ReviewWorkspace({
       const netR = activeTicket.outcome?.net_r;
       return (
         <div
-          className="flex h-9 shrink-0 items-center justify-between gap-2 overflow-hidden border-b px-2.5 text-[11px]"
+          className="flex min-h-9 shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-2.5 py-1 text-ui-xs"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-hairline)',
           }}
         >
-          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden whitespace-nowrap font-mono tabular-nums">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 font-mono tabular-nums">
             {expandRailBtn}
             <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
               {cleanSymbol(tk.symbol)}
             </span>
             <span
-              className="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+              className="rounded px-1.5 py-0.5 text-caption font-semibold"
               style={{
                 backgroundColor: isShort ? 'var(--candle-bear-soft)' : 'var(--candle-bull-soft)',
                 color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
@@ -3522,7 +3522,7 @@ export function ReviewWorkspace({
 
     return (
       <div
-        className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-2.5 text-[11px]"
+        className="flex h-9 shrink-0 items-center justify-between gap-2 border-b px-2.5 text-ui-xs"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-hairline)',
@@ -3545,7 +3545,7 @@ export function ReviewWorkspace({
 
   return (
     <div
-      className="relative flex h-full min-h-0 w-full overflow-hidden"
+      className="relative flex min-h-0 flex-1 w-full flex-col lg:h-full lg:flex-row lg:overflow-hidden"
       style={{ backgroundColor: 'var(--bg-canvas)' }}
     >
       {/* Persistent Left Split Tape Rail (`[` to collapse) */}
@@ -3632,7 +3632,7 @@ export function ReviewWorkspace({
         {/* Optional expandable detail drawer for user live position / closed trade */}
         {detailExpanded && !isDeliverySubject && (activePosition || activeTrade) && subjectMatchesSymbol ? (
           <div
-            className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b px-3 py-1.5 font-mono text-[11px] tabular-nums"
+            className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b px-3 py-1.5 font-mono text-ui-xs tabular-nums"
             style={{
               backgroundColor: 'var(--bg-canvas)',
               borderColor: 'var(--border-hairline)',
@@ -3832,14 +3832,14 @@ export function ReviewWorkspace({
 
         {/* Unified Bottom Playback Dock (Act pills + Scrub timeline + Step/Speed) */}
         <div
-          className="flex h-11 shrink-0 items-center justify-between gap-2 border-t px-2 text-[11px]"
+          className="flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-2 border-t px-2 py-1 text-ui-xs"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-hairline)',
           }}
         >
           {/* Left cluster: 01/02/03 compact act pills + play position */}
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             {activeDelivery && subjectMatchesSymbol ? (
               <div
                 className="flex shrink-0 items-center rounded-[5px] border p-0.5"
@@ -3878,14 +3878,14 @@ export function ReviewWorkspace({
                       onClick={() => handleSelectStoryboardAct(item.id)}
                       aria-pressed={active}
                       title={item.title}
-                      className="kairos-press flex items-center gap-0.5 rounded-[4px] px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap"
+                      className="kairos-press flex items-center gap-0.5 rounded-[4px] px-1.5 py-0.5 text-caption font-medium whitespace-nowrap"
                       style={{
                         backgroundColor: active ? 'var(--accent-brand-soft)' : 'transparent',
                         color: active ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
                       }}
                     >
                       <span
-                        className="font-mono text-[9px] font-semibold tabular-nums"
+                        className="font-mono text-2xs font-semibold tabular-nums"
                         style={{ color: active ? 'var(--accent-brand-text)' : 'var(--text-muted)' }}
                       >
                         {item.step}
@@ -3903,7 +3903,7 @@ export function ReviewWorkspace({
                 onClick={handleToggleLifecyclePlay}
                 title={t('review.scrub.playPositionTitle')}
                 aria-pressed={lifecycleActive && playing}
-                className="kairos-press flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 py-0.5 text-[10px] font-medium"
+                className="kairos-press flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 py-0.5 text-caption font-medium"
                 style={{
                   backgroundColor: lifecycleActive
                     ? 'var(--accent-brand-soft)'
@@ -3931,7 +3931,7 @@ export function ReviewWorkspace({
                 type="button"
                 onClick={handlePlayWindow}
                 title={t('review.camp.playWindowTitle')}
-                className="kairos-press flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 py-0.5 text-[10px] font-medium"
+                className="kairos-press flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 py-0.5 text-caption font-medium"
                 style={{
                   backgroundColor: 'var(--bg-canvas)',
                   borderColor: 'var(--border-hairline)',
@@ -3945,13 +3945,13 @@ export function ReviewWorkspace({
           </div>
 
           {/* Center cluster: Jump Entry E · ‹ · ▷ · › · Scrub track · Jump Exit X */}
-          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
             <button
               type="button"
               disabled={selectedBounds.entrySec <= 0 || fullBars.length === 0}
               onClick={handleJumpEntry}
               title={t('review.scrub.entryPin')}
-              className="kairos-btn flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-[5px] border px-1.5 py-0.5 text-[10px] font-medium disabled:opacity-40"
+              className="kairos-btn flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-[5px] border px-1.5 py-0.5 text-caption font-medium disabled:opacity-40"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
@@ -4110,7 +4110,7 @@ export function ReviewWorkspace({
                   ? t('review.study.maskedValue')
                   : t('review.scrub.exitPin')
               }
-              className="kairos-btn flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-[5px] border px-1.5 py-0.5 text-[10px] font-medium disabled:opacity-40"
+              className="kairos-btn flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded-[5px] border px-1.5 py-0.5 text-caption font-medium disabled:opacity-40"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
@@ -4153,7 +4153,7 @@ export function ReviewWorkspace({
               aria-label={t('chart.stepSizeAria')}
               value={stepBars}
               onChange={(e) => handleChangeStepBars(Number(e.target.value))}
-              className="rounded border px-1 py-0.5 font-mono text-[10px] tabular-nums outline-none"
+              className="rounded border px-1 py-0.5 font-mono text-caption tabular-nums outline-none"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
@@ -4171,7 +4171,7 @@ export function ReviewWorkspace({
               aria-label={t('chart.playSpeedAria')}
               value={playSpeed}
               onChange={(e) => setPlaySpeed(Number(e.target.value))}
-              className="rounded border px-1 py-0.5 font-mono text-[10px] tabular-nums outline-none"
+              className="rounded border px-1 py-0.5 font-mono text-caption tabular-nums outline-none"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
@@ -4204,7 +4204,7 @@ function DetailDatum({
 }) {
   return (
     <span className="inline-flex items-baseline gap-1 whitespace-nowrap">
-      <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+      <span className="text-caption" style={{ color: 'var(--text-muted)' }}>
         {label}
       </span>
       <span

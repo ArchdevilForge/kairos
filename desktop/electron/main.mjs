@@ -656,7 +656,7 @@ ipcMain.on('kairos:set-zoom', (event, rawFactor) => {
   if (!isTrustedIpcSender(event)) return;
   const factor = Number(rawFactor);
   if (!Number.isFinite(factor)) return;
-  const clamped = Math.max(0.85, Math.min(1.45, factor));
+  const clamped = Math.max(0.85, Math.min(4.0, factor));
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.setZoomFactor(clamped);
   }

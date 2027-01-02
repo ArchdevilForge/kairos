@@ -481,7 +481,7 @@ export function ReviewTapeRail({
         </div>
       }
       footer={
-        <div className="flex w-full items-center justify-between font-mono text-[10.5px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+        <div className="flex w-full items-center justify-between font-mono text-label tabular-nums" style={{ color: 'var(--text-muted)' }}>
           <span>{t('review.tape.cycleHint')}</span>
           <span>
             {totalCount > 0 && activeIndex >= 0
@@ -509,7 +509,7 @@ export function ReviewTapeRail({
           <div className="min-h-0 flex-1 divide-y overflow-y-auto" style={{ borderColor: 'var(--border-hairline)' }}>
             {mySubjects.length === 0 ? (
               <div
-                className="px-3 py-10 text-center text-[11px]"
+                className="px-3 py-10 text-center text-ui-xs"
                 style={{ color: 'var(--text-muted)' }}
               >
                 {t('review.selector.emptyFiltered')}
@@ -552,13 +552,13 @@ export function ReviewTapeRail({
                       <div className="min-w-0 flex-1 pl-1">
                         <div className="flex items-center justify-between gap-1.5">
                           <span
-                            className="truncate font-mono text-[11px] font-semibold tabular-nums"
+                            className="truncate font-mono text-ui-xs font-semibold tabular-nums"
                             style={{ color: 'var(--text-primary)' }}
                           >
                             {cleanSymbol(b.ticket.symbol)}
                           </span>
                           <span
-                            className="shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums"
+                            className="shrink-0 rounded border px-1.5 py-0.5 font-mono text-caption font-semibold tabular-nums"
                             style={{
                               backgroundColor: isShort
                                 ? 'var(--candle-bear-soft)'
@@ -573,7 +573,7 @@ export function ReviewTapeRail({
                           </span>
                         </div>
                         <div
-                          className="mt-1 flex items-center justify-between font-mono text-[10px] tabular-nums"
+                          className="mt-1 flex items-center justify-between font-mono text-caption tabular-nums"
                           style={{ color: 'var(--text-muted)' }}
                         >
                           <span>{fmtShortStamp(b.ticket.signal_at || b.ticket.created_at)}</span>
@@ -627,13 +627,13 @@ export function ReviewTapeRail({
                       <div className="min-w-0 flex-1 pl-1">
                         <div className="flex items-center justify-between gap-1.5">
                           <span
-                            className="truncate font-mono text-[11px] font-semibold tabular-nums"
+                            className="truncate font-mono text-ui-xs font-semibold tabular-nums"
                             style={{ color: 'var(--text-primary)' }}
                           >
                             {cleanSymbol(tr.symbol)}
                           </span>
                           <span
-                            className="shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums"
+                            className="shrink-0 rounded border px-1.5 py-0.5 font-mono text-caption font-semibold tabular-nums"
                             style={{
                               backgroundColor: isShort
                                 ? 'var(--candle-bear-soft)'
@@ -648,7 +648,7 @@ export function ReviewTapeRail({
                           </span>
                         </div>
                         <div
-                          className="mt-1 flex items-center justify-between font-mono text-[10px] tabular-nums"
+                          className="mt-1 flex items-center justify-between font-mono text-caption tabular-nums"
                           style={{ color: 'var(--text-muted)' }}
                         >
                           <span>
@@ -693,13 +693,13 @@ export function ReviewTapeRail({
                     <div className="min-w-0 flex-1 pl-1">
                       <div className="flex items-center justify-between gap-1.5">
                         <span
-                          className="truncate font-mono text-[11px] font-semibold tabular-nums"
+                          className="truncate font-mono text-ui-xs font-semibold tabular-nums"
                           style={{ color: 'var(--text-primary)' }}
                         >
                           {cleanSymbol(pos.symbol)}
                         </span>
                         <span
-                          className="shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums"
+                          className="shrink-0 rounded border px-1.5 py-0.5 font-mono text-caption font-semibold tabular-nums"
                           style={{
                             backgroundColor: isShort
                               ? 'var(--candle-bear-soft)'
@@ -714,7 +714,7 @@ export function ReviewTapeRail({
                         </span>
                       </div>
                       <div
-                        className="mt-1 flex items-center justify-between font-mono text-[10px] tabular-nums"
+                        className="mt-1 flex items-center justify-between font-mono text-caption tabular-nums"
                         style={{ color: 'var(--text-muted)' }}
                       >
                         <span>
@@ -743,7 +743,7 @@ export function ReviewTapeRail({
           >
             <div className="space-y-1.5">
               <div
-                className="flex w-full items-center rounded-[5px] border p-0.5 text-[10px]"
+                className="flex w-full items-center rounded-[5px] border p-0.5 text-caption"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
                   borderColor: 'var(--border-hairline)',
@@ -784,7 +784,7 @@ export function ReviewTapeRail({
                     onClick={onOpenImport}
                     title={t('review.tape.importTitle')}
                     aria-label={t('review.tape.importTitle')}
-                    className="kairos-btn flex h-6 flex-1 items-center justify-center gap-1 rounded-[5px] border px-2 text-[10px] font-medium whitespace-nowrap"
+                    className="kairos-btn flex h-6 flex-1 items-center justify-center gap-1 rounded-[5px] border px-2 text-caption font-medium whitespace-nowrap"
                     style={{
                       backgroundColor: 'var(--bg-surface)',
                       borderColor: 'var(--border-hairline)',
@@ -821,7 +821,7 @@ export function ReviewTapeRail({
                   aria-expanded={dropdownOpen}
                   aria-haspopup="listbox"
                   onClick={() => setDropdownOpen((v) => !v)}
-                  className="kairos-btn flex min-w-0 flex-1 items-center justify-between gap-1.5 rounded-[6px] border px-2 py-1.5 text-left text-[11px]"
+                  className="kairos-btn flex min-w-0 flex-1 items-center justify-between gap-1.5 rounded-[6px] border px-2 py-1.5 text-left text-ui-xs"
                   style={{
                     backgroundColor: 'var(--bg-surface)',
                     borderColor: dropdownOpen ? 'var(--accent-brand)' : 'var(--border-hairline)',
@@ -831,7 +831,7 @@ export function ReviewTapeRail({
                   {activeTrader ? (
                     <span className="flex min-w-0 items-center gap-1.5">
                       <span
-                        className="shrink-0 rounded px-1 py-0.5 font-mono text-[9px] font-semibold"
+                        className="shrink-0 rounded px-1 py-0.5 font-mono text-2xs font-semibold"
                         style={{
                           backgroundColor: activeTrader.snapshot
                             ? 'var(--accent-brand-soft)'
@@ -914,7 +914,7 @@ export function ReviewTapeRail({
                       value={traderSearch}
                       onChange={(e) => onTraderSearchChange(e.target.value)}
                       placeholder={t('review.tape.traderSearch')}
-                      className="w-full rounded-[5px] border py-1 pr-2 pl-7 text-[11px] outline-none"
+                      className="w-full rounded-[5px] border py-1 pr-2 pl-7 text-ui-xs outline-none"
                       style={{
                         backgroundColor: 'var(--bg-canvas)',
                         borderColor: 'var(--border-hairline)',
@@ -926,7 +926,7 @@ export function ReviewTapeRail({
                   <div className="min-h-0 flex-1 divide-y overflow-y-auto" style={{ borderColor: 'var(--border-hairline)' }}>
                     {tradersLoading && traders.length === 0 ? (
                       <div
-                        className="flex items-center justify-center gap-1.5 py-6 text-[11px]"
+                        className="flex items-center justify-center gap-1.5 py-6 text-ui-xs"
                         style={{ color: 'var(--text-secondary)' }}
                       >
                         <Loader2 className="h-3 w-3 animate-spin" style={{ color: 'var(--text-secondary)' }} />
@@ -934,7 +934,7 @@ export function ReviewTapeRail({
                       </div>
                     ) : traders.length === 0 ? (
                       <div
-                        className="px-3 py-6 text-center text-[11px]"
+                        className="px-3 py-6 text-center text-ui-xs"
                         style={{ color: 'var(--text-muted)' }}
                       >
                         {tradersError ||
@@ -965,11 +965,11 @@ export function ReviewTapeRail({
                                 onSelectTrader(tr);
                                 setDropdownOpen(false);
                               }}
-                              className="flex min-w-0 flex-1 items-center justify-between gap-2 px-1 py-1 text-left text-[11px]"
+                              className="flex min-w-0 flex-1 items-center justify-between gap-2 px-1 py-1 text-left text-ui-xs"
                             >
                               <div className="flex min-w-0 items-center gap-1.5">
                                 <span
-                                  className="shrink-0 rounded px-1 py-0.5 font-mono text-[9px] font-semibold"
+                                  className="shrink-0 rounded px-1 py-0.5 font-mono text-2xs font-semibold"
                                   style={{
                                     backgroundColor:
                                       isImported || isSnapshot
@@ -1000,7 +1000,7 @@ export function ReviewTapeRail({
                                   />
                                 ) : null}
                               </div>
-                              <div className="flex shrink-0 items-center gap-2 font-mono text-[10px] tabular-nums">
+                              <div className="flex shrink-0 items-center gap-2 font-mono text-caption tabular-nums">
                                 <span
                                   style={{
                                     color: isSnapshot
@@ -1043,7 +1043,7 @@ export function ReviewTapeRail({
                                     ? t('review.tape.deleteConfirm')
                                     : t('review.tape.deleteImported')
                                 }
-                                className="kairos-btn shrink-0 rounded-[4px] border px-1 py-0.5 text-[9px] font-medium"
+                                className="kairos-btn shrink-0 rounded-[4px] border px-1 py-0.5 text-2xs font-medium"
                                 style={{
                                   backgroundColor: isConfirmingDelete
                                     ? 'var(--candle-bear-soft)'
@@ -1076,7 +1076,7 @@ export function ReviewTapeRail({
             {activeTrader ? (
               <div className="space-y-1">
                 <div
-                  className="flex items-center justify-between font-mono text-[10px] tabular-nums"
+                  className="flex items-center justify-between font-mono text-caption tabular-nums"
                   style={{ color: 'var(--text-muted)' }}
                 >
                   <span>
@@ -1117,7 +1117,7 @@ export function ReviewTapeRail({
                 </div>
                 {activeTrader.snapshot ? (
                   <div
-                    className="rounded-[5px] border px-1.5 py-1 text-[9.5px] leading-snug"
+                    className="rounded-[5px] border px-1.5 py-1 text-micro leading-snug"
                     style={{
                       backgroundColor: 'var(--bg-surface)',
                       borderColor: 'var(--border-hairline)',
@@ -1147,7 +1147,7 @@ export function ReviewTapeRail({
                       onChange={(e) => setDeliveryQuery(e.target.value)}
                       placeholder={t('review.tape.deliverySearchPlaceholder')}
                       aria-label={t('review.tape.deliverySearchPlaceholder')}
-                      className="w-full rounded-[5px] border py-1 pr-2 pl-6 font-mono text-[10px] outline-none"
+                      className="w-full rounded-[5px] border py-1 pr-2 pl-6 font-mono text-caption outline-none"
                       style={{
                         backgroundColor: 'var(--bg-surface)',
                         borderColor: 'var(--border-hairline)',
@@ -1165,7 +1165,7 @@ export function ReviewTapeRail({
                           prev.trim().toUpperCase() === activeDeliverySymbol ? '' : activeDeliverySymbol,
                         );
                       }}
-                      className="kairos-btn h-[24px] shrink-0 rounded-[5px] border px-1.5 text-[10px] font-medium whitespace-nowrap"
+                      className="kairos-btn h-[24px] shrink-0 rounded-[5px] border px-1.5 text-caption font-medium whitespace-nowrap"
                       style={{
                         backgroundColor:
                           deliveryQuery.trim().toUpperCase() === activeDeliverySymbol
@@ -1185,7 +1185,7 @@ export function ReviewTapeRail({
                     </button>
                   ) : null}
                 </div>
-                <div className="flex items-center justify-between gap-1.5 text-[10px]">
+                <div className="flex items-center justify-between gap-1.5 text-caption">
                   <div
                     className="flex items-center rounded-[5px] border p-0.5"
                     style={{
@@ -1263,12 +1263,12 @@ export function ReviewTapeRail({
                     })}
                   </div>
                 </div>
-                <div className="flex items-center gap-1 text-[10px]">
+                <div className="flex items-center gap-1 text-caption">
                   <select
                     aria-label={t('review.tape.filterDurationAll')}
                     value={durationFilter}
                     onChange={(e) => setDurationFilter(e.target.value as DeliveryDurationFilter)}
-                    className="min-w-0 flex-1 rounded-[4px] border px-1 py-0.5 font-mono text-[9.5px] outline-none"
+                    className="min-w-0 flex-1 rounded-[4px] border px-1 py-0.5 font-mono text-micro outline-none"
                     style={{
                       backgroundColor: durationFilter !== 'all' ? 'var(--accent-brand-soft)' : 'var(--bg-surface)',
                       borderColor: durationFilter !== 'all' ? 'var(--accent-brand)' : 'var(--border-hairline)',
@@ -1285,7 +1285,7 @@ export function ReviewTapeRail({
                     aria-label={t('review.tape.filterSideAll')}
                     value={sideFilter}
                     onChange={(e) => setSideFilter(e.target.value as DeliverySideFilter)}
-                    className="min-w-0 flex-1 rounded-[4px] border px-1 py-0.5 text-[9.5px] outline-none"
+                    className="min-w-0 flex-1 rounded-[4px] border px-1 py-0.5 text-micro outline-none"
                     style={{
                       backgroundColor: sideFilter !== 'all' ? 'var(--accent-brand-soft)' : 'var(--bg-surface)',
                       borderColor: sideFilter !== 'all' ? 'var(--accent-brand)' : 'var(--border-hairline)',
@@ -1301,7 +1301,7 @@ export function ReviewTapeRail({
                       aria-label={t('review.tape.filterYearAll')}
                       value={yearFilter}
                       onChange={(e) => setYearFilter(e.target.value)}
-                      className="min-w-0 flex-1 rounded-[4px] border px-1 py-0.5 font-mono text-[9.5px] outline-none"
+                      className="min-w-0 flex-1 rounded-[4px] border px-1 py-0.5 font-mono text-micro outline-none"
                       style={{
                         backgroundColor: yearFilter !== 'all' ? 'var(--accent-brand-soft)' : 'var(--bg-surface)',
                         borderColor: yearFilter !== 'all' ? 'var(--accent-brand)' : 'var(--border-hairline)',
@@ -1353,21 +1353,21 @@ export function ReviewTapeRail({
               <ListRowSkeleton count={6} />
             ) : deliveriesHidden ? (
               <div
-                className="px-3 py-10 text-center text-[11px]"
+                className="px-3 py-10 text-center text-ui-xs"
                 style={{ color: 'var(--state-warn)' }}
               >
                 {t('review.tape.traderHidden')}
               </div>
             ) : deliveries.length === 0 ? (
               <div
-                className="px-3 py-10 text-center text-[11px]"
+                className="px-3 py-10 text-center text-ui-xs"
                 style={{ color: 'var(--text-muted)' }}
               >
                 {deliveriesError || tradersError || t('review.tape.deliveriesEmpty')}
               </div>
             ) : displayedDeliveries.length === 0 ? (
               <div
-                className="px-3 py-10 text-center text-[11px]"
+                className="px-3 py-10 text-center text-ui-xs"
                 style={{ color: 'var(--text-muted)' }}
               >
                 {t('review.tape.filterEmpty')}
@@ -1375,19 +1375,10 @@ export function ReviewTapeRail({
             ) : (
               <div
                 style={{
-                  height: `${displayedDeliveries.length * DELIVERY_ROW_HEIGHT}px`,
-                  position: 'relative',
+                  paddingTop: `${virtualStart * DELIVERY_ROW_HEIGHT}px`,
+                  paddingBottom: `${Math.max(0, displayedDeliveries.length - virtualEnd) * DELIVERY_ROW_HEIGHT}px`,
                 }}
               >
-                <div
-                  style={{
-                    position: 'absolute',
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    transform: `translateY(${virtualStart * DELIVERY_ROW_HEIGHT}px)`,
-                  }}
-                >
                   {visibleDeliveries.map((d) => {
                     const subjKey = `delivery:${d.id}`;
                     const active = selectedKey === subjKey;
@@ -1406,7 +1397,7 @@ export function ReviewTapeRail({
                         key={d.id}
                         type="button"
                         onClick={() => onSelectSubject({ kind: 'delivery', id: d.id, delivery: d })}
-                        className="kairos-list-item kairos-row relative box-border flex h-[54px] w-full flex-col justify-center gap-0.5 border-b px-2.5 text-left"
+                        className="kairos-list-item kairos-row relative box-border flex min-h-[3.375rem] w-full flex-col justify-center gap-0.5 border-b px-2.5 py-1.5 text-left"
                         style={{
                           backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
                           borderColor: 'var(--border-hairline)',
@@ -1426,16 +1417,16 @@ export function ReviewTapeRail({
                           }}
                         />
 
-                        <div className="flex w-full items-center justify-between gap-1.5 pl-1">
-                          <div className="flex min-w-0 items-center gap-1.5">
+                        <div className="flex w-full flex-wrap items-center justify-between gap-1.5 pl-1">
+                          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                             <span
-                              className="truncate font-mono text-[11px] font-semibold tabular-nums"
+                              className="break-words font-mono text-ui-xs font-semibold tabular-nums"
                               style={{ color: 'var(--text-primary)' }}
                             >
                               {cleanSymbol(d.symbol)}
                             </span>
                             <span
-                              className="shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums"
+                              className="shrink-0 rounded border px-1.5 py-0.5 font-mono text-caption font-semibold tabular-nums"
                               style={{
                                 backgroundColor: isShort
                                   ? 'var(--candle-bear-soft)'
@@ -1453,7 +1444,7 @@ export function ReviewTapeRail({
                           <span
                             title={outcomeMasked ? t('review.study.maskedValue') : undefined}
                             aria-label={outcomeMasked ? t('review.study.maskedValue') : undefined}
-                            className={`shrink-0 tabular-nums ${outcomeMasked ? 'font-sans text-[10px]' : 'font-mono text-[11px] font-semibold'}`}
+                            className={`shrink-0 tabular-nums ${outcomeMasked ? 'font-sans text-caption' : 'font-mono text-ui-xs font-semibold'}`}
                             style={{
                               color: outcomeMasked
                                 ? 'var(--text-muted)'
@@ -1467,17 +1458,17 @@ export function ReviewTapeRail({
                         </div>
 
                         <div
-                          className="flex w-full items-center justify-between gap-1 pl-1 font-mono text-[9.5px] tabular-nums"
+                          className="flex w-full flex-wrap items-center justify-between gap-1 pl-1 font-mono text-micro tabular-nums"
                           style={{ color: 'var(--text-muted)' }}
                         >
-                          <div className="flex min-w-0 items-center gap-1 overflow-hidden">
+                          <div className="flex min-w-0 flex-wrap items-center gap-1">
                             <span className="shrink-0">{fmtShortStamp(openSec)}</span>
                             {!outcomeMasked && durSec > 0 ? (
                               <span className="shrink-0">· {fmtCompactDurationSec(durSec)}</span>
                             ) : null}
                             {posSize.notionalUsd != null ? (
                               <span
-                                className="truncate"
+                                className="break-words"
                                 style={{ color: 'var(--text-secondary)' }}
                                 title={t('review.tape.marginSizeTooltip', {
                                   notional: fmtUsdSizing(posSize.notionalUsd),
@@ -1506,7 +1497,7 @@ export function ReviewTapeRail({
                               <span
                                 title={t('review.tape.cachedTitle')}
                                 aria-label={t('review.tape.cached')}
-                                className="inline-flex items-center gap-0.5 text-[9px]"
+                                className="inline-flex items-center gap-0.5 text-2xs"
                                 style={{ color: 'var(--text-muted)' }}
                               >
                                 <span
@@ -1520,7 +1511,6 @@ export function ReviewTapeRail({
                       </button>
                     );
                   })}
-                </div>
               </div>
             )}
           </div>

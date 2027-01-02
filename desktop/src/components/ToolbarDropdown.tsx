@@ -86,7 +86,7 @@ export function ToolbarDropdown({
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-1 rounded-[5px] px-2 py-1 text-[11.5px] font-medium whitespace-nowrap transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+        className="flex items-center gap-1 rounded-[5px] px-2 py-1 text-ui-sm font-medium whitespace-nowrap transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
         style={{
           backgroundColor: open ? 'var(--bg-active)' : 'transparent',
           color: open || activeDot ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -109,7 +109,7 @@ export function ToolbarDropdown({
             <div
               ref={menuRef}
               role="menu"
-              className="kairos-floating kairos-animate-popover fixed z-[80] w-[188px] overflow-hidden rounded-[9px] py-1 text-[12px]"
+              className="kairos-floating kairos-animate-popover fixed z-[80] w-[188px] overflow-hidden rounded-[9px] py-1 text-xs"
               style={{ top: pos.top, left: pos.left }}
             >
               {items.map((item) => (
@@ -141,7 +141,7 @@ export function ToolbarDropdown({
                   </span>
                   <span className="flex shrink-0 items-center gap-1.5">
                     {item.meta ? (
-                      <span className="font-mono text-[10.5px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                      <span className="font-mono text-label tabular-nums" style={{ color: 'var(--text-muted)' }}>
                         {item.meta}
                       </span>
                     ) : null}

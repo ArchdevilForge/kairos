@@ -372,7 +372,7 @@ export function StatsWorkspace({
 
   return (
     <div
-      className="flex h-full w-full flex-col overflow-hidden"
+      className="flex min-h-0 flex-1 w-full flex-col overflow-y-auto lg:h-full"
       style={{ backgroundColor: 'var(--bg-canvas)' }}
     >
       <div className="mx-auto flex min-h-0 w-full max-w-[1120px] flex-1 flex-col gap-4 px-4 py-4 sm:px-8 sm:py-5">
@@ -381,14 +381,14 @@ export function StatsWorkspace({
           <div>
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
               <h1
-                className="font-editorial text-[26px] leading-tight font-medium tracking-[-0.02em]"
+                className="font-editorial text-display-sm leading-tight font-medium tracking-[-0.02em]"
                 style={{ color: 'var(--text-primary)' }}
               >
                 {t('stats.title')}
               </h1>
               {acctModeParts.length > 1 ? (
                 <div
-                  className="flex items-center gap-x-2 font-mono text-[11px] uppercase tracking-wider"
+                  className="flex items-center gap-x-2 font-mono text-ui-xs uppercase tracking-wider"
                   style={{ color: 'var(--text-muted)' }}
                 >
                   {acctModeParts.map((part, idx) => (
@@ -399,7 +399,7 @@ export function StatsWorkspace({
                 </div>
               ) : null}
             </div>
-            <p className="mt-1 text-[12.5px]" style={{ color: 'var(--text-secondary)' }}>
+            <p className="mt-1 text-ui-md" style={{ color: 'var(--text-secondary)' }}>
               {t('stats.subtitle', { exchange: exchangeLabel })}
             </p>
           </div>
@@ -519,7 +519,7 @@ export function StatsWorkspace({
                   })}
                 </div>
                 <span
-                  className="shrink-0 whitespace-nowrap font-mono text-[10.5px] font-medium tabular-nums"
+                  className="shrink-0 whitespace-nowrap font-mono text-label font-medium tabular-nums"
                   style={{
                     color:
                       statsTrancheUsage.usedTranches > 0
@@ -550,9 +550,9 @@ export function StatsWorkspace({
           />
         </div>
 
-        {/* Underline Workspace Tabs (Single-Screen, No Page Scrollbar) */}
+        {/* Underline Workspace Tabs */}
         <div
-          className="flex shrink-0 items-center gap-6 border-b text-[12.5px]"
+          className="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-1 border-b text-ui-md"
           style={{ borderColor: 'var(--border-hairline)' }}
         >
           {(
@@ -574,7 +574,7 @@ export function StatsWorkspace({
               >
                 <span>{item.label}</span>
                 {'count' in item && item.count > 0 ? (
-                  <span className="font-mono text-[10.5px] tabular-nums opacity-65">{item.count}</span>
+                  <span className="font-mono text-label tabular-nums opacity-65">{item.count}</span>
                 ) : null}
                 {active ? (
                   <span
@@ -590,7 +590,7 @@ export function StatsWorkspace({
 
         {/* Tab 1: Equity Curve + Live Positions */}
         {statsTab === 'overview' ? (
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden">
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
           <EquityCurve
             points={stats.equity_curve ?? []}
             height={openPositions.length > 0 ? 220 : 320}
@@ -606,15 +606,15 @@ export function StatsWorkspace({
         {openPositions.length > 0 ? (
           <section className="kairos-contain-panel">
             <h2
-              className="mb-2.5 border-b pb-2 font-editorial text-[19px] font-medium tracking-[-0.015em]"
+              className="mb-2.5 border-b pb-2 font-editorial text-title-lg font-medium tracking-[-0.015em]"
               style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
             >
               {t('stats.positions.title')}
             </h2>
-            <div className="overflow-x-auto">
-              <div className="min-w-[640px]">
+            <div>
+              <div className="w-full">
                 <div
-                  className="grid grid-cols-[1.15fr_1fr_1.1fr_1.15fr_1.05fr_1fr_1.25fr] gap-3 border-b px-2.5 pb-2 text-[10.5px] font-medium tracking-[0.02em]"
+                  className="hidden grid-cols-[1.15fr_1fr_1.1fr_1.15fr_1.05fr_1fr_1.25fr] gap-3 border-b px-2.5 pb-2 text-label font-medium tracking-[0.02em] md:grid"
                   style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }}
                 >
                   <span>{t('stats.positions.colSymbol')}</span>
@@ -671,22 +671,24 @@ export function StatsWorkspace({
                       key={`${pos.symbol}:${pos.position_side}`}
                       type="button"
                       onClick={() => handleDrillPosition(pos)}
-                      className="group grid w-full grid-cols-[1.15fr_1fr_1.1fr_1.15fr_1.05fr_1fr_1.25fr] items-center gap-3 px-2.5 py-3 text-left font-mono text-[11.5px] tabular-nums transition-colors duration-150 hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
+                      className="group grid w-full grid-cols-1 items-start gap-2 px-2.5 py-3 text-left font-mono text-ui-sm tabular-nums transition-colors duration-150 hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)] md:grid-cols-[1.15fr_1fr_1.1fr_1.15fr_1.05fr_1fr_1.25fr] md:items-center md:gap-3"
                       title={t('stats.recent.openReview')}
                     >
                       <span
-                        className="flex items-center gap-1 font-semibold"
+                        className="flex items-center justify-between gap-2 font-semibold md:justify-start md:gap-1"
                         style={{ color: 'var(--text-primary)' }}
                       >
-                        <span className="truncate">{cleanSymbol(pos.symbol)}</span>
-                        <ArrowUpRight
-                          className="h-3 w-3 shrink-0 opacity-45 transition-all duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100"
-                          style={{ color: 'var(--text-muted)' }}
-                        />
+                        <span className="flex min-w-0 items-center gap-1">
+                          <span className="break-words">{cleanSymbol(pos.symbol)}</span>
+                          <ArrowUpRight
+                            className="h-3 w-3 shrink-0 opacity-45 transition-all duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100"
+                            style={{ color: 'var(--text-muted)' }}
+                          />
+                        </span>
                       </span>
-                      <span className="flex items-center gap-1.5">
+                      <span className="flex flex-wrap items-center gap-1.5">
                         <span
-                          className="whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-medium"
+                          className="rounded px-1.5 py-0.5 text-caption font-medium"
                           style={{
                             backgroundColor: isShort
                               ? 'var(--candle-bear-soft)'
@@ -696,111 +698,136 @@ export function StatsWorkspace({
                         >
                           {dir} {fmtLev(pos.leverage)}
                         </span>
-                        <span className="whitespace-nowrap text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                        <span className="text-caption" style={{ color: 'var(--text-muted)' }}>
                           {mmLabel}
                         </span>
                       </span>
-                      <span className="text-right">
-                        <span className="block whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>
-                          {fmtCompactQty(pos.qty)} {baseCoin(pos.symbol)}
+                      <span className="flex items-baseline justify-between gap-2 md:block md:text-right">
+                        <span className="font-sans text-caption md:hidden" style={{ color: 'var(--text-muted)' }}>
+                          {t('stats.positions.colSizeVal')}
                         </span>
-                        <span className="mt-0.5 inline-flex flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                          <span className="whitespace-nowrap">{fmtUsd(posVal)}</span>
-                          {posTranches != null ? (
-                            <span
-                              className="whitespace-nowrap rounded-full border px-1.5 py-0 text-[9.5px] leading-[15px]"
-                              style={{
-                                borderColor: 'var(--border-hairline)',
-                                color: 'var(--accent-brand-text)',
-                              }}
-                            >
-                              {t('stats.positions.trancheTag', { used: formatTrancheCount(posTranches) })}
+                        <span className="text-right">
+                          <span className="block" style={{ color: 'var(--text-primary)' }}>
+                            {fmtCompactQty(pos.qty)} {baseCoin(pos.symbol)}
+                          </span>
+                          <span className="mt-0.5 inline-flex flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 text-caption" style={{ color: 'var(--text-muted)' }}>
+                            <span>{fmtUsd(posVal)}</span>
+                            {posTranches != null ? (
+                              <span
+                                className="rounded-full border px-1.5 py-0 text-micro leading-[15px]"
+                                style={{
+                                  borderColor: 'var(--border-hairline)',
+                                  color: 'var(--accent-brand-text)',
+                                }}
+                              >
+                                {t('stats.positions.trancheTag', { used: formatTrancheCount(posTranches) })}
+                              </span>
+                            ) : null}
+                          </span>
+                        </span>
+                      </span>
+                      <span className="flex items-baseline justify-between gap-2 md:block md:text-right">
+                        <span className="font-sans text-caption md:hidden" style={{ color: 'var(--text-muted)' }}>
+                          {t('stats.positions.colEntryMark')}
+                        </span>
+                        <span className="text-right">
+                          <span className="block" style={{ color: 'var(--text-primary)' }}>
+                            {fmtPrice(pos.entry_price)}
+                          </span>
+                          <span className="block text-caption" style={{ color: 'var(--text-muted)' }}>
+                            {fmtPrice(pos.mark_price)}
+                          </span>
+                        </span>
+                      </span>
+                      <span className="flex items-baseline justify-between gap-2 md:block md:text-right">
+                        <span className="font-sans text-caption md:hidden" style={{ color: 'var(--text-muted)' }}>
+                          {t('stats.positions.colSlTp')}
+                        </span>
+                        <span className="text-right">
+                          <span className="block" style={{ color: 'var(--pnl-pos)' }}>
+                            {pos.take_profit && pos.take_profit > 0 ? fmtPrice(pos.take_profit) : '—'}
+                          </span>
+                          <span className="block text-caption" style={{ color: 'var(--pnl-neg)' }}>
+                            {pos.stop_loss && pos.stop_loss > 0 ? fmtPrice(pos.stop_loss) : '—'}
+                          </span>
+                        </span>
+                      </span>
+                      <span className="flex items-baseline justify-between gap-2 md:block md:text-right">
+                        <span className="font-sans text-caption md:hidden" style={{ color: 'var(--text-muted)' }}>
+                          {t('stats.positions.colLiq')}
+                        </span>
+                        <span className="text-right">
+                          <span
+                            className="block"
+                            style={{ color: pos.liq_price > 0 ? liqTextColor : 'var(--text-muted)' }}
+                          >
+                            {pos.liq_price > 0 ? fmtPrice(pos.liq_price) : '—'}
+                          </span>
+                          {liqBufferPct != null ? (
+                            <span className="mt-1 flex items-center justify-end gap-1.5">
+                              <span
+                                className="block h-1 w-10 overflow-hidden rounded-full"
+                                style={{ backgroundColor: 'var(--bg-elevated)' }}
+                                aria-hidden="true"
+                              >
+                                <span
+                                  className="block h-full rounded-full transition-[width] duration-300"
+                                  style={{
+                                    width: `${Math.round(liqBarWidth)}%`,
+                                    backgroundColor: liqBarColor,
+                                  }}
+                                />
+                              </span>
+                              <span
+                                className="text-micro tabular-nums"
+                                style={{ color: 'var(--text-secondary)' }}
+                              >
+                                {liqBufferPct.toFixed(1)}%
+                              </span>
                             </span>
                           ) : null}
                         </span>
                       </span>
-                      <span className="text-right">
-                        <span className="block whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>
-                          {fmtPrice(pos.entry_price)}
+                      <span className="flex items-baseline justify-between gap-2 md:block md:text-right">
+                        <span className="font-sans text-caption md:hidden" style={{ color: 'var(--text-muted)' }}>
+                          {t('stats.positions.colPnl')}
                         </span>
-                        <span className="block whitespace-nowrap text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                          {fmtPrice(pos.mark_price)}
-                        </span>
-                      </span>
-                      <span className="text-right">
-                        <span className="block whitespace-nowrap" style={{ color: 'var(--pnl-pos)' }}>
-                          {pos.take_profit && pos.take_profit > 0 ? fmtPrice(pos.take_profit) : '—'}
-                        </span>
-                        <span className="block whitespace-nowrap text-[10px]" style={{ color: 'var(--pnl-neg)' }}>
-                          {pos.stop_loss && pos.stop_loss > 0 ? fmtPrice(pos.stop_loss) : '—'}
-                        </span>
-                      </span>
-                      <span className="text-right">
-                        <span
-                          className="block whitespace-nowrap"
-                          style={{ color: pos.liq_price > 0 ? liqTextColor : 'var(--text-muted)' }}
-                        >
-                          {pos.liq_price > 0 ? fmtPrice(pos.liq_price) : '—'}
-                        </span>
-                        {liqBufferPct != null ? (
-                          <span className="mt-1 flex items-center justify-end gap-1.5">
-                            <span
-                              className="block h-1 w-10 overflow-hidden rounded-full"
-                              style={{ backgroundColor: 'var(--bg-elevated)' }}
-                              aria-hidden="true"
-                            >
-                              <span
-                                className="block h-full rounded-full transition-[width] duration-300"
-                                style={{
-                                  width: `${Math.round(liqBarWidth)}%`,
-                                  backgroundColor: liqBarColor,
-                                }}
-                              />
-                            </span>
-                            <span
-                              className="whitespace-nowrap text-[9.5px] tabular-nums"
-                              style={{ color: 'var(--text-secondary)' }}
-                            >
-                              {liqBufferPct.toFixed(1)}%
-                            </span>
+                        <span className="text-right">
+                          <span
+                            className="block font-semibold"
+                            style={{
+                              color: pos.unrealized_pnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                            }}
+                          >
+                            {fmtUsd(pos.unrealized_pnl, true)}
                           </span>
-                        ) : null}
-                      </span>
-                      <span className="text-right">
-                        <span
-                          className="block whitespace-nowrap font-semibold"
-                          style={{
-                            color: pos.unrealized_pnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
-                          }}
-                        >
-                          {fmtUsd(pos.unrealized_pnl, true)}
-                        </span>
-                        {roe != null ? (
-                          <span className="mt-1 flex items-center justify-end gap-1.5">
-                            <span
-                              className="block h-1 w-10 overflow-hidden rounded-full"
-                              style={{ backgroundColor: 'var(--bg-elevated)' }}
-                              aria-hidden="true"
-                            >
+                          {roe != null ? (
+                            <span className="mt-1 flex items-center justify-end gap-1.5">
                               <span
-                                className="block h-full rounded-full transition-[width] duration-300"
+                                className="block h-1 w-10 overflow-hidden rounded-full"
+                                style={{ backgroundColor: 'var(--bg-elevated)' }}
+                                aria-hidden="true"
+                              >
+                                <span
+                                  className="block h-full rounded-full transition-[width] duration-300"
+                                  style={{
+                                    width: `${Math.round(roeBarWidth)}%`,
+                                    backgroundColor:
+                                      roe >= 0 ? 'var(--candle-bull)' : 'var(--candle-bear)',
+                                  }}
+                                />
+                              </span>
+                              <span
+                                className="text-caption tabular-nums"
                                 style={{
-                                  width: `${Math.round(roeBarWidth)}%`,
-                                  backgroundColor:
-                                    roe >= 0 ? 'var(--candle-bull)' : 'var(--candle-bear)',
+                                  color: roe >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
                                 }}
-                              />
+                              >
+                                {fmtPctPoints(roe, 1)}
+                              </span>
                             </span>
-                            <span
-                              className="whitespace-nowrap text-[10px] tabular-nums"
-                              style={{
-                                color: roe >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
-                              }}
-                            >
-                              {fmtPctPoints(roe, 1)}
-                            </span>
-                          </span>
-                        ) : null}
+                          ) : null}
+                        </span>
                       </span>
                     </button>
                   );
@@ -815,11 +842,11 @@ export function StatsWorkspace({
 
         {/* Tab 2: Per-Symbol Breakdown + Recent Records Grid (Paginated) */}
         {statsTab === 'breakdown' ? (
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-8 overflow-hidden lg:grid-cols-5 lg:gap-10">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-8 overflow-y-auto lg:grid-cols-5 lg:gap-10">
           {/* Performance by Symbol */}
           <section className="kairos-contain-panel lg:col-span-3">
             <h2
-              className="mb-3 border-b pb-2.5 font-editorial text-[19px] font-medium tracking-[-0.015em]"
+              className="mb-3 border-b pb-2.5 font-editorial text-title-lg font-medium tracking-[-0.015em]"
               style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
             >
               {t('stats.bySymbol.title')}
@@ -833,10 +860,10 @@ export function StatsWorkspace({
                 {t('stats.bySymbol.empty')}
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <div className="min-w-[440px]">
+              <div>
+                <div className="w-full">
                   <div
-                    className="grid grid-cols-[1.25fr_0.65fr_0.75fr_0.65fr_0.95fr_0.8fr_1.05fr] gap-2 border-b px-2 pb-2.5 text-[10.5px] font-medium tracking-[0.02em]"
+                    className="hidden grid-cols-[1.25fr_0.65fr_0.75fr_0.65fr_0.95fr_0.8fr_1.05fr] gap-2 border-b px-2 pb-2.5 text-label font-medium tracking-[0.02em] md:grid"
                     style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }}
                   >
                     <span>{t('stats.bySymbol.colSymbol')}</span>
@@ -856,19 +883,19 @@ export function StatsWorkspace({
                         key={row.symbol}
                         type="button"
                         onClick={() => handleDrillSymbolRow(row)}
-                        className="group grid w-full grid-cols-[1.25fr_0.65fr_0.75fr_0.65fr_0.95fr_0.8fr_1.05fr] items-center gap-2 px-2 py-3 text-left font-mono text-[11px] tabular-nums transition-colors duration-150 hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
+                        className="group grid w-full grid-cols-1 items-start gap-2 px-2 py-3 text-left font-mono text-ui-xs tabular-nums transition-colors duration-150 hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)] md:grid-cols-[1.25fr_0.65fr_0.75fr_0.65fr_0.95fr_0.8fr_1.05fr] md:items-center"
                         title={t('stats.recent.openReview')}
                       >
                         <span className="flex min-w-0 items-center gap-1.5">
                           <span
-                            className="truncate font-semibold"
+                            className="break-words font-semibold"
                             style={{ color: 'var(--text-primary)' }}
                           >
                             {cleanSymbol(row.symbol)}
                           </span>
                           {row.open_count > 0 ? (
                             <span
-                              className="shrink-0 rounded px-1 py-0.5 text-[9px] font-medium"
+                              className="shrink-0 rounded px-1 py-0.5 text-2xs font-medium"
                               style={{
                                 backgroundColor: 'var(--bg-elevated)',
                                 color: 'var(--accent-info)',
@@ -882,44 +909,66 @@ export function StatsWorkspace({
                             style={{ color: 'var(--text-muted)' }}
                           />
                         </span>
-                        <span className="whitespace-nowrap text-right" style={{ color: 'var(--text-primary)' }}>
-                          {row.closed_count}
-                          {row.open_count > 0 ? `+${row.open_count}` : ''}
-                        </span>
-                        <span className="whitespace-nowrap text-right" style={{ color: 'var(--text-secondary)' }}>
-                          {hasClosed ? fmtRatioPct(row.win_rate, 0) : '—'}
-                        </span>
-                        <span className="whitespace-nowrap text-right" style={{ color: 'var(--text-secondary)' }}>
-                          {fmtLev(row.avg_leverage)}
-                        </span>
-                        <span className="whitespace-nowrap text-right" style={{ color: 'var(--text-secondary)' }}>
-                          {fmtUsd(row.total_notional_usd)}
-                        </span>
-                        <span className="whitespace-nowrap text-right" style={{ color: 'var(--text-muted)' }}>
-                          {fmtUsd(row.fee_usd === 0 ? 0 : -row.fee_usd, true)}
-                        </span>
-                        <span className="text-right">
-                          <span
-                            className="block whitespace-nowrap font-semibold"
-                            style={{
-                              color: primaryPnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
-                            }}
-                          >
-                            {fmtUsd(primaryPnl, true)}
+                        <span className="flex items-baseline justify-between gap-2 md:block md:text-right" style={{ color: 'var(--text-primary)' }}>
+                          <span className="font-sans text-caption md:hidden" style={{ color: 'var(--text-muted)' }}>
+                            {t('stats.bySymbol.colTrades')}
                           </span>
-                          {hasClosed && Math.abs(row.unrealized_pnl_usd) > 1e-4 ? (
+                          <span>
+                            {row.closed_count}
+                            {row.open_count > 0 ? `+${row.open_count}` : ''}
+                          </span>
+                        </span>
+                        <span className="flex items-baseline justify-between gap-2 md:block md:text-right" style={{ color: 'var(--text-secondary)' }}>
+                          <span className="font-sans text-caption md:hidden" style={{ color: 'var(--text-muted)' }}>
+                            {t('stats.bySymbol.colWinRate')}
+                          </span>
+                          <span>{hasClosed ? fmtRatioPct(row.win_rate, 0) : '—'}</span>
+                        </span>
+                        <span className="flex items-baseline justify-between gap-2 md:block md:text-right" style={{ color: 'var(--text-secondary)' }}>
+                          <span className="font-sans text-caption md:hidden" style={{ color: 'var(--text-muted)' }}>
+                            {t('stats.bySymbol.colLev')}
+                          </span>
+                          <span>{fmtLev(row.avg_leverage)}</span>
+                        </span>
+                        <span className="flex items-baseline justify-between gap-2 md:block md:text-right" style={{ color: 'var(--text-secondary)' }}>
+                          <span className="font-sans text-caption md:hidden" style={{ color: 'var(--text-muted)' }}>
+                            {t('stats.bySymbol.colNotional')}
+                          </span>
+                          <span>{fmtUsd(row.total_notional_usd)}</span>
+                        </span>
+                        <span className="flex items-baseline justify-between gap-2 md:block md:text-right" style={{ color: 'var(--text-muted)' }}>
+                          <span className="font-sans text-caption md:hidden" style={{ color: 'var(--text-muted)' }}>
+                            {t('stats.bySymbol.colFee')}
+                          </span>
+                          <span>{fmtUsd(row.fee_usd === 0 ? 0 : -row.fee_usd, true)}</span>
+                        </span>
+                        <span className="flex items-baseline justify-between gap-2 md:block md:text-right">
+                          <span className="font-sans text-caption md:hidden" style={{ color: 'var(--text-muted)' }}>
+                            {t('stats.bySymbol.colNetPnl')}
+                          </span>
+                          <span className="text-right">
                             <span
-                              className="block whitespace-nowrap text-[9.5px]"
+                              className="block font-semibold"
                               style={{
-                                color:
-                                  row.unrealized_pnl_usd >= 0
-                                    ? 'var(--pnl-pos)'
-                                    : 'var(--pnl-neg)',
+                                color: primaryPnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
                               }}
                             >
-                              {fmtUsd(row.unrealized_pnl_usd, true)}
+                              {fmtUsd(primaryPnl, true)}
                             </span>
-                          ) : null}
+                            {hasClosed && Math.abs(row.unrealized_pnl_usd) > 1e-4 ? (
+                              <span
+                                className="block text-micro"
+                                style={{
+                                  color:
+                                    row.unrealized_pnl_usd >= 0
+                                      ? 'var(--pnl-pos)'
+                                      : 'var(--pnl-neg)',
+                                }}
+                              >
+                                {fmtUsd(row.unrealized_pnl_usd, true)}
+                              </span>
+                            ) : null}
+                          </span>
                         </span>
                       </button>
                     );
@@ -940,7 +989,7 @@ export function StatsWorkspace({
           {/* Recent Records Drill-Down to Review */}
           <section className="kairos-contain-panel lg:col-span-2">
             <h2
-              className="mb-3 border-b pb-2.5 font-editorial text-[19px] font-medium tracking-[-0.015em]"
+              className="mb-3 border-b pb-2.5 font-editorial text-title-lg font-medium tracking-[-0.015em]"
               style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
             >
               {t('stats.recent.title')}
@@ -997,14 +1046,14 @@ export function StatsWorkspace({
                             {cleanSymbol(row.symbol)}
                           </span>
                           <span
-                            className="whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums"
+                            className="whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-caption font-medium tabular-nums"
                             style={{ backgroundColor: badgeBg, color: badgeColor }}
                           >
                             {row.badge}
                           </span>
                         </div>
                         <div
-                          className="mt-0.5 font-mono text-[10px] tabular-nums"
+                          className="mt-0.5 font-mono text-caption tabular-nums"
                           style={{ color: 'var(--text-muted)' }}
                         >
                           {row.ts > 0 ? fmtDateTimeSec(row.ts) : '—'}
@@ -1045,20 +1094,20 @@ export function StatsWorkspace({
 
         {/* Tab 3: R-Multiple Distribution */}
         {statsTab === 'rdist' ? (
-        <section className="kairos-contain-panel flex min-h-0 flex-1 flex-col overflow-hidden">
+        <section className="kairos-contain-panel flex min-h-0 flex-1 flex-col overflow-y-auto">
           <div
             className="mb-4 flex items-baseline justify-between gap-2 border-b pb-2.5"
             style={{ borderColor: 'var(--border-hairline)' }}
           >
             <div className="flex flex-wrap items-baseline gap-3">
               <h2
-                className="font-editorial text-[19px] font-medium tracking-[-0.015em]"
+                className="font-editorial text-title-lg font-medium tracking-[-0.015em]"
                 style={{ color: 'var(--text-primary)' }}
               >
                 {t('stats.rDist.title')}
               </h2>
               <span
-                className="font-mono text-[11px] tabular-nums"
+                className="font-mono text-ui-xs tabular-nums"
                 style={{ color: 'var(--text-muted)' }}
               >
                 {t('stats.metric.meanR')}: {fmtR(rDist.mean_r)}
@@ -1066,7 +1115,7 @@ export function StatsWorkspace({
             </div>
             {hoveredBucket && totalBucketTrades > 0 ? (
               <span
-                className="font-mono text-[11px] tabular-nums"
+                className="font-mono text-ui-xs tabular-nums"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 {(() => {
@@ -1109,7 +1158,7 @@ export function StatsWorkspace({
                       setHoveredBucket((prev) => (prev === b.label ? null : b.label))
                     }
                     aria-label={`${b.label}: ${t('stats.rDist.tradeCount', { count: b.count })}, ${t('stats.rDist.share', { pct: sharePct })}, ${fmtUsd(b.net_pnl_usd, true)}`}
-                    className="grid cursor-default grid-cols-[64px_1fr_64px_64px] items-center gap-2 rounded-[4px] px-2 py-1.5 font-mono text-[11px] tabular-nums transition-colors duration-150 sm:grid-cols-[96px_1fr_96px_84px] sm:gap-3"
+                    className="grid cursor-default grid-cols-[64px_1fr_64px_64px] items-center gap-2 rounded-[4px] px-2 py-1.5 font-mono text-ui-xs tabular-nums transition-colors duration-150 sm:grid-cols-[96px_1fr_96px_84px] sm:gap-3"
                     style={{
                       backgroundColor: isHovered ? 'var(--bg-hover)' : 'transparent',
                       opacity: dimmed ? 0.5 : 1,
@@ -1142,7 +1191,7 @@ export function StatsWorkspace({
                       style={{ color: 'var(--text-primary)' }}
                     >
                       {t('stats.rDist.tradeCount', { count: b.count })}
-                      <span className="ml-1.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                      <span className="ml-1.5 text-caption" style={{ color: 'var(--text-muted)' }}>
                         {sharePct}%
                       </span>
                     </span>
@@ -1225,14 +1274,14 @@ function MetricCard({
     <div className="flex flex-col justify-between px-0 py-4 sm:px-5 lg:py-4 lg:first:pl-0 lg:last:pr-0">
       <div>
         <div
-          className="text-[11px] font-medium tracking-[0.02em]"
+          className="text-ui-xs font-medium tracking-[0.02em]"
           style={{ color: 'var(--text-secondary)' }}
         >
           {label}
         </div>
         <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
           <span
-            className="editorial-figure text-[28px] leading-[1.12] font-normal whitespace-nowrap"
+            className="editorial-figure text-display-md leading-[1.12] font-normal whitespace-nowrap"
             style={{ color: valueColor }}
           >
             {value}
@@ -1249,7 +1298,7 @@ function MetricCard({
         {capacityMeter ?? null}
       </div>
       <div
-        className="mt-2.5 flex flex-col gap-0.5 font-mono text-[10.5px] leading-[1.45] tabular-nums"
+        className="mt-2.5 flex flex-col gap-0.5 font-mono text-label leading-[1.45] tabular-nums"
         style={{ color: 'var(--text-muted)' }}
       >
         {resolvedSubItems.map((part, idx) => (

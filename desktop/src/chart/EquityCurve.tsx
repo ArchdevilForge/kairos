@@ -352,12 +352,12 @@ export default function EquityCurve({
           className="mb-4 flex flex-col gap-1.5 border-b pb-3"
           style={{ borderColor: 'var(--border-hairline)' }}
         >
-          <h2 className="font-editorial text-[19px] font-medium tracking-[-0.015em]" style={{ color: 'var(--text-primary)' }}>
+          <h2 className="font-editorial text-title-lg font-medium tracking-[-0.015em]" style={{ color: 'var(--text-primary)' }}>
             {t('equity.title')}
           </h2>
           {walletSummaryParts.length > 0 ? (
             <div
-              className="flex flex-wrap items-baseline gap-x-4 gap-y-1 font-mono text-[11px] tabular-nums"
+              className="flex flex-wrap items-baseline gap-x-4 gap-y-1 font-mono text-ui-xs tabular-nums"
               style={{ color: 'var(--text-muted)' }}
             >
               {walletSummaryParts.map((part, idx) => (
@@ -387,11 +387,11 @@ export default function EquityCurve({
     <section className="flex flex-col">
       <div className="flex min-h-[30px] shrink-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-5 gap-y-1.5">
-          <h2 className="shrink-0 font-editorial text-[19px] font-medium tracking-[-0.015em]" style={{ color: 'var(--text-primary)' }}>
+          <h2 className="shrink-0 font-editorial text-title-lg font-medium tracking-[-0.015em]" style={{ color: 'var(--text-primary)' }}>
             {t('equity.title')}
           </h2>
           {mode === 'equity' ? (
-            <div className="flex items-center gap-4 text-[11px]">
+            <div className="flex items-center gap-4 text-ui-xs">
               <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
                 <span className="inline-block h-[2px] w-3 rounded-full" style={{ backgroundColor: 'var(--candle-bull)' }} />
                 {t('equity.legendBankroll')}
@@ -402,7 +402,7 @@ export default function EquityCurve({
               </span>
             </div>
           ) : (
-            <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+            <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-ui-xs" style={{ color: 'var(--text-secondary)' }}>
               <span className="inline-block h-[2px] w-3 rounded-full" style={{ backgroundColor: 'var(--candle-bear)' }} />
               {t('equity.modeDrawdown')}
             </span>
@@ -419,7 +419,7 @@ export default function EquityCurve({
 
       {walletSummaryParts.length > 0 ? (
         <div
-          className="mt-1.5 mb-3 flex flex-wrap items-baseline gap-x-5 gap-y-1 font-mono text-[11px] tabular-nums"
+          className="mt-1.5 mb-3 flex flex-wrap items-baseline gap-x-5 gap-y-1 font-mono text-ui-xs tabular-nums"
           style={{ color: 'var(--text-muted)' }}
         >
           {walletSummaryParts.map((part, idx) => (
@@ -433,7 +433,7 @@ export default function EquityCurve({
       )}
 
       <div
-        className="mb-2 flex min-h-[26px] shrink-0 flex-wrap items-center gap-x-5 gap-y-1 border-b pb-2.5 font-mono text-[11px] tabular-nums"
+        className="mb-2 flex min-h-[26px] shrink-0 flex-wrap items-center gap-x-5 gap-y-1 border-b pb-2.5 font-mono text-ui-xs tabular-nums"
         style={{ borderColor: 'var(--border-hairline)' }}
       >
         <span ref={timeSlotRef} className="whitespace-nowrap" style={{ color: 'var(--text-muted)' }} />

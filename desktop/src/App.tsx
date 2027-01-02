@@ -888,12 +888,12 @@ function AppShell() {
         <div className="kairos-floating kairos-animate-modal w-full max-w-[460px] rounded-[12px] p-5">
           <div className="mb-3 flex items-center gap-2">
             <AlertTriangle className="h-4 w-4" style={{ color: 'var(--state-warn)' }} />
-            <h1 className="font-editorial text-[18px] font-medium">
+            <h1 className="font-editorial text-lg font-medium">
               {t('app.daemonUnavailable')}
             </h1>
           </div>
           <p
-            className="mb-4 text-[12px] leading-relaxed"
+            className="mb-4 text-xs leading-relaxed"
             style={{ color: 'var(--text-secondary)' }}
           >
             {connError || t('app.daemonUnavailableDesc')}
@@ -904,7 +904,7 @@ function AppShell() {
               value={manualApiUrl}
               onChange={(e) => setManualApiUrl(e.target.value)}
               placeholder={t('app.daemonUrlPlaceholder')}
-              className="tabular-nums w-full rounded-[6px] border px-2.5 py-1.5 text-[12px] transition-colors duration-150 focus:border-[var(--accent-brand)]"
+              className="tabular-nums w-full rounded-[6px] border px-2.5 py-1.5 text-xs transition-colors duration-150 focus:border-[var(--accent-brand)]"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
@@ -916,7 +916,7 @@ function AppShell() {
               value={manualToken}
               onChange={(e) => setManualToken(e.target.value)}
               placeholder={t('app.tokenPlaceholder')}
-              className="tabular-nums w-full rounded-[6px] border px-2.5 py-1.5 text-[12px] transition-colors duration-150 focus:border-[var(--accent-brand)]"
+              className="tabular-nums w-full rounded-[6px] border px-2.5 py-1.5 text-xs transition-colors duration-150 focus:border-[var(--accent-brand)]"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
@@ -926,7 +926,7 @@ function AppShell() {
             <div className="flex justify-end gap-2 pt-1">
               <button
                 type="submit"
-                className="kairos-press rounded-[6px] px-3 py-1.5 text-[12px] font-medium hover:brightness-105"
+                className="kairos-press rounded-[6px] px-3 py-1.5 text-xs font-medium hover:brightness-105"
                 style={{ backgroundColor: 'var(--accent-brand-solid)', color: 'var(--bg-canvas)' }}
               >
                 {t('app.connectRetry')}
@@ -942,12 +942,12 @@ function AppShell() {
 
   return (
     <div
-      className="flex h-full w-full flex-col overflow-hidden transition-colors duration-150"
+      className="flex min-h-dvh w-full flex-col transition-colors duration-150 lg:h-dvh lg:overflow-y-auto"
       style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
     >
       <div
         inert={anyModalOpen ? true : undefined}
-        className="flex min-h-0 flex-1 flex-col overflow-hidden"
+        className="flex min-h-0 flex-1 flex-col"
       >
         <TopStatusBar
           activeView={activeView}
@@ -969,7 +969,7 @@ function AppShell() {
 
         {connError ? (
           <div
-            className="kairos-animate-view flex shrink-0 items-center justify-between border-b px-3 py-1.5 text-[11px]"
+            className="kairos-animate-view flex shrink-0 items-center justify-between border-b px-3 py-1.5 text-ui-xs"
             style={{
               backgroundColor: 'var(--state-warn-soft)',
               borderColor: 'var(--border-hairline)',
@@ -987,9 +987,9 @@ function AppShell() {
           </div>
         ) : null}
 
-        <main className="min-h-0 flex-1 overflow-hidden">
+        <main className="flex min-h-0 flex-1 flex-col lg:overflow-y-auto">
           {activeView === 'watch' ? (
-            <div key="view-watch" className="kairos-animate-view h-full w-full">
+            <div key="view-watch" className="kairos-animate-view flex min-h-0 w-full flex-1 flex-col lg:h-full">
               <WatchWorkspace
                 key={`watch-${bootstrap.status.exchange}`}
                 client={client}
@@ -1007,7 +1007,7 @@ function AppShell() {
           ) : null}
 
           {activeView === 'review' ? (
-            <div key="view-review" className="kairos-animate-view h-full w-full">
+            <div key="view-review" className="kairos-animate-view flex min-h-0 w-full flex-1 flex-col lg:h-full">
               <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
                 <ReviewWorkspace
                   key={`review-${bootstrap.status.exchange}`}
@@ -1029,7 +1029,7 @@ function AppShell() {
           ) : null}
 
           {activeView === 'stats' ? (
-            <div key="view-stats" className="kairos-animate-view h-full w-full">
+            <div key="view-stats" className="kairos-animate-view flex min-h-0 w-full flex-1 flex-col lg:h-full">
               <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
                 <StatsWorkspace
                   client={client}
@@ -1047,7 +1047,11 @@ function AppShell() {
               key="view-train"
               hidden={activeView !== 'train'}
               aria-hidden={activeView !== 'train'}
-              className={activeView === 'train' ? 'kairos-animate-view h-full w-full' : 'hidden h-full w-full'}
+              className={
+                activeView === 'train'
+                  ? 'kairos-animate-view flex min-h-0 w-full flex-1 flex-col lg:h-full'
+                  : 'hidden h-full w-full'
+              }
             >
               <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
                 <TrainWorkspace

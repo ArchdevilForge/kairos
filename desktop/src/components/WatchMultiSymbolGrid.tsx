@@ -170,7 +170,7 @@ function SlotSymbolPicker({
         type="button"
         onClick={() => setOpen((v) => !v)}
         title={t('watch.multiSym.pickSymbolTitle')}
-        className="kairos-btn flex h-[26px] items-center gap-1 rounded-[5px] border px-2 font-mono text-[11px] font-semibold"
+        className="kairos-btn flex h-[26px] items-center gap-1 rounded-[5px] border px-2 font-mono text-ui-xs font-semibold"
         style={{
           backgroundColor: 'var(--bg-canvas)',
           borderColor: 'var(--border-hairline)',
@@ -198,14 +198,14 @@ function SlotSymbolPicker({
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder={t('watch.tabs.searchPlaceholder')}
-                  className="w-full bg-transparent font-mono text-[11px] outline-none"
+                  className="w-full bg-transparent font-mono text-ui-xs outline-none"
                   style={{ color: 'var(--text-primary)' }}
                 />
               </div>
               <div className="max-h-[210px] overflow-y-auto py-1">
                 {candidates.length === 0 ? (
                   <div
-                    className="px-3 py-4 text-center text-[11px]"
+                    className="px-3 py-4 text-center text-ui-xs"
                     style={{ color: 'var(--text-muted)' }}
                   >
                     {t('watch.tabs.empty')}
@@ -221,13 +221,13 @@ function SlotSymbolPicker({
                           onSelect(sym);
                           setOpen(false);
                         }}
-                        className="kairos-row flex w-full items-center justify-between px-2.5 py-1.5 text-left font-mono text-[11px]"
+                        className="kairos-row flex w-full items-center justify-between px-2.5 py-1.5 text-left font-mono text-ui-xs"
                         style={{
                           color: active ? 'var(--accent-brand-text)' : 'var(--text-primary)',
                         }}
                       >
                         <span className="truncate">{shortTicker(sym)}</span>
-                        <span className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                        <span className="text-micro" style={{ color: 'var(--text-muted)' }}>
                           {sym.replace(/:USDT$/i, '')}
                         </span>
                       </button>
@@ -397,7 +397,7 @@ export function WatchMultiSymbolGrid({
                       <>
                         {badge.tier === 'true_leader' || badge.tier === 'emerging' ? (
                           <span
-                            className="rounded px-1 py-0.5 text-[8.5px] font-semibold"
+                            className="rounded px-1 py-0.5 text-3xs font-semibold"
                             style={{
                               backgroundColor:
                                 badge.tier === 'true_leader'
@@ -416,7 +416,7 @@ export function WatchMultiSymbolGrid({
                         ) : null}
                         {badge.isNew ? (
                           <span
-                            className="rounded px-1 py-0.5 text-[8.5px] font-medium"
+                            className="rounded px-1 py-0.5 text-3xs font-medium"
                             style={{
                               backgroundColor: 'var(--accent-info-soft)',
                               color: 'var(--accent-info)',

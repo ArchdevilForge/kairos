@@ -348,17 +348,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       closeAriaLabel={t('settings.closeAria')}
       closeBtnRef={closeBtnRef}
       size="xl"
-      heightClass="h-[540px]"
-      maxHeightClass="max-h-[86dvh]"
-      bodyClassName="px-6 py-5"
+      maxHeightClass="max-h-[90dvh]"
+      bodyClassName="px-4 py-4 sm:px-6 sm:py-5"
       sidebar={
-        <div className="flex h-full flex-col">
-          <div className="px-2.5 pt-1 pb-3">
-            <div className="text-[13px] font-semibold tracking-[-0.015em]" style={{ color: 'var(--text-primary)' }}>
+        <div className="flex flex-col md:h-full">
+          <div className="px-2 pt-0.5 pb-2 md:px-2.5 md:pt-1 md:pb-3">
+            <div className="text-ui-base font-semibold tracking-[-0.015em]" style={{ color: 'var(--text-primary)' }}>
               {t('settings.title')}
             </div>
           </div>
-          <nav className="space-y-0.5" aria-label={t('settings.title')}>
+          <nav className="flex flex-wrap gap-1 md:block md:space-y-0.5" aria-label={t('settings.title')}>
             {navItems.map((item) => {
               const active = item.id === section;
               return (
@@ -366,17 +365,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => setSection(item.id)}
-                  className="flex w-full items-center gap-2.5 rounded-[7px] px-2.5 py-2 text-left text-[12.5px] transition-colors"
+                  className="flex w-auto items-center gap-2 rounded-[7px] px-2.5 py-1.5 text-left text-ui-md transition-colors md:w-full md:gap-2.5 md:py-2"
                   style={{
                     backgroundColor: active ? 'var(--bg-active)' : 'transparent',
                     color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
                     fontWeight: active ? 500 : 400,
                   }}
                 >
-                  <span style={{ color: active ? 'var(--accent-brand)' : 'var(--text-muted)' }}>
+                  <span className="shrink-0" style={{ color: active ? 'var(--accent-brand)' : 'var(--text-muted)' }}>
                     {item.icon}
                   </span>
-                  <span className="truncate">{item.label}</span>
+                  <span className="break-words">{item.label}</span>
                 </button>
               );
             })}
@@ -388,7 +387,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="kairos-btn rounded-[6px] px-3 py-1.5 text-[12px] font-medium hover:bg-[var(--bg-hover)]"
+            className="kairos-btn rounded-[6px] px-3 py-1.5 text-xs font-medium hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-secondary)' }}
           >
             {t('settings.cancel')}
@@ -398,7 +397,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             type="button"
             disabled={saving}
             onClick={() => void submit(false)}
-            className="kairos-btn flex items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-[12px] font-medium disabled:opacity-60"
+            className="kairos-btn flex items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-xs font-medium disabled:opacity-60"
             style={{
               backgroundColor: 'var(--bg-elevated)',
               borderColor: 'var(--border-hairline)',
@@ -413,7 +412,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             type="button"
             disabled={saving}
             onClick={() => void submit(true)}
-            className="kairos-press flex items-center gap-1.5 rounded-[6px] px-3.5 py-1.5 text-[12px] font-medium hover:brightness-105 disabled:opacity-60"
+            className="kairos-press flex items-center gap-1.5 rounded-[6px] px-3.5 py-1.5 text-xs font-medium hover:brightness-105 disabled:opacity-60"
             style={{
               backgroundColor: 'var(--accent-brand-solid)',
               color: 'var(--bg-canvas)',
@@ -432,10 +431,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             style={{ borderColor: 'var(--border-hairline)' }}
           >
             <div>
-              <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+              <div className="text-ui-base font-medium" style={{ color: 'var(--text-primary)' }}>
                 {locale === 'zh' ? '界面整体缩放' : 'UI Scale'}
               </div>
-              <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+              <div className="mt-0.5 text-ui-sm" style={{ color: 'var(--text-muted)' }}>
                 {locale === 'zh'
                   ? '原生矢量缩放文字、图标与图表（快捷键 Ctrl + / - / 0）'
                   : 'Native vector scaling for text, icons and charts (Ctrl + / - / 0)'}
@@ -450,7 +449,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="button"
                     aria-pressed={active}
                     onClick={() => updateDisplayPrefs({ uiScale: scale })}
-                    className="rounded-[6px] px-2.5 py-1 font-mono text-[11.5px] font-medium tabular-nums transition-colors"
+                    className="rounded-[6px] px-2.5 py-1 font-mono text-ui-sm font-medium tabular-nums transition-colors"
                     style={{
                       backgroundColor: active ? 'var(--bg-active)' : 'var(--bg-canvas)',
                       boxShadow: active ? 'inset 0 0 0 1px var(--accent-brand)' : 'none',
@@ -469,10 +468,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             style={{ borderColor: 'var(--border-hairline)' }}
           >
             <div>
-              <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+              <div className="text-ui-base font-medium" style={{ color: 'var(--text-primary)' }}>
                 {locale === 'zh' ? '弹窗默认宽度' : 'Modal Width'}
               </div>
-              <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+              <div className="mt-0.5 text-ui-sm" style={{ color: 'var(--text-muted)' }}>
                 {locale === 'zh' ? '统一放大或收紧设置、选币、异动与复盘弹窗' : 'Scale all modal widths uniformly'}
               </div>
             </div>
@@ -493,10 +492,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             style={{ borderColor: 'var(--border-hairline)' }}
           >
             <div>
-              <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+              <div className="text-ui-base font-medium" style={{ color: 'var(--text-primary)' }}>
                 {locale === 'zh' ? 'K 线坐标字号' : 'Chart Axis Font Size'}
               </div>
-              <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+              <div className="mt-0.5 text-ui-sm" style={{ color: 'var(--text-muted)' }}>
                 {locale === 'zh' ? '同步调整价格轴与时间轴字号' : 'Updates price and time axes across all charts'}
               </div>
             </div>
@@ -509,7 +508,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     type="button"
                     aria-pressed={active}
                     onClick={() => updateDisplayPrefs({ chartFontSize: sz })}
-                    className="rounded-[6px] px-2.5 py-1 font-mono text-[11.5px] font-medium tabular-nums transition-colors"
+                    className="rounded-[6px] px-2.5 py-1 font-mono text-ui-sm font-medium tabular-nums transition-colors"
                     style={{
                       backgroundColor: active ? 'var(--bg-active)' : 'var(--bg-canvas)',
                       boxShadow: active ? 'inset 0 0 0 1px var(--accent-brand)' : 'none',
@@ -527,7 +526,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             className="flex flex-wrap items-center justify-between gap-4 border-b py-4"
             style={{ borderColor: 'var(--border-hairline)' }}
           >
-            <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+            <span className="text-ui-base font-medium" style={{ color: 'var(--text-primary)' }}>
               {locale === 'zh' ? '显示图表网格线' : 'Show Chart Grid'}
             </span>
             <button
@@ -554,7 +553,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             className="flex flex-wrap items-center justify-between gap-4 border-b py-4"
             style={{ borderColor: 'var(--border-hairline)' }}
           >
-            <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+            <span className="text-ui-base font-medium" style={{ color: 'var(--text-primary)' }}>
               {locale === 'zh' ? '精简界面动效' : 'Reduce Motion'}
             </span>
             <button
@@ -578,13 +577,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           <div className="flex items-center justify-between pt-4">
-            <span className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+            <span className="text-ui-sm" style={{ color: 'var(--text-muted)' }}>
               {locale === 'zh' ? '所有显示调整立即生效并自动保存' : 'Changes apply immediately and persist locally'}
             </span>
             <button
               type="button"
               onClick={() => resetDisplayPrefs()}
-              className="flex items-center gap-1.5 rounded-[6px] border px-2.5 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+              className="flex items-center gap-1.5 rounded-[6px] border px-2.5 py-1 text-ui-sm font-medium transition-colors hover:bg-[var(--bg-hover)]"
               style={{
                 borderColor: 'var(--border-hairline)',
                 color: 'var(--text-secondary)',
@@ -599,7 +598,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
       {section === 'market' ? (
         <div className="flex flex-wrap items-start justify-between gap-4 py-1">
-          <p className="min-w-0 max-w-[360px] text-[12.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+          <p className="min-w-0 max-w-[360px] text-ui-md leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
             {t('settings.marketSourceHint')}
           </p>
           <SegmentedControl<AccountExchange>
@@ -623,10 +622,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             style={{ borderColor: 'var(--border-hairline)' }}
           >
             <div>
-              <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+              <div className="text-ui-base font-medium" style={{ color: 'var(--text-primary)' }}>
                 {t('settings.accountExchangeLabel')}
               </div>
-              <div className="mt-0.5 text-[12px]" style={{ color: 'var(--text-muted)' }}>
+              <div className="mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
                 {t('settings.apiSectionTitle', { exchange: exchangeLabel })}
               </div>
             </div>
@@ -640,7 +639,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           <div className="space-y-3">
-            <div className="flex items-center justify-between text-[12px]">
+            <div className="flex items-center justify-between text-xs">
               <span style={{ color: 'var(--text-secondary)' }}>
                 {t('settings.apiSectionTitle', { exchange: exchangeLabel })}
               </span>
@@ -667,7 +666,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   : t('settings.apiKeyPlaceholder', { envPrefix })
               }
               autoComplete="off"
-              className="tabular-nums w-full rounded-[7px] border px-3 py-2 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+              className="tabular-nums w-full rounded-[7px] border px-3 py-2 text-ui-md outline-none transition-colors focus:border-[var(--accent-brand)]"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
@@ -686,7 +685,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }}
                 placeholder={t('settings.apiSecretPlaceholder', { envPrefix })}
                 autoComplete="new-password"
-                className="tabular-nums w-full rounded-[7px] border py-2 pr-9 pl-3 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+                className="tabular-nums w-full rounded-[7px] border py-2 pr-9 pl-3 text-ui-md outline-none transition-colors focus:border-[var(--accent-brand)]"
                 style={{
                   backgroundColor: 'var(--bg-canvas)',
                   borderColor: 'var(--border-hairline)',
@@ -719,7 +718,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }}
                 placeholder={t('settings.apiPassphrasePlaceholder')}
                 autoComplete="new-password"
-                className="tabular-nums w-full rounded-[7px] border px-3 py-2 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+                className="tabular-nums w-full rounded-[7px] border px-3 py-2 text-ui-md outline-none transition-colors focus:border-[var(--accent-brand)]"
                 style={{
                   backgroundColor: 'var(--bg-canvas)',
                   borderColor: 'var(--border-hairline)',
@@ -728,12 +727,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               />
             ) : null}
 
-            <p className="text-[11.5px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+            <p className="text-ui-sm leading-relaxed" style={{ color: 'var(--text-muted)' }}>
               {t(permHintKey)}
             </p>
 
             {acctSyncError && !errorMsg ? (
-              <p className="text-[12px]" style={{ color: 'var(--pnl-neg)' }}>
+              <p className="text-xs" style={{ color: 'var(--pnl-neg)' }}>
                 {t('settings.lastSyncError', { error: acctSyncError })}
               </p>
             ) : null}
@@ -743,7 +742,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             className="flex flex-wrap items-center justify-between gap-3 border-t pt-4"
             style={{ borderColor: 'var(--border-hairline)' }}
           >
-            <p className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+            <p className="text-ui-sm" style={{ color: 'var(--text-muted)' }}>
               {t('settings.secretsPrefix')}
               <code>~/.config/kairos/secrets.env</code>
               {t('settings.secretsSuffix')}
@@ -752,7 +751,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               type="button"
               disabled={syncingAccount || saving}
               onClick={() => void handleImmediateSync()}
-              className="kairos-btn flex shrink-0 items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-[12px] font-medium disabled:opacity-60"
+              className="kairos-btn flex shrink-0 items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-xs font-medium disabled:opacity-60"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
@@ -772,7 +771,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             className="flex flex-wrap items-center justify-between gap-4 border-b pb-4"
             style={{ borderColor: 'var(--border-hairline)' }}
           >
-            <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+            <div className="text-ui-base font-medium" style={{ color: 'var(--text-primary)' }}>
               {t('settings.languageLabel')}
             </div>
             <SegmentedControl<Locale>
@@ -788,7 +787,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             className="flex flex-wrap items-center justify-between gap-4 border-b py-4"
             style={{ borderColor: 'var(--border-hairline)' }}
           >
-            <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+            <div className="text-ui-base font-medium" style={{ color: 'var(--text-primary)' }}>
               {t('settings.timezoneLabel')}
             </div>
             <input
@@ -796,7 +795,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               value={timezone}
               onChange={(e) => setTimezone(e.target.value)}
               placeholder="Asia/Shanghai"
-              className="w-[210px] rounded-[7px] border px-3 py-1.5 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+              className="w-[210px] rounded-[7px] border px-3 py-1.5 text-ui-md outline-none transition-colors focus:border-[var(--accent-brand)]"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
@@ -812,7 +811,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               ) : (
                 <BellOff className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
               )}
-              <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+              <span className="text-ui-base font-medium" style={{ color: 'var(--text-primary)' }}>
                 {t('settings.chimeLabel')}
               </span>
             </div>
@@ -841,10 +840,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       {section === 'appearance' ? (
         <div className="space-y-4">
           <div className="flex items-center justify-between">
-            <span className="text-[12px]" style={{ color: 'var(--text-muted)' }}>
+            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
               {t('settings.themeHint')}
             </span>
-            <span className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+            <span className="text-ui-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
               {t('settings.themeActive')}
             </span>
           </div>
@@ -861,7 +860,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   type="button"
                   aria-pressed={active}
                   onClick={() => onChangeTheme(option.id)}
-                  className="flex items-center gap-2.5 rounded-[8px] px-3 py-2.5 text-left text-[12.5px] transition-colors"
+                  className="flex items-center gap-2.5 rounded-[8px] px-3 py-2.5 text-left text-ui-md transition-colors"
                   style={{
                     backgroundColor: active ? 'var(--bg-active)' : 'var(--bg-canvas)',
                     boxShadow: active ? 'inset 0 0 0 1px var(--accent-brand)' : 'none',
@@ -903,10 +902,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       {section === 'network' ? (
         <div className="space-y-3">
           <div>
-            <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+            <div className="text-ui-base font-medium" style={{ color: 'var(--text-primary)' }}>
               {t('settings.proxyLabel')}
             </div>
-            <p className="mt-1 text-[12px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+            <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
               {t('settings.proxyHint')}
             </p>
           </div>
@@ -919,7 +918,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               setProxyUrl(e.target.value);
             }}
             placeholder={t('settings.proxyPlaceholder')}
-            className="w-full rounded-[7px] border px-3 py-2 font-mono text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+            className="w-full rounded-[7px] border px-3 py-2 font-mono text-ui-md outline-none transition-colors focus:border-[var(--accent-brand)]"
             style={{
               backgroundColor: 'var(--bg-canvas)',
               borderColor: 'var(--border-hairline)',
@@ -931,7 +930,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
       {successMsg ? (
         <div
-          className="kairos-animate-view tabular-nums mt-4 rounded-[7px] px-3 py-2 text-[12px]"
+          className="kairos-animate-view tabular-nums mt-4 rounded-[7px] px-3 py-2 text-xs"
           style={{
             backgroundColor: 'var(--candle-bull-soft)',
             color: 'var(--pnl-pos)',
@@ -943,7 +942,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
       {errorMsg ? (
         <div
-          className="kairos-animate-view mt-4 rounded-[7px] px-3 py-2 text-[12px]"
+          className="kairos-animate-view mt-4 rounded-[7px] px-3 py-2 text-xs"
           style={{
             backgroundColor: 'var(--candle-bear-soft)',
             color: 'var(--pnl-neg)',

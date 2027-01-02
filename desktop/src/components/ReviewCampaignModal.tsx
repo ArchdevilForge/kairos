@@ -134,7 +134,7 @@ export function ReviewCampaignModal({
       bodyClassName="space-y-3 p-4"
       bodyStyle={{ backgroundColor: 'var(--bg-surface)' }}
       titleMeta={
-        <span className="font-mono text-[10.5px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+        <span className="font-mono text-label tabular-nums" style={{ color: 'var(--text-muted)' }}>
           {stats.totalTrades} {t('review.camp.tradesUnit')}
         </span>
       }
@@ -142,7 +142,7 @@ export function ReviewCampaignModal({
         <>
           <div
             role="group"
-            className="flex items-center rounded-[5px] border p-0.5 text-[10px]"
+            className="flex items-center rounded-[5px] border p-0.5 text-caption"
             style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
           >
             {(
@@ -167,7 +167,7 @@ export function ReviewCampaignModal({
             ))}
           </div>
 
-          <label className="flex items-center gap-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+          <label className="flex items-center gap-1 text-caption" style={{ color: 'var(--text-muted)' }}>
             <span>{t('review.camp.startCap')}</span>
             <input
               type="number"
@@ -177,7 +177,7 @@ export function ReviewCampaignModal({
                 const v = Number(e.target.value);
                 if (Number.isFinite(v) && v >= 10) onChangeStartCapital(v);
               }}
-              className="w-[68px] rounded-[4px] border px-1.5 py-0.5 font-mono text-[10px] tabular-nums outline-none"
+              className="w-[68px] rounded-[4px] border px-1.5 py-0.5 font-mono text-caption tabular-nums outline-none"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
@@ -189,7 +189,7 @@ export function ReviewCampaignModal({
       }
       subHeader={
         <div
-          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5 text-[11px]"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-1.5 text-ui-xs"
           style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
         >
           <div className="flex items-center gap-1">
@@ -209,7 +209,7 @@ export function ReviewCampaignModal({
                   type="button"
                   aria-pressed={active}
                   onClick={() => setTab(item.id)}
-                  className="kairos-btn flex items-center gap-1 rounded-[5px] border px-2.5 py-1 text-[10.5px] font-medium"
+                  className="kairos-btn flex items-center gap-1 rounded-[5px] border px-2.5 py-1 text-label font-medium"
                   style={{
                     backgroundColor: active ? 'var(--accent-brand-soft)' : 'transparent',
                     borderColor: active ? 'var(--accent-brand)' : 'transparent',
@@ -224,7 +224,7 @@ export function ReviewCampaignModal({
           </div>
 
           {tab === 'density' ? (
-            <div className="flex items-center gap-1 text-[10px]">
+            <div className="flex items-center gap-1 text-caption">
               {(
                 [
                   { id: 'dense', label: t('review.camp.sortDense') },
@@ -249,7 +249,7 @@ export function ReviewCampaignModal({
               ))}
             </div>
           ) : tab === 'campaigns' ? (
-            <div className="flex items-center gap-1 text-[10px]">
+            <div className="flex items-center gap-1 text-caption">
               {(
                 [
                   { id: 'time', label: t('review.tape.sortTime') },
@@ -279,7 +279,7 @@ export function ReviewCampaignModal({
     >
           {tab === 'density' ? (
             <div className="space-y-3">
-              <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+              <div className="text-caption" style={{ color: 'var(--text-muted)' }}>
                 {t('review.camp.densityHint')}
               </div>
 
@@ -315,7 +315,7 @@ export function ReviewCampaignModal({
                       );
                     })}
                   </div>
-                  <div className="mt-1 flex items-center justify-between font-mono text-[9px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                  <div className="mt-1 flex items-center justify-between font-mono text-2xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
                     <span>{densityBuckets[0].label}</span>
                     <span>{densityBuckets[densityBuckets.length - 1].label}</span>
                   </div>
@@ -341,18 +341,18 @@ export function ReviewCampaignModal({
                         className="flex min-w-0 flex-1 flex-col gap-1 text-left"
                       >
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-mono text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                          <span className="font-mono text-ui-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
                             {b.label}
                           </span>
                           <span
-                            className="rounded px-1.5 py-0.5 font-mono text-[9.5px] font-semibold tabular-nums"
+                            className="rounded px-1.5 py-0.5 font-mono text-micro font-semibold tabular-nums"
                             style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
                           >
                             {b.tradeCount}{t('review.camp.tradesUnit')}
                           </span>
                           {b.cycle ? (
                             <span
-                              className="rounded px-1.5 py-0.5 text-[9px] font-medium"
+                              className="rounded px-1.5 py-0.5 text-2xs font-medium"
                               style={{ backgroundColor: c.bg, color: c.fg }}
                             >
                               {t(`review.cycle.${b.cycle.regime}` as Parameters<typeof t>[0])} ·{' '}
@@ -360,7 +360,7 @@ export function ReviewCampaignModal({
                             </span>
                           ) : null}
                         </div>
-                        <div className="flex items-center gap-2 font-mono text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                        <div className="flex items-center gap-2 font-mono text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
                           <span>{shortPair(b.topSymbol)} ({b.topSymbolCount})</span>
                           <span style={{ color: win ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}>
                             {fmtUsd(b.netPnl, true)}
@@ -376,7 +376,7 @@ export function ReviewCampaignModal({
                           onJumpDensity(b, true);
                           onClose();
                         }}
-                        className="kairos-press flex shrink-0 items-center gap-0.5 rounded-[5px] border px-2 py-1 text-[10px] font-medium"
+                        className="kairos-press flex shrink-0 items-center gap-0.5 rounded-[5px] border px-2 py-1 text-caption font-medium"
                         style={{
                           backgroundColor: 'var(--accent-brand-soft)',
                           borderColor: 'var(--accent-brand)',
@@ -430,14 +430,14 @@ export function ReviewCampaignModal({
                               {shortPair(c.symbol)}
                             </span>
                             <span
-                              className="rounded px-1.5 py-0.5 font-mono text-[9.5px] tabular-nums"
+                              className="rounded px-1.5 py-0.5 font-mono text-micro tabular-nums"
                               style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-secondary)' }}
                             >
                               {c.tradeCount}{t('review.camp.tradesUnit')}
                             </span>
                             {cyc ? (
                               <span
-                                className="rounded px-1 py-0.5 text-[9px] font-medium"
+                                className="rounded px-1 py-0.5 text-2xs font-medium"
                                 style={{ backgroundColor: cc.bg, color: cc.fg }}
                               >
                                 {t(`review.cycle.${cyc.regime}` as Parameters<typeof t>[0])}·
@@ -446,7 +446,7 @@ export function ReviewCampaignModal({
                             ) : null}
                             {c.retryAfterLossCount > 0 ? (
                               <span
-                                className="rounded px-1.5 py-0.5 text-[9px] font-medium"
+                                className="rounded px-1.5 py-0.5 text-2xs font-medium"
                                 style={{ backgroundColor: 'var(--state-warn-soft)', color: 'var(--state-warn)' }}
                               >
                                 {t('review.camp.retryBadge', { count: c.retryAfterLossCount })}
@@ -461,7 +461,7 @@ export function ReviewCampaignModal({
                           </span>
                         </div>
                         <div
-                          className="flex w-full items-center justify-between gap-2 font-mono text-[10px] tabular-nums"
+                          className="flex w-full items-center justify-between gap-2 font-mono text-caption tabular-nums"
                           style={{ color: 'var(--text-muted)' }}
                         >
                           <span>
@@ -478,7 +478,7 @@ export function ReviewCampaignModal({
                           onPlayCampaign(c, true);
                           onClose();
                         }}
-                        className="kairos-press flex shrink-0 items-center gap-0.5 rounded-[5px] border px-2 py-1 text-[10px] font-medium"
+                        className="kairos-press flex shrink-0 items-center gap-0.5 rounded-[5px] border px-2 py-1 text-caption font-medium"
                         style={{
                           backgroundColor: 'var(--accent-brand-soft)',
                           borderColor: 'var(--accent-brand)',
@@ -497,7 +497,7 @@ export function ReviewCampaignModal({
 
           {tab === 'ledger' ? (
             <div className="space-y-1">
-              <div className="mb-2 flex items-center justify-between text-[10px]" style={{ color: 'var(--text-muted)' }}>
+              <div className="mb-2 flex items-center justify-between text-caption" style={{ color: 'var(--text-muted)' }}>
                 <span>{t('review.camp.ledgerHint')}</span>
                 <span className="font-mono tabular-nums">
                   {account.closedCount}/{allDeliveries.length}
@@ -539,15 +539,15 @@ export function ReviewCampaignModal({
                         onJumpTrade(ev.tradeId);
                         onClose();
                       }}
-                      className="kairos-row flex w-full items-center justify-between gap-2 rounded-[5px] border px-2.5 py-1.5 font-mono text-[10.5px] tabular-nums"
+                      className="kairos-row flex w-full items-center justify-between gap-2 rounded-[5px] border px-2.5 py-1.5 font-mono text-label tabular-nums"
                       style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
                     >
                       <div className="flex min-w-0 items-center gap-2">
-                        <span className="shrink-0 text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                        <span className="shrink-0 text-micro" style={{ color: 'var(--text-muted)' }}>
                           {fmtDateTimeSec(ev.timeSec).slice(5)}
                         </span>
                         <span
-                          className="shrink-0 rounded px-1.5 py-0.5 font-sans text-[9.5px] font-medium"
+                          className="shrink-0 rounded px-1.5 py-0.5 font-sans text-micro font-medium"
                           style={{ backgroundColor: badgeBg, color: badgeFg }}
                         >
                           {badge}
@@ -566,11 +566,11 @@ export function ReviewCampaignModal({
                             {fmtUsd(ev.realizedPnl, true)}
                           </span>
                         ) : (
-                          <span className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                          <span className="text-micro" style={{ color: 'var(--text-muted)' }}>
                             {Math.round(ev.leverage)}x
                           </span>
                         )}
-                        <span className="w-[70px] text-right text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                        <span className="w-[70px] text-right text-micro" style={{ color: 'var(--text-muted)' }}>
                           {fmtUsd(ev.runningEquity)}
                         </span>
                       </div>
@@ -609,7 +609,7 @@ export function ReviewCampaignModal({
                   className="rounded-[8px] border p-3"
                   style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
                 >
-                  <div className="mb-1 flex items-center justify-between text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                  <div className="mb-1 flex items-center justify-between text-caption" style={{ color: 'var(--text-muted)' }}>
                     <span>{t('review.camp.curveTitle')}</span>
                     <span className="font-mono tabular-nums">
                       {fmtUsd(equitySvg.minEq)} → {fmtUsd(equitySvg.maxEq)}
@@ -658,7 +658,7 @@ export function ReviewCampaignModal({
                 />
               </div>
 
-              <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+              <div className="text-caption" style={{ color: 'var(--text-muted)' }}>
                 {t('review.camp.maxDdRange', {
                   from: fmtShortDate(stats.maxDdPeakSec),
                   to: fmtShortDate(stats.maxDdTroughSec),
@@ -677,11 +677,11 @@ function MetricTile({ label, value, color }: { label: string; value: string; col
       className="rounded-[7px] border px-2.5 py-2"
       style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
     >
-      <div className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+      <div className="text-micro" style={{ color: 'var(--text-muted)' }}>
         {label}
       </div>
       <div
-        className="mt-0.5 font-mono text-[11.5px] font-semibold tabular-nums"
+        className="mt-0.5 font-mono text-ui-sm font-semibold tabular-nums"
         style={{ color: color ?? 'var(--text-primary)' }}
       >
         {value}

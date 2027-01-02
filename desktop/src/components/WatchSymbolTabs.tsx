@@ -472,13 +472,13 @@ export function WatchSymbolTabs({
                 />
               ) : null}
 
-              <span className="text-[12px] font-semibold tracking-[-0.01em] whitespace-nowrap">
+              <span className="text-xs font-semibold tracking-[-0.01em] whitespace-nowrap">
                 {shortTicker(sym)}
               </span>
 
               {changeText ? (
                 <span
-                  className="text-[10.5px] font-medium tabular-nums whitespace-nowrap"
+                  className="text-label font-medium tabular-nums whitespace-nowrap"
                   style={{ color: changeUp ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}
                 >
                   {changeText}
@@ -487,7 +487,7 @@ export function WatchSymbolTabs({
 
               {badge && badge.tier !== 'follower' ? (
                 <span
-                  className="shrink-0 rounded px-1 font-sans text-[9px] font-semibold leading-[15px]"
+                  className="shrink-0 rounded px-1 font-sans text-2xs font-semibold leading-[15px]"
                   style={{
                     backgroundColor:
                       badge.tier === 'true_leader'
@@ -503,7 +503,7 @@ export function WatchSymbolTabs({
                 </span>
               ) : isTopRec ? (
                 <span
-                  className="shrink-0 rounded px-1 font-sans text-[9px] font-semibold leading-[15px]"
+                  className="shrink-0 rounded px-1 font-sans text-2xs font-semibold leading-[15px]"
                   style={{
                     backgroundColor: 'var(--accent-info-soft)',
                     color: 'var(--accent-info)',
@@ -607,7 +607,7 @@ export function WatchSymbolTabs({
                     }
                   }}
                   placeholder={t('watch.tabs.searchPlaceholder')}
-                  className="w-full bg-transparent font-mono text-[12px] outline-none"
+                  className="w-full bg-transparent font-mono text-xs outline-none"
                   style={{ color: 'var(--text-primary)' }}
                 />
               </div>
@@ -618,7 +618,7 @@ export function WatchSymbolTabs({
                   style={{ borderColor: 'var(--border-hairline)' }}
                 >
                   <div
-                    className="mb-1 flex items-center gap-1 text-[10px] font-medium"
+                    className="mb-1 flex items-center gap-1 text-caption font-medium"
                     style={{ color: 'var(--text-muted)' }}
                   >
                     <RotateCcw className="h-3 w-3" />
@@ -633,7 +633,7 @@ export function WatchSymbolTabs({
                           onReopenClosed(sym);
                           setPickerOpen(false);
                         }}
-                        className="kairos-btn rounded-[5px] border px-2 py-1 font-mono text-[11px]"
+                        className="kairos-btn rounded-[5px] border px-2 py-1 font-mono text-ui-xs"
                         style={{
                           backgroundColor: 'var(--bg-surface)',
                           borderColor: 'var(--border-hairline)',
@@ -650,7 +650,7 @@ export function WatchSymbolTabs({
               <div className="max-h-[268px] overflow-y-auto py-1">
                 {candidates.length === 0 ? (
                   <div
-                    className="px-3 py-5 text-center text-[12px]"
+                    className="px-3 py-5 text-center text-xs"
                     style={{ color: 'var(--text-muted)' }}
                   >
                     {t('watch.tabs.empty')}
@@ -673,7 +673,7 @@ export function WatchSymbolTabs({
                           onAddTab(sym);
                           setPickerOpen(false);
                         }}
-                        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left font-mono text-[12px] transition-colors"
+                        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left font-mono text-xs transition-colors"
                         style={{
                           backgroundColor: highlighted ? 'var(--bg-elevated)' : 'transparent',
                           color: already ? 'var(--accent-brand-text)' : 'var(--text-primary)',
@@ -683,7 +683,7 @@ export function WatchSymbolTabs({
                           <span className="font-semibold whitespace-nowrap">{shortTicker(sym)}</span>
                           {isWatch ? (
                             <span
-                              className="rounded px-1 font-sans text-[9px] font-medium"
+                              className="rounded px-1 font-sans text-2xs font-medium"
                               style={{
                                 backgroundColor: 'var(--accent-brand-soft)',
                                 color: 'var(--accent-brand-text)',
@@ -694,7 +694,7 @@ export function WatchSymbolTabs({
                           ) : null}
                           {tMeta?.recTier === 'top' ? (
                             <span
-                              className="rounded px-1 font-sans text-[9px] font-medium"
+                              className="rounded px-1 font-sans text-2xs font-medium"
                               style={{
                                 backgroundColor: 'var(--accent-info-soft)',
                                 color: 'var(--accent-info)',
@@ -705,7 +705,7 @@ export function WatchSymbolTabs({
                           ) : null}
                           {badge && badge.tier !== 'follower' ? (
                             <span
-                              className="rounded px-1 font-sans text-[9px] font-medium"
+                              className="rounded px-1 font-sans text-2xs font-medium"
                               style={{
                                 backgroundColor: 'var(--candle-bull-soft)',
                                 color: 'var(--pnl-pos)',
@@ -715,7 +715,7 @@ export function WatchSymbolTabs({
                             </span>
                           ) : null}
                         </div>
-                        <div className="flex shrink-0 items-center gap-2 text-[10.5px] tabular-nums">
+                        <div className="flex shrink-0 items-center gap-2 text-label tabular-nums">
                           {chg ? (
                             <span
                               style={{
@@ -745,7 +745,7 @@ export function WatchSymbolTabs({
             <div
               ref={menuRef}
               role="menu"
-              className="kairos-floating kairos-animate-popover fixed z-[90] w-[204px] overflow-hidden rounded-[9px] py-1 text-[12px]"
+              className="kairos-floating kairos-animate-popover fixed z-[90] w-[204px] overflow-hidden rounded-[9px] py-1 text-xs"
               style={{ top: menuState.y, left: menuState.x }}
             >
               {onTogglePinTab ? (

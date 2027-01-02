@@ -211,7 +211,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
       bodyClassName=""
       titleMeta={
         <span
-          className="rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
+          className="rounded px-1.5 py-0.5 font-mono text-caption tabular-nums"
           style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-secondary)' }}
         >
           {t('traders.selectedCount', { count: selected.length })}
@@ -222,7 +222,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
           <button
             type="button"
             onClick={onToggleEnabled}
-            className="flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[11.5px] font-medium transition-colors"
+            className="flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-ui-sm font-medium transition-colors"
             style={{
               backgroundColor: enabled ? 'var(--bg-active)' : 'transparent',
               color: enabled ? 'var(--text-primary)' : 'var(--text-muted)',
@@ -266,7 +266,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => setTab(item.id)}
-                  className="relative py-2.5 text-[12px] font-medium transition-colors"
+                  className="relative py-2.5 text-xs font-medium transition-colors"
                   style={{ color: active ? 'var(--text-primary)' : 'var(--text-muted)' }}
                 >
                   {item.label}
@@ -287,7 +287,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
               {selected.map((sel) => (
                 <span
                   key={sel.id}
-                  className="flex items-center gap-1 rounded-[5px] py-0.5 pr-0.5 pl-2 text-[11px]"
+                  className="flex items-center gap-1 rounded-[5px] py-0.5 pr-0.5 pl-2 text-ui-xs"
                   style={{
                     backgroundColor: 'var(--bg-canvas)',
                     color: 'var(--text-primary)',
@@ -323,10 +323,10 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
       }
     >
       {tab === 'board' ? (
-        <div className="flex flex-col text-[12px]">
+        <div className="flex flex-col text-xs">
           {/* Source filter + Sort + Search */}
           <div className="flex flex-wrap items-center gap-2 border-b px-5 py-2.5" style={{ borderColor: 'var(--border-hairline)' }}>
-            <div className="inline-flex items-center gap-0.5 text-[11.5px]">
+            <div className="inline-flex items-center gap-0.5 text-ui-sm">
               {(['all', 'imported', 'binance', 'okx', 'hyperliquid'] as const).map((src) => {
                 const active = sourceFilter === src;
                 return (
@@ -364,7 +364,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={t('traders.searchPlaceholder')}
-                className="w-full rounded-[6px] border py-1.5 pr-2.5 pl-8 text-[12px] outline-none focus:border-[var(--accent-brand)]"
+                className="w-full rounded-[6px] border py-1.5 pr-2.5 pl-8 text-xs outline-none focus:border-[var(--accent-brand)]"
                 style={{
                   backgroundColor: 'var(--bg-canvas)',
                   borderColor: 'var(--border-hairline)',
@@ -377,7 +377,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
               aria-label="Sort"
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as 'roi' | 'pnl' | 'winrate' | 'aum')}
-              className="rounded-[6px] border px-2 py-1.5 text-[11.5px]"
+              className="rounded-[6px] border px-2 py-1.5 text-ui-sm"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
@@ -392,7 +392,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
           </div>
 
           {/* Selection shortcuts */}
-          <div className="flex items-center justify-between gap-2 px-5 py-2 text-[11px]">
+          <div className="flex items-center justify-between gap-2 px-5 py-2 text-ui-xs">
             <span style={{ color: 'var(--text-muted)' }}>
               {t('traders.maxSelected', { count: MAX_SELECTED_TRADERS })}
             </span>
@@ -437,7 +437,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
             {(loadingBoard || !boardLoaded) && boardList.length === 0 ? (
               <TraderRowSkeleton count={6} />
             ) : boardList.length === 0 ? (
-              <div className="py-10 text-center text-[12px]" style={{ color: 'var(--text-muted)' }}>
+              <div className="py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                 {boardErr ? `${boardErr}` : t('traders.emptyBoard')}
               </div>
             ) : (
@@ -467,10 +467,10 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                       >
                         {pinned ? <Check className="h-2.5 w-2.5" /> : null}
                       </span>
-                      <span className="truncate text-[12.5px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                      <span className="truncate text-ui-md font-medium" style={{ color: 'var(--text-primary)' }}>
                         {tr.nickname}
                       </span>
-                      <span className="shrink-0 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      <span className="shrink-0 text-ui-xs" style={{ color: 'var(--text-muted)' }}>
                         {sourceLabel(
                           tr.source,
                           t('traders.sourceImported'),
@@ -479,7 +479,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                       </span>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-4 font-mono text-[11.5px] tabular-nums">
+                    <div className="flex shrink-0 items-center gap-4 font-mono text-ui-sm tabular-nums">
                       <span
                         className="font-medium"
                         style={{
@@ -531,7 +531,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
               aria-label="Source"
               value={customSource}
               onChange={(e) => setCustomSource(e.target.value as TraderSource)}
-              className="rounded-[6px] border px-2 py-1.5 text-[11.5px]"
+              className="rounded-[6px] border px-2 py-1.5 text-ui-sm"
               style={{
                 backgroundColor: 'var(--bg-surface)',
                 borderColor: 'var(--border-hairline)',
@@ -547,7 +547,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
               value={customId}
               onChange={(e) => setCustomId(e.target.value)}
               placeholder={t('traders.customPlaceholder')}
-              className="min-w-0 flex-1 rounded-[6px] border px-2.5 py-1.5 font-mono text-[11.5px] outline-none focus:border-[var(--accent-brand)]"
+              className="min-w-0 flex-1 rounded-[6px] border px-2.5 py-1.5 font-mono text-ui-sm outline-none focus:border-[var(--accent-brand)]"
               style={{
                 backgroundColor: 'var(--bg-surface)',
                 borderColor: 'var(--border-hairline)',
@@ -562,7 +562,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                 setCustomId('');
                 setTab('deliveries');
               }}
-              className="flex shrink-0 items-center gap-1 rounded-[6px] border px-2.5 py-1.5 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-elevated)] disabled:opacity-40"
+              className="flex shrink-0 items-center gap-1 rounded-[6px] border px-2.5 py-1.5 text-ui-sm font-medium transition-colors hover:bg-[var(--bg-elevated)] disabled:opacity-40"
               style={{
                 backgroundColor: 'var(--bg-surface)',
                 borderColor: 'var(--border-hairline)',
@@ -575,9 +575,9 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
           </div>
         </div>
       ) : (
-        <div className="space-y-0 text-[12px]">
+        <div className="space-y-0 text-xs">
           <div className="flex items-center justify-between gap-2 border-b px-5 py-2.5" style={{ borderColor: 'var(--border-hairline)' }}>
-            <div className="flex items-center gap-1 text-[11.5px]">
+            <div className="flex items-center gap-1 text-ui-sm">
               <button
                 type="button"
                 onClick={() => setOnlyCurrentSymbol(false)}
@@ -603,7 +603,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
             </div>
 
             {hiddenSelectedNames.length > 0 ? (
-              <span className="text-[11px]" style={{ color: 'var(--state-warn)' }}>
+              <span className="text-ui-xs" style={{ color: 'var(--state-warn)' }}>
                 {hiddenSelectedNames.join(', ')}: {t('traders.hiddenRecords')}
               </span>
             ) : null}
@@ -660,7 +660,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                       {p.trader_name}
                     </span>
                     <span
-                      className="rounded px-1 py-0.5 text-[9px] font-semibold"
+                      className="rounded px-1 py-0.5 text-2xs font-semibold"
                       style={{
                         backgroundColor:
                           p.side === 'long' ? 'var(--candle-bull-soft)' : 'var(--candle-bear-soft)',
@@ -683,7 +683,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                           onSwitchSymbol(p.symbol);
                           onClose();
                         }}
-                        className="kairos-btn rounded-[4px] border px-1.5 py-0.5 font-sans text-[10px]"
+                        className="kairos-btn rounded-[4px] border px-1.5 py-0.5 font-sans text-caption"
                         style={{
                           backgroundColor: 'var(--bg-surface)',
                           borderColor: 'var(--border-hairline)',
@@ -701,7 +701,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                 loadingRecords ? (
                   <TraderRowSkeleton count={5} />
                 ) : (
-                  <div className="py-10 text-center text-[12px]" style={{ color: 'var(--text-muted)' }}>
+                  <div className="py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                     {t('traders.noDeliveries')}
                   </div>
                 )
@@ -722,7 +722,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                           {d.trader_name}
                         </span>
                         <span
-                          className="rounded px-1 py-0.5 text-[9px] font-semibold"
+                          className="rounded px-1 py-0.5 text-2xs font-semibold"
                           style={{
                             backgroundColor:
                               d.side === 'long' ? 'var(--candle-bull-soft)' : 'var(--candle-bear-soft)',
@@ -766,7 +766,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                             onJumpToDelivery(d.symbol, d.open_time, d.trader_name);
                             onClose();
                           }}
-                          className="kairos-btn flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-sans text-[10px]"
+                          className="kairos-btn flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-sans text-caption"
                           style={{
                             backgroundColor: 'var(--bg-surface)',
                             borderColor: 'var(--border-hairline)',
@@ -783,7 +783,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                             onSwitchSymbol(d.symbol);
                             onClose();
                           }}
-                          className="kairos-btn rounded-[4px] border px-1.5 py-0.5 font-sans text-[10px]"
+                          className="kairos-btn rounded-[4px] border px-1.5 py-0.5 font-sans text-caption"
                           style={{
                             backgroundColor: 'var(--bg-surface)',
                             borderColor: 'var(--border-hairline)',

@@ -3051,7 +3051,7 @@ const KairosChart = memo(function KairosChart({
                 {displaySymbol}
               </span>
               <span
-                className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium"
+                className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-ui-xs font-medium"
                 style={{
                   backgroundColor: 'var(--bg-elevated)',
                   color: 'var(--text-secondary)',
@@ -3062,7 +3062,7 @@ const KairosChart = memo(function KairosChart({
             </>
           ) : headerBadge ? (
             <span
-              className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-medium"
+              className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-ui-xs font-medium"
               style={{
                 backgroundColor: 'var(--bg-elevated)',
                 color: 'var(--text-secondary)',
@@ -3091,7 +3091,7 @@ const KairosChart = memo(function KairosChart({
 
           {loading ? (
             <span
-              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px]"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-ui-xs"
               style={{ color: 'var(--text-muted)' }}
             >
               <span
@@ -3102,7 +3102,7 @@ const KairosChart = memo(function KairosChart({
             </span>
           ) : loadingMore ? (
             <span
-              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[11px]"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-ui-xs"
               style={{ color: 'var(--text-muted)' }}
             >
               <span
@@ -3114,7 +3114,7 @@ const KairosChart = memo(function KairosChart({
           ) : null}
           {error ? (
             <span
-              className="max-w-[220px] truncate text-[11px]"
+              className="max-w-[220px] truncate text-ui-xs"
               style={{ color: 'var(--candle-bear)' }}
               role="alert"
               title={error}
@@ -3126,7 +3126,7 @@ const KairosChart = memo(function KairosChart({
 
           {hideFuture ? (
             <span
-              className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[11px] tabular-nums"
+              className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-ui-xs tabular-nums"
               style={{
                 backgroundColor: 'var(--accent-brand-soft)',
                 color: 'var(--accent-brand)',
@@ -3140,7 +3140,7 @@ const KairosChart = memo(function KairosChart({
           {/* DOM-direct OHLC legend (zero React re-renders on crosshair hover) */}
           <div
             ref={legendRef}
-            className="min-w-0 truncate font-mono text-[11px] tabular-nums"
+            className="min-w-0 truncate font-mono text-ui-xs tabular-nums"
             style={{ color: 'var(--text-secondary)' }}
           />
         </div>
@@ -3172,13 +3172,12 @@ const KairosChart = memo(function KairosChart({
               </button>
             </div>
           ) : null}
-
           <button
             type="button"
             aria-pressed={smcOpen}
             onClick={() => setSmcOpen((v) => !v)}
             title={t('chart.smcTitle')}
-            className="kairos-btn rounded-[5px] border px-1.5 py-0.5 font-mono text-[10px] font-medium"
+            className="kairos-btn rounded-[5px] border px-1.5 py-0.5 font-mono text-caption font-medium"
             style={{
               backgroundColor: smcOpen ? 'var(--accent-brand-soft)' : 'transparent',
               borderColor: smcOpen ? 'var(--accent-brand)' : 'var(--border-hairline)',
@@ -3289,7 +3288,7 @@ const KairosChart = memo(function KairosChart({
                           role="menuitemradio"
                           aria-checked={active}
                           onClick={() => toggleDrawTool(tool.mode)}
-                          className="kairos-press flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                          className="kairos-press flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-ui-xs font-medium transition-colors hover:bg-[var(--bg-hover)]"
                           style={{
                             backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
                             color: active ? 'var(--accent-brand-text)' : 'var(--text-primary)',
@@ -3361,7 +3360,7 @@ const KairosChart = memo(function KairosChart({
           </div>
         ) : loading && bars.length > 0 && !hideInlineLoadingPill ? (
           <div
-            className="kairos-floating kairos-animate-popover pointer-events-none absolute top-2.5 left-1/2 z-[6] flex -translate-x-1/2 items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[11px]"
+            className="kairos-floating kairos-animate-popover pointer-events-none absolute top-2.5 left-1/2 z-[6] flex -translate-x-1/2 items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-ui-xs"
             style={{
               backgroundColor: withAlpha(theme.bgSurface, 0.92),
               color: 'var(--text-secondary)',
@@ -3373,7 +3372,7 @@ const KairosChart = memo(function KairosChart({
         ) : null}
         {activeToolHint ? (
           <div
-            className="kairos-floating kairos-animate-popover pointer-events-none absolute top-2.5 left-3 z-10 flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[11px] whitespace-nowrap"
+            className="kairos-floating kairos-animate-popover pointer-events-none absolute top-2.5 left-3 z-10 flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-ui-xs whitespace-nowrap"
             style={{
               backgroundColor: withAlpha(theme.bgSurface, 0.92),
               color: 'var(--accent-brand)',
@@ -3387,7 +3386,7 @@ const KairosChart = memo(function KairosChart({
           </div>
         ) : viewportOverlayBadge ? (
           <div
-            className="pointer-events-none absolute top-2 left-2.5 z-[6] rounded-[5px] border px-2 py-0.5 font-mono text-[10px] tabular-nums"
+            className="pointer-events-none absolute top-2 left-2.5 z-[6] rounded-[5px] border px-2 py-0.5 font-mono text-caption tabular-nums"
             style={{
               backgroundColor: withAlpha(theme.bgSurface, 0.86),
               borderColor: 'var(--border-hairline)',
@@ -3400,7 +3399,7 @@ const KairosChart = memo(function KairosChart({
         {!loading && coverageWarning ? (
           <div
             role="status"
-            className="kairos-floating pointer-events-none absolute top-2.5 left-1/2 z-[7] flex max-w-[90%] -translate-x-1/2 items-center gap-1.5 rounded-[6px] border px-2.5 py-1 text-[11px]"
+            className="kairos-floating pointer-events-none absolute top-2.5 left-1/2 z-[7] flex max-w-[90%] -translate-x-1/2 items-center gap-1.5 rounded-[6px] border px-2.5 py-1 text-ui-xs"
             style={{
               backgroundColor: withAlpha(theme.bgSurface, 0.94),
               borderColor: 'var(--state-warn)',
@@ -3412,14 +3411,14 @@ const KairosChart = memo(function KairosChart({
         ) : null}
         {pinTooltip ? (
           <div
-            className="kairos-floating kairos-animate-popover pointer-events-none absolute bottom-2.5 left-2.5 z-10 max-w-md rounded-[8px] px-2.5 py-2 text-[11px]"
+            className="kairos-floating kairos-animate-popover pointer-events-none absolute bottom-2.5 left-2.5 z-10 max-w-md rounded-[8px] px-2.5 py-2 text-ui-xs"
             style={{
               backgroundColor: withAlpha(theme.bgElevated, 0.95),
               color: 'var(--text-primary)',
             }}
           >
             <div
-              className="mb-0.5 font-mono text-[10px] tabular-nums"
+              className="mb-0.5 font-mono text-caption tabular-nums"
               style={{ color: 'var(--text-secondary)' }}
             >
               {fmtDateTimeSec(pinTooltip.timeSec)}

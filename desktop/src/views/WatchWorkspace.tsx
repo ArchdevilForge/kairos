@@ -3075,7 +3075,7 @@ export function WatchWorkspace({
           activeLeaderBadge.tier === 'emerging' ||
           activeLeaderBadge.isNew) ? (
           <span
-            className="hidden px-1.5 text-[11px] font-medium sm:inline"
+            className="hidden px-1.5 text-ui-xs font-medium sm:inline"
             style={{
               color:
                 activeLeaderBadge.tier === 'true_leader'
@@ -3103,7 +3103,7 @@ export function WatchWorkspace({
 
         {cycleHintText ? (
           <span
-            className="hidden px-1 text-[11px] lg:inline"
+            className="hidden px-1 text-ui-xs lg:inline"
             style={{ color: 'var(--text-muted)' }}
             title={t('watch.cycle.hintTitle')}
           >
@@ -3229,7 +3229,7 @@ export function WatchWorkspace({
           }}
           title={t('watch.screener.toggleTooltip')}
           aria-pressed={screenerOpen}
-          className="flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          className="flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-ui-sm font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           style={{
             backgroundColor: screenerOpen ? 'var(--bg-active)' : 'transparent',
             color: screenerOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -3238,7 +3238,7 @@ export function WatchWorkspace({
           <Radar className="h-3.5 w-3.5" style={{ color: screenerOpen ? 'var(--accent-brand)' : undefined }} />
           <span>{t('watch.screener.toggleLabel')}</span>
           {watchlistItems.length > 0 ? (
-            <span className="font-mono text-[10.5px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+            <span className="font-mono text-label tabular-nums" style={{ color: 'var(--text-muted)' }}>
               {watchlistItems.length}
             </span>
           ) : null}
@@ -3259,7 +3259,7 @@ export function WatchWorkspace({
             });
           }}
           title={t('watch.queue.toggleTooltip')}
-          className="flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          className="flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-ui-sm font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           style={{
             backgroundColor: drawerOpen ? 'var(--bg-active)' : 'transparent',
             color: drawerOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -3333,7 +3333,7 @@ export function WatchWorkspace({
 
   return (
     <div
-      className="relative flex h-full min-h-0 w-full overflow-hidden"
+      className="relative flex min-h-0 flex-1 w-full lg:h-full lg:overflow-hidden"
       style={{ backgroundColor: 'var(--bg-canvas)' }}
     >
       {/* Queue Modal Popup (keeps chart 100% unobstructed, paginated) */}
@@ -3454,7 +3454,7 @@ export function WatchWorkspace({
                           {cleanSymbol(item.notice.symbol, marketAllLabel)}
                         </span>
                         <span
-                          className="rounded px-1 py-0.5 text-[10px] font-medium"
+                          className="rounded px-1 py-0.5 text-caption font-medium"
                           style={{
                             backgroundColor: 'var(--accent-brand-soft)',
                             color: 'var(--accent-brand-text)',
@@ -3464,14 +3464,14 @@ export function WatchWorkspace({
                         </span>
                       </div>
                       <div
-                        className="mt-1 line-clamp-2 text-[11px]"
+                        className="mt-1 line-clamp-2 text-ui-xs"
                         style={{ color: 'var(--text-secondary)' }}
                       >
                         {item.notice.trigger_facts.fact_summary ||
                           anomalyTypeLabel(item.notice.trigger_facts.event_type, t)}
                       </div>
                       <div
-                        className="mt-1 font-mono text-[10px] tabular-nums"
+                        className="mt-1 font-mono text-caption tabular-nums"
                         style={{ color: 'var(--text-muted)' }}
                       >
                         {fmtIsoUtc8(item.notice.ts)}
@@ -3494,7 +3494,7 @@ export function WatchWorkspace({
                               {marketMeta.title}
                             </span>
                             <span
-                              className="font-mono text-[10px] tabular-nums"
+                              className="font-mono text-caption tabular-nums"
                               style={{ color: 'var(--text-muted)' }}
                             >
                               {fmtDateTimeSec(item.anomaly.timestamp)}
@@ -3503,7 +3503,7 @@ export function WatchWorkspace({
                           {item.anomaly.event_type === 'market_data_stale' ||
                           item.anomaly.event_type === 'market_data_recovered' ? (
                             <div
-                              className="mt-1 flex items-center justify-between font-mono text-[11px] tabular-nums"
+                              className="mt-1 flex items-center justify-between font-mono text-ui-xs tabular-nums"
                               style={{ color: 'var(--text-secondary)' }}
                             >
                               <span>
@@ -3520,7 +3520,7 @@ export function WatchWorkspace({
                             </div>
                           ) : (
                             <div
-                              className="mt-1 flex items-center justify-between font-mono text-[11px] tabular-nums"
+                              className="mt-1 flex items-center justify-between font-mono text-ui-xs tabular-nums"
                               style={{ color: 'var(--text-secondary)' }}
                             >
                               <span>
@@ -3557,7 +3557,7 @@ export function WatchWorkspace({
                                     setSelectedQueueId(item.id);
                                     onSelectSymbol(chip.symbol);
                                   }}
-                                  className="kairos-btn tabular-nums flex items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-[10px]"
+                                  className="kairos-btn tabular-nums flex items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-caption"
                                   style={{
                                     backgroundColor: 'var(--bg-surface)',
                                     borderColor: 'var(--border-hairline)',
@@ -3608,7 +3608,7 @@ export function WatchWorkspace({
                               <span>{cleanSymbol(item.anomaly.symbol, marketAllLabel)}</span>
                               {inPlayMeta?.dir ? (
                                 <span
-                                  className="rounded px-1 py-0.5 text-[9px] font-semibold"
+                                  className="rounded px-1 py-0.5 text-2xs font-semibold"
                                   style={{
                                     backgroundColor:
                                       inPlayMeta.dir === 'short'
@@ -3628,7 +3628,7 @@ export function WatchWorkspace({
                             </span>
                             {changePct != null ? (
                               <span
-                                className="font-mono text-[11px] font-medium tabular-nums"
+                                className="font-mono text-ui-xs font-medium tabular-nums"
                                 style={{
                                   color: changePct >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
                                 }}
@@ -3637,7 +3637,7 @@ export function WatchWorkspace({
                               </span>
                             ) : (
                               <span
-                                className="font-mono text-[10px]"
+                                className="font-mono text-caption"
                                 style={{
                                   color:
                                     item.anomaly.severity === 'HIGH'
@@ -3652,7 +3652,7 @@ export function WatchWorkspace({
                             )}
                           </div>
                           {inPlayMeta && inPlayMeta.tags.length > 0 ? (
-                            <div className="mt-1 flex flex-wrap gap-1 font-mono text-[9.5px] tabular-nums">
+                            <div className="mt-1 flex flex-wrap gap-1 font-mono text-micro tabular-nums">
                               {inPlayMeta.tags.map((tag) => (
                                 <span
                                   key={tag}
@@ -3669,7 +3669,7 @@ export function WatchWorkspace({
                             </div>
                           ) : null}
                           <div
-                            className="mt-0.5 flex items-center justify-between font-mono text-[10px] tabular-nums"
+                            className="mt-0.5 flex items-center justify-between font-mono text-caption tabular-nums"
                             style={{ color: 'var(--text-muted)' }}
                           >
                             <span>{winSec != null ? `${label} · ${Math.round(winSec)}s` : label}</span>
@@ -3715,7 +3715,7 @@ export function WatchWorkspace({
         />
         {watchActiveContextEvent ? (
           <div
-            className="kairos-animate-view flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1 text-[11px]"
+            className="kairos-animate-view flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1 text-ui-xs"
             style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-hairline)' }}
           >
             <div className="flex min-w-0 items-center gap-2">
@@ -3732,14 +3732,14 @@ export function WatchWorkspace({
                           : 'var(--accent-info)',
                 }}
               />
-              <span className="shrink-0 font-mono text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+              <span className="shrink-0 font-mono text-caption tabular-nums" style={{ color: 'var(--text-muted)' }}>
                 {fmtDateTimeSec(watchActiveContextEvent.time)}
               </span>
               <span className="shrink-0 font-semibold" style={{ color: 'var(--text-primary)' }}>
                 {watchActiveContextEvent.title}
               </span>
               {watchActiveContextEvent.note ? (
-                <span className="truncate text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                <span className="truncate text-caption" style={{ color: 'var(--text-secondary)' }}>
                   {watchActiveContextEvent.note}
                 </span>
               ) : null}
@@ -3801,7 +3801,7 @@ export function WatchWorkspace({
               }}
             >
               <span
-                className="truncate text-[11px] font-semibold"
+                className="truncate text-ui-xs font-semibold"
                 style={{ color: 'var(--text-primary)' }}
               >
                 {t('watch.multiSym.tooltip')}
@@ -3862,7 +3862,7 @@ export function WatchWorkspace({
                         key={preset.id}
                         type="button"
                         onClick={() => setMultiTfs([...preset.tfs])}
-                        className="kairos-btn whitespace-nowrap rounded-[5px] border px-2 py-0.5 text-[11px] font-medium"
+                        className="kairos-btn whitespace-nowrap rounded-[5px] border px-2 py-0.5 text-ui-xs font-medium"
                         style={{
                           backgroundColor: active ? 'var(--accent-brand-soft)' : 'transparent',
                           borderColor: active ? 'var(--accent-brand)' : 'var(--border-hairline)',
@@ -3882,7 +3882,7 @@ export function WatchWorkspace({
                   onClick={() => setTimeSync((v) => !v)}
                   title={t('watch.multi.timeSyncTitle')}
                   aria-pressed={timeSync}
-                  className="kairos-btn flex items-center gap-1 whitespace-nowrap rounded-[5px] border px-1.5 py-0.5 text-[11px] font-medium"
+                  className="kairos-btn flex items-center gap-1 whitespace-nowrap rounded-[5px] border px-1.5 py-0.5 text-ui-xs font-medium"
                   style={{
                     backgroundColor: timeSync ? 'var(--accent-brand-soft)' : 'transparent',
                     borderColor: timeSync ? 'var(--accent-brand)' : 'var(--border-hairline)',
@@ -4312,7 +4312,7 @@ function CompareSymbolPicker({
               >
                 {filtered.length === 0 ? (
                   <div
-                    className="px-2 py-3 text-center text-[11px]"
+                    className="px-2 py-3 text-center text-ui-xs"
                     style={{ color: 'var(--text-muted)' }}
                   >
                     {t('watch.comparePicker.empty')}
@@ -4341,7 +4341,7 @@ function CompareSymbolPicker({
                           <span>{cleanSymbol(s, marketAllLabel)}</span>
                           {meta?.full_name ? (
                             <span
-                              className="ml-1.5 font-sans text-[10px]"
+                              className="ml-1.5 font-sans text-caption"
                               style={{ color: 'var(--text-muted)' }}
                             >
                               {meta.full_name}
@@ -4349,10 +4349,10 @@ function CompareSymbolPicker({
                           ) : null}
                         </span>
                         {active ? (
-                          <span className="shrink-0 text-[10px]">{t('watch.comparePicker.current')}</span>
+                          <span className="shrink-0 text-caption">{t('watch.comparePicker.current')}</span>
                         ) : meta?.symbol_type && meta.symbol_type !== 'crypto' ? (
                           <span
-                            className="shrink-0 rounded px-1 py-0.5 font-sans text-[9px]"
+                            className="shrink-0 rounded px-1 py-0.5 font-sans text-2xs"
                             style={{
                               backgroundColor: 'var(--bg-canvas)',
                               color: 'var(--text-muted)',

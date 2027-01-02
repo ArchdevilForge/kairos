@@ -224,7 +224,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="kairos-btn rounded-[6px] border px-3 py-1.5 text-[12px] font-medium"
+            className="kairos-btn rounded-[6px] border px-3 py-1.5 text-xs font-medium"
             style={{
               backgroundColor: 'var(--bg-canvas)',
               borderColor: 'var(--border-hairline)',
@@ -236,7 +236,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
           <button
             type="submit"
             disabled={!canSubmit}
-            className="kairos-press flex items-center gap-1.5 rounded-[6px] px-3.5 py-1.5 text-[12px] font-semibold disabled:opacity-45"
+            className="kairos-press flex items-center gap-1.5 rounded-[6px] px-3.5 py-1.5 text-xs font-semibold disabled:opacity-45"
             style={{
               backgroundColor: 'var(--accent-brand)',
               color: 'var(--bg-canvas)',
@@ -290,12 +290,12 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
                 style={{ color: dragging ? 'var(--accent-brand-text)' : 'var(--text-secondary)' }}
               />
               <span
-                className="text-[12px] font-medium"
+                className="text-xs font-medium"
                 style={{ color: 'var(--text-primary)' }}
               >
                 {t('review.import.dropHint')}
               </span>
-              <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              <span className="text-ui-xs" style={{ color: 'var(--text-muted)' }}>
                 {t('review.import.dropSub')}
               </span>
             </div>
@@ -322,7 +322,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
                   style={{ color: 'var(--accent-brand-text)' }}
                 />
                 <span
-                  className="truncate font-mono text-[11px] font-medium"
+                  className="truncate font-mono text-ui-xs font-medium"
                   style={{ color: 'var(--text-primary)' }}
                 >
                   {filename}
@@ -331,7 +331,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="kairos-btn shrink-0 rounded-[5px] border px-2 py-1 text-[10px] font-medium"
+                className="kairos-btn shrink-0 rounded-[5px] border px-2 py-1 text-caption font-medium"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
                   borderColor: 'var(--border-hairline)',
@@ -344,14 +344,14 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
           )}
 
           {/* One-line format hint */}
-          <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+          <p className="text-ui-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
             {t('review.import.formatHint')}
           </p>
 
           {/* Nickname input */}
           <label className="block space-y-1">
             <span
-              className="block text-[11px] font-medium"
+              className="block text-ui-xs font-medium"
               style={{ color: 'var(--text-secondary)' }}
             >
               {t('review.import.nicknameLabel')}
@@ -362,7 +362,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
               value={nickname}
               onChange={(e) => setNickname(e.target.value)}
               placeholder={t('review.import.nicknamePlaceholder')}
-              className="w-full rounded-[6px] border px-2.5 py-1.5 text-[12px] outline-none"
+              className="w-full rounded-[6px] border px-2.5 py-1.5 text-xs outline-none"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
@@ -381,7 +381,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
               }}
             >
               <div
-                className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-[11px]"
+                className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 text-ui-xs"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
                   borderColor: 'var(--border-hairline)',
@@ -390,7 +390,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
                 <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
                   {t('review.import.previewTitle')}
                 </span>
-                <div className="flex items-center gap-2 font-mono text-[10px] tabular-nums">
+                <div className="flex items-center gap-2 font-mono text-caption tabular-nums">
                   <span
                     className="rounded px-1.5 py-0.5 font-medium"
                     style={{
@@ -423,24 +423,24 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
               {previewStats ? (
                 <div className="space-y-2.5 p-3">
                   {/* Summary metrics */}
-                  <div className="grid grid-cols-3 gap-2 text-[11px]">
+                  <div className="grid grid-cols-3 gap-2 text-ui-xs">
                     <div>
-                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                      <div className="text-caption" style={{ color: 'var(--text-muted)' }}>
                         {t('review.import.dateRange')}
                       </div>
                       <div
-                        className="mt-0.5 font-mono text-[11px] tabular-nums"
+                        className="mt-0.5 font-mono text-ui-xs tabular-nums"
                         style={{ color: 'var(--text-primary)' }}
                       >
                         {previewStats.dateRange}
                       </div>
                     </div>
                     <div>
-                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                      <div className="text-caption" style={{ color: 'var(--text-muted)' }}>
                         {t('review.import.winRate')}
                       </div>
                       <div
-                        className="mt-0.5 font-mono text-[11px] tabular-nums"
+                        className="mt-0.5 font-mono text-ui-xs tabular-nums"
                         style={{ color: 'var(--text-primary)' }}
                       >
                         {previewStats.winRatePct != null
@@ -449,11 +449,11 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
                       </div>
                     </div>
                     <div>
-                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                      <div className="text-caption" style={{ color: 'var(--text-muted)' }}>
                         {t('review.import.topSymbols')}
                       </div>
                       <div
-                        className="mt-0.5 truncate font-mono text-[10px] tabular-nums"
+                        className="mt-0.5 truncate font-mono text-caption tabular-nums"
                         style={{ color: 'var(--text-secondary)' }}
                       >
                         {previewStats.topSymbols
@@ -472,7 +472,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
                     }}
                   >
                     <div
-                      className="grid grid-cols-[minmax(0,1.2fr)_56px_minmax(0,1.5fr)_84px] gap-2 border-b px-2.5 py-1 text-[10px]"
+                      className="grid grid-cols-[minmax(0,1.2fr)_56px_minmax(0,1.5fr)_84px] gap-2 border-b px-2.5 py-1 text-caption"
                       style={{
                         borderColor: 'var(--border-hairline)',
                         color: 'var(--text-muted)',
@@ -484,7 +484,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
                       <span className="text-right">{t('review.import.colPnl')}</span>
                     </div>
                     <div
-                      className="divide-y font-mono text-[10px] tabular-nums"
+                      className="divide-y font-mono text-caption tabular-nums"
                       style={{ borderColor: 'var(--border-hairline)' }}
                     >
                       {previewStats.samples.map((row, idx) => {
@@ -509,7 +509,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
                               {row.symbol}
                             </span>
                             <span
-                              className="w-fit rounded px-1 py-0.5 text-[9px] font-medium"
+                              className="w-fit rounded px-1 py-0.5 text-2xs font-medium"
                               style={{
                                 backgroundColor: isShort
                                   ? 'var(--candle-bear-soft)'
@@ -550,7 +550,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
                 </div>
               ) : (
                 <div
-                  className="px-3 py-4 text-center text-[11px]"
+                  className="px-3 py-4 text-center text-ui-xs"
                   style={{ color: 'var(--text-muted)' }}
                 >
                   {t('review.import.noValidRows')}
@@ -566,7 +566,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setWarningsOpen((v) => !v)}
-                    className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-[10px]"
+                    className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-caption"
                     style={{ color: 'var(--state-warn)' }}
                   >
                     {warningsOpen ? (
@@ -581,7 +581,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
                   </button>
                   {warningsOpen ? (
                     <ul
-                      className="max-h-[120px] space-y-0.5 overflow-y-auto px-3 pb-2.5 font-mono text-[10px]"
+                      className="max-h-[120px] space-y-0.5 overflow-y-auto px-3 pb-2.5 font-mono text-caption"
                       style={{ color: 'var(--text-secondary)' }}
                     >
                       {parsed.warnings.map((w, idx) => (
@@ -598,7 +598,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
 
           {errorMsg ? (
             <div
-              className="rounded-[6px] border px-3 py-2 text-[11px]"
+              className="rounded-[6px] border px-3 py-2 text-ui-xs"
               role="alert"
               style={{
                 backgroundColor: 'var(--candle-bear-soft)',
