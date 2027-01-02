@@ -1676,6 +1676,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
           if (prev) resumeBlotterAfterPickRef.current = true;
           return false;
         });
+      } else {
+        resumeBlotterAfterPickRef.current = false;
       }
     },
     [pickTarget],
@@ -1751,6 +1753,12 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (pendingConfirm !== null) return;
+      if (e.key === 'Escape' && pickTarget !== 'none') {
+        e.preventDefault();
+        resumeBlotterAfterPickRef.current = false;
+        setPickTarget('none');
+        return;
+      }
       if (e.key === 'Escape' && blotterOpen) {
         e.preventDefault();
         resumeBlotterAfterPickRef.current = false;
@@ -1760,11 +1768,6 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       if (e.key === 'Escape' && traderPanelOpen) {
         e.preventDefault();
         setTraderPanelOpen(false);
-        return;
-      }
-      if (e.key === 'Escape' && pickTarget !== 'none') {
-        e.preventDefault();
-        setPickTarget('none');
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(e.target)) return;
@@ -2416,6 +2419,37 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
               <span>{errorMsg}</span>
             </div>
           ) : null}
+          {isSlPickActive || isTpPickActive ? (
+            <div
+              role="status"
+              aria-live="polite"
+              data-testid="train-pick-armed-hint"
+              className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1 text-[11px]"
+              style={{
+                backgroundColor: isTpPickActive
+                  ? 'var(--candle-bull-soft)'
+                  : 'var(--candle-bear-soft)',
+                borderColor: isTpPickActive ? 'var(--candle-bull)' : 'var(--candle-bear)',
+                color: isTpPickActive ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+              }}
+            >
+              <span className="flex items-center gap-1.5 font-medium">
+                <Crosshair className="h-3 w-3 shrink-0" />
+                <span>{isTpPickActive ? t('train.pickArmedTp') : t('train.pickArmedSl')}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  resumeBlotterAfterPickRef.current = false;
+                  setPickTarget('none');
+                }}
+                className="rounded-[4px] px-1.5 py-0.5 text-[10px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                style={{ color: 'inherit' }}
+              >
+                {t('train.pickCancel')}
+              </button>
+            </div>
+          ) : null}
 
           <div
             className={`grid min-h-0 flex-1 gap-px ${
@@ -2992,6 +3026,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     <span style={{ color: 'var(--pnl-neg)' }}>{t('train.stopLoss')}</span>
                     <button
                       type="button"
+                      aria-pressed={isSlPickActive}
                       onClick={() => togglePickMode('sl')}
                       className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
                       style={{
@@ -3042,6 +3077,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     <span style={{ color: 'var(--pnl-pos)' }}>{t('train.takeProfit')}</span>
                     <button
                       type="button"
+                      aria-pressed={isTpPickActive}
                       onClick={() => togglePickMode('tp')}
                       className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
                       style={{
@@ -3332,6 +3368,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     <span style={{ color: 'var(--pnl-neg)' }}>{t('train.stopLoss')}</span>
                     <button
                       type="button"
+                      aria-pressed={isSlPickActive}
                       onClick={() => togglePickMode('sl')}
                       className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
                       style={{
@@ -3378,6 +3415,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                     <span style={{ color: 'var(--pnl-pos)' }}>{t('train.takeProfit')}</span>
                     <button
                       type="button"
+                      aria-pressed={isTpPickActive}
                       onClick={() => togglePickMode('tp')}
                       className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
                       style={{
