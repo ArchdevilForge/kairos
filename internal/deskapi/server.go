@@ -3,7 +3,6 @@ package deskapi
 import (
 	"container/list"
 	"context"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -49,6 +48,13 @@ type Server struct {
 	acctClients     map[string]exchange.AccountClient
 	restFallback    exchange.Exchange
 	token           string
+
+	securityMu     sync.RWMutex
+	boundPort      int
+	allowedOrigins map[string]struct{}
+
+	wsTicketsMu sync.Mutex
+	wsTickets   map[string]time.Time
 
 	wsHub *wsHub
 
@@ -456,7 +462,9 @@ func NewServer(pipeline *engine.Pipeline, cacheStore *cache.Store, token string)
 			"okx":     exchange.NewAccountClient("okx"),
 		},
 		restFallback:         fb,
-		token:                token,
+		token:                strings.TrimSpace(token),
+		allowedOrigins:       map[string]struct{}{DefaultAppOrigin: {}},
+		wsTickets:            make(map[string]time.Time),
 		bgCtx:                bgCtx,
 		bgCancel:             bgCancel,
 		autoSyncInterval:     defaultAutoSyncInterval,
@@ -748,7 +756,8 @@ func (s *Server) Close() {
 	s.exchangeMu.Unlock()
 }
 
-// Handler returns the HTTP handler with CORS and Bearer/query token enforcement.
+// Handler returns the HTTP handler with Host validation, strict Origin allowlisting,
+// and fail-closed Bearer / WebSocket ticket authentication.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
@@ -772,44 +781,47 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/stats", s.handleStats)
 	mux.HandleFunc("PUT /api/v1/settings", s.handleUpdateSettings)
 	mux.HandleFunc("POST /api/v1/system/wake", s.handleSystemWake)
+	mux.HandleFunc("POST /api/v1/ws/ticket", s.handleWSTicket)
 	mux.HandleFunc("GET /api/v1/ws", s.handleWS)
 	s.registerTrainRoutes(mux)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		if !s.isAllowedHost(r) {
+			writeError(w, http.StatusForbidden, "forbidden host", "FORBIDDEN_HOST")
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" {
+			allowedOrigin, ok := s.isAllowedOrigin(origin)
+			if !ok {
+				writeError(w, http.StatusForbidden, "forbidden origin", "FORBIDDEN_ORIGIN")
+				return
+			}
+			w.Header().Set("Access-Control-Allow-Origin", allowedOrigin)
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if r.URL.Path != "/api/v1/health" && strings.HasPrefix(r.URL.Path, "/api/v1/") {
-			if !s.isAuthorized(r) {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/") {
+			if r.URL.Query().Has("token") {
+				writeError(w, http.StatusUnauthorized, "unauthorized", "UNAUTHORIZED")
+				return
+			}
+			if r.URL.Path == "/api/v1/ws" && r.Method == http.MethodGet {
+				if !s.isAuthorizedWS(r) {
+					writeError(w, http.StatusUnauthorized, "unauthorized", "UNAUTHORIZED")
+					return
+				}
+			} else if !s.isAuthorizedBearer(r) {
 				writeError(w, http.StatusUnauthorized, "unauthorized", "UNAUTHORIZED")
 				return
 			}
 		}
 		mux.ServeHTTP(w, r)
 	})
-}
-
-func (s *Server) isAuthorized(r *http.Request) bool {
-	if s.token == "" {
-		return true
-	}
-	got := ""
-	if auth := strings.TrimSpace(r.Header.Get("Authorization")); auth != "" {
-		if len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
-			got = strings.TrimSpace(auth[7:])
-		}
-	}
-	if got == "" {
-		got = r.URL.Query().Get("token")
-	}
-	if len(got) != len(s.token) {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1
 }
 
 // -----------------------------------------------------------------------------

@@ -596,7 +596,12 @@ func TestDeskAPIServer_HTTP_And_WS_Integration(t *testing.T) {
 	if optResp.StatusCode != http.StatusNoContent {
 		t.Fatalf("OPTIONS status = %d", optResp.StatusCode)
 	}
-	healthResp := doReq(t, http.MethodGet, httpSrv.URL+"/api/v1/health", "", nil)
+	unauthHealth := doReq(t, http.MethodGet, httpSrv.URL+"/api/v1/health", "", nil)
+	_ = unauthHealth.Body.Close()
+	if unauthHealth.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated health status = %d, want 401", unauthHealth.StatusCode)
+	}
+	healthResp := doReq(t, http.MethodGet, httpSrv.URL+"/api/v1/health", token, nil)
 	_ = healthResp.Body.Close()
 	if healthResp.StatusCode != http.StatusOK {
 		t.Fatalf("health status = %d", healthResp.StatusCode)
@@ -627,8 +632,13 @@ func TestDeskAPIServer_HTTP_And_WS_Integration(t *testing.T) {
 		}
 	}
 
-	// 3. Bootstrap (with ?token= query auth).
-	bootResp := doReq(t, http.MethodGet, httpSrv.URL+"/api/v1/bootstrap?token="+token, "", nil)
+	// 3. Bootstrap (with Bearer auth; ?token= query auth is rejected).
+	queryTokResp := doReq(t, http.MethodGet, httpSrv.URL+"/api/v1/bootstrap?token="+token, "", nil)
+	_ = queryTokResp.Body.Close()
+	if queryTokResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for ?token= query auth, got %d", queryTokResp.StatusCode)
+	}
+	bootResp := doReq(t, http.MethodGet, httpSrv.URL+"/api/v1/bootstrap", token, nil)
 	var boot deskapi.BootstrapPayload
 	if err := json.NewDecoder(bootResp.Body).Decode(&boot); err != nil {
 		t.Fatal(err)
@@ -811,10 +821,12 @@ func TestDeskAPIServer_HTTP_And_WS_Integration(t *testing.T) {
 	}
 
 	// 10. WebSocket connect, subscribe, upstream kline push, ticker throttle, pulse/anomaly/notice/account_updated push!
-	wsTarget := "ws" + strings.TrimPrefix(httpSrv.URL, "http") + "/api/v1/ws?token=" + token
+	wsTarget := "ws" + strings.TrimPrefix(httpSrv.URL, "http") + "/api/v1/ws"
 	wsCtx, wsCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer wsCancel()
-	wsConn, _, err := websocket.Dial(wsCtx, wsTarget, nil)
+	wsConn, _, err := websocket.Dial(wsCtx, wsTarget, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}},
+	})
 	if err != nil {
 		t.Fatalf("ws dial: %v", err)
 	}
@@ -965,12 +977,13 @@ func TestDeskAPIServer_HealsKlineGap(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	deskSrv := deskapi.NewServer(p, store, "")
+	const tok = "test-gap-token"
+	deskSrv := deskapi.NewServer(p, store, tok)
 	defer deskSrv.Close()
 	httpSrv := httptest.NewServer(deskSrv.Handler())
 	defer httpSrv.Close()
 
-	resp := doReq(t, http.MethodGet, httpSrv.URL+"/api/v1/market/bars?symbol=ETHUSDT&tf=1h&limit=10", "", nil)
+	resp := doReq(t, http.MethodGet, httpSrv.URL+"/api/v1/market/bars?symbol=ETHUSDT&tf=1h&limit=10", tok, nil)
 	var body deskapi.MarketBarsResponse
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		t.Fatal(err)
@@ -1012,26 +1025,27 @@ func TestDeskAPIServer_ProxySettings(t *testing.T) {
 	}
 	defer func() { _ = store.Close() }()
 
-	srv := deskapi.NewServer(nil, store, "")
+	const tok = "test-proxy-token"
+	srv := deskapi.NewServer(nil, store, tok)
 	defer srv.Close()
 	httpSrv := httptest.NewServer(srv.Handler())
 	defer httpSrv.Close()
 
 	bad := "ftp://bad:1234"
-	badResp := doReq(t, http.MethodPut, httpSrv.URL+"/api/v1/settings", "", deskapi.UpdateSettingsRequest{ProxyURL: &bad})
+	badResp := doReq(t, http.MethodPut, httpSrv.URL+"/api/v1/settings", tok, deskapi.UpdateSettingsRequest{ProxyURL: &bad})
 	_ = badResp.Body.Close()
 	if badResp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid proxy, got %d", badResp.StatusCode)
 	}
 
 	socks := "socks5://127.0.0.1:1080"
-	okResp := doReq(t, http.MethodPut, httpSrv.URL+"/api/v1/settings", "", deskapi.UpdateSettingsRequest{ProxyURL: &socks})
+	okResp := doReq(t, http.MethodPut, httpSrv.URL+"/api/v1/settings", tok, deskapi.UpdateSettingsRequest{ProxyURL: &socks})
 	_ = okResp.Body.Close()
 	if okResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 for valid proxy, got %d", okResp.StatusCode)
 	}
 
-	bootResp := doReq(t, http.MethodGet, httpSrv.URL+"/api/v1/bootstrap", "", nil)
+	bootResp := doReq(t, http.MethodGet, httpSrv.URL+"/api/v1/bootstrap", tok, nil)
 	var boot deskapi.BootstrapPayload
 	if err := json.NewDecoder(bootResp.Body).Decode(&boot); err != nil {
 		t.Fatal(err)
