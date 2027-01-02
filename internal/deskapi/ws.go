@@ -654,10 +654,12 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			}
 			applied := s.wsHub.setClientSubscriptions(client, specs)
 			firstSym := ""
-			var firstTFs []string
+			firstTFs := []string{}
 			if len(applied) > 0 {
 				firstSym = applied[0].Symbol
-				firstTFs = applied[0].TFs
+				if applied[0].TFs != nil {
+					firstTFs = applied[0].TFs
+				}
 			}
 			client.enqueueDiscrete(map[string]any{
 				"type":   "subscribed",

@@ -36,14 +36,13 @@ func FetchOIHistory1h(ctx context.Context, exName, symbol string, limit int) ([]
 		limit = 100
 	}
 
-	cli := newHTTPClient()
 	switch strings.ToLower(strings.TrimSpace(exName)) {
 	case "binance":
-		return fetchBinanceOIHistory1h(ctx, cli, sym, limit)
+		return fetchBinanceOIHistory1h(ctx, newHTTPClient(), sym, limit)
 	case "okx":
-		return fetchOKXOIHistory1h(ctx, cli, sym, limit)
+		return fetchOKXOIHistory1h(ctx, newHTTPClient(), sym, limit)
 	default:
-		return fetchBybitOIHistory1h(ctx, cli, sym, limit)
+		return fetchBybitOIHistory1h(ctx, newBybitPooledHTTPClient(0), sym, limit)
 	}
 }
 

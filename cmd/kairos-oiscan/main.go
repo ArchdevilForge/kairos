@@ -398,65 +398,7 @@ func scanOnce(ctx context.Context, cfg config) error {
 			log.Warn("confirm failed", "symbol", sym, "error", err)
 			continue
 		}
-		oiSurge := event{
-			Ts: time.Now().UTC().Format("2006-01-02T15:04:05Z"), Floor: "futures",
-			EventType: "oi_surge", Severity: "LOW",
-			SchemaVersion: "kairos.event.v1",
-			Key:           sym + "-" + roundKey,
-			Symbol:        sym,
-			StrategyID:    "oi_launch_v1",
-			ExperimentID:  "exp-" + roundKey[:8],
-			Mode:          "shadow",
-			Venue:         "binance",
-			Direction:     directionOf(bc.PriceH1Pct),
-			Title:         fmt.Sprintf("全市场 OI 异动: %s h1OI %+.1f%%", r.Symbol, r.H1OIChangePercent),
-			Message: fmt.Sprintf("h1OI %+.1f%% h4OI %+.1f%% OI24h %+.1f%% | OI $%.0fM | quadrant=%s",
-				r.H1OIChangePercent, r.H4OIChangePercent, r.OIChangePercent,
-				r.OpenInterest/1e6, bc.Quadrant),
-			Data: map[string]any{"market": r, "confirm": bc},
-		}
-		evs = append(evs, oiSurge)
-
-		// Launch confirmation: OI up + price up + top traders long.
-		if bc.Quadrant == "new_long" && bc.TopLongPct >= cfg.minTopLong {
-			evs = append(evs, event{
-				Ts: time.Now().UTC().Format("2006-01-02T15:04:05Z"), Floor: "futures",
-				EventType: "launch_confirmed", Severity: "HIGH",
-				SchemaVersion: "kairos.event.v1",
-				StrategyID:    "oi_launch_v1",
-				ExperimentID:  "exp-" + roundKey[:8],
-				Mode:          "shadow",
-				Venue:         "binance",
-				Direction:     directionOf(bc.PriceH1Pct),
-				ParentEventID: sym + "-" + roundKey + "-oi_surge",
-				Key:           sym + "-" + roundKey,
-				Symbol:        sym,
-				Title:         fmt.Sprintf("合约启动确认: %s (大户多头 %.0f%%)", r.Symbol, bc.TopLongPct),
-				Message: fmt.Sprintf("%s | OI5m %+.1f%% 价1h %+.1f%% 大户多 %.1f%% funding %.4f%%",
-					bc.QuadrantExplain, bc.OI5mTrendPct, bc.PriceH1Pct, bc.TopLongPct, bc.FundingRate),
-				Data: map[string]any{"market": r, "confirm": bc},
-			})
-		}
-		// Fading: OI falling after confirmed volume — signal exits, not entries.
-		if bc.Quadrant == "long_exit" && abs(r.H1OIChangePercent) >= cfg.minH1OI {
-			evs = append(evs, event{
-				Ts: time.Now().UTC().Format("2006-01-02T15:04:05Z"), Floor: "futures",
-				EventType: "launch_fading", Severity: "HIGH",
-				SchemaVersion: "kairos.event.v1",
-				StrategyID:    "oi_launch_v1",
-				ExperimentID:  "exp-" + roundKey[:8],
-				Mode:          "shadow",
-				Venue:         "binance",
-				Direction:     directionOf(bc.PriceH1Pct),
-				ParentEventID: sym + "-" + roundKey + "-oi_surge",
-				Key:           sym + "-" + roundKey,
-				Symbol:        sym,
-				Title:         fmt.Sprintf("启动衰减: %s OI 回落", r.Symbol),
-				Message: fmt.Sprintf("%s | OI5m %+.1f%% 价1h %+.1f%%",
-					bc.QuadrantExplain, bc.OI5mTrendPct, bc.PriceH1Pct),
-				Data: map[string]any{"market": r, "confirm": bc},
-			})
-		}
+		evs = append(evs, buildCandidateEvents(r, bc, cfg, roundKey, time.Now().UTC())...)
 	}
 
 	n, err := writeEvents(cfg.outDir, evs)
@@ -470,6 +412,73 @@ func scanOnce(ctx context.Context, cfg config) error {
 		}
 	}
 	return nil
+}
+
+func buildCandidateEvents(r marketRow, bc binanceConfirm, cfg config, roundKey string, now time.Time) []event {
+	sym := strings.ToUpper(r.Symbol) + "USDT"
+	ts := now.UTC().Format("2006-01-02T15:04:05Z")
+	evs := make([]event, 0, 3)
+
+	oiSurge := event{
+		Ts: ts, Floor: "futures",
+		EventType: "oi_surge", Severity: "LOW",
+		SchemaVersion: "kairos.event.v1",
+		Key:           sym + "-" + roundKey,
+		Symbol:        sym,
+		StrategyID:    "oi_launch_v1",
+		ExperimentID:  "exp-" + roundKey[:8],
+		Mode:          "shadow",
+		Venue:         "binance",
+		Direction:     directionOf(bc.PriceH1Pct),
+		Title:         fmt.Sprintf("全市场 OI 异动: %s h1OI %+.1f%%", r.Symbol, r.H1OIChangePercent),
+		Message: fmt.Sprintf("h1OI %+.1f%% h4OI %+.1f%% OI24h %+.1f%% | OI $%.0fM | quadrant=%s",
+			r.H1OIChangePercent, r.H4OIChangePercent, r.OIChangePercent,
+			r.OpenInterest/1e6, bc.Quadrant),
+		Data: map[string]any{"market": r, "confirm": bc},
+	}
+	evs = append(evs, oiSurge)
+
+	// Launch confirmation: OI up + price up + top traders long.
+	if bc.Quadrant == "new_long" && bc.TopLongPct >= cfg.minTopLong {
+		evs = append(evs, event{
+			Ts: ts, Floor: "futures",
+			EventType: "launch_confirmed", Severity: "HIGH",
+			SchemaVersion: "kairos.event.v1",
+			StrategyID:    "oi_launch_v1",
+			ExperimentID:  "exp-" + roundKey[:8],
+			Mode:          "shadow",
+			Venue:         "binance",
+			Direction:     directionOf(bc.PriceH1Pct),
+			ParentEventID: sym + "-" + roundKey + "-oi_surge",
+			Key:           sym + "-" + roundKey,
+			Symbol:        sym,
+			Title:         fmt.Sprintf("合约启动确认: %s (大户多头 %.0f%%)", r.Symbol, bc.TopLongPct),
+			Message: fmt.Sprintf("%s | OI5m %+.1f%% 价1h %+.1f%% 大户多 %.1f%% funding %.4f%%",
+				bc.QuadrantExplain, bc.OI5mTrendPct, bc.PriceH1Pct, bc.TopLongPct, bc.FundingRate),
+			Data: map[string]any{"market": r, "confirm": bc},
+		})
+	}
+	// Fading: OI falling after confirmed volume — signal exits, not entries.
+	if bc.Quadrant == "long_exit" && abs(r.H1OIChangePercent) >= cfg.minH1OI {
+		evs = append(evs, event{
+			Ts: ts, Floor: "futures",
+			EventType: "launch_fading", Severity: "HIGH",
+			SchemaVersion: "kairos.event.v1",
+			StrategyID:    "oi_launch_v1",
+			ExperimentID:  "exp-" + roundKey[:8],
+			Mode:          "shadow",
+			Venue:         "binance",
+			Direction:     directionOf(bc.PriceH1Pct),
+			ParentEventID: sym + "-" + roundKey + "-oi_surge",
+			Key:           sym + "-" + roundKey,
+			Symbol:        sym,
+			Title:         fmt.Sprintf("启动衰减: %s OI 回落", r.Symbol),
+			Message: fmt.Sprintf("%s | OI5m %+.1f%% 价1h %+.1f%%",
+				bc.QuadrantExplain, bc.OI5mTrendPct, bc.PriceH1Pct),
+			Data: map[string]any{"market": r, "confirm": bc},
+		})
+	}
+	return evs
 }
 
 func sortRowsByH1OI(rows []marketRow) {

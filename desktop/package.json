@@ -14,6 +14,8 @@
     "build": "pnpm run build:ui",
     "typecheck": "tsc --noEmit --pretty false",
     "verify:tokens": "node scripts/verify-tokens.mjs",
+    "verify:contracts": "node scripts/verify-contracts.mjs",
+    "test:sidecar": "node scripts/smoke-sidecar.mjs",
     "desktop": "node scripts/run-electron.mjs",
     "pack:dir": "electron-builder --dir --config electron-builder.json --publish never",
     "pack:linux": "electron-builder --linux AppImage tar.gz --config electron-builder.json --publish never",

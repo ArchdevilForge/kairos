@@ -383,6 +383,7 @@ export interface ReviewAnnotation {
 }
 
 export interface TradeFillItem {
+  exchange?: string;
   fill_id: string;
   order_id: string;
   symbol: string;
@@ -399,6 +400,7 @@ export interface TradeFillItem {
 }
 
 export interface SyncedTrade {
+  exchange: string;
   id: string;
   symbol: string;
   direction: 'long' | 'short' | CycleDirection;
@@ -419,7 +421,6 @@ export interface SyncedTrade {
   status: 'open' | 'closed' | string;
   linked_ticket_id?: string;
   gate_code?: string;
-  review?: ReviewAnnotation | null;
   fills?: TradeFillItem[];
 }
 
@@ -442,7 +443,6 @@ export interface PositionSnapshot {
   cur_realised_pnl?: number;
   updated_at: number;
   linked_ticket_id?: string;
-  review?: ReviewAnnotation | null;
 }
 
 export interface TicketBundle {
@@ -450,7 +450,6 @@ export interface TicketBundle {
   decision?: DecisionRecord | null;
   outcome?: CounterfactualOutcome | null;
   annotations: GateAnnotation[];
-  review?: ReviewAnnotation | null;
   fills?: TradeFillItem[];
   linked_trade?: SyncedTrade | null;
 }
@@ -561,6 +560,13 @@ export interface DeskStatus {
   proxy_url?: string;
 }
 
+export interface HistoryPageMeta {
+  limit: number;
+  returned: number;
+  has_more: boolean;
+  next_cursor?: string;
+}
+
 export interface BootstrapPayload {
   status: DeskStatus;
   tickets: TicketBundle[];
@@ -568,6 +574,8 @@ export interface BootstrapPayload {
   open_positions: PositionSnapshot[];
   notices: Notice[];
   anomalies: AnomalyItem[];
+  trades_page?: HistoryPageMeta | null;
+  fills_page?: HistoryPageMeta | null;
 }
 
 export interface ExitAuditResult {
@@ -614,6 +622,8 @@ export interface ReplayStateResponse {
   notices: Notice[];
   tickets: TicketBundle[];
   fills: TradeFillItem[];
+  fills_page?: HistoryPageMeta | null;
+  trades_page?: HistoryPageMeta | null;
   market_cycle?: CycleMap | null;
   symbol_cycle?: CycleMap | null;
   box?: BoxPattern | null;
@@ -796,6 +806,7 @@ export interface StatsPayload {
     emotions: TagMetricRow[];
   };
   by_symbol?: SymbolStatsRow[];
+  trades_page?: HistoryPageMeta | null;
 }
 
 export type WsEvent =
@@ -836,10 +847,6 @@ export type WsEvent =
       notice: Notice;
     }
   | {
-      type: 'ticket_updated';
-      bundle: TicketBundle;
-    }
-  | {
       type: 'account_updated';
       account: DeskStatus['account'];
       open_positions?: PositionSnapshot[];
@@ -856,6 +863,10 @@ export type WsEvent =
       type: 'subscribed';
       symbol: string;
       tfs: Timeframe[];
+      subs: Array<{
+        symbol: string;
+        tfs: Timeframe[];
+      }>;
     }
   | {
       type: 'error';

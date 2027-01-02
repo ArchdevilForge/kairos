@@ -1,0 +1,1159 @@
+{
+  "DELETE /api/v1/drawings": {
+    "status": 204
+  },
+  "DELETE /api/v1/drawings/{id}": {
+    "status": 204
+  },
+  "DELETE /api/v1/traders/import/{id}": {
+    "id": "imp-fixture01",
+    "ok": true
+  },
+  "DELETE /api/v1/watchlist": {
+    "ok": true
+  },
+  "GET /api/v1/bootstrap": {
+    "anomalies": [],
+    "fills_page": {
+      "has_more": false,
+      "limit": 500,
+      "returned": 1
+    },
+    "notices": [],
+    "open_positions": [
+      {
+        "break_even_price": 3452,
+        "cur_realised_pnl": 0,
+        "entry_price": 3450,
+        "exchange": "bybit",
+        "isolated_wallet": 690,
+        "leverage": 5,
+        "liq_price": 2800,
+        "margin_mode": "cross",
+        "mark_price": 3500,
+        "position_side": "BOTH",
+        "position_value": 3500,
+        "qty": 1,
+        "stop_loss": 3380,
+        "symbol": "ETH/USDT:USDT",
+        "take_profit": 3650,
+        "unrealized_pnl": 50,
+        "updated_at": 1700003600
+      }
+    ],
+    "status": {
+      "account": {
+        "account_type": "UNIFIED",
+        "api_key_masked": "test***key",
+        "available_balance_usd": 850,
+        "configured": true,
+        "exchange": "bybit",
+        "initial_margin_usd": 150,
+        "last_sync_at": 1700003600,
+        "margin_mode": "cross",
+        "total_equity_usd": 1025.5,
+        "unrealized_pnl_usd": 25.5,
+        "wallet_balance_usd": 1000
+      },
+      "account_exchange": "bybit",
+      "accounts": {
+        "binance": {
+          "api_key_masked": "test***key",
+          "configured": false,
+          "exchange": "binance",
+          "last_sync_at": 0,
+          "unrealized_pnl_usd": 0,
+          "wallet_balance_usd": 0
+        },
+        "bybit": {
+          "account_type": "UNIFIED",
+          "api_key_masked": "test***key",
+          "available_balance_usd": 850,
+          "configured": true,
+          "exchange": "bybit",
+          "initial_margin_usd": 150,
+          "last_sync_at": 1700003600,
+          "margin_mode": "cross",
+          "total_equity_usd": 1025.5,
+          "unrealized_pnl_usd": 25.5,
+          "wallet_balance_usd": 1000
+        },
+        "okx": {
+          "api_key_masked": "test***key",
+          "configured": false,
+          "exchange": "okx",
+          "last_sync_at": 0,
+          "unrealized_pnl_usd": 0,
+          "wallet_balance_usd": 0
+        }
+      },
+      "available_symbols": [
+        "BTC/USDT:USDT",
+        "ETH/USDT:USDT"
+      ],
+      "exchange": "bybit",
+      "gate_health": {
+        "active_cooldowns": [],
+        "consecutive_stops_24h": 0,
+        "locked_24h_symbols": []
+      },
+      "in_live_window": true,
+      "pulse": {
+        "data_ok": false,
+        "down_breadth_60s": 0,
+        "median_return_300s": 0,
+        "median_return_60s": 0,
+        "median_z_60s": 0,
+        "snapshot": {
+          "advancers": 0,
+          "data_ok": false,
+          "decliners": 0,
+          "down_breadth_60s": 0,
+          "eligible_symbols": 0,
+          "fresh_ratio": 0,
+          "laggards": [],
+          "leaders": [],
+          "median_return_180s": 0,
+          "median_return_300s": 0,
+          "median_return_60s": 0,
+          "median_z_60s": 0,
+          "neutral": 0,
+          "timestamp": 0,
+          "universe_size": 0,
+          "up_breadth_60s": 0,
+          "valid_symbols": 0,
+          "valid_symbols_300s": 0,
+          "valid_z_symbols": 0,
+          "z_usable": false
+        },
+        "state": "QUIET",
+        "up_breadth_60s": 0
+      },
+      "risk_config": {
+        "cooldown_minutes": 45,
+        "max_alt_leverage": 5,
+        "max_loss_usd": 4,
+        "max_major_leverage": 10,
+        "trading_bankroll_usd": 40
+      },
+      "season_regime": "",
+      "symbol_catalog": [
+        {
+          "symbol": "BTC/USDT:USDT",
+          "symbol_type": "crypto"
+        },
+        {
+          "symbol": "ETH/USDT:USDT",
+          "symbol_type": "crypto"
+        }
+      ],
+      "symbols": [
+        "BTC/USDT:USDT",
+        "ETH/USDT:USDT"
+      ],
+      "timezone": "Asia/Shanghai",
+      "window_end_hour": 1,
+      "window_start_hour": 18
+    },
+    "tickets": [],
+    "trades_page": {
+      "has_more": false,
+      "limit": 200,
+      "returned": 1
+    },
+    "unplanned_trades": [
+      {
+        "direction": "long",
+        "entry_price": 64000,
+        "entry_time_ms": 1700000000000,
+        "exchange": "bybit",
+        "exit_price": 65000,
+        "exit_time_ms": 1700003600000,
+        "fee_usd": 3.2,
+        "fills": [
+          {
+            "commission": 1.6,
+            "commission_asset": "USDT",
+            "exchange": "bybit",
+            "fill_id": "fill-contract-1",
+            "order_id": "ord-contract-1",
+            "position_side": "BOTH",
+            "price": 64000,
+            "qty": 0.1,
+            "quote_qty": 6400,
+            "realized_pnl": 0,
+            "side": "BUY",
+            "symbol": "BTC/USDT:USDT",
+            "time_ms": 1700000000000,
+            "trade_id": "trd-contract-1"
+          }
+        ],
+        "funding_usd": -0.5,
+        "id": "trd-contract-1",
+        "leverage": 5,
+        "liq_price": 52000,
+        "margin": 1280,
+        "margin_mode": "cross",
+        "net_pnl": 96.3,
+        "position_side": "BOTH",
+        "qty": 0.1,
+        "realized_pnl": 100,
+        "status": "closed",
+        "symbol": "BTC/USDT:USDT"
+      }
+    ]
+  },
+  "GET /api/v1/drawings": [
+    {
+      "created_at": 1700003600,
+      "id": 1,
+      "kind": "hline",
+      "label": "Key Level",
+      "points": [
+        {
+          "price": 65000,
+          "time": 1700000000
+        }
+      ],
+      "symbol": "BTC/USDT:USDT",
+      "updated_at": 1700003600
+    }
+  ],
+  "GET /api/v1/health": {
+    "ok": true,
+    "ts": 1700003600
+  },
+  "GET /api/v1/market/bars": {
+    "bars": [
+      {
+        "close": 64575,
+        "high": 64645,
+        "low": 64445,
+        "open": 64525,
+        "quote_vol": 7800000,
+        "time": 1699995500,
+        "volume": 120
+      },
+      {
+        "close": 64600,
+        "high": 64670,
+        "low": 64470,
+        "open": 64550,
+        "quote_vol": 7800000,
+        "time": 1699996400,
+        "volume": 120
+      },
+      {
+        "close": 64625,
+        "high": 64695,
+        "low": 64495,
+        "open": 64575,
+        "quote_vol": 7800000,
+        "time": 1699997300,
+        "volume": 120
+      },
+      {
+        "close": 64650,
+        "high": 64720,
+        "low": 64520,
+        "open": 64600,
+        "quote_vol": 7800000,
+        "time": 1699998200,
+        "volume": 120
+      },
+      {
+        "close": 64675,
+        "high": 64745,
+        "low": 64545,
+        "open": 64625,
+        "quote_vol": 7800000,
+        "time": 1699999100,
+        "volume": 120
+      },
+      {
+        "close": 64700,
+        "high": 64770,
+        "low": 64570,
+        "open": 64650,
+        "quote_vol": 7800000,
+        "time": 1700000000,
+        "volume": 120
+      },
+      {
+        "close": 64725,
+        "high": 64795,
+        "low": 64595,
+        "open": 64675,
+        "quote_vol": 7800000,
+        "time": 1700000900,
+        "volume": 120
+      },
+      {
+        "close": 64750,
+        "high": 64820,
+        "low": 64620,
+        "open": 64700,
+        "quote_vol": 7800000,
+        "time": 1700001800,
+        "volume": 120
+      },
+      {
+        "close": 64775,
+        "high": 64845,
+        "low": 64645,
+        "open": 64725,
+        "quote_vol": 7800000,
+        "time": 1700002700,
+        "volume": 120
+      },
+      {
+        "close": 64800,
+        "high": 64870,
+        "low": 64670,
+        "open": 64750,
+        "quote_vol": 7800000,
+        "time": 1700003600,
+        "volume": 120
+      }
+    ],
+    "exchange": "bybit",
+    "metrics": [],
+    "source": "bybit",
+    "symbol": "BTC/USDT:USDT",
+    "tf": "15m"
+  },
+  "GET /api/v1/replay/state": {
+    "anomalies": [],
+    "bars_by_tf": {
+      "15m": [
+        {
+          "close": 64550,
+          "high": 64620,
+          "low": 64420,
+          "open": 64500,
+          "quote_vol": 7800000,
+          "time": 1699994600,
+          "volume": 120
+        },
+        {
+          "close": 64575,
+          "high": 64645,
+          "low": 64445,
+          "open": 64525,
+          "quote_vol": 7800000,
+          "time": 1699995500,
+          "volume": 120
+        },
+        {
+          "close": 64600,
+          "high": 64670,
+          "low": 64470,
+          "open": 64550,
+          "quote_vol": 7800000,
+          "time": 1699996400,
+          "volume": 120
+        },
+        {
+          "close": 64625,
+          "high": 64695,
+          "low": 64495,
+          "open": 64575,
+          "quote_vol": 7800000,
+          "time": 1699997300,
+          "volume": 120
+        },
+        {
+          "close": 64650,
+          "high": 64720,
+          "low": 64520,
+          "open": 64600,
+          "quote_vol": 7800000,
+          "time": 1699998200,
+          "volume": 120
+        },
+        {
+          "close": 64675,
+          "high": 64745,
+          "low": 64545,
+          "open": 64625,
+          "quote_vol": 7800000,
+          "time": 1699999100,
+          "volume": 120
+        },
+        {
+          "close": 64700,
+          "high": 64770,
+          "low": 64570,
+          "open": 64650,
+          "quote_vol": 7800000,
+          "time": 1700000000,
+          "volume": 120
+        },
+        {
+          "close": 64725,
+          "high": 64795,
+          "low": 64595,
+          "open": 64675,
+          "quote_vol": 7800000,
+          "time": 1700000900,
+          "volume": 120
+        },
+        {
+          "close": 64750,
+          "high": 64820,
+          "low": 64620,
+          "open": 64700,
+          "quote_vol": 7800000,
+          "time": 1700001800,
+          "volume": 120
+        },
+        {
+          "close": 64775,
+          "high": 64845,
+          "low": 64645,
+          "open": 64725,
+          "quote_vol": 7800000,
+          "time": 1700002700,
+          "volume": 120
+        }
+      ]
+    },
+    "cursor_ts": 1700003600,
+    "drawings": [
+      {
+        "created_at": 1700003600,
+        "id": 1,
+        "kind": "hline",
+        "label": "Updated Level",
+        "points": [
+          {
+            "price": 65200,
+            "time": 1700000000
+          }
+        ],
+        "symbol": "BTC/USDT:USDT",
+        "updated_at": 1700003600
+      }
+    ],
+    "fills": [
+      {
+        "commission": 1.6,
+        "commission_asset": "USDT",
+        "exchange": "bybit",
+        "fill_id": "fill-contract-1",
+        "order_id": "ord-contract-1",
+        "position_side": "BOTH",
+        "price": 64000,
+        "qty": 0.1,
+        "quote_qty": 6400,
+        "realized_pnl": 0,
+        "side": "BUY",
+        "symbol": "BTC/USDT:USDT",
+        "time_ms": 1700000000000,
+        "trade_id": "trd-contract-1"
+      }
+    ],
+    "fills_page": {
+      "has_more": false,
+      "limit": 500,
+      "returned": 1
+    },
+    "notices": [],
+    "symbol": "BTC/USDT:USDT",
+    "tickets": [],
+    "trades_page": {
+      "has_more": false,
+      "limit": 200,
+      "returned": 1
+    }
+  },
+  "GET /api/v1/screener": {
+    "btc_change_24h_pct": 2,
+    "exchange": "bybit",
+    "items": [
+      {
+        "activity_14d": 1,
+        "atr_4h_pct": 0.31,
+        "atr_squeeze_ratio": 1,
+        "bbw_pctile_4h": 4.5,
+        "change_24h_pct": 4,
+        "crowded": false,
+        "ema20_dist_pct": -94.58,
+        "fit_score": 16.2,
+        "funding_rate_pct": 0.01,
+        "headroom_30d_pct": 1753.43,
+        "headroom_90d_pct": 1753.43,
+        "is_new_listing": true,
+        "is_sector_leader": false,
+        "leader_score": 32.7,
+        "leader_tier": "follower",
+        "oi_chg_1h_pct": 7.14,
+        "oi_chg_24h_pct": null,
+        "oi_chg_4h_pct": 15.38,
+        "oi_signal": "none",
+        "oi_to_vol_ratio": 0.4,
+        "oi_usd": 1000000000,
+        "price": 3500,
+        "quote_vol_24h": 2500000000,
+        "rec_bias": "neutral",
+        "rec_rank": 1,
+        "rec_reasons": [
+          "dead_vol",
+          "far_ema"
+        ],
+        "rec_tier": "avoid",
+        "regime": "oi_anomaly",
+        "rs_resilience_score": 50,
+        "rs_vs_btc_24h_pct": 2,
+        "sector": "Major",
+        "seed_score": 33.7,
+        "symbol": "ETH/USDT:USDT",
+        "tags": [
+          "squeeze",
+          "oi_spike"
+        ],
+        "turnover_rank": 1,
+        "watchlisted": true
+      }
+    ],
+    "market_pulse_state": "QUIET",
+    "options": [
+      {
+        "atm_iv": 0,
+        "call_wall_dist_pct": 5.26,
+        "call_wall_oi": 1000,
+        "call_wall_strike": 100000,
+        "contracts_count": 2,
+        "currency": "BTC",
+        "dvol": 48,
+        "dvol_chg_24h": -1,
+        "dvol_pctile_30d": 25,
+        "dvol_state": "compressed",
+        "expiry_note": "29JAN27",
+        "max_pain_strike": 90000,
+        "near_wall": false,
+        "put_call_oi_ratio": 0.8,
+        "put_wall_dist_pct": -5.26,
+        "put_wall_oi": 800,
+        "put_wall_strike": 90000,
+        "spot": 95000,
+        "updated_at": 1700003600,
+        "vol_expansion_hint": true
+      },
+      {
+        "atm_iv": 0,
+        "call_wall_dist_pct": 5.26,
+        "call_wall_oi": 1000,
+        "call_wall_strike": 100000,
+        "contracts_count": 2,
+        "currency": "ETH",
+        "dvol": 48,
+        "dvol_chg_24h": -1,
+        "dvol_pctile_30d": 25,
+        "dvol_state": "compressed",
+        "expiry_note": "29JAN27",
+        "max_pain_strike": 90000,
+        "near_wall": false,
+        "put_call_oi_ratio": 0.8,
+        "put_wall_dist_pct": -5.26,
+        "put_wall_oi": 800,
+        "put_wall_strike": 90000,
+        "spot": 95000,
+        "updated_at": 1700003600,
+        "vol_expansion_hint": true
+      }
+    ],
+    "refreshing": false,
+    "stale": false,
+    "updated_at": 1700003600
+  },
+  "GET /api/v1/stats": {
+    "by_symbol": [
+      {
+        "avg_leverage": 5,
+        "closed_count": 1,
+        "fee_usd": 3.2,
+        "funding_usd": -0.5,
+        "last_time_ms": 1700003600000,
+        "net_pnl_usd": 96.3,
+        "open_count": 0,
+        "realized_pnl_usd": 100,
+        "sample_trade_id": "trd-contract-1",
+        "symbol": "BTC/USDT:USDT",
+        "total_notional_usd": 6400,
+        "unrealized_pnl_usd": 0,
+        "win_rate": 1,
+        "wins": 1
+      },
+      {
+        "avg_leverage": 5,
+        "closed_count": 0,
+        "fee_usd": 0,
+        "funding_usd": 0,
+        "last_time_ms": 1700003600000,
+        "net_pnl_usd": 0,
+        "open_count": 1,
+        "realized_pnl_usd": 0,
+        "symbol": "ETH/USDT:USDT",
+        "total_notional_usd": 3500,
+        "unrealized_pnl_usd": 50,
+        "win_rate": 0,
+        "wins": 0
+      }
+    ],
+    "equity_curve": [
+      {
+        "bankroll_usd": 903.7,
+        "cumulative_r": 0,
+        "drawdown_pct": 0,
+        "time": 1700000000,
+        "trade_pnl_usd": 0
+      },
+      {
+        "bankroll_usd": 1000,
+        "cumulative_r": 0,
+        "drawdown_pct": 0,
+        "time": 1700003600,
+        "trade_pnl_usd": 96.3,
+        "wallet_usd": 1000
+      }
+    ],
+    "gate_compliance": {
+      "compliance_score": 85,
+      "early_profit_notes": 0,
+      "overrides": 0,
+      "protective_stop_exemptions": 0,
+      "rejections_by_code": {},
+      "scalp_violations": 0,
+      "total_annotations": 0,
+      "unplanned_trade_count": 1
+    },
+    "hourly_utc8": [
+      {
+        "count": 0,
+        "hour": 0,
+        "in_live_window": true,
+        "label": "00:00",
+        "mean_r": 0,
+        "net_pnl_usd": 0,
+        "win_rate": 0,
+        "wins": 0
+      },
+      {
+        "count": 0,
+        "hour": 1,
+        "in_live_window": true,
+        "label": "01:00",
+        "mean_r": 0,
+        "net_pnl_usd": 0,
+        "win_rate": 0,
+        "wins": 0
+      },
+      {
+        "count": 0,
+        "hour": 2,
+        "in_live_window": true,
+        "label": "02:00",
+        "mean_r": 0,
+        "net_pnl_usd": 0,
+        "win_rate": 0,
+        "wins": 0
+      },
+      {
+        "count": 0,
+        "hour": 3,
+        "in_live_window": true,
+        "label": "03:00",
+        "mean_r": 0,
+        "net_pnl_usd": 0,
+        "win_rate": 0,
+        "wins": 0
+      },
+      {
+        "count": 0,
+        "hour": 4,
+        "in_live_window": true,
+        "label": "04:00",
+        "mean_r": 0,
+        "net_pnl_usd": 0,
+        "win_rate": 0,
+        "wins": 0
+      },
+      {
+        "count": 0,
+        "hour": 5,
+        "in_live_window": true,
+        "label": "05:00",
+        "mean_r": 0,
+        "net_pnl_usd": 0,
+        "win_rate": 0,
+        "wins": 0
+      },
+      {
+        "count": 1,
+        "hour": 6,
+        "in_live_window": true,
+        "label": "06:00",
+        "mean_r": 0,
+        "net_pnl_usd": 96.3,
+        "win_rate": 1,
+        "wins": 1
+      },
+      {
+        "count": 0,
+        "hour": 7,
+        "in_live_window": true,
+        "label": "07:00",
+        "mean_r": 0,
+        "net_pnl_usd": 0,
+        "win_rate": 0,
+        "wins": 0
+      },
+      {
+        "count": 0,
+        "hour": 8,
+        "in_live_window": true,
+        "label": "08:00",
+        "mean_r": 0,
+        "net_pnl_usd": 0,
+        "win_rate": 0,
+        "wins": 0
+      },
+      {
+        "count": 0,
+        "hour": 9,
+        "in_live_window": true,
+        "label": "09:00",
+        "mean_r": 0,
+        "net_pnl_usd": 0,
+        "win_rate": 0,
+        "wins": 0
+      },
+      {
+        "count": 0,
+        "hour": 10,
+        "in_live_window": true,
+        "label": "10:00",
+        "mean_r": 0,
+        "net_pnl_usd": 0,
+        "win_rate": 0,
+        "wins": 0
+      },
+      {
+        "count": 0,
+        "hour": 11,
+        "in_live_window": true,
+        "label": "11:00",
+        "mean_r": 0,
+        "net_pnl_usd": 0,
+        "win_rate": 0,
+        "wins": 0
+      },
+      {
+        "count": 0,
+        "hour": 12,
+        "in_live_window": true,
+        "label": "12:00",
+        "mean_r": 0,
+        "net_pnl_usd": 0,
+        "win_rate": 0,
+        "wins": 0
+      },
+      {
+        "count": 0,
+        "hour": 13,
+        "in_live_window": true,
+        "label": "13:00",
+        "mean_r": 0,
+        "net_pnl_usd": 0,
+        "win_rate": 0,
+        "wins": 0
+      },
+      {
+        "count": 0,
+        "hour": 14,
+        "in_live_window": true,
+        "label": "14:00",
+        "mean_r": 0,
+        "net_pnl_usd": 0,
+        "win_rate": 0,
+        "wins": 0
+      },
+      {
+        "count": 0,
+        "hour": 15,
+        "in_live_window": true,
+        "label": "15:00",
+        "mean_r": 0,
+        "net_pnl_usd": 0,
+        "win_rate": 0,
+        "wins": 0
+      },
+      {
+        "count": 0,
+        "hour": 16,
+        "in_live_window": true,
+        "label": "16:00",
+        "mean_r": 0,
+        "net_pnl_usd": 0,
+        "win_rate": 0,
+        "wins": 0
+      },
+      {
+        "count": 0,
+        "hour": 17,
+        "in_live_window": true,
+        "label": "17:00",
+        "mean_r": 0,
+        "net_pnl_usd": 0,
+        "win_rate": 0,
+        "wins": 0
+      },
+      {
+        "count": 0,
+        "hour": 18,
+        "in_live_window": true,
+        "label": "18:00",
+        "mean_r": 0,
+        "net_pnl_usd": 0,
+        "win_rate": 0,
+        "wins": 0
+      },
+      {
+        "count": 0,
+        "hour": 19,
+        "in_live_window": true,
+        "label": "19:00",
+        "mean_r": 0,
+        "net_pnl_usd": 0,
+        "win_rate": 0,
+        "wins": 0
+      },
+      {
+        "count": 0,
+        "hour": 20,
+        "in_live_window": true,
+        "label": "20:00",
+        "mean_r": 0,
+        "net_pnl_usd": 0,
+        "win_rate": 0,
+        "wins": 0
+      },
+      {
+        "count": 0,
+        "hour": 21,
+        "in_live_window": true,
+        "label": "21:00",
+        "mean_r": 0,
+        "net_pnl_usd": 0,
+        "win_rate": 0,
+        "wins": 0
+      },
+      {
+        "count": 0,
+        "hour": 22,
+        "in_live_window": true,
+        "label": "22:00",
+        "mean_r": 0,
+        "net_pnl_usd": 0,
+        "win_rate": 0,
+        "wins": 0
+      },
+      {
+        "count": 0,
+        "hour": 23,
+        "in_live_window": true,
+        "label": "23:00",
+        "mean_r": 0,
+        "net_pnl_usd": 0,
+        "win_rate": 0,
+        "wins": 0
+      }
+    ],
+    "r_distribution": {
+      "buckets": [
+        {
+          "count": 0,
+          "label": "\u003c-2R",
+          "max_r": -2,
+          "min_r": -1000000000,
+          "net_pnl_usd": 0
+        },
+        {
+          "count": 0,
+          "label": "-2R..-1R",
+          "max_r": -1,
+          "min_r": -2,
+          "net_pnl_usd": 0
+        },
+        {
+          "count": 0,
+          "label": "-1R..0R",
+          "max_r": 0,
+          "min_r": -1,
+          "net_pnl_usd": 0
+        },
+        {
+          "count": 0,
+          "label": "0R..1R",
+          "max_r": 1,
+          "min_r": 0,
+          "net_pnl_usd": 0
+        },
+        {
+          "count": 0,
+          "label": "1R..2R",
+          "max_r": 2,
+          "min_r": 1,
+          "net_pnl_usd": 0
+        },
+        {
+          "count": 0,
+          "label": "2R..3R",
+          "max_r": 3,
+          "min_r": 2,
+          "net_pnl_usd": 0
+        },
+        {
+          "count": 0,
+          "label": "\u003e3R",
+          "max_r": 1000000000,
+          "min_r": 3,
+          "net_pnl_usd": 0
+        }
+      ],
+      "mean_r": 0,
+      "median_r": 0,
+      "profit_factor": 99,
+      "total_trades": 1,
+      "win_rate": 1,
+      "without_stop": 1
+    },
+    "summary": {
+      "accepted": {
+        "mean_max_r": 0,
+        "mean_mechanical_r": 0,
+        "mean_net_r": 0,
+        "n": 0,
+        "n_complete": 0,
+        "win_rate": 0
+      },
+      "all_qualified": {
+        "mean_max_r": 0,
+        "mean_mechanical_r": 0,
+        "mean_net_r": 0,
+        "n": 0,
+        "n_complete": 0,
+        "win_rate": 0
+      },
+      "complete_outcomes": 0,
+      "human_alpha": 0,
+      "max_abs_identity_residual": 0,
+      "mean_management_alpha": 0,
+      "mean_pool_mech_r": 0,
+      "mean_selection_alpha": 0,
+      "mean_timing_alpha": 0,
+      "missed": {
+        "mean_max_r": 0,
+        "mean_mechanical_r": 0,
+        "mean_net_r": 0,
+        "n": 0,
+        "n_complete": 0,
+        "win_rate": 0
+      },
+      "rejected": {
+        "mean_max_r": 0,
+        "mean_mechanical_r": 0,
+        "mean_net_r": 0,
+        "n": 0,
+        "n_complete": 0,
+        "win_rate": 0
+      },
+      "rejection_mean_net_r": 0,
+      "selection_alpha": 0,
+      "tickets_total": 0,
+      "waiting": {
+        "mean_max_r": 0,
+        "mean_mechanical_r": 0,
+        "mean_net_r": 0,
+        "n": 0,
+        "n_complete": 0,
+        "win_rate": 0
+      },
+      "with_outcome": 0
+    },
+    "tag_breakdown": {
+      "emotions": [],
+      "error_tags": [],
+      "grades": [],
+      "setup_tags": []
+    },
+    "trades_page": {
+      "has_more": false,
+      "limit": 500,
+      "returned": 1
+    },
+    "wallet_reconciliation": {
+      "account_type": "UNIFIED",
+      "available_balance_usd": 850,
+      "avg_leverage": 5,
+      "closed_trades_count": 1,
+      "discrepancy_usd": 863.7,
+      "exchange": "bybit",
+      "expected_bankroll_usd": 136.3,
+      "fee_usd": 3.2,
+      "funding_usd": -0.5,
+      "gross_loss_usd": 0,
+      "gross_profit_usd": 96.3,
+      "initial_margin_usd": 150,
+      "last_sync_at": 1700003600,
+      "loss_count": 0,
+      "margin_mode": "cross",
+      "net_pnl_usd": 96.3,
+      "open_positions_count": 1,
+      "realized_pnl_usd": 100,
+      "total_equity_usd": 1025.5,
+      "trading_bankroll_usd": 40,
+      "unrealized_pnl_usd": 25.5,
+      "wallet_balance_usd": 1000,
+      "win_count": 1
+    }
+  },
+  "GET /api/v1/traders": {
+    "fetched_at": 1700003600,
+    "source": "imported",
+    "total": 1,
+    "traders": [
+      {
+        "aum": 0,
+        "external_id": "imp-fixture01",
+        "followers": 0,
+        "id": "imp-fixture01",
+        "lead_days": 0,
+        "mdd": 0,
+        "nickname": "ContractTrader",
+        "pnl_30d": 100,
+        "roi_30d": 7.8125,
+        "source": "imported",
+        "win_rate": 100
+      }
+    ]
+  },
+  "GET /api/v1/traders/records": {
+    "deliveries": [
+      {
+        "close_time": 1700003600,
+        "entry_price": 64000,
+        "exit_price": 65000,
+        "id": "imp-fixture01-1",
+        "leverage": 5,
+        "margin": 1280,
+        "open_time": 1700000000,
+        "realized_pnl": 100,
+        "roi_pct": 7.8125,
+        "side": "long",
+        "size": 0.1,
+        "source": "imported",
+        "status": "closed",
+        "symbol": "BTC/USDT:USDT",
+        "trader_id": "imp-fixture01",
+        "trader_name": "ContractTrader"
+      }
+    ],
+    "external_id": "imp-fixture01",
+    "fetched_at": 1700003600,
+    "hidden": false,
+    "positions": [],
+    "source": "imported",
+    "trader_id": "imp-fixture01"
+  },
+  "GET /api/v1/watchlist": {
+    "items": [
+      {
+        "added_at": 1700003600,
+        "note": "Leader watch",
+        "symbol": "ETH/USDT:USDT",
+        "tier": 1
+      }
+    ]
+  },
+  "POST /api/v1/account/sync": {
+    "account": {
+      "account_type": "UNIFIED",
+      "api_key_masked": "test***key",
+      "available_balance_usd": 850,
+      "configured": true,
+      "exchange": "bybit",
+      "initial_margin_usd": 150,
+      "last_sync_at": 1700003600,
+      "margin_mode": "cross",
+      "total_equity_usd": 1025.5,
+      "unrealized_pnl_usd": 25.5,
+      "wallet_balance_usd": 1000
+    },
+    "ok": true,
+    "open_positions": 1,
+    "synced_fills": 1,
+    "synced_trades": 1
+  },
+  "POST /api/v1/drawings": {
+    "created_at": 1700003600,
+    "id": 1,
+    "kind": "hline",
+    "label": "Key Level",
+    "points": [
+      {
+        "price": 65000,
+        "time": 1700000000
+      }
+    ],
+    "symbol": "BTC/USDT:USDT",
+    "updated_at": 1700003600
+  },
+  "POST /api/v1/system/wake": {
+    "ok": true
+  },
+  "POST /api/v1/traders/import": {
+    "count": 1,
+    "skipped": 0,
+    "trader": {
+      "aum": 0,
+      "external_id": "imp-fixture01",
+      "followers": 0,
+      "id": "imp-fixture01",
+      "lead_days": 0,
+      "mdd": 0,
+      "nickname": "ContractTrader",
+      "pnl_30d": 100,
+      "roi_30d": 7.8125,
+      "source": "imported",
+      "win_rate": 100
+    },
+    "warnings": []
+  },
+  "PUT /api/v1/drawings/{id}": {
+    "created_at": 1700003600,
+    "id": 1,
+    "kind": "hline",
+    "label": "Updated Level",
+    "points": [
+      {
+        "price": 65200,
+        "time": 1700000000
+      }
+    ],
+    "symbol": "BTC/USDT:USDT",
+    "updated_at": 1700003600
+  },
+  "PUT /api/v1/settings": {
+    "ok": true
+  },
+  "PUT /api/v1/watchlist": {
+    "item": {
+      "added_at": 1700003600,
+      "note": "Leader watch",
+      "symbol": "ETH/USDT:USDT",
+      "tier": 1
+    }
+  }
+}
