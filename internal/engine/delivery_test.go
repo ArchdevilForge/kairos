@@ -27,7 +27,7 @@ type dingTestServer struct {
 
 func newDingTestServer() *dingTestServer {
 	d := &dingTestServer{}
-	d.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	d.srv = httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		d.requests.Add(1)
 		buf := make([]byte, 8192)
 		n, _ := r.Body.Read(buf)
@@ -50,6 +50,7 @@ func newDeliveryPipeline(t *testing.T, cfg *types.Config) (*Pipeline, *dingTestS
 	if err != nil {
 		t.Fatal(err)
 	}
+	client.SetHTTPClient(ding.srv.Client())
 	p := NewPipeline(cfg, nil)
 	p.hints = nil // avoid writing watch-hints.jsonl into the repo during tests
 	p.SetDingTalk(client)
