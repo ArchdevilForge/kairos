@@ -22,6 +22,7 @@ export interface TraderImportModalProps {
   onClose: () => void;
   client: DeskClient;
   onImported: (result: ImportTraderResponse) => void;
+  zIndexClass?: string;
 }
 
 function fmtShortDate(epochSec: number): string {
@@ -78,6 +79,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
   onClose,
   client,
   onImported,
+  zIndexClass,
 }) => {
   const { t } = useI18n();
   const [dragging, setDragging] = useState(false);
@@ -100,6 +102,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
     const timer = window.setTimeout(() => closeBtnRef.current?.focus(), 10);
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.preventDefault();
         e.stopPropagation();
         onClose();
       }
@@ -216,6 +219,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
       closeAriaLabel={t('review.import.cancel')}
       closeBtnRef={closeBtnRef}
       size="md"
+      zIndexClass={zIndexClass}
       maxHeightClass="max-h-[88dvh]"
       bodyClassName="space-y-3.5 p-4"
       asFormSubmit={handleSubmit}

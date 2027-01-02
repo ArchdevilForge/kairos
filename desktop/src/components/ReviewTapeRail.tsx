@@ -5,6 +5,7 @@ import {
   History,
   Loader2,
   Pin,
+  Plus,
   RefreshCw,
   RotateCcw,
   Search,
@@ -206,6 +207,7 @@ export interface ReviewTapeRailProps {
   deliveriesHidden: boolean;
   onRefreshDeliveries: () => void;
   onOpenImport?: () => void;
+  onAddCustomTrader?: (source: TraderSource, externalId: string) => void;
   onDeleteImportedTrader?: (trader: TraderProfile) => void;
   isDeliveryCached: (delivery: TraderDelivery) => boolean;
   maskActiveOutcome?: boolean;
@@ -240,6 +242,7 @@ export function ReviewTapeRail({
   deliveriesHidden,
   onRefreshDeliveries,
   onOpenImport,
+  onAddCustomTrader,
   onDeleteImportedTrader,
   isDeliveryCached,
   maskActiveOutcome = false,
@@ -249,6 +252,8 @@ export function ReviewTapeRail({
   const { t } = useI18n();
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [customSource, setCustomSource] = useState<TraderSource>('hyperliquid');
+  const [customId, setCustomId] = useState('');
   const [deliverySort, setDeliverySort] = useState<DeliverySortMode>('time');
   const [deliveryFilter, setDeliveryFilter] = useState<DeliveryFilterMode>('all');
   const [durationFilter, setDurationFilter] = useState<DeliveryDurationFilter>('all');
@@ -892,6 +897,62 @@ export function ReviewTapeRail({
                   </button>
                 ) : null}
               </div>
+
+              {onAddCustomTrader ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const trimmed = customId.trim();
+                    if (!trimmed) return;
+                    onAddCustomTrader(customSource, trimmed);
+                    setCustomId('');
+                    setDropdownOpen(false);
+                  }}
+                  className="mt-1.5 flex min-w-0 items-center gap-1"
+                >
+                  <select
+                    aria-label="Source"
+                    value={customSource}
+                    onChange={(e) => setCustomSource(e.target.value as TraderSource)}
+                    className="h-6 shrink-0 rounded-[5px] border px-1 text-[10px] outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <option value="hyperliquid">HL</option>
+                    <option value="okx">OKX</option>
+                    <option value="binance">BN</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={customId}
+                    onChange={(e) => setCustomId(e.target.value)}
+                    placeholder={t('traders.customPlaceholder')}
+                    className="h-6 min-w-0 flex-1 rounded-[5px] border px-1.5 font-mono text-[10px] outline-none focus:border-[var(--accent-brand)]"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={!customId.trim()}
+                    title={t('traders.customAdd')}
+                    className="kairos-btn flex h-6 shrink-0 items-center gap-0.5 rounded-[5px] border px-1.5 text-[10px] font-medium disabled:opacity-40"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>{t('traders.customAdd')}</span>
+                  </button>
+                </form>
+              ) : null}
 
               {dropdownOpen ? (
                 <div

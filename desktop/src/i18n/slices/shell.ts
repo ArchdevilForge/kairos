@@ -208,6 +208,7 @@ export const shellZh = {
   'traders.customAdd': '添加',
   'traders.loadingList': '正在拉取多平台公开实盘榜单…',
   'traders.loadingRecords': '正在同步实盘交割单…',
+  'traders.refreshRecords': '刷新实盘交割单',
   'traders.emptyBoard': '未找到匹配的公开交易员，可切换交易所或粘贴地址添加',
   'traders.emptySelected': '默认叠加榜单前 {count} 位交易员；可勾选或手动添加，也可清空后重选',
   'traders.selectAll': '全选',
@@ -441,6 +442,7 @@ export const shellEn: Record<keyof typeof shellZh, string> = {
   'traders.customAdd': 'Add',
   'traders.loadingList': 'Fetching public perpetual lead traders…',
   'traders.loadingRecords': 'Syncing public delivery orders…',
+  'traders.refreshRecords': 'Refresh public delivery orders',
   'traders.emptyBoard': 'No matching public traders found; switch exchange or paste an ID/address',
   'traders.emptySelected':
     'The top {count} leaderboard traders are overlaid by default; pick rows or add an ID, or clear and re-select',
