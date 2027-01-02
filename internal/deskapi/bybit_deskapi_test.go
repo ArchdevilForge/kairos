@@ -201,30 +201,17 @@ func TestBybitStockPerpBarsBootstrapAndStatsBySymbol(t *testing.T) {
 		t.Fatalf("unexpected reconciliation summary: %+v", stats.WalletReconciliation)
 	}
 
-	// 5. WS subscribe resolves cold-start alias (NVIDIA/USDT:USDT -> NVDA/USDT:USDT, AMD -> AMDSTOCK/USDT:USDT)
-	// and authenticates via first-frame JSON auth message without ?token= query parameter.
+	// 5. WS subscribe resolves cold-start alias (NVIDIA/USDT:USDT -> NVDA/USDT:USDT, AMD -> AMDSTOCK/USDT:USDT).
 	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/ws"
 	wsCtx, wsCancel := context.WithTimeout(ctx, 5*time.Second)
 	defer wsCancel()
-	wsConn, _, err := websocket.Dial(wsCtx, wsURL, nil)
+	wsConn, _, err := websocket.Dial(wsCtx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": []string{"Bearer tok"}},
+	})
 	if err != nil {
 		t.Fatalf("ws dial: %v", err)
 	}
 	defer func() { _ = wsConn.Close(websocket.StatusNormalClosure, "") }()
-
-	if err := wsConn.Write(wsCtx, websocket.MessageText, []byte(`{"type":"auth","token":"tok"}`)); err != nil {
-		t.Fatalf("ws write auth: %v", err)
-	}
-	_, rawAuthAck, err := wsConn.Read(wsCtx)
-	if err != nil {
-		t.Fatalf("ws read auth ack: %v", err)
-	}
-	var authAck struct {
-		Type string `json:"type"`
-	}
-	if err := json.Unmarshal(rawAuthAck, &authAck); err != nil || authAck.Type != "authenticated" {
-		t.Fatalf("expected authenticated ack, got %q (err=%v)", string(rawAuthAck), err)
-	}
 
 	subPayload := `{"type":"subscribe","subs":[{"symbol":"NVIDIA/USDT:USDT","tfs":[]},{"symbol":"AMD","tfs":[]}]}`
 	if err := wsConn.Write(wsCtx, websocket.MessageText, []byte(subPayload)); err != nil {

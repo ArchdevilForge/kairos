@@ -3,10 +3,10 @@ package deskapi
 import (
 	"container/list"
 	"context"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strconv"
@@ -50,8 +50,14 @@ type Server struct {
 	restFallback    exchange.Exchange
 	token           string
 
-	wsHub         *wsHub
-	wsAuthTimeout time.Duration
+	securityMu     sync.RWMutex
+	boundPort      int
+	allowedOrigins map[string]struct{}
+
+	wsTicketsMu sync.Mutex
+	wsTickets   map[string]time.Time
+
+	wsHub *wsHub
 
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
@@ -457,7 +463,9 @@ func NewServer(pipeline *engine.Pipeline, cacheStore *cache.Store, token string)
 			"okx":     exchange.NewAccountClient("okx"),
 		},
 		restFallback:         fb,
-		token:                token,
+		token:                strings.TrimSpace(token),
+		allowedOrigins:       map[string]struct{}{DefaultAppOrigin: {}},
+		wsTickets:            make(map[string]time.Time),
 		bgCtx:                bgCtx,
 		bgCancel:             bgCancel,
 		autoSyncInterval:     defaultAutoSyncInterval,
@@ -691,34 +699,50 @@ func (s *Server) appendAccountSymbols(
 }
 
 func restoreNonSecretSettings(ctx context.Context, cs *cache.Store, p *engine.Pipeline) (string, string) {
-	meta, err := cs.GetAllAccountMeta(ctx)
-	if err != nil || len(meta) == 0 {
-		return "", ""
+	var marketEx, accountEx string
+	if meta, err := cs.GetAllAccountMeta(ctx); err == nil && len(meta) > 0 {
+		var bankrollPtr, maxLossPtr *float64
+		var tzPtr *string
+		if v, ok := meta["setting_bankroll_usd"]; ok {
+			if f, err := strconv.ParseFloat(v, 64); err == nil && f > 0 {
+				bankrollPtr = &f
+			}
+		}
+		if v, ok := meta["setting_max_loss_usd"]; ok {
+			if f, err := strconv.ParseFloat(v, 64); err == nil && f > 0 {
+				maxLossPtr = &f
+			}
+		}
+		if v, ok := meta["setting_timezone"]; ok && strings.TrimSpace(v) != "" {
+			tz := strings.TrimSpace(v)
+			tzPtr = &tz
+		}
+		if p != nil && (bankrollPtr != nil || maxLossPtr != nil || tzPtr != nil) {
+			p.UpdateRiskGateConfig(bankrollPtr, maxLossPtr, tzPtr)
+		}
+		if v, ok := meta["setting_proxy_url"]; ok {
+			migrated := true
+			trimmed := strings.TrimSpace(v)
+			if trimmed != "" && exchange.LoadSavedProxyURL() == "" {
+				if err := exchange.SaveProxyURL(trimmed); err != nil {
+					slog.Error("deskapi: migrate setting_proxy_url to secrets.env failed", "err", err)
+					migrated = false
+				}
+			}
+			if migrated {
+				if err := cs.DeleteAccountMeta(ctx, "setting_proxy_url"); err != nil {
+					slog.Error("deskapi: clear migrated setting_proxy_url from cache failed", "err", err)
+				}
+			}
+		}
+		marketEx, _ = normalizeDeskExchange(meta["setting_market_exchange"])
+		accountEx, _ = normalizeDeskExchange(meta["setting_account_exchange"])
 	}
-	var bankrollPtr, maxLossPtr *float64
-	var tzPtr *string
-	if v, ok := meta["setting_bankroll_usd"]; ok {
-		if f, err := strconv.ParseFloat(v, 64); err == nil && f > 0 {
-			bankrollPtr = &f
+	if savedProxy := exchange.LoadSavedProxyURL(); savedProxy != "" {
+		if err := exchange.SetProxyURL(savedProxy); err != nil {
+			slog.Warn("deskapi: restore saved proxy URL failed", "err", err)
 		}
 	}
-	if v, ok := meta["setting_max_loss_usd"]; ok {
-		if f, err := strconv.ParseFloat(v, 64); err == nil && f > 0 {
-			maxLossPtr = &f
-		}
-	}
-	if v, ok := meta["setting_timezone"]; ok && strings.TrimSpace(v) != "" {
-		tz := strings.TrimSpace(v)
-		tzPtr = &tz
-	}
-	if p != nil && (bankrollPtr != nil || maxLossPtr != nil || tzPtr != nil) {
-		p.UpdateRiskGateConfig(bankrollPtr, maxLossPtr, tzPtr)
-	}
-	if v, ok := meta["setting_proxy_url"]; ok {
-		_ = exchange.SetProxyURL(v)
-	}
-	marketEx, _ := normalizeDeskExchange(meta["setting_market_exchange"])
-	accountEx, _ := normalizeDeskExchange(meta["setting_account_exchange"])
 	return marketEx, accountEx
 }
 
@@ -749,7 +773,8 @@ func (s *Server) Close() {
 	s.exchangeMu.Unlock()
 }
 
-// Handler returns the HTTP handler with CORS and Bearer/query token enforcement.
+// Handler returns the HTTP handler with Host validation, strict Origin allowlisting,
+// and fail-closed Bearer / WebSocket ticket authentication.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
@@ -773,56 +798,47 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/stats", s.handleStats)
 	mux.HandleFunc("PUT /api/v1/settings", s.handleUpdateSettings)
 	mux.HandleFunc("POST /api/v1/system/wake", s.handleSystemWake)
+	mux.HandleFunc("POST /api/v1/ws/ticket", s.handleWSTicket)
 	mux.HandleFunc("GET /api/v1/ws", s.handleWS)
 	s.registerTrainRoutes(mux)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		if !s.isAllowedHost(r) {
+			writeError(w, http.StatusForbidden, "forbidden host", "FORBIDDEN_HOST")
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" {
+			allowedOrigin, ok := s.isAllowedOrigin(origin)
+			if !ok {
+				writeError(w, http.StatusForbidden, "forbidden origin", "FORBIDDEN_ORIGIN")
+				return
+			}
+			w.Header().Set("Access-Control-Allow-Origin", allowedOrigin)
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if r.URL.Path != "/api/v1/health" && r.URL.Path != "/api/v1/ws" && strings.HasPrefix(r.URL.Path, "/api/v1/") {
-			if !s.isAuthorized(r) {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/") {
+			if r.URL.Query().Has("token") {
+				writeError(w, http.StatusUnauthorized, "unauthorized", "UNAUTHORIZED")
+				return
+			}
+			if r.URL.Path == "/api/v1/ws" && r.Method == http.MethodGet {
+				if !s.isAuthorizedWS(r) {
+					writeError(w, http.StatusUnauthorized, "unauthorized", "UNAUTHORIZED")
+					return
+				}
+			} else if !s.isAuthorizedBearer(r) {
 				writeError(w, http.StatusUnauthorized, "unauthorized", "UNAUTHORIZED")
 				return
 			}
 		}
 		mux.ServeHTTP(w, r)
 	})
-}
-
-func (s *Server) isTokenValid(got string) bool {
-	if s.token == "" {
-		return true
-	}
-	if len(got) != len(s.token) {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1
-}
-
-func (s *Server) isBearerAuthorized(r *http.Request) bool {
-	if s.token == "" {
-		return true
-	}
-	auth := strings.TrimSpace(r.Header.Get("Authorization"))
-	if len(auth) <= 7 || !strings.EqualFold(auth[:7], "Bearer ") {
-		return false
-	}
-	return s.isTokenValid(strings.TrimSpace(auth[7:]))
-}
-
-func (s *Server) isAuthorized(r *http.Request) bool {
-	if s.token == "" {
-		return true
-	}
-	if s.isBearerAuthorized(r) {
-		return true
-	}
-	return s.isTokenValid(r.URL.Query().Get("token"))
 }
 
 // -----------------------------------------------------------------------------
@@ -1023,7 +1039,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 				"binance": s.accountStatusFor(ctx, "binance"),
 				"okx":     s.accountStatusFor(ctx, "okx"),
 			},
-			ProxyURL: exchange.GetProxyURL(),
+			ProxyURL: exchange.GetRedactedProxyURL(),
 		},
 		Tickets:         bundles,
 		UnplannedTrades: unplanned,
@@ -1046,7 +1062,8 @@ func (s *Server) handleListDrawings(w http.ResponseWriter, r *http.Request) {
 	sym := canonicalSymbol(r.URL.Query().Get("symbol"))
 	list, err := s.cache.ListDrawings(r.Context(), sym, 0)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error(), "CACHE_ERROR")
+		slog.Error("deskapi: list drawings failed", "symbol", sym, "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to load chart drawings", "CACHE_ERROR")
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
@@ -1059,7 +1076,7 @@ func (s *Server) handleCreateDrawing(w http.ResponseWriter, r *http.Request) {
 	}
 	var req CreateDrawingRequest
 	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error(), "INVALID_JSON")
+		writeError(w, http.StatusBadRequest, "invalid request payload", "INVALID_JSON")
 		return
 	}
 	req.Symbol = canonicalSymbol(req.Symbol)
@@ -1080,7 +1097,8 @@ func (s *Server) handleCreateDrawing(w http.ResponseWriter, r *http.Request) {
 		Label:  req.Label,
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error(), "CACHE_ERROR")
+		slog.Error("deskapi: create drawing failed", "symbol", req.Symbol, "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to save chart drawing", "CACHE_ERROR")
 		return
 	}
 	writeJSON(w, http.StatusCreated, item)
@@ -1099,7 +1117,7 @@ func (s *Server) handleUpdateDrawing(w http.ResponseWriter, r *http.Request) {
 	}
 	var req UpdateDrawingRequest
 	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error(), "INVALID_JSON")
+		writeError(w, http.StatusBadRequest, "invalid request payload", "INVALID_JSON")
 		return
 	}
 	item, err := s.cache.UpdateDrawing(r.Context(), id, req.Points, req.Label)
@@ -1108,7 +1126,8 @@ func (s *Server) handleUpdateDrawing(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "drawing not found", "NOT_FOUND")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error(), "CACHE_ERROR")
+		slog.Error("deskapi: update drawing failed", "id", id, "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to update chart drawing", "CACHE_ERROR")
 		return
 	}
 	writeJSON(w, http.StatusOK, item)
@@ -1126,7 +1145,8 @@ func (s *Server) handleDeleteDrawing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.cache.DeleteDrawing(r.Context(), id); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error(), "CACHE_ERROR")
+		slog.Error("deskapi: delete drawing failed", "id", id, "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to delete chart drawing", "CACHE_ERROR")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -1143,7 +1163,8 @@ func (s *Server) handleDeleteDrawingsForSymbol(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if err := s.cache.DeleteDrawingsForSymbol(r.Context(), sym); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error(), "CACHE_ERROR")
+		slog.Error("deskapi: delete drawings for symbol failed", "symbol", sym, "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to delete chart drawings", "CACHE_ERROR")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -1312,20 +1333,36 @@ func (s *Server) isAccountRecentlySynced(exName string, persistedLastSyncSec int
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var req UpdateSettingsRequest
 	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error(), "INVALID_JSON")
+		writeError(w, http.StatusBadRequest, "invalid request payload", "INVALID_JSON")
 		return
 	}
 	proxyChanged := false
 	if req.ProxyURL != nil {
-		prevProxy := exchange.GetProxyURL()
-		if err := exchange.SetProxyURL(*req.ProxyURL); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error(), "INVALID_PROXY_URL")
-			return
-		}
-		nextProxy := exchange.GetProxyURL()
-		proxyChanged = nextProxy != prevProxy
-		if s.cache != nil {
-			_ = s.cache.SetAccountMeta(r.Context(), "setting_proxy_url", nextProxy)
+		submitted := strings.TrimSpace(*req.ProxyURL)
+		currentRedacted := exchange.GetRedactedProxyURL()
+		if currentRedacted == "" || submitted != currentRedacted {
+			prevProxy := exchange.GetProxyURL()
+			if err := exchange.SetProxyURL(*req.ProxyURL); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error(), "INVALID_PROXY_URL")
+				return
+			}
+			nextProxy := exchange.GetProxyURL()
+			if err := exchange.SaveProxyURL(nextProxy); err != nil {
+				_ = exchange.SetProxyURL(prevProxy)
+				if errors.Is(err, exchange.ErrInvalidCredential) {
+					writeError(w, http.StatusBadRequest, "invalid proxy URL", "INVALID_PROXY_URL")
+					return
+				}
+				slog.Error("deskapi: save proxy URL to secrets.env failed", "err", err)
+				writeError(w, http.StatusInternalServerError, "failed to save proxy settings", "SECRETS_SAVE_FAILED")
+				return
+			}
+			proxyChanged = nextProxy != prevProxy
+			if s.cache != nil {
+				if err := s.cache.DeleteAccountMeta(r.Context(), "setting_proxy_url"); err != nil {
+					slog.Error("deskapi: delete legacy setting_proxy_url failed", "err", err)
+				}
+			}
 		}
 	}
 
@@ -1452,12 +1489,21 @@ func (s *Server) applyReadonlyKeySettings(ctx context.Context, req UpdateSetting
 	for i := range specs {
 		sp := &specs[i]
 		if sp.rawKey != nil {
+			if err := exchange.ValidateCredential(*sp.rawKey); err != nil {
+				return false, http.StatusBadRequest, "INVALID_CREDENTIAL", "API credentials must not contain control characters or newlines"
+			}
 			sp.key = strings.TrimSpace(*sp.rawKey)
 		}
 		if sp.rawSecret != nil {
+			if err := exchange.ValidateCredential(*sp.rawSecret); err != nil {
+				return false, http.StatusBadRequest, "INVALID_CREDENTIAL", "API credentials must not contain control characters or newlines"
+			}
 			sp.sec = strings.TrimSpace(*sp.rawSecret)
 		}
 		if sp.rawPassphrase != nil {
+			if err := exchange.ValidateCredential(*sp.rawPassphrase); err != nil {
+				return false, http.StatusBadRequest, "INVALID_CREDENTIAL", "API credentials must not contain control characters or newlines"
+			}
 			sp.passphrase = strings.TrimSpace(*sp.rawPassphrase)
 		}
 		if !sp.needsPass && sp.key != "" && sp.sec == "" {
@@ -1494,7 +1540,11 @@ func (s *Server) applyReadonlyKeySettings(ctx context.Context, req UpdateSetting
 			err = exchange.SaveOKXReadonlyKeys(sp.key, sp.sec, sp.passphrase)
 		}
 		if err != nil {
-			return false, http.StatusInternalServerError, "SECRETS_SAVE_FAILED", err.Error()
+			if errors.Is(err, exchange.ErrInvalidCredential) {
+				return false, http.StatusBadRequest, "INVALID_CREDENTIAL", "API credentials must not contain control characters or newlines"
+			}
+			slog.Error("deskapi: save readonly API keys failed", "exchange", sp.exName, "err", err)
+			return false, http.StatusInternalServerError, "SECRETS_SAVE_FAILED", "failed to save API credentials"
 		}
 		if pc, ok := sp.client.(exchange.PassphraseAccountClient); ok && sp.needsPass {
 			pc.SetKeysWithPassphrase(sp.key, sp.sec, sp.passphrase)
