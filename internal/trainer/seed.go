@@ -55,6 +55,9 @@ func SeedFromBinanceVision(ctx context.Context, store *PackStore, cfg VisionSeed
 	if strings.TrimSpace(cfg.PackID) == "" {
 		cfg.PackID = "vision-" + time.Now().UTC().Format("20060102")
 	}
+	if err := ValidatePackID(cfg.PackID); err != nil {
+		return PackManifest{}, err
+	}
 	symbols := cfg.Symbols
 	if len(symbols) == 0 {
 		symbols = DefaultVisionSymbols()
@@ -68,10 +71,7 @@ func SeedFromBinanceVision(ctx context.Context, store *PackStore, cfg VisionSeed
 	if conc <= 0 {
 		conc = 4
 	}
-	cli := cfg.HTTPClient
-	if cli == nil {
-		cli = &http.Client{Timeout: 45 * time.Second}
-	}
+	cli := binanceVisionHTTPClient(cfg.HTTPClient)
 
 	type fetchJob struct {
 		sym   string
@@ -79,7 +79,10 @@ func SeedFromBinanceVision(ctx context.Context, store *PackStore, cfg VisionSeed
 	}
 	var jobs []fetchJob
 	for _, rawSym := range symbols {
-		s := toBinanceVisionSymbol(rawSym)
+		s, _, _, err := validateBinanceVisionParams(rawSym, "5m", "2024-01")
+		if err != nil {
+			return PackManifest{}, err
+		}
 		// For delisted coins, automatically include their iconic collapse months so they yield real dead-coin scenarios.
 		symMonths := months
 		switch s {
@@ -89,7 +92,11 @@ func SeedFromBinanceVision(ctx context.Context, store *PackStore, cfg VisionSeed
 			symMonths = mergeUniqueStrings(months, []string{"2022-03", "2022-04", "2022-05"})
 		}
 		for _, m := range symMonths {
-			jobs = append(jobs, fetchJob{sym: s, month: m})
+			_, _, cleanYM, err := validateBinanceVisionParams(s, "5m", m)
+			if err != nil {
+				return PackManifest{}, err
+			}
+			jobs = append(jobs, fetchJob{sym: s, month: cleanYM})
 		}
 	}
 
@@ -180,11 +187,14 @@ func SeedFromLocalCache(ctx context.Context, packStore *PackStore, cacheStore *c
 	if packStore == nil {
 		packStore = NewPackStore("")
 	}
-	if cacheStore == nil {
-		return PackManifest{}, fmt.Errorf("cache store is nil")
-	}
 	if strings.TrimSpace(packID) == "" {
 		packID = "local-cache-" + time.Now().UTC().Format("20060102")
+	}
+	if err := ValidatePackID(packID); err != nil {
+		return PackManifest{}, err
+	}
+	if cacheStore == nil {
+		return PackManifest{}, fmt.Errorf("cache store is nil")
 	}
 
 	var syms []string

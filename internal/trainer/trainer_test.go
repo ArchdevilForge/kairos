@@ -3,13 +3,22 @@ package trainer
 import (
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math"
 	"math/rand"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/ArchdevilForge/kairos/internal/cache"
@@ -122,6 +131,107 @@ func TestParseBinanceVisionZip(t *testing.T) {
 	if len(bars) != 2 || bars[0].Timestamp != 1664582400 || bars[1].Close != 24.45 {
 		t.Fatalf("unexpected parsed bars: %+v", bars)
 	}
+
+	t.Run("rejects_excess_zip_entries", func(t *testing.T) {
+		var zbuf bytes.Buffer
+		w := zip.NewWriter(&zbuf)
+		for i := 0; i < maxZipEntries+1; i++ {
+			f, err := w.Create(fmt.Sprintf("e-%03d.csv", i))
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = f.Write([]byte("open_time,open,high,low,close,volume,close_time,quote_volume\n"))
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ParseBinanceVisionZip(zbuf.Bytes()); err == nil || !strings.Contains(err.Error(), "maximum entry count") {
+			t.Fatalf("expected maximum entry count error, got: %v", err)
+		}
+	})
+
+	t.Run("rejects_per_entry_uncompressed_bomb", func(t *testing.T) {
+		orig := maxZipEntryUncompressedBytes
+		maxZipEntryUncompressedBytes = 64 * 1024
+		t.Cleanup(func() { maxZipEntryUncompressedBytes = orig })
+		if orig != 64<<20 {
+			t.Fatalf("unexpected default maxZipEntryUncompressedBytes: %d", orig)
+		}
+
+		var zbuf bytes.Buffer
+		w := zip.NewWriter(&zbuf)
+		f, err := w.Create("bomb.csv")
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload := append(bytes.Repeat([]byte("a"), int(maxZipEntryUncompressedBytes)+1024), '\n')
+		if _, err := f.Write(payload); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ParseBinanceVisionZip(zbuf.Bytes()); err == nil || !strings.Contains(err.Error(), "maximum uncompressed size") {
+			t.Fatalf("expected per-entry maximum uncompressed size error, got: %v", err)
+		}
+	})
+
+	t.Run("rejects_total_uncompressed_bomb_across_entries", func(t *testing.T) {
+		origEntry := maxZipEntryUncompressedBytes
+		origTotal := maxZipTotalUncompressedBytes
+		maxZipEntryUncompressedBytes = 64 * 1024
+		maxZipTotalUncompressedBytes = 128 * 1024
+		t.Cleanup(func() {
+			maxZipEntryUncompressedBytes = origEntry
+			maxZipTotalUncompressedBytes = origTotal
+		})
+		if origTotal != 128<<20 {
+			t.Fatalf("unexpected default maxZipTotalUncompressedBytes: %d", origTotal)
+		}
+
+		var zbuf bytes.Buffer
+		w := zip.NewWriter(&zbuf)
+		// 3 entries of 50 KiB each: each < 64 KiB per-entry cap, total 150 KiB > 128 KiB total cap.
+		line := append(bytes.Repeat([]byte(" "), 1023), '\n')
+		for i := 0; i < 3; i++ {
+			f, err := w.Create(fmt.Sprintf("part-%d.csv", i))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for j := 0; j < 50; j++ {
+				if _, err := f.Write(line); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ParseBinanceVisionZip(zbuf.Bytes()); err == nil || !strings.Contains(err.Error(), "maximum total uncompressed size") {
+			t.Fatalf("expected total maximum uncompressed size error, got: %v", err)
+		}
+	})
+
+	t.Run("rejects_excess_candle_rows", func(t *testing.T) {
+		var zbuf bytes.Buffer
+		w := zip.NewWriter(&zbuf)
+		f, err := w.Create("rows.csv")
+		if err != nil {
+			t.Fatal(err)
+		}
+		line := []byte("1664582400000,1,2,1,2,1,0,1\n")
+		for i := 0; i < maxZipCandleRows+1; i++ {
+			if _, err := f.Write(line); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ParseBinanceVisionZip(zbuf.Bytes()); err == nil || !strings.Contains(err.Error(), "maximum candle rows") {
+			t.Fatalf("expected maximum candle rows error, got: %v", err)
+		}
+	})
 }
 
 func TestRiskPreviewInvariantsAndFeeR(t *testing.T) {
@@ -702,4 +812,454 @@ func TestSeedFromLocalCacheMergesHTFHistoryZeroLookahead(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestValidatePackIDAndPackStoreContainment(t *testing.T) {
+	validIDs := []string{
+		"e2e-pack",
+		"unit-pack-v1",
+		"local-cache-20240101",
+		"vision-20240101",
+		"pack.1_2-3",
+		strings.Repeat("a", 128),
+	}
+	for _, id := range validIDs {
+		if err := ValidatePackID(id); err != nil {
+			t.Fatalf("ValidatePackID(%q) unexpected error: %v", id, err)
+		}
+	}
+
+	invalidIDs := []string{
+		"",
+		"../escape",
+		`..\escape`,
+		"/tmp/abs",
+		"nested/id",
+		`nested\id`,
+		"..",
+		".",
+		".hidden",
+		"-leading-dash",
+		"_leading_underscore",
+		"has space",
+		strings.Repeat("a", 129),
+	}
+
+	root := t.TempDir()
+	packsDir := filepath.Join(root, "packs")
+	ps := NewPackStore(packsDir)
+
+	for _, bad := range invalidIDs {
+		if err := ValidatePackID(bad); !errors.Is(err, ErrInvalidPackID) {
+			t.Fatalf("ValidatePackID(%q) = %v, want ErrInvalidPackID", bad, err)
+		}
+		if _, err := ps.SavePack(PackManifest{PackID: bad, Source: "test"}, nil); !errors.Is(err, ErrInvalidPackID) {
+			t.Fatalf("SavePack(%q) = %v, want ErrInvalidPackID", bad, err)
+		}
+		if _, err := ps.ReadManifest(bad); !errors.Is(err, ErrInvalidPackID) {
+			t.Fatalf("ReadManifest(%q) = %v, want ErrInvalidPackID", bad, err)
+		}
+		if _, err := ps.LoadScenarios(bad); !errors.Is(err, ErrInvalidPackID) {
+			t.Fatalf("LoadScenarios(%q) = %v, want ErrInvalidPackID", bad, err)
+		}
+	}
+
+	// Ensure no directory was created outside packsDir.
+	if _, err := os.Stat(filepath.Join(root, "escape")); !os.IsNotExist(err) {
+		t.Fatalf("traversal created unexpected path %q (err=%v)", filepath.Join(root, "escape"), err)
+	}
+
+	// Reject symlinked pack directory under BaseDir in SavePack, ReadManifest, LoadScenarios, and ListPacks.
+	if err := os.MkdirAll(packsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	outsideDir := filepath.Join(root, "outside-pack")
+	if err := os.MkdirAll(outsideDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outsideDir, "manifest.json"), []byte(`{"pack_id":"sym-pack","version":"train_pack.v1"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideDir, filepath.Join(packsDir, "sym-pack")); err != nil {
+		t.Skipf("symlink creation unavailable: %v", err)
+	}
+	if _, err := ps.ReadManifest("sym-pack"); !errors.Is(err, ErrInvalidPackID) {
+		t.Fatalf("ReadManifest(symlink) = %v, want ErrInvalidPackID", err)
+	}
+	if _, err := ps.LoadScenarios("sym-pack"); !errors.Is(err, ErrInvalidPackID) {
+		t.Fatalf("LoadScenarios(symlink) = %v, want ErrInvalidPackID", err)
+	}
+	if _, err := ps.SavePack(PackManifest{PackID: "sym-pack", Source: "test"}, nil); !errors.Is(err, ErrInvalidPackID) {
+		t.Fatalf("SavePack(symlink) = %v, want ErrInvalidPackID", err)
+	}
+	packs, err := ps.ListPacks()
+	if err != nil {
+		t.Fatalf("ListPacks failed: %v", err)
+	}
+	for _, p := range packs {
+		if p.PackID == "sym-pack" {
+			t.Fatalf("ListPacks should skip symlinked pack directory, got %+v", packs)
+		}
+	}
+}
+
+func TestSeedFailFastOnInvalidPackID(t *testing.T) {
+	ctx := context.Background()
+	ps := NewPackStore(filepath.Join(t.TempDir(), "packs"))
+	db, err := cache.Open(filepath.Join(t.TempDir(), "cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+
+	badIDs := []string{"../escape", `..\escape`, "/tmp/abs", "nested/id", "..", ".hidden"}
+	for _, bad := range badIDs {
+		if _, err := SeedFromLocalCache(ctx, ps, db, bad, ""); !errors.Is(err, ErrInvalidPackID) {
+			t.Fatalf("SeedFromLocalCache(%q) = %v, want ErrInvalidPackID", bad, err)
+		}
+		if _, err := SeedFromBinanceVision(ctx, ps, VisionSeedConfig{PackID: bad}); !errors.Is(err, ErrInvalidPackID) {
+			t.Fatalf("SeedFromBinanceVision(%q) = %v, want ErrInvalidPackID", bad, err)
+		}
+	}
+
+	// Empty pack_id still triggers default ID generation (and proceeds to cache check, not ErrInvalidPackID).
+	_, err = SeedFromLocalCache(ctx, ps, db, "", "")
+	if errors.Is(err, ErrInvalidPackID) {
+		t.Fatalf("empty packID should trigger default ID generation, got ErrInvalidPackID: %v", err)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+type zeroReader struct{}
+
+func (zeroReader) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+func TestPackStoreSecurityHardening(t *testing.T) {
+	root := t.TempDir()
+	packsDir := filepath.Join(root, "packs")
+	ps := NewPackStore(packsDir)
+
+	validScenarios := []Scenario{
+		{ID: "sc-1", Symbol: "BTC/USDT:USDT", Bucket: BucketTrendContinuation},
+	}
+
+	t.Run("atomic_save_and_sha256_verification", func(t *testing.T) {
+		m, err := ps.SavePack(PackManifest{PackID: "good-pack", Source: "test"}, validScenarios)
+		if err != nil {
+			t.Fatalf("SavePack failed: %v", err)
+		}
+		if !validSHA256Re.MatchString(m.SHA256) {
+			t.Fatalf("expected 64-char hex sha256, got %q", m.SHA256)
+		}
+		entries, err := os.ReadDir(filepath.Join(packsDir, "good-pack"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if strings.HasSuffix(e.Name(), ".tmp") {
+				t.Fatalf("unexpected leftover temp file: %s", e.Name())
+			}
+		}
+		loaded, err := ps.LoadScenarios("good-pack")
+		if err != nil {
+			t.Fatalf("LoadScenarios failed: %v", err)
+		}
+		if len(loaded) != 1 || loaded[0].ID != "sc-1" {
+			t.Fatalf("unexpected loaded scenarios: %+v", loaded)
+		}
+
+		// Tamper with scenarios.jsonl.gz without updating manifest.json.
+		var tampered bytes.Buffer
+		gz := gzip.NewWriter(&tampered)
+		_, _ = gz.Write([]byte(`{"id":"tampered","symbol":"BTC/USDT:USDT"}` + "\n"))
+		_ = gz.Close()
+		if err := os.WriteFile(filepath.Join(packsDir, "good-pack", "scenarios.jsonl.gz"), tampered.Bytes(), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ps.LoadScenarios("good-pack"); err == nil || !strings.Contains(err.Error(), "sha256 mismatch") {
+			t.Fatalf("expected sha256 mismatch error, got: %v", err)
+		}
+	})
+
+	t.Run("rejects_missing_or_malformed_manifest_sha256", func(t *testing.T) {
+		if _, err := ps.SavePack(PackManifest{PackID: "bad-hash-pack", Source: "test"}, validScenarios); err != nil {
+			t.Fatal(err)
+		}
+		for _, badHash := range []string{"", "not-a-hash", strings.Repeat("z", 64), strings.Repeat("a", 63)} {
+			raw, _ := json.Marshal(PackManifest{
+				PackID:  "bad-hash-pack",
+				Version: PackFormatVersion,
+				SHA256:  badHash,
+			})
+			if err := os.WriteFile(filepath.Join(packsDir, "bad-hash-pack", "manifest.json"), raw, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := ps.LoadScenarios("bad-hash-pack"); err == nil || !strings.Contains(err.Error(), "invalid pack manifest sha256") {
+				t.Fatalf("sha256=%q: expected invalid sha256 error, got: %v", badHash, err)
+			}
+		}
+	})
+
+	t.Run("rejects_gzip_decompression_bomb", func(t *testing.T) {
+		orig := maxScenariosUncompressedBytes
+		maxScenariosUncompressedBytes = 128 * 1024
+		t.Cleanup(func() { maxScenariosUncompressedBytes = orig })
+		if orig != 128<<20 {
+			t.Fatalf("unexpected default maxScenariosUncompressedBytes: %d", orig)
+		}
+
+		packDir := filepath.Join(packsDir, "gzip-bomb")
+		if err := os.MkdirAll(packDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		scenPath := filepath.Join(packDir, "scenarios.jsonl.gz")
+		f, err := os.Create(scenPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hasher := sha256.New()
+		gz := gzip.NewWriter(io.MultiWriter(f, hasher))
+		line := append(bytes.Repeat([]byte(" "), 4095), '\n')
+		for written := int64(0); written < maxScenariosUncompressedBytes+8192; {
+			n, err := gz.Write(line)
+			if err != nil {
+				t.Fatal(err)
+			}
+			written += int64(n)
+		}
+		if err := gz.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		mBytes, _ := json.Marshal(PackManifest{
+			PackID:  "gzip-bomb",
+			Version: PackFormatVersion,
+			SHA256:  hex.EncodeToString(hasher.Sum(nil)),
+		})
+		if err := os.WriteFile(filepath.Join(packDir, "manifest.json"), mBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ps.LoadScenarios("gzip-bomb"); err == nil || !strings.Contains(err.Error(), "maximum uncompressed size") {
+			t.Fatalf("expected maximum uncompressed size error, got: %v", err)
+		}
+	})
+
+	t.Run("rejects_excess_scenario_count", func(t *testing.T) {
+		packDir := filepath.Join(packsDir, "too-many-scenarios")
+		if err := os.MkdirAll(packDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		scenPath := filepath.Join(packDir, "scenarios.jsonl.gz")
+		f, err := os.Create(scenPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hasher := sha256.New()
+		gz := gzip.NewWriter(io.MultiWriter(f, hasher))
+		line := []byte("{}\n")
+		for i := 0; i < maxScenarioCount+1; i++ {
+			if _, err := gz.Write(line); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := gz.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		mBytes, _ := json.Marshal(PackManifest{
+			PackID:  "too-many-scenarios",
+			Version: PackFormatVersion,
+			SHA256:  hex.EncodeToString(hasher.Sum(nil)),
+		})
+		if err := os.WriteFile(filepath.Join(packDir, "manifest.json"), mBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ps.LoadScenarios("too-many-scenarios"); err == nil || !strings.Contains(err.Error(), "maximum scenario count") {
+			t.Fatalf("expected maximum scenario count error, got: %v", err)
+		}
+	})
+
+	t.Run("rejects_oversized_manifest", func(t *testing.T) {
+		packDir := filepath.Join(packsDir, "big-manifest")
+		if err := os.MkdirAll(packDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		big := bytes.Repeat([]byte(" "), int(maxManifestBytes)+1)
+		if err := os.WriteFile(filepath.Join(packDir, "manifest.json"), big, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ps.ReadManifest("big-manifest"); err == nil || !strings.Contains(err.Error(), "exceeds maximum size") {
+			t.Fatalf("expected oversized manifest error, got: %v", err)
+		}
+	})
+
+	t.Run("rejects_symlinked_pack_files", func(t *testing.T) {
+		outside := filepath.Join(root, "outside-secret.json")
+		if err := os.WriteFile(outside, []byte(`{"pack_id":"file-sym","version":"train_pack.v1"}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		packDir := filepath.Join(packsDir, "file-sym-manifest")
+		if err := os.MkdirAll(packDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(packDir, "manifest.json")); err != nil {
+			t.Skipf("symlink creation unavailable: %v", err)
+		}
+		if _, err := ps.ReadManifest("file-sym-manifest"); !errors.Is(err, ErrInvalidPackID) {
+			t.Fatalf("ReadManifest(symlinked manifest.json) = %v, want ErrInvalidPackID", err)
+		}
+		if _, err := ps.LoadScenarios("file-sym-manifest"); !errors.Is(err, ErrInvalidPackID) {
+			t.Fatalf("LoadScenarios(symlinked manifest.json) = %v, want ErrInvalidPackID", err)
+		}
+		if _, err := ps.SavePack(PackManifest{PackID: "file-sym-manifest", Source: "test"}, validScenarios); !errors.Is(err, ErrInvalidPackID) {
+			t.Fatalf("SavePack(symlinked manifest.json) = %v, want ErrInvalidPackID", err)
+		}
+
+		// Now test symlinked scenarios.jsonl.gz with a valid regular manifest.json.
+		if _, err := ps.SavePack(PackManifest{PackID: "file-sym-scen", Source: "test"}, validScenarios); err != nil {
+			t.Fatal(err)
+		}
+		scenPath := filepath.Join(packsDir, "file-sym-scen", "scenarios.jsonl.gz")
+		if err := os.Remove(scenPath); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, scenPath); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ps.LoadScenarios("file-sym-scen"); !errors.Is(err, ErrInvalidPackID) {
+			t.Fatalf("LoadScenarios(symlinked scenarios.jsonl.gz) = %v, want ErrInvalidPackID", err)
+		}
+		if _, err := ps.SavePack(PackManifest{PackID: "file-sym-scen", Source: "test"}, validScenarios); !errors.Is(err, ErrInvalidPackID) {
+			t.Fatalf("SavePack(symlinked scenarios.jsonl.gz) = %v, want ErrInvalidPackID", err)
+		}
+	})
+}
+
+func TestBinanceVisionFetchAndSeedSecurity(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("rejects_invalid_url_segments_before_http", func(t *testing.T) {
+		noHTTP := &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				t.Fatalf("unexpected HTTP request for invalid params: %s", req.URL.String())
+				return nil, errors.New("should not be called")
+			}),
+		}
+
+		badSymbols := []string{"", "   ", "USDT", "../BTCUSDT", "BTC?x=1", "BTC#frag", "BTC%2FUSDT", strings.Repeat("A", 33)}
+		for _, sym := range badSymbols {
+			if _, err := FetchBinanceVisionMonthlyKlines(ctx, noHTTP, sym, "5m", "2024-01"); err == nil {
+				t.Fatalf("FetchBinanceVisionMonthlyKlines(sym=%q) expected error, got nil", sym)
+			}
+		}
+		badTFs := []string{"", "../5m", "2m", "5m?x=1", "5m/evil"}
+		for _, tf := range badTFs {
+			if _, err := FetchBinanceVisionMonthlyKlines(ctx, noHTTP, "BTCUSDT", tf, "2024-01"); err == nil {
+				t.Fatalf("FetchBinanceVisionMonthlyKlines(tf=%q) expected error, got nil", tf)
+			}
+		}
+		badMonths := []string{"", "2024-00", "2024-13", "2024-1", "../2024-01", "2024-01?x=1"}
+		for _, ym := range badMonths {
+			if _, err := FetchBinanceVisionMonthlyKlines(ctx, noHTTP, "BTCUSDT", "5m", ym); err == nil {
+				t.Fatalf("FetchBinanceVisionMonthlyKlines(ym=%q) expected error, got nil", ym)
+			}
+		}
+
+		ps := NewPackStore(filepath.Join(t.TempDir(), "packs"))
+		if _, err := SeedFromBinanceVision(ctx, ps, VisionSeedConfig{
+			PackID:     "bad-sym-seed",
+			Symbols:    []string{"../BTCUSDT"},
+			Months:     []string{"2024-01"},
+			HTTPClient: noHTTP,
+		}); err == nil {
+			t.Fatalf("SeedFromBinanceVision expected error for invalid symbol")
+		}
+		if _, err := SeedFromBinanceVision(ctx, ps, VisionSeedConfig{
+			PackID:     "bad-ym-seed",
+			Symbols:    []string{"BTCUSDT"},
+			Months:     []string{"2024-13"},
+			HTTPClient: noHTTP,
+		}); err == nil {
+			t.Fatalf("SeedFromBinanceVision expected error for invalid month")
+		}
+	})
+
+	t.Run("blocks_http_redirects", func(t *testing.T) {
+		var targetHits atomic.Int32
+		target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			targetHits.Add(1)
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer target.Close()
+
+		redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, target.URL+"/evil.zip", http.StatusFound)
+		}))
+		defer redirector.Close()
+
+		// Even if the caller passes a permissive CheckRedirect, the helper must override it.
+		cli := &http.Client{
+			CheckRedirect: func(*http.Request, []*http.Request) error { return nil },
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				cloned := req.Clone(req.Context())
+				cloned.URL.Scheme = "http"
+				cloned.URL.Host = strings.TrimPrefix(redirector.URL, "http://")
+				return http.DefaultTransport.RoundTrip(cloned)
+			}),
+		}
+
+		if _, err := FetchBinanceVisionMonthlyKlines(ctx, cli, "BTCUSDT", "5m", "2024-01"); err == nil || !strings.Contains(err.Error(), "HTTP 302") {
+			t.Fatalf("expected HTTP 302 error on redirect, got: %v", err)
+		}
+		if targetHits.Load() != 0 {
+			t.Fatalf("redirect target should never be requested, got %d hits", targetHits.Load())
+		}
+
+		ps := NewPackStore(filepath.Join(t.TempDir(), "packs"))
+		if _, err := SeedFromBinanceVision(ctx, ps, VisionSeedConfig{
+			PackID:     "redirect-seed",
+			Symbols:    []string{"BTCUSDT"},
+			Months:     []string{"2024-01"},
+			HTTPClient: cli,
+		}); err == nil || !strings.Contains(err.Error(), "HTTP 302") {
+			t.Fatalf("SeedFromBinanceVision expected HTTP 302 error on redirect, got: %v", err)
+		}
+		if targetHits.Load() != 0 {
+			t.Fatalf("SeedFromBinanceVision redirect target should never be requested, got %d hits", targetHits.Load())
+		}
+	})
+
+	t.Run("rejects_oversized_compressed_zip_response", func(t *testing.T) {
+		orig := maxVisionZipBytes
+		maxVisionZipBytes = 64 * 1024
+		t.Cleanup(func() { maxVisionZipBytes = orig })
+		if orig != 128<<20 {
+			t.Fatalf("unexpected default maxVisionZipBytes: %d", orig)
+		}
+
+		cli := &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(io.LimitReader(zeroReader{}, maxVisionZipBytes+1)),
+					Header:     make(http.Header),
+				}, nil
+			}),
+		}
+		if _, err := FetchBinanceVisionMonthlyKlines(ctx, cli, "BTCUSDT", "5m", "2024-01"); err == nil || !strings.Contains(err.Error(), "exceeds maximum size") {
+			t.Fatalf("expected oversized archive error, got: %v", err)
+		}
+	})
 }
