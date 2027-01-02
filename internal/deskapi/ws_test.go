@@ -234,11 +234,13 @@ func TestWSHub_ColdCacheMultiSymbolSubscribeDoesNotStallReadLoop(t *testing.T) {
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/ws?token=tok"
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/ws"
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	wsConn, _, err := websocket.Dial(ctx, wsURL, nil)
+	wsConn, _, err := websocket.Dial(ctx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": []string{"Bearer tok"}},
+	})
 	if err != nil {
 		t.Fatalf("ws dial: %v", err)
 	}
