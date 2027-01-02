@@ -24,6 +24,11 @@ import (
 
 const coinglassBase = "https://capi.coinglass.com"
 
+// sharedHTTPClient reuses http.DefaultTransport's connection pool across
+// CoinGlass and CoinGecko REST calls; per-request deadlines are enforced via
+// request contexts rather than client-level timeouts.
+var sharedHTTPClient = &http.Client{}
+
 // keyTable maps encryption version identifiers to key seeds.
 var keyTable = map[string]string{
 	"55": "170b070da9654622",
@@ -127,6 +132,20 @@ func aesDecrypt(ciphertext, key []byte) ([]byte, error) {
 // cacheTs is the request header cache-ts-v2 (required when v=0).
 // timeHeader is the response header time (required when v=2).
 func DecryptCoinGlassResponse(encryptedBody []byte, userTokenB64, v, reqURL, cacheTs, timeHeader string) (any, error) {
+	plaintext, err := DecryptCoinGlassResponseRaw(encryptedBody, userTokenB64, v, reqURL, cacheTs, timeHeader)
+	if err != nil {
+		return nil, err
+	}
+	var result any
+	if err := json.Unmarshal(plaintext, &result); err != nil {
+		return nil, &CoinGlassDecodeError{CoinGlassError{msg: fmt.Sprintf("json decode result: %v", err)}}
+	}
+	return result, nil
+}
+
+// DecryptCoinGlassResponseRaw decrypts an encrypted CoinGlass response body and
+// returns the raw decrypted JSON bytes.
+func DecryptCoinGlassResponseRaw(encryptedBody []byte, userTokenB64, v, reqURL, cacheTs, timeHeader string) ([]byte, error) {
 	// Parse outer JSON to get the base64-encoded payload.
 	outer := make(map[string]any)
 	if err := json.Unmarshal(encryptedBody, &outer); err != nil {
@@ -181,11 +200,7 @@ func DecryptCoinGlassResponse(encryptedBody []byte, userTokenB64, v, reqURL, cac
 		return nil, &CoinGlassDecodeError{CoinGlassError{msg: fmt.Sprintf("step2 gunzip read: %v", err)}}
 	}
 
-	var result any
-	if err := json.Unmarshal(plaintext, &result); err != nil {
-		return nil, &CoinGlassDecodeError{CoinGlassError{msg: fmt.Sprintf("json decode result: %v", err)}}
-	}
-	return result, nil
+	return plaintext, nil
 }
 
 func deriveKey0(v, reqURL, cacheTs, timeHeader string) (string, error) {
@@ -226,19 +241,76 @@ func deriveKey0(v, reqURL, cacheTs, timeHeader string) (string, error) {
 
 // FetchCoinGlassEndpoint fetches a CoinGlass endpoint and handles decryption.
 // Prefers Python coinglass-decrypt when available; falls back to native Go
-// decrypt. The caller context bounds both paths so pipeline shutdown can
-// cancel in-flight requests.
+// decrypt. A single parent timeout budget is shared across both paths so
+// fallback never doubles the caller timeout.
 func FetchCoinGlassEndpoint(ctx context.Context, path string, params map[string]string, timeout time.Duration) (any, error) {
-	if raw, err := fetchCoinGlassViaPython(ctx, path, params, timeout); err == nil {
-		return raw, nil
-	}
-	if err := ctx.Err(); err != nil {
+	var result any
+	if err := FetchCoinGlassEndpointInto(ctx, path, params, timeout, &result); err != nil {
 		return nil, err
 	}
-	return fetchCoinGlassNative(ctx, path, params, timeout)
+	return result, nil
+}
+
+// FetchCoinGlassEndpointInto fetches a CoinGlass endpoint and decodes the
+// unwrapped JSON payload directly into dst, avoiding intermediate map/slice
+// re-marshaling.
+func FetchCoinGlassEndpointInto(ctx context.Context, path string, params map[string]string, timeout time.Duration, dst any) error {
+	raw, err := fetchCoinGlassEndpointRaw(ctx, path, params, timeout)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, dst); err != nil {
+		return &CoinGlassDecodeError{CoinGlassError{msg: fmt.Sprintf("json decode result: %v", err)}}
+	}
+	return nil
+}
+
+func fetchCoinGlassEndpointRaw(ctx context.Context, path string, params map[string]string, timeout time.Duration) (json.RawMessage, error) {
+	reqCtx := ctx
+	var cancel context.CancelFunc
+	if timeout > 0 {
+		reqCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+
+	var remaining time.Duration
+	if deadline, ok := reqCtx.Deadline(); ok {
+		remaining = time.Until(deadline)
+		if remaining <= 0 {
+			return nil, context.DeadlineExceeded
+		}
+	} else {
+		remaining = timeout
+	}
+
+	if raw, err := fetchCoinGlassViaPythonRaw(reqCtx, path, params, remaining); err == nil {
+		return raw, nil
+	}
+	if err := reqCtx.Err(); err != nil {
+		return nil, err
+	}
+	if deadline, ok := reqCtx.Deadline(); ok {
+		remaining = time.Until(deadline)
+		if remaining <= 0 {
+			return nil, context.DeadlineExceeded
+		}
+	}
+	return fetchCoinGlassNativeRaw(reqCtx, path, params, remaining)
 }
 
 func fetchCoinGlassNative(ctx context.Context, path string, params map[string]string, timeout time.Duration) (any, error) {
+	raw, err := fetchCoinGlassNativeRaw(ctx, path, params, timeout)
+	if err != nil {
+		return nil, err
+	}
+	var payload any
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return nil, &CoinGlassDecodeError{CoinGlassError{msg: fmt.Sprintf("json decode result: %v", err)}}
+	}
+	return payload, nil
+}
+
+func fetchCoinGlassNativeRaw(ctx context.Context, path string, params map[string]string, timeout time.Duration) (json.RawMessage, error) {
 	var u *url.URL
 	var err error
 	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
@@ -257,8 +329,12 @@ func fetchCoinGlassNative(ctx context.Context, path string, params map[string]st
 		u.RawQuery = q.Encode()
 	}
 
-	reqCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	reqCtx := ctx
+	var cancel context.CancelFunc
+	if timeout > 0 {
+		reqCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
 	req, err := http.NewRequestWithContext(reqCtx, "GET", u.String(), nil)
 	if err != nil {
 		return nil, &CoinGlassError{msg: fmt.Sprintf("create request: %v", err)}
@@ -272,8 +348,7 @@ func fetchCoinGlassNative(ctx context.Context, path string, params map[string]st
 	req.Header.Set("Referer", "https://www.coinglass.com")
 	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) Chrome/125.0.0.0 Safari/537.36")
 
-	cli := &http.Client{Timeout: timeout}
-	resp, err := cli.Do(req)
+	resp, err := sharedHTTPClient.Do(req)
 	if err != nil {
 		return nil, &CoinGlassAPIError{CoinGlassError{msg: fmt.Sprintf("request failed for %s: %v", path, err)}}
 	}
@@ -288,19 +363,19 @@ func fetchCoinGlassNative(ctx context.Context, path string, params map[string]st
 	user := resp.Header.Get("user")
 	version := resp.Header.Get("v")
 	if user != "" && version != "" {
-		return DecryptCoinGlassResponse(body, user, version, resp.Request.URL.String(), cacheTs, resp.Header.Get("time"))
+		raw, err := DecryptCoinGlassResponseRaw(body, user, version, resp.Request.URL.String(), cacheTs, resp.Header.Get("time"))
+		if err != nil {
+			return nil, err
+		}
+		return json.RawMessage(raw), nil
 	}
 
 	// Otherwise, try plain JSON.
-	var payload any
-	if err := json.Unmarshal(body, &payload); err != nil {
+	unwrapped, err := unwrapCoinGlassRaw(body)
+	if err != nil {
 		return nil, &CoinGlassAPIError{CoinGlassError{msg: fmt.Sprintf("non-json response for %s: %v", path, err)}}
 	}
-	// If it's a dict with a "data" key and few keys, unwrap.
-	if m, ok := payload.(map[string]any); ok {
-		return unwrapCoinGlassPayload(m), nil
-	}
-	return payload, nil
+	return unwrapped, nil
 }
 
 // ---------------------------------------------------------------------------
