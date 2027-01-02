@@ -631,6 +631,55 @@ export interface UpdateDrawingRequest {
   locked?: boolean;
 }
 
+export type PriceAlertCondition = 'cross_above' | 'cross_below';
+export type PriceAlertMode = 'one_shot' | 'cooldown';
+
+export interface PriceAlertItem {
+  id: number;
+  symbol: string;
+  condition: PriceAlertCondition;
+  target_price: number;
+  mode: PriceAlertMode;
+  cooldown_sec: number;
+  active: boolean;
+  note?: string;
+  last_triggered_at: number;
+  trigger_count: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface CreatePriceAlertRequest {
+  symbol: string;
+  condition: PriceAlertCondition;
+  target_price: number;
+  mode?: PriceAlertMode;
+  cooldown_sec?: number;
+  note?: string;
+}
+
+export interface UpdatePriceAlertRequest {
+  condition?: PriceAlertCondition;
+  target_price?: number;
+  mode?: PriceAlertMode;
+  cooldown_sec?: number;
+  active?: boolean;
+  note?: string;
+}
+
+export interface PriceAlertTriggeredEvent {
+  alert_id: number;
+  symbol: string;
+  condition: PriceAlertCondition;
+  target_price: number;
+  trigger_price: number;
+  mode: PriceAlertMode;
+  active: boolean;
+  note?: string;
+  triggered_at: number;
+  trigger_count: number;
+}
+
 export interface ReplayStateResponse {
   symbol: string;
   cursor_ts: number;
@@ -860,6 +909,10 @@ export type WsEvent =
   | {
       type: 'notice';
       notice: Notice;
+    }
+  | {
+      type: 'price_alert_triggered';
+      alert: PriceAlertTriggeredEvent;
     }
   | {
       type: 'ticket_updated';

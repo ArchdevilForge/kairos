@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Activity,
+  Bell,
   Bookmark,
   ChevronDown,
   Columns2,
@@ -26,6 +27,7 @@ import KairosChart, {
 import { syncChartGroup, type SyncChartHandle } from '../chart/syncCharts';
 import { KeyEventsPopover } from '../components/KeyEventsPopover';
 import { DrawingObjectTreeDrawer } from '../components/DrawingObjectTreeDrawer';
+import { PriceAlertsDrawer } from '../components/PriceAlertsDrawer';
 import { ModalShell } from '../components/ModalShell';
 import { PaginationBar } from '../components/PaginationBar';
 import { SegmentedControl, type SegmentedOption } from '../components/SegmentedControl';
@@ -42,11 +44,13 @@ import {
   type ChartDrawingItem,
   type ChartDrawingPoint,
   type ChartDrawingStyle,
+  type CreatePriceAlertRequest,
   type CycleMap,
   type CycleNode,
   type DrawingKind,
   type MetricsPoint,
   type Notice,
+  type PriceAlertItem,
   type ScreenerItem,
   type SymbolCatalogItem,
   type Timeframe,
@@ -1147,6 +1151,80 @@ export function WatchWorkspace({
   drawingsRef.current = drawings;
   const [compareDrawings, setCompareDrawings] = useState<ChartDrawingItem[]>([]);
   const [objectTreeOpen, setObjectTreeOpen] = useState(false);
+  const [priceAlertsOpen, setPriceAlertsOpen] = useState(false);
+  const [priceAlerts, setPriceAlerts] = useState<PriceAlertItem[]>([]);
+
+  useEffect(() => {
+    const ctrl = new AbortController();
+    void client
+      .listPriceAlerts(undefined, ctrl.signal)
+      .then((list) => setPriceAlerts(list))
+      .catch(() => {});
+    const unsub = client.onWsEvent((evt) => {
+      if (evt.type === 'price_alert_triggered') {
+        setPriceAlerts((prev) =>
+          prev.map((a) =>
+            a.id === evt.alert.alert_id
+              ? {
+                  ...a,
+                  active: evt.alert.active,
+                  last_triggered_at: evt.alert.triggered_at,
+                  trigger_count: evt.alert.trigger_count,
+                }
+              : a,
+          ),
+        );
+      }
+    });
+    return () => {
+      ctrl.abort();
+      unsub();
+    };
+  }, [client]);
+
+  const handleCreatePriceAlert = useCallback(
+    async (req: CreatePriceAlertRequest) => {
+      const created = await client.createPriceAlert(req);
+      setPriceAlerts((prev) => [created, ...prev]);
+      pushToast({
+        tone: 'info',
+        title: locale === 'zh' ? '价格预警已创建' : 'Price alert created',
+        description: `${created.symbol.replace(/:USDT$/, '')} ${created.condition === 'cross_above' ? '≥' : '≤'} ${created.target_price}`,
+        durationMs: 2600,
+      });
+    },
+    [client, locale, pushToast],
+  );
+
+  const handleTogglePriceAlert = useCallback(
+    async (id: number, active: boolean) => {
+      setPriceAlerts((prev) => prev.map((a) => (a.id === id ? { ...a, active } : a)));
+      try {
+        const updated = await client.updatePriceAlert(id, { active });
+        setPriceAlerts((prev) => prev.map((a) => (a.id === id ? updated : a)));
+      } catch (err) {
+        console.warn('更新价格预警失败', err);
+      }
+    },
+    [client],
+  );
+
+  const handleDeletePriceAlert = useCallback(
+    async (id: number) => {
+      setPriceAlerts((prev) => prev.filter((a) => a.id !== id));
+      try {
+        await client.deletePriceAlert(id);
+      } catch (err) {
+        console.warn('删除价格预警失败', err);
+      }
+    },
+    [client],
+  );
+
+  const activePriceAlertsCount = useMemo(
+    () => priceAlerts.filter((a) => a.active).length,
+    [priceAlerts],
+  );
 
   type DrawingUndoAction =
     | { type: 'create'; drawing: ChartDrawingItem }
@@ -3558,6 +3636,38 @@ export function WatchWorkspace({
         </button>
 
         <button
+          type="button"
+          onClick={() => {
+            setPriceAlertsOpen((prev) => {
+              const next = !prev;
+              if (next) {
+                setScreenerOpen(false);
+                setDrawerOpen(false);
+                setTraderPanelOpen(false);
+                setEventsPanelOpen(false);
+                setObjectTreeOpen(false);
+              }
+              return next;
+            });
+          }}
+          title={locale === 'zh' ? '价格预警（服务端实时监控并推送提醒）' : 'Price Alerts (server-side live crossing alerts)'}
+          aria-pressed={priceAlertsOpen}
+          className="flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          style={{
+            backgroundColor: priceAlertsOpen ? 'var(--bg-active)' : 'transparent',
+            color: priceAlertsOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
+          }}
+        >
+          <Bell className="h-3.5 w-3.5" style={{ color: priceAlertsOpen ? 'var(--accent-brand)' : undefined }} />
+          <span>{locale === 'zh' ? '预警' : 'Price'}</span>
+          {activePriceAlertsCount > 0 ? (
+            <span className="font-mono text-[10.5px] tabular-nums" style={{ color: 'var(--accent-brand)' }}>
+              {activePriceAlertsCount}
+            </span>
+          ) : null}
+        </button>
+
+        <button
           ref={queueToggleBtnRef}
           type="button"
           onClick={() => {
@@ -3592,6 +3702,7 @@ export function WatchWorkspace({
       activeIsMarket,
       activeLayoutMode,
       activeLeaderBadge,
+      activePriceAlertsCount,
       activeSymbol,
       activeWatchBusy,
       activeWatchlisted,
@@ -3602,6 +3713,7 @@ export function WatchWorkspace({
       handleToggleWatchlist,
       locale,
       objectTreeOpen,
+      priceAlertsOpen,
       queueItems.length,
       screenerOpen,
       setLayoutMode,
@@ -4429,6 +4541,21 @@ export function WatchWorkspace({
         onUpdateMeta={(id, patch) => void handleUpdateDrawingMeta(id, patch)}
         onDelete={(id) => void handleDeleteDrawing(id)}
         onEraseAll={() => void handleEraseDrawings()}
+      />
+
+      <PriceAlertsDrawer
+        open={priceAlertsOpen}
+        onClose={() => setPriceAlertsOpen(false)}
+        activeSymbol={activeSymbol}
+        latestPrice={
+          primarySlice.bars.length > 0
+            ? primarySlice.bars[primarySlice.bars.length - 1].close
+            : null
+        }
+        alerts={priceAlerts}
+        onCreate={handleCreatePriceAlert}
+        onToggleActive={handleTogglePriceAlert}
+        onDelete={handleDeletePriceAlert}
       />
 
       <WatchScreenerPanel

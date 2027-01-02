@@ -281,6 +281,20 @@ func (s *Store) initSchema(ctx context.Context) error {
 			note TEXT NOT NULL DEFAULT '',
 			added_at INTEGER NOT NULL
 		);`,
+		`CREATE TABLE IF NOT EXISTS price_alerts (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			symbol TEXT NOT NULL,
+			condition TEXT NOT NULL,
+			target_price REAL NOT NULL,
+			mode TEXT NOT NULL DEFAULT 'one_shot',
+			cooldown_sec INTEGER NOT NULL DEFAULT 300,
+			active INTEGER NOT NULL DEFAULT 1,
+			note TEXT NOT NULL DEFAULT '',
+			last_triggered_at INTEGER NOT NULL DEFAULT 0,
+			trigger_count INTEGER NOT NULL DEFAULT 0,
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		);`,
 	}
 	for _, stmt := range createStmts {
 		if _, err := s.writeDB.ExecContext(ctx, stmt); err != nil {
@@ -305,6 +319,7 @@ func (s *Store) initSchema(ctx context.Context) error {
 		`CREATE INDEX IF NOT EXISTS idx_synced_trades_sym_entry ON synced_trades(symbol, entry_time_ms);`,
 		`CREATE INDEX IF NOT EXISTS idx_synced_trades_ex_sym_entry ON synced_trades(exchange, symbol, entry_time_ms);`,
 		`CREATE INDEX IF NOT EXISTS idx_chart_drawings_symbol ON chart_drawings(symbol);`,
+		`CREATE INDEX IF NOT EXISTS idx_price_alerts_symbol ON price_alerts(symbol);`,
 		`CREATE INDEX IF NOT EXISTS idx_account_income_sym_time ON account_income(symbol, time_ms);`,
 		`CREATE INDEX IF NOT EXISTS idx_account_income_ex_sym_time ON account_income(exchange, symbol, time_ms);`,
 		`CREATE INDEX IF NOT EXISTS idx_trainer_attempts_session_seq ON trainer_attempts(session_id, seq_no);`,

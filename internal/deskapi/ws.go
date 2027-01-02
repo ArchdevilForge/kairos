@@ -114,10 +114,16 @@ func (h *wsHub) close() {
 func (h *wsHub) observer() engine.DesktopObserver {
 	return engine.DesktopObserver{
 		OnTicker: func(_ string, t types.Ticker) {
-			if h.hasNoClients() || t.LastPrice == nil {
+			if t.LastPrice == nil {
 				return
 			}
 			nowMs := time.Now().UnixMilli()
+			if h.server != nil {
+				h.server.evaluatePriceAlerts(t.Symbol, *t.LastPrice, nowMs/1000)
+			}
+			if h.hasNoClients() {
+				return
+			}
 			h.mu.Lock()
 			if lastMs, ok := h.lastTickerAt[t.Symbol]; ok && nowMs-lastMs < tickerThrottleIntervalMs {
 				h.mu.Unlock()

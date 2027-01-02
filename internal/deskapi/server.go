@@ -93,6 +93,8 @@ type Server struct {
 	watchlistAt    time.Time
 	optionsWarmMu  sync.Mutex
 	optionsWarming bool
+
+	alertEngine *priceAlertEngine
 }
 
 type cachedCycle struct {
@@ -476,6 +478,7 @@ func NewServer(pipeline *engine.Pipeline, cacheStore *cache.Store, token string)
 		trainer:              trainer.NewService(trainer.NewPackStore(""), cacheStore),
 	}
 	s.screener = s.newScreenerEngine()
+	s.initPriceAlerts()
 	if pipeline != nil {
 		pipeline.SetWatchlistFunc(s.isWatchlisted)
 	}
@@ -768,6 +771,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/watchlist", s.handleListWatchlist)
 	mux.HandleFunc("PUT /api/v1/watchlist", s.handleUpsertWatchlist)
 	mux.HandleFunc("DELETE /api/v1/watchlist", s.handleDeleteWatchlist)
+	mux.HandleFunc("GET /api/v1/alerts", s.handleListAlerts)
+	mux.HandleFunc("POST /api/v1/alerts", s.handleCreateAlert)
+	mux.HandleFunc("PUT /api/v1/alerts/{id}", s.handleUpdateAlert)
+	mux.HandleFunc("DELETE /api/v1/alerts/{id}", s.handleDeleteAlert)
 	mux.HandleFunc("POST /api/v1/account/sync", s.handleAccountSync)
 	mux.HandleFunc("GET /api/v1/stats", s.handleStats)
 	mux.HandleFunc("PUT /api/v1/settings", s.handleUpdateSettings)
