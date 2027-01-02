@@ -10,13 +10,12 @@ import (
 )
 
 func TestFetchCoinGlassEndpoint_PlainJSON(t *testing.T) {
-	t.Setenv(envCoinGlassUsePy, "0")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"ok": true}})
 	}))
 	defer srv.Close()
 
-	got, err := fetchCoinGlassNative(context.Background(), srv.URL, nil, 2*time.Second)
+	got, err := FetchCoinGlassEndpoint(context.Background(), srv.URL, nil, 2*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +26,6 @@ func TestFetchCoinGlassEndpoint_PlainJSON(t *testing.T) {
 }
 
 func TestFetchCoinGlassEndpoint_Encrypted(t *testing.T) {
-	t.Setenv(envCoinGlassUsePy, "0")
 	expectedJSON := `{"rsi":55.5}`
 	actualKey := "0123456789abcdef0123456789abcdef"
 	body, userToken, err := buildCoinGlassResponse(expectedJSON, actualKey, keyTable["55"], "55")
@@ -42,7 +40,7 @@ func TestFetchCoinGlassEndpoint_Encrypted(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	got, err := fetchCoinGlassNative(context.Background(), srv.URL, nil, 5*time.Second)
+	got, err := FetchCoinGlassEndpoint(context.Background(), srv.URL, nil, 5*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,16 +50,6 @@ func TestFetchCoinGlassEndpoint_Encrypted(t *testing.T) {
 	}
 	if m["rsi"] != 55.5 {
 		t.Fatalf("decrypted: %+v", m)
-	}
-}
-
-func TestEncodeCoinGlassParams(t *testing.T) {
-	if encodeCoinGlassParams(nil) != "" {
-		t.Fatal("nil params")
-	}
-	got := encodeCoinGlassParams(map[string]string{"a": "1", "b": "2"})
-	if got != "a=1,b=2" && got != "b=2,a=1" {
-		t.Fatalf("params: %q", got)
 	}
 }
 

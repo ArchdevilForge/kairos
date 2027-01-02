@@ -144,14 +144,6 @@ storage:
   watchHintRetentionHours: 24
   watchHintScoreBoost: 0.5
 
-# CoinGlass (optional: market-cap weight at subscribe):
-# Clone https://github.com/ArchdevilForge/coinglass-decrypt as ../coinglass-decrypt
-# or set KAIROS_COINGLASS_DECRYPT=/path/to/coinglass-decrypt
-# Prefer Python decrypt (handles rotating v=0/1/2 keys):
-#   KAIROS_COINGLASS_USE_PYTHON=1
-#   KAIROS_COINGLASS_PYTHON=/path/to/coinglass-decrypt/.venv/bin/python
-# KAIROS_COINGLASS_USE_PYTHON=0 forces native Go decrypt (legacy v only)
-
 # MarketPulse: cross-sectional market state detector (primary product).
 # Defaults stay disabled; set enabled=true and shadowMode=false to send Telegram.
 # When enabled, kairosd also appends ~60s snapshot rows for kairos-calibrate lift_5m.

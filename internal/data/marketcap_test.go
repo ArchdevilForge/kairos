@@ -118,7 +118,6 @@ func TestParseMarketCapRankEntries_FiltersStablecoinsAndSorts(t *testing.T) {
 }
 
 func TestFetchMarketCapRankEntries_CoinGeckoPrimary(t *testing.T) {
-	t.Setenv(envCoinGlassUsePy, "0")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "/api/v3/coins/markets") {
 			_ = json.NewEncoder(w).Encode([]map[string]any{
@@ -151,7 +150,6 @@ func TestFetchMarketCapRankEntries_CoinGeckoPrimary(t *testing.T) {
 }
 
 func TestFetchMarketCapRankEntries_CoinGlassFallback(t *testing.T) {
-	t.Setenv(envCoinGlassUsePy, "0")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.Contains(r.URL.Path, "/api/v3/coins/markets"):
@@ -190,7 +188,6 @@ func TestFetchMarketCapRankEntries_CoinGlassFallback(t *testing.T) {
 }
 
 func TestFetchMarketCapRankEntries_FailurePaths(t *testing.T) {
-	t.Setenv(envCoinGlassUsePy, "0")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 	}))

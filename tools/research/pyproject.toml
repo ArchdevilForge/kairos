@@ -2,11 +2,14 @@
 name = "kairos-research"
 version = "0.1.0"
 description = "JSONL → DuckDB research layer: 复盘/归因查询层(raw JSONL 保持 source of truth)"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = ["duckdb>=1.0"]
 
 [dependency-groups]
-dev = ["pytest>=8.0"]
+dev = ["pytest>=8.0", "ruff>=0.8"]
 
 [tool.uv]
 package = false
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "W", "I", "UP", "BLE", "EXE"]

@@ -225,16 +225,9 @@ func deriveKey0(v, reqURL, cacheTs, timeHeader string) (string, error) {
 // ---------------------------------------------------------------------------
 
 // FetchCoinGlassEndpoint fetches a CoinGlass endpoint and handles decryption.
-// Prefers Python coinglass-decrypt when available; falls back to native Go
-// decrypt. The caller context bounds both paths so pipeline shutdown can
-// cancel in-flight requests.
+// The caller context bounds the request so pipeline shutdown can cancel
+// in-flight requests.
 func FetchCoinGlassEndpoint(ctx context.Context, path string, params map[string]string, timeout time.Duration) (any, error) {
-	if raw, err := fetchCoinGlassViaPython(ctx, path, params, timeout); err == nil {
-		return raw, nil
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
 	return fetchCoinGlassNative(ctx, path, params, timeout)
 }
 
@@ -301,6 +294,17 @@ func fetchCoinGlassNative(ctx context.Context, path string, params map[string]st
 		return unwrapCoinGlassPayload(m), nil
 	}
 	return payload, nil
+}
+
+func unwrapCoinGlassPayload(payload any) any {
+	m, ok := payload.(map[string]any)
+	if !ok {
+		return payload
+	}
+	if d, has := m["data"]; has && len(m) <= 4 {
+		return d
+	}
+	return payload
 }
 
 // ---------------------------------------------------------------------------

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Phase 3c Notice Offline Evaluation Skeleton (§3 B5).
 
 口径说明:
@@ -10,9 +9,9 @@
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from datetime import datetime, timezone
 import json
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from statistics import median
 from typing import Any
@@ -294,7 +293,7 @@ def _arm_stats_row(label: str, trades: list[ClosedOwnerTrade]) -> str:
 
 def format_notice_eval_markdown(summary: NoticeEvalSummary, generated_date: str | None = None) -> str:
     """Format offline Notice cohort summary; strictly count-only when sample is insufficient."""
-    day = generated_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    day = generated_date or datetime.now(UTC).strftime("%Y-%m-%d")
     sup_parts = [f"{k}={v}" for k, v in sorted(summary.suppressed_by_reason.items())]
     sup_detail = ", ".join(sup_parts) if sup_parts else "无"
 
