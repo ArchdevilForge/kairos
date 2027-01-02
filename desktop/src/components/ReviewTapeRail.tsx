@@ -35,6 +35,7 @@ import {
   fmtUsdSizing,
 } from '../utils/format';
 import { computeDeliveryPositionSize } from '../utils/deliveryStudy';
+import { isShortPosition } from '../utils/positionDirection';
 
 export type ReviewSourceMode = 'mine' | 'traders';
 export type ReviewSelectorTab = 'all' | 'positions' | 'closed' | 'tickets';
@@ -669,7 +670,7 @@ export function ReviewTapeRail({
                 }
 
                 const pos = subj.position;
-                const isShort = pos.qty < 0;
+                const isShort = isShortPosition(pos);
                 const dir = isShort ? t('review.dir.short') : t('review.dir.long');
                 const win = pos.unrealized_pnl >= 0;
                 return (

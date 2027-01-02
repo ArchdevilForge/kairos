@@ -1,7 +1,9 @@
 package storage
 
 import (
+	"fmt"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -164,4 +166,118 @@ func TestNoticeJournal_LastAcceptedEventWindow(t *testing.T) {
 	if _, found, err := nj.LastAcceptedEvent("SOL/USDT:USDT", "price_velocity", base.Add(4*time.Minute), base.Add(6*time.Minute)); err != nil || found {
 		t.Fatalf("suppressed record must not dedup: found=%v err=%v", found, err)
 	}
+}
+
+func TestNoticeJournal_InMemoryCacheAvoidsRescans(t *testing.T) {
+	dir := t.TempDir()
+	cfg := types.StorageConfig{DatabasePath: dir + "/kairos.db"}
+	nj, err := NewNoticeJournal(cfg)
+	if err != nil {
+		t.Fatalf("NewNoticeJournal: %v", err)
+	}
+
+	base := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
+	n1 := types.Notice{
+		NoticeID:       "ntc-cache-1",
+		CreatedAt:      base,
+		Symbol:         "BTC/USDT:USDT",
+		TriggerFacts:   types.NoticeTriggerFacts{EventType: "volume_spike"},
+		DeliveryStatus: types.NoticeStatusSent,
+	}
+	if err := nj.SaveNotice(n1); err != nil {
+		t.Fatalf("SaveNotice n1: %v", err)
+	}
+
+	// Open a second handle to verify cold initial load scans once and then serves from memory.
+	reader, err := NewNoticeJournal(cfg)
+	if err != nil {
+		t.Fatalf("NewNoticeJournal reader: %v", err)
+	}
+	for i := 0; i < 5; i++ {
+		list, err := reader.ListNotices()
+		if err != nil || len(list) != 1 {
+			t.Fatalf("ListNotices[%d]: len=%d err=%v", i, len(list), err)
+		}
+		if _, err := reader.BudgetStats("BTC/USDT:USDT", base.Add(time.Minute), 24*time.Hour); err != nil {
+			t.Fatalf("BudgetStats[%d]: %v", i, err)
+		}
+		if got, found, err := reader.LastAcceptedEvent("BTC/USDT:USDT", "volume_spike", base.Add(-time.Minute), base.Add(time.Minute)); err != nil || !found || got.NoticeID != "ntc-cache-1" {
+			t.Fatalf("LastAcceptedEvent[%d]: got=%+v found=%v err=%v", i, got, found, err)
+		}
+	}
+	reader.mu.Lock()
+	scans := reader.diskScans
+	reader.mu.Unlock()
+	if scans != 1 {
+		t.Fatalf("expected exactly 1 disk scan for repeated reads, got %d", scans)
+	}
+
+	// Write-through SaveNotice / SaveFeedback on the same handle must not trigger rescans.
+	n2 := types.Notice{
+		NoticeID:       "ntc-cache-2",
+		CreatedAt:      base.Add(2 * time.Minute),
+		Symbol:         "ETH/USDT:USDT",
+		TriggerFacts:   types.NoticeTriggerFacts{EventType: "price_velocity"},
+		DeliveryStatus: types.NoticeStatusDryRun,
+	}
+	if err := reader.SaveNotice(n2); err != nil {
+		t.Fatalf("SaveNotice n2: %v", err)
+	}
+	if err := reader.SaveFeedback(types.NoticeFeedback{
+		NoticeID:   "ntc-cache-2",
+		Action:     "seen",
+		RecordedAt: base.Add(3 * time.Minute),
+	}); err != nil {
+		t.Fatalf("SaveFeedback: %v", err)
+	}
+	list, err := reader.ListNotices()
+	if err != nil || len(list) != 2 || list[1].NoticeID != "ntc-cache-2" {
+		t.Fatalf("expected write-through notice in order, got %+v err=%v", list, err)
+	}
+	if fb, err := reader.GetFeedback("ntc-cache-2"); err != nil || fb == nil || fb.Action != types.NoticeFeedbackSeen {
+		t.Fatalf("expected write-through feedback, got %+v err=%v", fb, err)
+	}
+	reader.mu.Lock()
+	scansAfterWrite := reader.diskScans
+	reader.mu.Unlock()
+	if scansAfterWrite != 1 {
+		t.Fatalf("write-through save should not rescan disk, got %d scans", scansAfterWrite)
+	}
+
+	// External append via the first handle must invalidate reader cache and reload.
+	n3 := types.Notice{
+		NoticeID:       "ntc-cache-3",
+		CreatedAt:      base.Add(4 * time.Minute),
+		Symbol:         "SOL/USDT:USDT",
+		TriggerFacts:   types.NoticeTriggerFacts{EventType: "volume_spike"},
+		DeliveryStatus: types.NoticeStatusSent,
+	}
+	if err := nj.SaveNotice(n3); err != nil {
+		t.Fatalf("external SaveNotice n3: %v", err)
+	}
+	if got, err := reader.GetNotice("ntc-cache-3"); err != nil || got == nil {
+		t.Fatalf("expected reader to reload externally appended notice, got %+v err=%v", got, err)
+	}
+
+	// Concurrent reads and writes must be race-free.
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		i := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			id := fmt.Sprintf("ntc-conc-%d", i)
+			_ = reader.SaveNotice(types.Notice{
+				NoticeID:       id,
+				CreatedAt:      base.Add(time.Duration(10+i) * time.Minute),
+				Symbol:         "BTC/USDT:USDT",
+				TriggerFacts:   types.NoticeTriggerFacts{EventType: "volume_spike"},
+				DeliveryStatus: types.NoticeStatusDryRun,
+			})
+			_, _ = reader.ListNotices()
+			_, _ = reader.BudgetStats("BTC/USDT:USDT", base.Add(time.Hour), 24*time.Hour)
+			_, _, _ = reader.LastAcceptedEvent("BTC/USDT:USDT", "volume_spike", base, base.Add(time.Hour))
+		}()
+	}
+	wg.Wait()
 }

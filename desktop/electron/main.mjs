@@ -9,6 +9,7 @@ import {
   ipcMain,
   nativeImage,
   powerMonitor,
+  session,
   shell,
 } from 'electron';
 import { execFileSync, spawn } from 'node:child_process';
@@ -24,12 +25,31 @@ import {
   formatDiagnosticsReport,
   redactSensitive,
 } from './diagnostics.mjs';
+import {
+  attachNavigationGuards,
+  configureSessionPermissions,
+  createTrustedUiTarget,
+  isTrustedIpcEvent,
+  isTrustedUiUrl,
+  validateNotifyPayload,
+} from './security.mjs';
 import { createDaemonSupervisor } from './supervisor.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const DESKTOP_ROOT = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(DESKTOP_ROOT, '..');
+const DIST_INDEX_PATH = path.join(DESKTOP_ROOT, 'dist', 'index.html');
+const trustedUiTarget = createTrustedUiTarget({
+  distIndexPath: DIST_INDEX_PATH,
+  devUrl: process.env.KAIROS_UI_DEV_URL,
+  isPackaged: app.isPackaged,
+});
+if (process.env.KAIROS_UI_DEV_URL && trustedUiTarget.mode !== 'dev') {
+  console.warn(
+    '[kairos-desk] Ignoring KAIROS_UI_DEV_URL: only loopback http/https URLs are allowed in unpackaged builds.',
+  );
+}
 
 if (process.platform === 'linux') {
   app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
@@ -696,13 +716,16 @@ function createMainWindow() {
     autoHideMenuBar: true,
     show: false,
     webPreferences: {
-      preload: path.join(__dirname, 'preload.mjs'),
+      preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
   mainWindow.setMenuBarVisibility(false);
+  attachNavigationGuards(mainWindow.webContents, (url) =>
+    isTrustedUiUrl(url, trustedUiTarget),
+  );
 
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show();
@@ -715,11 +738,10 @@ function createMainWindow() {
     }
   });
 
-  const devUrl = process.env.KAIROS_UI_DEV_URL;
-  if (devUrl) {
-    mainWindow.loadURL(devUrl);
+  if (trustedUiTarget.mode === 'dev' && trustedUiTarget.url) {
+    mainWindow.loadURL(trustedUiTarget.url);
   } else {
-    mainWindow.loadFile(path.join(DESKTOP_ROOT, 'dist', 'index.html'));
+    mainWindow.loadFile(trustedUiTarget.filePath);
   }
 }
 
@@ -794,13 +816,41 @@ async function stopDaemonGracefully({ keepTempBin = false } = {}) {
   }
 }
 
-ipcMain.handle('kairos:get-config', () => deskConfig);
-ipcMain.handle('kairos:get-daemon-status', () => supervisor.getStatus());
-ipcMain.handle('kairos:restart-daemon', () => manualRestartDaemon());
-ipcMain.handle('kairos:get-diagnostics', (_evt, extraContext) =>
-  buildDiagnosticsPayload(typeof extraContext === 'string' ? extraContext : ''),
-);
-ipcMain.handle('kairos:open-external', async (_evt, rawUrl) => {
+function isTrustedIpcSender(event) {
+  return isTrustedIpcEvent(event, {
+    mainWindow,
+    trustedTarget: trustedUiTarget,
+  });
+}
+
+ipcMain.handle('kairos:get-config', (event) => {
+  if (!isTrustedIpcSender(event)) {
+    throw new Error('Untrusted IPC sender');
+  }
+  return deskConfig;
+});
+ipcMain.handle('kairos:get-daemon-status', (event) => {
+  if (!isTrustedIpcSender(event)) {
+    throw new Error('Untrusted IPC sender');
+  }
+  return supervisor.getStatus();
+});
+ipcMain.handle('kairos:restart-daemon', (event) => {
+  if (!isTrustedIpcSender(event)) {
+    throw new Error('Untrusted IPC sender');
+  }
+  return manualRestartDaemon();
+});
+ipcMain.handle('kairos:get-diagnostics', (event, extraContext) => {
+  if (!isTrustedIpcSender(event)) {
+    throw new Error('Untrusted IPC sender');
+  }
+  return buildDiagnosticsPayload(typeof extraContext === 'string' ? extraContext : '');
+});
+ipcMain.handle('kairos:open-external', async (event, rawUrl) => {
+  if (!isTrustedIpcSender(event)) {
+    throw new Error('Untrusted IPC sender');
+  }
   const url = String(rawUrl || '');
   if (!/^https:\/\/github\.com\/ArchdevilForge\/kairos(\/|$)/i.test(url)) {
     return false;
@@ -808,14 +858,20 @@ ipcMain.handle('kairos:open-external', async (_evt, rawUrl) => {
   await shell.openExternal(url);
   return true;
 });
-ipcMain.handle('kairos:sync-now', async () => {
+ipcMain.handle('kairos:sync-now', async (event) => {
+  if (!isTrustedIpcSender(event)) {
+    throw new Error('Untrusted IPC sender');
+  }
   await callDaemon('/api/v1/account/sync', 'POST');
 });
-ipcMain.on('kairos:notify', (_evt, payload) => {
-  if (!payload || !payload.title) return;
-  showNotification(payload.id, payload.title, payload.body || '', payload.symbol);
+ipcMain.on('kairos:notify', (event, payload) => {
+  if (!isTrustedIpcSender(event)) return;
+  const validated = validateNotifyPayload(payload);
+  if (!validated) return;
+  showNotification(validated.id, validated.title, validated.body, validated.symbol);
 });
-ipcMain.on('kairos:set-zoom', (_evt, rawFactor) => {
+ipcMain.on('kairos:set-zoom', (event, rawFactor) => {
+  if (!isTrustedIpcSender(event)) return;
   const factor = Number(rawFactor);
   if (!Number.isFinite(factor)) return;
   const clamped = Math.max(0.85, Math.min(1.45, factor));
@@ -876,6 +932,10 @@ async function startDaemonWithRecoveryDialog() {
   }
 }
 
+app.on('web-contents-created', (_event, contents) => {
+  attachNavigationGuards(contents, (url) => isTrustedUiUrl(url, trustedUiTarget));
+});
+
 const singleLock = app.requestSingleInstanceLock();
 if (!singleLock) {
   app.quit();
@@ -883,6 +943,7 @@ if (!singleLock) {
   app.on('second-instance', () => showMainWindow());
 
   app.whenReady().then(async () => {
+    configureSessionPermissions(session.defaultSession);
     ensureLogger();
     logHost('INFO', `Kairos Desktop starting (v${app.getVersion()}, ${process.platform}/${process.arch})`);
 
