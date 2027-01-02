@@ -78,8 +78,10 @@ jobs:
 
       - run: pnpm --dir desktop install --frozen-lockfile
 
+      # Gate releases on production desktop dependencies; full devDependency audit
+      # (including electron/electron-builder) runs in security-audit.yml.
       - name: Audit desktop dependencies
-        run: pnpm --dir desktop audit --audit-level=high
+        run: pnpm --dir desktop audit --prod --audit-level=high
 
       - run: pnpm --dir desktop run typecheck
 

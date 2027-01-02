@@ -89,32 +89,37 @@ func NewPackStore(baseDir string) *PackStore {
 	return &PackStore{BaseDir: baseDir}
 }
 
-// packDir validates packID, resolves its absolute path inside ps.BaseDir,
-// verifies path containment, and rejects symlinked pack directories.
-func (ps *PackStore) packDir(packID string) (string, error) {
+// openPackRoot validates packID, rejects symlinked pack directories, optionally
+// creates ps.BaseDir and the pack directory, and returns a path-confined *os.Root.
+func (ps *PackStore) openPackRoot(packID string, create bool) (*os.Root, error) {
 	if err := ValidatePackID(packID); err != nil {
-		return "", err
+		return nil, err
 	}
-	baseAbs, err := filepath.Abs(ps.BaseDir)
+	if create {
+		if err := os.MkdirAll(ps.BaseDir, 0o750); err != nil {
+			return nil, err
+		}
+	}
+	baseRoot, err := os.OpenRoot(ps.BaseDir)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	targetAbs, err := filepath.Abs(filepath.Join(baseAbs, packID))
-	if err != nil {
-		return "", err
-	}
-	rel, err := filepath.Rel(baseAbs, targetAbs)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) || strings.ContainsAny(rel, `/\`) {
-		return "", ErrInvalidPackID
-	}
-	if info, lstatErr := os.Lstat(targetAbs); lstatErr == nil {
+	defer func() { _ = baseRoot.Close() }()
+
+	if info, lstatErr := baseRoot.Lstat(packID); lstatErr == nil {
 		if info.Mode()&fs.ModeSymlink != 0 {
-			return "", fmt.Errorf("%w: symlink not allowed", ErrInvalidPackID)
+			return nil, fmt.Errorf("%w: symlink not allowed", ErrInvalidPackID)
 		}
 	} else if !errors.Is(lstatErr, fs.ErrNotExist) {
-		return "", lstatErr
+		return nil, lstatErr
 	}
-	return targetAbs, nil
+
+	if create {
+		if err := baseRoot.MkdirAll(packID, 0o750); err != nil {
+			return nil, err
+		}
+	}
+	return baseRoot.OpenRoot(packID)
 }
 
 // ListPacks enumerates all valid offline training packs on disk.
@@ -146,12 +151,13 @@ func (ps *PackStore) ListPacks() ([]PackManifest, error) {
 
 // ReadManifest loads manifest.json for a pack.
 func (ps *PackStore) ReadManifest(packID string) (PackManifest, error) {
-	packDir, err := ps.packDir(packID)
+	packRoot, err := ps.openPackRoot(packID, false)
 	if err != nil {
 		return PackManifest{}, err
 	}
-	//nolint:gosec // G304: packDir is validated for path traversal by ps.packDir
-	raw, err := os.ReadFile(filepath.Join(packDir, "manifest.json"))
+	defer func() { _ = packRoot.Close() }()
+
+	raw, err := packRoot.ReadFile("manifest.json")
 	if err != nil {
 		return PackManifest{}, err
 	}
@@ -164,18 +170,15 @@ func (ps *PackStore) ReadManifest(packID string) (PackManifest, error) {
 
 // SavePack writes scenarios.jsonl.gz and manifest.json atomically with SHA-256 verification.
 func (ps *PackStore) SavePack(manifest PackManifest, scenarios []Scenario) (PackManifest, error) {
-	packDir, err := ps.packDir(manifest.PackID)
+	packRoot, err := ps.openPackRoot(manifest.PackID, true)
 	if err != nil {
 		return PackManifest{}, err
 	}
-	if err := os.MkdirAll(packDir, 0o750); err != nil {
-		return PackManifest{}, err
-	}
+	defer func() { _ = packRoot.Close() }()
 
-	scenPath := filepath.Join(packDir, "scenarios.jsonl.gz")
-	tmpPath := scenPath + ".tmp"
-	//nolint:gosec // G304: packDir is validated for path traversal by ps.packDir
-	f, err := os.Create(tmpPath)
+	const scenName = "scenarios.jsonl.gz"
+	const tmpName = "scenarios.jsonl.gz.tmp"
+	f, err := packRoot.Create(tmpName)
 	if err != nil {
 		return PackManifest{}, err
 	}
@@ -190,20 +193,20 @@ func (ps *PackStore) SavePack(manifest PackManifest, scenarios []Scenario) (Pack
 		if err := enc.Encode(sc); err != nil {
 			_ = gz.Close()
 			_ = f.Close()
-			_ = os.Remove(tmpPath)
+			_ = packRoot.Remove(tmpName)
 			return PackManifest{}, err
 		}
 	}
 	if err := gz.Close(); err != nil {
 		_ = f.Close()
-		_ = os.Remove(tmpPath)
+		_ = packRoot.Remove(tmpName)
 		return PackManifest{}, err
 	}
 	if err := f.Close(); err != nil {
-		_ = os.Remove(tmpPath)
+		_ = packRoot.Remove(tmpName)
 		return PackManifest{}, err
 	}
-	if err := os.Rename(tmpPath, scenPath); err != nil {
+	if err := packRoot.Rename(tmpName, scenName); err != nil {
 		return PackManifest{}, err
 	}
 
@@ -219,7 +222,7 @@ func (ps *PackStore) SavePack(manifest PackManifest, scenarios []Scenario) (Pack
 	if err != nil {
 		return PackManifest{}, err
 	}
-	if err := os.WriteFile(filepath.Join(packDir, "manifest.json"), mBytes, 0o600); err != nil {
+	if err := packRoot.WriteFile("manifest.json", mBytes, 0o600); err != nil {
 		return PackManifest{}, err
 	}
 	return manifest, nil
@@ -227,13 +230,13 @@ func (ps *PackStore) SavePack(manifest PackManifest, scenarios []Scenario) (Pack
 
 // LoadScenarios reads all scenarios from a pack's scenarios.jsonl.gz file.
 func (ps *PackStore) LoadScenarios(packID string) ([]Scenario, error) {
-	packDir, err := ps.packDir(packID)
+	packRoot, err := ps.openPackRoot(packID, false)
 	if err != nil {
 		return nil, err
 	}
-	scenPath := filepath.Join(packDir, "scenarios.jsonl.gz")
-	//nolint:gosec // G304: packDir is validated for path traversal by ps.packDir
-	f, err := os.Open(scenPath)
+	defer func() { _ = packRoot.Close() }()
+
+	f, err := packRoot.Open("scenarios.jsonl.gz")
 	if err != nil {
 		return nil, err
 	}
