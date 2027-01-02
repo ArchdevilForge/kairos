@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"github.com/ArchdevilForge/kairos/internal/exchange"
@@ -9,6 +10,96 @@ import (
 	"github.com/ArchdevilForge/kairos/internal/storage"
 	"github.com/ArchdevilForge/kairos/internal/types"
 )
+
+const (
+	defaultNoticeCandleCacheTTL = 60 * time.Second
+	noticeBTCSymbol             = "BTC/USDT:USDT"
+	noticeCandleLimit           = 32
+)
+
+type candleCacheEntry struct {
+	candles   []types.Candle
+	fetchedAt time.Time
+}
+
+type candleFetchCall struct {
+	done    chan struct{}
+	candles []types.Candle
+}
+
+// candleCache is a short-TTL in-memory cache with in-flight deduplication for
+// closed 4h candles used by deliverNotice.
+type candleCache struct {
+	mu       sync.Mutex
+	ttl      time.Duration
+	nowFn    func() time.Time
+	entries  map[string]candleCacheEntry
+	inFlight map[string]*candleFetchCall
+}
+
+func newCandleCache(ttl time.Duration) *candleCache {
+	if ttl <= 0 {
+		ttl = defaultNoticeCandleCacheTTL
+	}
+	return &candleCache{
+		ttl:      ttl,
+		nowFn:    time.Now,
+		entries:  make(map[string]candleCacheEntry),
+		inFlight: make(map[string]*candleFetchCall),
+	}
+}
+
+func cloneCandles(candles []types.Candle) []types.Candle {
+	if len(candles) == 0 {
+		return nil
+	}
+	out := make([]types.Candle, len(candles))
+	copy(out, candles)
+	return out
+}
+
+func (c *candleCache) getOrFetch(ctx context.Context, ex exchange.Exchange, symbol, tf string, limit int) []types.Candle {
+	if c == nil {
+		return fetchClosedCandles(ctx, ex, symbol, tf, limit)
+	}
+	key := ex.Name() + "|" + symbol + "|" + tf
+
+	c.mu.Lock()
+	now := c.nowFn()
+	if entry, ok := c.entries[key]; ok && now.Sub(entry.fetchedAt) < c.ttl {
+		res := cloneCandles(entry.candles)
+		c.mu.Unlock()
+		return res
+	}
+	if call, ok := c.inFlight[key]; ok {
+		c.mu.Unlock()
+		select {
+		case <-call.done:
+			return cloneCandles(call.candles)
+		case <-ctx.Done():
+			return nil
+		}
+	}
+	call := &candleFetchCall{done: make(chan struct{})}
+	c.inFlight[key] = call
+	c.mu.Unlock()
+
+	candles := fetchClosedCandles(ctx, ex, symbol, tf, limit)
+
+	c.mu.Lock()
+	call.candles = candles
+	if len(candles) > 0 {
+		c.entries[key] = candleCacheEntry{
+			candles:   candles,
+			fetchedAt: c.nowFn(),
+		}
+	}
+	delete(c.inFlight, key)
+	close(call.done)
+	c.mu.Unlock()
+
+	return cloneCandles(candles)
+}
 
 func (p *Pipeline) initNoticeService() {
 	if p == nil || p.cfg == nil || !p.cfg.Notice.Enabled {
@@ -25,11 +116,13 @@ func (p *Pipeline) initNoticeService() {
 		StrategyVersion: "phase3c-notice-v1",
 		Mode:            "live",
 	})
+	p.noticeJournal = nj
 	var sender notice.TextSender
 	if p.tg != nil && p.tg.IsConfigured() {
 		sender = p.tg
 	}
 	p.notice = notice.NewService(p.cfg.Notice, nj, sender)
+	p.notice.SetOnSaved(p.emitNotice)
 	p.log.Info("notice layer ready",
 		"path", nj.Path(),
 		"symbol_cooldown_min", p.cfg.Notice.SymbolCooldownMinutes,
@@ -54,11 +147,21 @@ func (p *Pipeline) deliverNotice(ctx context.Context, evt types.AnomalyEvent) {
 	var c4h, btc4h []types.Candle
 	if ex := p.resolveNoticeExchange(evt.Exchange); ex != nil {
 		fetchCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
-		c4h = fetchClosedCandles(fetchCtx, ex, evt.Symbol, "4h", 32)
-		if evt.Symbol == "BTC/USDT:USDT" {
+		if evt.Symbol == noticeBTCSymbol {
+			c4h = p.noticeCandleCache.getOrFetch(fetchCtx, ex, noticeBTCSymbol, "4h", noticeCandleLimit)
 			btc4h = c4h
 		} else {
-			btc4h = fetchClosedCandles(fetchCtx, ex, "BTC/USDT:USDT", "4h", 25)
+			var wg sync.WaitGroup
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				c4h = p.noticeCandleCache.getOrFetch(fetchCtx, ex, evt.Symbol, "4h", noticeCandleLimit)
+			}()
+			go func() {
+				defer wg.Done()
+				btc4h = p.noticeCandleCache.getOrFetch(fetchCtx, ex, noticeBTCSymbol, "4h", noticeCandleLimit)
+			}()
+			wg.Wait()
 		}
 		cancel()
 	}
@@ -75,6 +178,8 @@ func (p *Pipeline) deliverNotice(ctx context.Context, evt types.AnomalyEvent) {
 }
 
 func (p *Pipeline) resolveNoticeExchange(origin string) exchange.Exchange {
+	p.exMu.RLock()
+	defer p.exMu.RUnlock()
 	if origin != "" {
 		if ex := p.exchanges[origin]; ex != nil {
 			return ex
