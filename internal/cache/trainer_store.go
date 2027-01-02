@@ -80,35 +80,6 @@ func (s *Store) GetTrainerSession(ctx context.Context, id string) (TrainerSessio
 	return r, true, nil
 }
 
-// ListTrainerSessions lists recent training sessions ordered newest first.
-func (s *Store) ListTrainerSessions(ctx context.Context, limit int) ([]TrainerSessionRow, error) {
-	if s == nil || s.readDB == nil {
-		return nil, nil
-	}
-	if limit <= 0 {
-		limit = 20
-	}
-	rows, err := s.readDB.QueryContext(ctx, `
-		SELECT id, pack_id, mode, focus_bucket, batch_size, bankroll_usd, default_risk_usd,
-		       consecutive_a_miss, created_at, updated_at
-		FROM trainer_sessions ORDER BY updated_at DESC LIMIT ?
-	`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []TrainerSessionRow
-	for rows.Next() {
-		var r TrainerSessionRow
-		if err := rows.Scan(&r.ID, &r.PackID, &r.Mode, &r.FocusBucket, &r.BatchSize, &r.BankrollUSD, &r.DefaultRiskUSD,
-			&r.ConsecutiveAMiss, &r.CreatedAt, &r.UpdatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
 // UpsertTrainerAttempt saves or updates one training attempt row.
 func (s *Store) UpsertTrainerAttempt(ctx context.Context, row TrainerAttemptRow) error {
 	if s == nil || s.writeDB == nil {
@@ -224,7 +195,7 @@ func (s *Store) RecentTrainerScenarioIDs(ctx context.Context, days int) (map[str
 	}
 	cutoffMs := (sqlNowUnix() - int64(days)*86400) * 1000
 	rows, err := s.readDB.QueryContext(ctx, `
-		SELECT DISTINCT scenario_id FROM trainer_attempts WHERE started_at_ms >= ?
+		SELECT scenario_id FROM trainer_attempts WHERE started_at_ms >= ?
 	`, cutoffMs)
 	if err != nil {
 		return out, err

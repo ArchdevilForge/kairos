@@ -1271,6 +1271,14 @@ export interface TraderRecordsResponse {
 export interface TrainWorkspaceProps {
   client: DeskClient;
   bootstrap: BootstrapPayload;
+  active?: boolean;
+  onDrillDownReview?: (
+    symbol: string,
+    cursorTs?: number,
+    ticketId?: string,
+    subjectKind?: ReviewSubjectType,
+    subjectId?: string,
+  ) => void;
 }
 
 export interface WatchlistItem {
@@ -1376,8 +1384,6 @@ export interface ScreenerResponse {
 
 export interface KairosDesktopBridge {
   getConfig: () => Promise<{ url: string; wsUrl: string; token: string }>;
-  syncNow: () => Promise<void>;
-  notify: (payload: { id?: string; title: string; body: string; symbol?: string }) => void;
   setZoomFactor?: (factor: number) => void;
   onTriggerSync?: (cb: () => void) => () => void;
   onFocusSymbol?: (cb: (symbol: string) => void) => () => void;

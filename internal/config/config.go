@@ -92,11 +92,14 @@ func setDefaults(v *viper.Viper) {
 	})
 
 	v.SetDefault("dataManager", map[string]any{
-		"topSymbols":            30,
-		"refreshIntervalHours":  4,
-		"dedupWindowSeconds":    5,
-		"symbolCooldownMinutes": 30,
-		"feedSilentWarnSeconds": 300,
+		"topSymbols":             30,
+		"refreshIntervalHours":   4,
+		"dedupWindowSeconds":     5,
+		"symbolCooldownMinutes":  30,
+		"feedSilentWarnSeconds":  300,
+		"deliveryWorkers":        4,
+		"deliveryQueueSize":      256,
+		"deliveryTimeoutSeconds": 10,
 	})
 
 	v.SetDefault("alertPolicy", map[string]any{
@@ -187,9 +190,7 @@ func setDefaults(v *viper.Viper) {
 	})
 
 	v.SetDefault("storage", map[string]any{
-		"databasePath":            "~/.local/share/kairos/kairos.db",
-		"watchHintRetentionHours": 24.0,
-		"watchHintScoreBoost":     0.5,
+		"databasePath": "~/.local/share/kairos/kairos.db",
 	})
 
 	v.SetDefault("riskGate", map[string]any{

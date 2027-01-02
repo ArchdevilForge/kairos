@@ -1,9 +1,9 @@
-import { contextBridge, ipcRenderer } from 'electron';
+'use strict';
+
+const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('kairosDesktop', {
   getConfig: () => ipcRenderer.invoke('kairos:get-config'),
-  syncNow: () => ipcRenderer.invoke('kairos:sync-now'),
-  notify: (payload) => ipcRenderer.send('kairos:notify', payload),
   setZoomFactor: (factor) => ipcRenderer.send('kairos:set-zoom', factor),
   onTriggerSync: (cb) => {
     const handler = () => cb();

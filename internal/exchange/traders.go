@@ -94,7 +94,7 @@ type TraderLivePosition struct {
 	OpenTime      int64   `json:"open_time,omitempty"`
 }
 
-// TraderListResult is returned by FetchPublicTraders.
+// TraderListResult is returned by FetchPublicTradersFresh.
 type TraderListResult struct {
 	Traders   []TraderProfile `json:"traders"`
 	Total     int             `json:"total"`
@@ -138,18 +138,6 @@ type cachedTraderList struct {
 type cachedTraderRecords struct {
 	res       TraderRecordsResult
 	fetchedAt time.Time
-}
-
-// FetchPublicTraders aggregates lead traders across Binance, OKX, and Hyperliquid public APIs.
-func FetchPublicTraders(
-	ctx context.Context,
-	source string,
-	sortBy string,
-	query string,
-	page int,
-	limit int,
-) (TraderListResult, error) {
-	return fetchPublicTraders(ctx, source, sortBy, query, page, limit, false)
 }
 
 // FetchPublicTradersFresh bypasses the in-memory trader list cache and fetches live public data.
@@ -524,12 +512,15 @@ func doTraderHTTP(ctx context.Context, method, url string, body any) ([]byte, er
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxTraderHTTPBodyBytes))
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return nil, fmt.Errorf("http %d: unexpected redirect", resp.StatusCode)
+	}
+	data, err := readBoundedBody(resp.Body, maxTraderHTTPBodyBytes)
 	if err != nil {
 		return nil, err
 	}
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("http %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		return nil, fmt.Errorf("http %d: %s", resp.StatusCode, truncateErrorSnippet(string(data)))
 	}
 	return data, nil
 }
@@ -1097,6 +1088,9 @@ func fetchHyperliquidTraders(ctx context.Context) ([]TraderProfile, error) {
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return nil, fmt.Errorf("hyperliquid leaderboard http %d: unexpected redirect", resp.StatusCode)
+	}
 	if resp.StatusCode >= 400 {
 		return nil, fmt.Errorf("hyperliquid leaderboard http %d", resp.StatusCode)
 	}

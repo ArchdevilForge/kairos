@@ -55,6 +55,9 @@ func SeedFromBinanceVision(ctx context.Context, store *PackStore, cfg VisionSeed
 	if strings.TrimSpace(cfg.PackID) == "" {
 		cfg.PackID = "vision-" + time.Now().UTC().Format("20060102")
 	}
+	if err := ValidatePackID(cfg.PackID); err != nil {
+		return PackManifest{}, err
+	}
 	symbols := cfg.Symbols
 	if len(symbols) == 0 {
 		symbols = DefaultVisionSymbols()
@@ -180,11 +183,14 @@ func SeedFromLocalCache(ctx context.Context, packStore *PackStore, cacheStore *c
 	if packStore == nil {
 		packStore = NewPackStore("")
 	}
-	if cacheStore == nil {
-		return PackManifest{}, fmt.Errorf("cache store is nil")
-	}
 	if strings.TrimSpace(packID) == "" {
 		packID = "local-cache-" + time.Now().UTC().Format("20060102")
+	}
+	if err := ValidatePackID(packID); err != nil {
+		return PackManifest{}, err
+	}
+	if cacheStore == nil {
+		return PackManifest{}, fmt.Errorf("cache store is nil")
 	}
 
 	var syms []string
