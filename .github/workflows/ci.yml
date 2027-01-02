@@ -6,12 +6,56 @@ on:
     paths-ignore:
       - '**.md'
       - 'docs/**'
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      desktop: ${{ steps.filter.outputs.desktop }}
+      go: ${{ steps.filter.outputs.go }}
+      python: ${{ steps.filter.outputs.python }}
+      workflow: ${{ steps.filter.outputs.workflow }}
+    steps:
+      - name: Detect changed paths
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            desktop:
+              - 'desktop/**'
+            go:
+              - 'cmd/**'
+              - 'internal/**'
+              - 'config/**'
+              - 'schemas/**'
+              - 'go.mod'
+              - 'go.sum'
+              - 'Makefile'
+              - '.golangci.yml'
+            python:
+              - 'tools/research/**'
+            workflow:
+              - '.github/workflows/ci.yml'
+
   desktop-light:
+    needs: changes
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      needs.changes.outputs.workflow == 'true' ||
+      needs.changes.outputs.desktop == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -35,7 +79,11 @@ jobs:
       - run: pnpm --dir desktop run verify:tokens
 
   check:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: changes
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      needs.changes.outputs.workflow == 'true' ||
+      needs.changes.outputs.go == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,7 +110,11 @@ jobs:
       - run: make vuln
 
   python-check:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: changes
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      needs.changes.outputs.workflow == 'true' ||
+      needs.changes.outputs.python == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -71,3 +123,27 @@ jobs:
 
       # 本仓仅剩 tools/research 判定。
       - run: make check-python
+
+  ci-gate:
+    needs: [changes, desktop-light, check, python-check]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Evaluate CI gate
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          DESKTOP_RESULT: ${{ needs.desktop-light.result }}
+          CHECK_RESULT: ${{ needs.check.result }}
+          PYTHON_RESULT: ${{ needs.python-check.result }}
+        run: |
+          set -euo pipefail
+          echo "changes=${CHANGES_RESULT}"
+          echo "desktop-light=${DESKTOP_RESULT}"
+          echo "check=${CHECK_RESULT}"
+          echo "python-check=${PYTHON_RESULT}"
+          for result in "$CHANGES_RESULT" "$DESKTOP_RESULT" "$CHECK_RESULT" "$PYTHON_RESULT"; do
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "CI gate failed: unexpected job result '$result'" >&2
+              exit 1
+            fi
+          done
