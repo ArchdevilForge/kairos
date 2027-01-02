@@ -6,6 +6,7 @@ import {
   BarChart3,
   Columns2,
   CornerDownLeft,
+  Crosshair,
   Eye,
   History,
   Keyboard,
@@ -173,6 +174,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         icon: <BarChart3 className="h-3.5 w-3.5" />,
         run: () => {
           onChangeView('stats');
+          onClose();
+        },
+      },
+      {
+        id: 'action:train',
+        group: viewsGroup,
+        label: t('palette.action.trainLabel'),
+        hint: t('palette.action.trainHint'),
+        icon: <Crosshair className="h-3.5 w-3.5" />,
+        run: () => {
+          onChangeView('train');
           onClose();
         },
       },

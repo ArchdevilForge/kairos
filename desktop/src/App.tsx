@@ -18,6 +18,11 @@ import type {
 import { formatExchangeLabel, resolveAccountExchange } from './utils/doctrine';
 import { createCoalescedRunner, type CoalescedRunner } from './utils/asyncGuards';
 import {
+  API_URL_STORAGE_KEY,
+  clearLegacyTokenStorage,
+  validateLoopbackHttpUrl,
+} from './utils/deskUrl';
+import {
   applyDisplayPrefs,
   loadDisplayPrefs,
   resetDisplayPrefs,
@@ -171,6 +176,10 @@ function AppShell() {
   const [wsConnected, setWsConnected] = useState(false);
 
   const [activeView, setActiveView] = useState<WorkspaceTab>('watch');
+  const [trainMounted, setTrainMounted] = useState<boolean>(false);
+  useEffect(() => {
+    if (activeView === 'train') setTrainMounted(true);
+  }, [activeView]);
   const [activeSymbol, setActiveSymbol] = useState<string>(() => {
     try {
       return sanitizeSymbol(localStorage.getItem(SYMBOL_STORAGE_KEY));
@@ -837,18 +846,26 @@ function AppShell() {
   const handleManualConnect = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!client) return;
-    try {
-      if (manualApiUrl.trim()) {
-        localStorage.setItem('kairos.desk.apiUrl', manualApiUrl.trim());
+    const rawApiUrl = manualApiUrl.trim();
+    let validatedApiUrl: string | undefined;
+    if (rawApiUrl) {
+      const checked = validateLoopbackHttpUrl(rawApiUrl);
+      if (!checked) {
+        setConnError(t('app.err.invalidLoopbackUrl'));
+        return;
       }
-      if (manualToken.trim()) {
-        localStorage.setItem('kairos.desk.token', manualToken.trim());
+      validatedApiUrl = checked;
+    }
+    try {
+      clearLegacyTokenStorage(localStorage);
+      if (validatedApiUrl) {
+        localStorage.setItem(API_URL_STORAGE_KEY, validatedApiUrl);
       }
     } catch {
       // ignore storage errors
     }
     client.updateCredentials({
-      baseUrl: manualApiUrl.trim() || undefined,
+      baseUrl: validatedApiUrl,
       token: manualToken.trim() || undefined,
     });
     setLoading(true);
@@ -1025,10 +1042,21 @@ function AppShell() {
             </div>
           ) : null}
 
-          {activeView === 'train' ? (
-            <div key="view-train" className="kairos-animate-view h-full w-full">
+          {trainMounted || activeView === 'train' ? (
+            <div
+              key="view-train"
+              hidden={activeView !== 'train'}
+              aria-hidden={activeView !== 'train'}
+              className={activeView === 'train' ? 'kairos-animate-view h-full w-full' : 'hidden h-full w-full'}
+            >
               <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
-                <TrainWorkspace key={`train-${bootstrap.status.exchange}`} client={client} bootstrap={bootstrap} />
+                <TrainWorkspace
+                  key={`train-${bootstrap.status.exchange}`}
+                  client={client}
+                  bootstrap={bootstrap}
+                  active={activeView === 'train'}
+                  onDrillDownReview={handleOpenInReview}
+                />
               </Suspense>
             </div>
           ) : null}

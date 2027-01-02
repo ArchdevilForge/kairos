@@ -21,7 +21,7 @@ type PriceVelocityDetector struct {
 	cooldown time.Duration
 
 	// symbol -> ring of (timestamp, price)
-	priceHistory map[string][]pricePoint
+	priceHistory map[string]*pricePointRing
 	priceMu      sync.RWMutex
 	// "symbol_windowSeconds" -> last notify time
 	lastNotify map[string]time.Time
@@ -31,6 +31,99 @@ type PriceVelocityDetector struct {
 type pricePoint struct {
 	ts    float64
 	price float64
+}
+
+const maxPriceSamples = 300
+
+type pricePointRing struct {
+	buf   [maxPriceSamples]pricePoint
+	head  int
+	count int
+}
+
+func (r *pricePointRing) at(i int) pricePoint {
+	idx := r.head + i
+	if idx >= len(r.buf) {
+		idx -= len(r.buf)
+	}
+	return r.buf[idx]
+}
+
+func (r *pricePointRing) ptrAt(i int) *pricePoint {
+	idx := r.head + i
+	if idx >= len(r.buf) {
+		idx -= len(r.buf)
+	}
+	return &r.buf[idx]
+}
+
+func (r *pricePointRing) push(p pricePoint) {
+	if r.count > 0 && p.ts < r.at(r.count-1).ts {
+		r.insertSorted(p)
+		return
+	}
+	if r.count < len(r.buf) {
+		idx := r.head + r.count
+		if idx >= len(r.buf) {
+			idx -= len(r.buf)
+		}
+		r.buf[idx] = p
+		r.count++
+		return
+	}
+	r.buf[r.head] = p
+	r.head++
+	if r.head == len(r.buf) {
+		r.head = 0
+	}
+}
+
+func (r *pricePointRing) insertSorted(p pricePoint) {
+	// Upper bound on p.ts so duplicate timestamps keep newer points last.
+	lo, hi := 0, r.count
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if r.at(mid).ts <= p.ts {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if r.count < len(r.buf) {
+		r.count++
+		for j := r.count - 1; j > lo; j-- {
+			*r.ptrAt(j) = r.at(j - 1)
+		}
+		*r.ptrAt(lo) = p
+		return
+	}
+	if lo == 0 {
+		return
+	}
+	for j := 0; j < lo-1; j++ {
+		*r.ptrAt(j) = r.at(j + 1)
+	}
+	*r.ptrAt(lo - 1) = p
+}
+
+// lookupAtOrBefore returns the price of the latest point with ts <= targetTime.
+func (r *pricePointRing) lookupAtOrBefore(targetTime float64) (float64, bool) {
+	if r.count == 0 {
+		return 0, false
+	}
+	lo, hi := 0, r.count
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if r.at(mid).ts <= targetTime {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo == 0 {
+		return 0, false
+	}
+	return r.at(lo - 1).price, true
 }
 
 // NewPriceVelocityDetector creates a detector from config.
@@ -43,7 +136,7 @@ func NewPriceVelocityDetector(cfg types.PriceVelocityConfig) *PriceVelocityDetec
 		enabled:      cfg.Enabled,
 		windows:      cfg.Windows,
 		cooldown:     time.Duration(cfg.CooldownSeconds) * time.Second,
-		priceHistory: make(map[string][]pricePoint),
+		priceHistory: make(map[string]*pricePointRing),
 		lastNotify:   make(map[string]time.Time),
 	}
 	if len(d.windows) == 0 {
@@ -69,16 +162,13 @@ func (d *PriceVelocityDetector) OnTicker(_ context.Context, ticker types.Ticker)
 	ts := float64(now.UnixMilli()) / 1000
 
 	d.priceMu.Lock()
-	points := d.priceHistory[ticker.Symbol]
-	if points == nil {
-		points = make([]pricePoint, 0, 300)
+	ring := d.priceHistory[ticker.Symbol]
+	if ring == nil {
+		ring = &pricePointRing{}
+		d.priceHistory[ticker.Symbol] = ring
 	}
 	// Keep at most 300 samples (same as Python _MAX_SAMPLES).
-	if len(points) >= 300 {
-		points = points[1:]
-	}
-	points = append(points, pricePoint{ts: ts, price: *ticker.LastPrice})
-	d.priceHistory[ticker.Symbol] = points
+	ring.push(pricePoint{ts: ts, price: *ticker.LastPrice})
 	d.priceMu.Unlock()
 
 	d.checkVelocity(ticker.Symbol, *ticker.LastPrice, ts, now)
@@ -87,10 +177,18 @@ func (d *PriceVelocityDetector) OnTicker(_ context.Context, ticker types.Ticker)
 func (d *PriceVelocityDetector) Events() <-chan types.AnomalyEvent { return d.events }
 
 func (d *PriceVelocityDetector) checkVelocity(symbol string, currentPrice float64, now float64, nowTime time.Time) {
+	type triggeredWindow struct {
+		win       types.PriceWindow
+		pastPrice float64
+		changePct float64
+	}
+	var trigBuf [4]triggeredWindow
+	triggered := trigBuf[:0]
+
 	d.priceMu.RLock()
-	points := d.priceHistory[symbol]
-	d.priceMu.RUnlock()
-	if len(points) < 5 {
+	ring := d.priceHistory[symbol]
+	if ring == nil || ring.count < 5 {
+		d.priceMu.RUnlock()
 		return
 	}
 
@@ -98,14 +196,7 @@ func (d *PriceVelocityDetector) checkVelocity(symbol string, currentPrice float6
 		targetTime := now - float64(win.Seconds)
 
 		// Find the price closest to but not after target_time.
-		var pastPrice float64
-		found := false
-		for _, p := range points {
-			if p.ts <= targetTime {
-				pastPrice = p.price
-				found = true
-			}
-		}
+		pastPrice, found := ring.lookupAtOrBefore(targetTime)
 		if !found || pastPrice <= 0 {
 			continue
 		}
@@ -115,6 +206,18 @@ func (d *PriceVelocityDetector) checkVelocity(symbol string, currentPrice float6
 		if math.Abs(changePct) < win.Threshold {
 			continue
 		}
+		triggered = append(triggered, triggeredWindow{
+			win:       win,
+			pastPrice: pastPrice,
+			changePct: changePct,
+		})
+	}
+	d.priceMu.RUnlock()
+
+	for _, tr := range triggered {
+		win := tr.win
+		pastPrice := tr.pastPrice
+		changePct := tr.changePct
 
 		// Cooldown per symbol+window.
 		key := symbol + "_" + itoa(win.Seconds)
