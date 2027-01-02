@@ -6,6 +6,8 @@ import type {
   ChartDrawingItem,
   CreateDrawingRequest,
   CycleMap,
+  ImportPersonalTradesRequest,
+  ImportPersonalTradesResponse,
   ImportTraderRequest,
   ImportTraderResponse,
   MarketBarsResponse,
@@ -13,6 +15,8 @@ import type {
   ScreenerResponse,
   StatsPayload,
   Timeframe,
+  TradeJournalEntry,
+  TradeJournalSubjectKind,
   TraderListResponse,
   TraderRecordsResponse,
   TraderSource,
@@ -29,6 +33,7 @@ import type {
   TrainStage2Submission,
   UpdateDrawingRequest,
   UpdateSettingsRequest,
+  UpsertTradeJournalRequest,
   WatchlistItem,
   WatchlistUpsertRequest,
   WsEvent,
@@ -557,6 +562,79 @@ export class DeskClient {
     );
   }
 
+  async importPersonalTrades(
+    payload: ImportPersonalTradesRequest,
+  ): Promise<ImportPersonalTradesResponse> {
+    const res = await this.request<ImportPersonalTradesResponse>('/api/v1/account/import-csv', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return {
+      ...res,
+      warnings: res.warnings ?? [],
+    };
+  }
+
+  async listJournalEntries(params?: {
+    subjectKind?: TradeJournalSubjectKind;
+    subjectId?: string;
+    signal?: AbortSignal;
+  }): Promise<TradeJournalEntry[]> {
+    const res = await this.request<{ entries?: TradeJournalEntry[] }>('/api/v1/journal', {
+      params: {
+        subject_kind: params?.subjectKind,
+        subject_id: params?.subjectId,
+      },
+      signal: params?.signal,
+    });
+    return Array.isArray(res?.entries) ? res.entries : [];
+  }
+
+  async upsertJournalEntry(req: UpsertTradeJournalRequest): Promise<TradeJournalEntry> {
+    const res = await this.request<{ entry: TradeJournalEntry }>('/api/v1/journal', {
+      method: 'PUT',
+      body: JSON.stringify(req),
+    });
+    return res.entry;
+  }
+
+  async deleteJournalEntry(
+    subjectKind: TradeJournalSubjectKind,
+    subjectId: string,
+  ): Promise<{ ok: boolean; deleted: boolean }> {
+    return this.request<{ ok: boolean; deleted: boolean }>('/api/v1/journal', {
+      method: 'DELETE',
+      params: {
+        subject_kind: subjectKind,
+        subject_id: subjectId,
+      },
+    });
+  }
+
+  async exportJournal(
+    format: 'json' | 'csv',
+    subjectKind?: TradeJournalSubjectKind,
+  ): Promise<{ content: string; filename: string; mimeType: string }> {
+    const url = this.buildHttpUrl('/api/v1/journal/export', {
+      format,
+      subject_kind: subjectKind,
+    });
+    const headers = new Headers();
+    if (this.token) {
+      headers.set('Authorization', `Bearer ${this.token}`);
+    }
+    const res = await fetch(url, { headers });
+    if (!res.ok) {
+      throw new DeskApiError(`HTTP ${res.status}`, res.status);
+    }
+    const content = await res.text();
+    return {
+      content,
+      filename: format === 'csv' ? 'kairos-trade-journal.csv' : 'kairos-trade-journal.json',
+      mimeType: format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json;charset=utf-8',
+    };
+  }
+
   async getReplayState(params: {
     symbol: string;
     cursorTs: number;
@@ -666,8 +744,11 @@ export class DeskClient {
     });
   }
 
-  async getStats(signal?: AbortSignal): Promise<StatsPayload> {
-    const res = await this.request<StatsPayload>('/api/v1/stats', { signal });
+  async getStats(signal?: AbortSignal, source?: string): Promise<StatsPayload> {
+    const res = await this.request<StatsPayload>('/api/v1/stats', {
+      params: source && source !== 'all' ? { source } : { source: 'all' },
+      signal,
+    });
     return {
       ...res,
       equity_curve: res.equity_curve ?? [],

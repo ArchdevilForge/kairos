@@ -86,6 +86,25 @@ type ChartDrawing struct {
 	UpdatedAt int64               `json:"updated_at"`
 }
 
+// ImportedExchangeSource is the distinct exchange/source marker stored in
+// synced_trades for personal broker CSV imports so they never collide with
+// live exchange-synced fills.
+const ImportedExchangeSource = "imported"
+
+// TradeJournalEntry stores persistent markdown notes, checklist flags, and
+// setup/mistake tags keyed by (subject_kind, subject_id) in desktop-cache.db.
+type TradeJournalEntry struct {
+	SubjectKind string          `json:"subject_kind"`
+	SubjectID   string          `json:"subject_id"`
+	Symbol      string          `json:"symbol,omitempty"`
+	Notes       string          `json:"notes"`
+	Checklist   map[string]bool `json:"checklist"`
+	SetupTags   []string        `json:"setup_tags"`
+	MistakeTags []string        `json:"mistake_tags"`
+	CreatedAt   int64           `json:"created_at"`
+	UpdatedAt   int64           `json:"updated_at"`
+}
+
 // IncomeRecord caches raw perpetual futures income ledger entries (e.g. FUNDING_FEE).
 type IncomeRecord struct {
 	Exchange   string  `json:"exchange"`

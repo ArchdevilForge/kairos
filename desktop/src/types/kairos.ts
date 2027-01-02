@@ -399,6 +399,7 @@ export interface TradeFillItem {
 }
 
 export interface SyncedTrade {
+  exchange?: string;
   id: string;
   symbol: string;
   direction: 'long' | 'short' | CycleDirection;
@@ -783,6 +784,8 @@ export interface TagMetricRow {
 }
 
 export interface StatsPayload {
+  source?: string;
+  available_sources?: string[];
   equity_curve: EquityPoint[];
   wallet_reconciliation: WalletReconciliation;
   summary: SummaryReport;
@@ -1366,6 +1369,46 @@ export interface ScreenerResponse {
   options: OptionsPulse[];
   items: ScreenerItem[];
   error?: string;
+}
+
+export type TradeJournalSubjectKind = 'trade' | 'position' | 'ticket' | 'delivery';
+
+export interface TradeJournalEntry {
+  subject_kind: TradeJournalSubjectKind;
+  subject_id: string;
+  symbol?: string;
+  notes: string;
+  checklist: Record<string, boolean>;
+  setup_tags: string[];
+  mistake_tags: string[];
+  created_at: number;
+  updated_at: number;
+}
+
+export interface UpsertTradeJournalRequest {
+  subject_kind: TradeJournalSubjectKind;
+  subject_id: string;
+  symbol?: string;
+  notes: string;
+  checklist: Record<string, boolean>;
+  setup_tags: string[];
+  mistake_tags: string[];
+}
+
+export interface ImportPersonalTradesRequest {
+  source_label?: string;
+  deliveries: ImportedDeliveryInput[];
+}
+
+export interface ImportPersonalTradesResponse {
+  ok: boolean;
+  source: string;
+  source_label?: string;
+  inserted: number;
+  duplicates: number;
+  skipped: number;
+  total: number;
+  warnings: string[];
 }
 
 export interface KairosDesktopBridge {

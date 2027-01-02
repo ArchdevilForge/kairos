@@ -278,6 +278,18 @@ func (s *Store) initSchema(ctx context.Context) error {
 			note TEXT NOT NULL DEFAULT '',
 			added_at INTEGER NOT NULL
 		);`,
+		`CREATE TABLE IF NOT EXISTS trade_journal_entries (
+			subject_kind TEXT NOT NULL,
+			subject_id TEXT NOT NULL,
+			symbol TEXT NOT NULL DEFAULT '',
+			notes TEXT NOT NULL DEFAULT '',
+			checklist_json TEXT NOT NULL DEFAULT '{}',
+			setup_tags_json TEXT NOT NULL DEFAULT '[]',
+			mistake_tags_json TEXT NOT NULL DEFAULT '[]',
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL,
+			PRIMARY KEY (subject_kind, subject_id)
+		);`,
 	}
 	for _, stmt := range createStmts {
 		if _, err := s.writeDB.ExecContext(ctx, stmt); err != nil {
@@ -306,6 +318,7 @@ func (s *Store) initSchema(ctx context.Context) error {
 		`CREATE INDEX IF NOT EXISTS idx_account_income_ex_sym_time ON account_income(exchange, symbol, time_ms);`,
 		`CREATE INDEX IF NOT EXISTS idx_trainer_attempts_session_seq ON trainer_attempts(session_id, seq_no);`,
 		`CREATE INDEX IF NOT EXISTS idx_trainer_attempts_scenario ON trainer_attempts(scenario_id, started_at_ms);`,
+		`CREATE INDEX IF NOT EXISTS idx_trade_journal_updated ON trade_journal_entries(updated_at DESC);`,
 	}
 	for _, stmt := range indexStmts {
 		if _, err := s.writeDB.ExecContext(ctx, stmt); err != nil {
@@ -1309,6 +1322,118 @@ func (s *Store) ListSyncedTrades(ctx context.Context, symbol string) ([]SyncedTr
 // ListSyncedTradesForExchange returns synced trades for exchange ordered newest-first by entry_time_ms.
 func (s *Store) ListSyncedTradesForExchange(ctx context.Context, exchange, symbol string) ([]SyncedTrade, error) {
 	return s.listSyncedTrades(ctx, normalizeCacheExchange(exchange, ""), symbol)
+}
+
+// ListSyncedTradesForExchanges returns synced trades matching any exchange in exchanges,
+// ordered newest-first by entry_time_ms.
+func (s *Store) ListSyncedTradesForExchanges(ctx context.Context, exchanges []string, symbol string) ([]SyncedTrade, error) {
+	if s == nil {
+		return nil, nil
+	}
+	seen := make(map[string]bool, len(exchanges))
+	normEx := make([]string, 0, len(exchanges))
+	for _, raw := range exchanges {
+		ex := strings.ToLower(strings.TrimSpace(raw))
+		if ex == "" || seen[ex] {
+			continue
+		}
+		seen[ex] = true
+		normEx = append(normEx, ex)
+	}
+	if len(normEx) == 0 {
+		return s.listSyncedTrades(ctx, "", symbol)
+	}
+	if len(normEx) == 1 {
+		return s.listSyncedTrades(ctx, normEx[0], symbol)
+	}
+
+	placeholders := make([]string, len(normEx))
+	args := make([]any, 0, len(normEx)+1)
+	for i, ex := range normEx {
+		placeholders[i] = "?"
+		args = append(args, ex)
+	}
+	clauses := []string{"exchange IN (" + strings.Join(placeholders, ",") + ")"}
+	if symbol != "" {
+		clauses = append(clauses, "symbol = ?")
+		args = append(args, symbol)
+	}
+	q := `SELECT exchange, id, symbol, direction, position_side, margin_mode, leverage,
+		entry_price, exit_price, qty, entry_time_ms, exit_time_ms,
+		realized_pnl, fee_usd, funding_usd, net_pnl, margin, liq_price,
+		status, linked_ticket_id, gate_code
+		FROM synced_trades WHERE ` + strings.Join(clauses, " AND ") + `
+		ORDER BY entry_time_ms DESC, id DESC`
+
+	rows, err := s.readDB.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]SyncedTrade, 0)
+	for rows.Next() {
+		var t SyncedTrade
+		if err := rows.Scan(
+			&t.Exchange, &t.ID, &t.Symbol, &t.Direction, &t.PositionSide, &t.MarginMode, &t.Leverage,
+			&t.EntryPrice, &t.ExitPrice, &t.Qty, &t.EntryTimeMs, &t.ExitTimeMs,
+			&t.RealizedPnL, &t.FeeUSD, &t.FundingUSD, &t.NetPnL, &t.Margin, &t.LiqPrice,
+			&t.Status, &t.LinkedTicketID, &t.GateCode,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// UpsertImportedSyncedTrades inserts deduplicated personal CSV-imported trades into
+// synced_trades with exchange = ImportedExchangeSource ("imported"). Existing rows
+// (including any live exchange-synced fills) are never overwritten.
+func (s *Store) UpsertImportedSyncedTrades(ctx context.Context, trades []SyncedTrade) (inserted int, duplicates int, err error) {
+	if s == nil || len(trades) == 0 {
+		return 0, 0, nil
+	}
+	tx, err := s.writeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT OR IGNORE INTO synced_trades (
+			id, exchange, symbol, direction, position_side, margin_mode, leverage,
+			entry_price, exit_price, qty, entry_time_ms, exit_time_ms,
+			realized_pnl, fee_usd, funding_usd, net_pnl, margin, liq_price,
+			status, linked_ticket_id, gate_code
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer func() { _ = stmt.Close() }()
+
+	for _, t := range trades {
+		res, execErr := stmt.ExecContext(ctx,
+			t.ID, ImportedExchangeSource, t.Symbol, t.Direction, t.PositionSide, t.MarginMode, t.Leverage,
+			t.EntryPrice, t.ExitPrice, t.Qty, t.EntryTimeMs, t.ExitTimeMs,
+			t.RealizedPnL, t.FeeUSD, t.FundingUSD, t.NetPnL, t.Margin, t.LiqPrice,
+			t.Status, t.LinkedTicketID, t.GateCode,
+		)
+		if execErr != nil {
+			return 0, 0, execErr
+		}
+		affected, _ := res.RowsAffected()
+		if affected > 0 {
+			inserted++
+		} else {
+			duplicates++
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, 0, err
+	}
+	return inserted, duplicates, nil
 }
 
 func (s *Store) listSyncedTrades(ctx context.Context, exchange, symbol string) ([]SyncedTrade, error) {

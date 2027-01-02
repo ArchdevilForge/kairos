@@ -769,6 +769,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PUT /api/v1/watchlist", s.handleUpsertWatchlist)
 	mux.HandleFunc("DELETE /api/v1/watchlist", s.handleDeleteWatchlist)
 	mux.HandleFunc("POST /api/v1/account/sync", s.handleAccountSync)
+	mux.HandleFunc("POST /api/v1/account/import-csv", s.handlePersonalImportCSV)
+	mux.HandleFunc("GET /api/v1/journal", s.handleListJournal)
+	mux.HandleFunc("PUT /api/v1/journal", s.handleUpsertJournal)
+	mux.HandleFunc("DELETE /api/v1/journal", s.handleDeleteJournal)
+	mux.HandleFunc("GET /api/v1/journal/export", s.handleExportJournal)
 	mux.HandleFunc("GET /api/v1/stats", s.handleStats)
 	mux.HandleFunc("PUT /api/v1/settings", s.handleUpdateSettings)
 	mux.HandleFunc("POST /api/v1/system/wake", s.handleSystemWake)
@@ -897,7 +902,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	allFills := []cache.TradeFill{}
 	acctEx := s.activeAccountExchange()
 	if s.cache != nil {
-		if st, err := s.cache.ListSyncedTradesForExchange(ctx, acctEx, ""); err == nil {
+		if st, err := s.cache.ListSyncedTradesForExchanges(ctx, []string{acctEx, cache.ImportedExchangeSource}, ""); err == nil {
 			syncedTrades = st
 		}
 		if op, err := s.cache.ListOpenPositionsForExchange(ctx, acctEx); err == nil {

@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/ArchdevilForge/kairos/internal/cache"
@@ -45,11 +46,38 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	exName := s.activeAccountExchange()
+	rawSource := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("source")))
+	if rawSource == "" {
+		rawSource = strings.ToLower(strings.TrimSpace(r.URL.Query().Get("exchange")))
+	}
+	if rawSource == "" {
+		rawSource = "all"
+	}
+
 	var trades []cache.SyncedTrade
 	var openPositions []cache.OpenPosition
+	availableSources := []string{"all", exName}
 	if s.cache != nil {
-		trades, _ = s.cache.ListSyncedTradesForExchange(ctx, exName, "")
-		openPositions, _ = s.cache.ListOpenPositionsForExchange(ctx, exName)
+		importedTrades, _ := s.cache.ListSyncedTradesForExchange(ctx, cache.ImportedExchangeSource, "")
+		if len(importedTrades) > 0 {
+			availableSources = append(availableSources, cache.ImportedExchangeSource)
+		}
+		switch rawSource {
+		case "all":
+			trades, _ = s.cache.ListSyncedTradesForExchanges(ctx, []string{exName, cache.ImportedExchangeSource}, "")
+			openPositions, _ = s.cache.ListOpenPositionsForExchange(ctx, exName)
+		case cache.ImportedExchangeSource:
+			trades = importedTrades
+		case "exchange", exName:
+			trades, _ = s.cache.ListSyncedTradesForExchange(ctx, exName, "")
+			openPositions, _ = s.cache.ListOpenPositionsForExchange(ctx, exName)
+			rawSource = exName
+		default:
+			trades, _ = s.cache.ListSyncedTradesForExchange(ctx, rawSource, "")
+			if rawSource == exName {
+				openPositions, _ = s.cache.ListOpenPositionsForExchange(ctx, exName)
+			}
+		}
 	}
 
 	rowByTicket := make(map[string]evaluation.TicketRow, len(rows))
@@ -502,6 +530,8 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, StatsPayload{
+		Source:               rawSource,
+		AvailableSources:     availableSources,
 		EquityCurve:          equityCurve,
 		WalletReconciliation: reconciliation,
 		Summary:              summary,
