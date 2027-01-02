@@ -3,6 +3,7 @@ import { Info, Radar, RefreshCw, Star, X } from 'lucide-react';
 import { ModalShell } from './ModalShell';
 import { PaginationBar } from './PaginationBar';
 import { ListRowSkeleton, OptionsPairSkeleton } from './Skeleton';
+import { StatusBanner } from './StatusBanner';
 import { useI18n } from '../i18n';
 import type { DeskClient } from '../services/deskClient';
 import type {
@@ -515,7 +516,8 @@ export function WatchScreenerPanel({
     >
         {/* Status / error banner */}
         {bannerError || screener?.stale ? (
-          <div
+          <StatusBanner
+            variant={bannerError && !screener?.items.length ? 'alert' : 'status'}
             className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 text-[10.5px]"
             style={{
               backgroundColor:
@@ -537,7 +539,7 @@ export function WatchScreenerPanel({
                   : t('watch.screener.staleBadge')}
               </span>
             ) : null}
-          </div>
+          </StatusBanner>
         ) : null}
 
         {/* Tabbed body (no stacked full-modal scroll) */}
@@ -574,14 +576,15 @@ export function WatchScreenerPanel({
 
             {optionsByCurrency.length === 0 ? (
               !screener && !fetchError ? (
-                <OptionsPairSkeleton />
+                <OptionsPairSkeleton label={t('watch.screener.radarLoading')} />
               ) : (
-                <div
+                <StatusBanner
+                  variant="status"
                   className="py-2 text-[12px]"
                   style={{ color: 'var(--text-muted)' }}
                 >
                   {loading ? t('watch.screener.radarLoading') : t('watch.screener.optionsEmpty')}
-                </div>
+                </StatusBanner>
               )
             ) : (
               <div className="grid grid-cols-2">
@@ -868,12 +871,16 @@ export function WatchScreenerPanel({
 
             {!open ? null : (!screener && !fetchError) || (loading && !screener) ? (
               <div className="-mx-5 border-t" style={{ borderColor: 'var(--border-hairline)' }}>
-                <ListRowSkeleton count={6} />
+                <ListRowSkeleton count={6} label={t('watch.screener.radarLoading')} />
               </div>
             ) : filteredItems.length === 0 ? (
-              <div className="py-10 text-center text-[12px]" style={{ color: 'var(--text-muted)' }}>
+              <StatusBanner
+                variant="status"
+                className="py-10 text-center text-[12px]"
+                style={{ color: 'var(--text-muted)' }}
+              >
                 {t('watch.screener.radarEmpty')}
-              </div>
+              </StatusBanner>
             ) : (() => {
               const pageSize = 6;
               const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize));

@@ -28,6 +28,7 @@ import { KeyEventsPopover } from '../components/KeyEventsPopover';
 import { ModalShell } from '../components/ModalShell';
 import { PaginationBar } from '../components/PaginationBar';
 import { SegmentedControl, type SegmentedOption } from '../components/SegmentedControl';
+import { StatusBanner } from '../components/StatusBanner';
 import { ToolbarDropdown } from '../components/ToolbarDropdown';
 import { useToast } from '../components/ToastViewport';
 import { TraderOverlayPanel } from '../components/TraderOverlayPanel';
@@ -3714,7 +3715,17 @@ export function WatchWorkspace({
           onCopySymbol={handleCopyTabSymbol}
         />
         {watchActiveContextEvent ? (
-          <div
+          <StatusBanner
+            variant="status"
+            announce="live"
+            announceText={[
+              fmtDateTimeSec(watchActiveContextEvent.time),
+              watchActiveContextEvent.title,
+              watchActiveContextEvent.note,
+            ]
+              .filter(Boolean)
+              .join(' — ')}
+            announceKey="watch-active-context-event"
             className="kairos-animate-view flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1 text-[11px]"
             style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-hairline)' }}
           >
@@ -3746,6 +3757,7 @@ export function WatchWorkspace({
             </div>
             <button
               type="button"
+              aria-label={t('palette.footer.close')}
               onClick={() => {
                 setPinnedWatchEvent(null);
                 setWatchVisibleRange(null);
@@ -3755,7 +3767,7 @@ export function WatchWorkspace({
             >
               <X className="h-3.5 w-3.5" />
             </button>
-          </div>
+          </StatusBanner>
         ) : null}
 
         <div className="relative z-40 shrink-0">

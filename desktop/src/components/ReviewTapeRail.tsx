@@ -14,6 +14,7 @@ import {
 import { ModalShell } from './ModalShell';
 import { ListRowSkeleton } from './Skeleton';
 import { SegmentedControl, type SegmentedOption } from './SegmentedControl';
+import { StatusBanner } from './StatusBanner';
 import { useI18n } from '../i18n';
 import type {
   PositionSnapshot,
@@ -483,11 +484,11 @@ export function ReviewTapeRail({
       footer={
         <div className="flex w-full items-center justify-between font-mono text-[10.5px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
           <span>{t('review.tape.cycleHint')}</span>
-          <span>
+          <StatusBanner as="span" variant="status">
             {totalCount > 0 && activeIndex >= 0
               ? t('review.tape.positionCount', { index: activeIndex + 1, total: totalCount })
               : `0/${totalCount}`}
-          </span>
+          </StatusBanner>
         </div>
       }
     >
@@ -508,12 +509,13 @@ export function ReviewTapeRail({
 
           <div className="min-h-0 flex-1 divide-y overflow-y-auto" style={{ borderColor: 'var(--border-hairline)' }}>
             {mySubjects.length === 0 ? (
-              <div
+              <StatusBanner
+                variant="status"
                 className="px-3 py-10 text-center text-[11px]"
                 style={{ color: 'var(--text-muted)' }}
               >
                 {t('review.selector.emptyFiltered')}
-              </div>
+              </StatusBanner>
             ) : (
               mySubjects.map((subj) => {
                 if (subj.kind === 'delivery') return null;
@@ -925,15 +927,17 @@ export function ReviewTapeRail({
 
                   <div className="min-h-0 flex-1 divide-y overflow-y-auto" style={{ borderColor: 'var(--border-hairline)' }}>
                     {tradersLoading && traders.length === 0 ? (
-                      <div
+                      <StatusBanner
+                        variant="status"
                         className="flex items-center justify-center gap-1.5 py-6 text-[11px]"
                         style={{ color: 'var(--text-secondary)' }}
                       >
                         <Loader2 className="h-3 w-3 animate-spin" style={{ color: 'var(--text-secondary)' }} />
                         <span>{t('review.tape.traderLoading')}</span>
-                      </div>
+                      </StatusBanner>
                     ) : traders.length === 0 ? (
-                      <div
+                      <StatusBanner
+                        variant={tradersError ? 'alert' : 'status'}
                         className="px-3 py-6 text-center text-[11px]"
                         style={{ color: 'var(--text-muted)' }}
                       >
@@ -941,7 +945,7 @@ export function ReviewTapeRail({
                           (traderSourceFilter === 'imported'
                             ? t('review.tape.importedEmptyHint')
                             : t('review.tape.traderEmpty'))}
-                      </div>
+                      </StatusBanner>
                     ) : (
                       traders.map((tr) => {
                         const isCur = activeTrader?.id === tr.id;
@@ -1350,28 +1354,31 @@ export function ReviewTapeRail({
             className="min-h-0 flex-1 overflow-y-auto"
           >
             {deliveriesLoading && deliveries.length === 0 ? (
-              <ListRowSkeleton count={6} />
+              <ListRowSkeleton count={6} label={t('chart.loading')} />
             ) : deliveriesHidden ? (
-              <div
+              <StatusBanner
+                variant="status"
                 className="px-3 py-10 text-center text-[11px]"
                 style={{ color: 'var(--state-warn)' }}
               >
                 {t('review.tape.traderHidden')}
-              </div>
+              </StatusBanner>
             ) : deliveries.length === 0 ? (
-              <div
+              <StatusBanner
+                variant={deliveriesError || tradersError ? 'alert' : 'status'}
                 className="px-3 py-10 text-center text-[11px]"
                 style={{ color: 'var(--text-muted)' }}
               >
                 {deliveriesError || tradersError || t('review.tape.deliveriesEmpty')}
-              </div>
+              </StatusBanner>
             ) : displayedDeliveries.length === 0 ? (
-              <div
+              <StatusBanner
+                variant="status"
                 className="px-3 py-10 text-center text-[11px]"
                 style={{ color: 'var(--text-muted)' }}
               >
                 {t('review.tape.filterEmpty')}
-              </div>
+              </StatusBanner>
             ) : (
               <div
                 style={{

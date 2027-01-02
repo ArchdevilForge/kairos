@@ -28,6 +28,7 @@ import KairosChart, {
   type ChartTraderDelivery,
   type ChartVisibleRangeRequest,
 } from '../chart/KairosChart';
+import { StatusBanner } from '../components/StatusBanner';
 import { KeyEventsPopover } from '../components/KeyEventsPopover';
 import {
   ReviewTapeRail,
@@ -3050,13 +3051,15 @@ export function ReviewWorkspace({
       />
 
       {syncingAccount ? (
-        <span
+        <StatusBanner
+          as="span"
+          variant="status"
           className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px]"
           style={{ color: 'var(--text-muted)' }}
         >
           <RefreshCw className="h-3 w-3 animate-spin" />
           <span>{t('review.toolbar.syncing')}</span>
-        </span>
+        </StatusBanner>
       ) : null}
     </div>
   );
@@ -3109,7 +3112,9 @@ export function ReviewWorkspace({
     ) : null;
 
     const cacheBadge = activeLoadBadge ? (
-      <span
+      <StatusBanner
+        as="span"
+        variant="status"
         className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums"
         style={{
           backgroundColor: activeLoadBadge.fromCache
@@ -3124,7 +3129,7 @@ export function ReviewWorkspace({
             ? t('review.tape.cacheBadgeHit', { ms: activeLoadBadge.ms })
             : t('review.tape.cacheBadgeNet', { ms: activeLoadBadge.ms })}
         </span>
-      </span>
+      </StatusBanner>
     ) : null;
 
     const hideFutureBtn = (

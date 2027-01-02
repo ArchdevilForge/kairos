@@ -13,6 +13,7 @@ import {
 import { ModalShell } from './ModalShell';
 import { PaginationBar } from './PaginationBar';
 import { TraderRowSkeleton } from './Skeleton';
+import { StatusBanner } from './StatusBanner';
 import { useI18n } from '../i18n';
 import type { DeskClient } from '../services/deskClient';
 import type {
@@ -435,11 +436,15 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
             style={{ borderColor: 'var(--border-hairline)' }}
           >
             {(loadingBoard || !boardLoaded) && boardList.length === 0 ? (
-              <TraderRowSkeleton count={6} />
+              <TraderRowSkeleton count={6} label={t('traders.loadingList')} />
             ) : boardList.length === 0 ? (
-              <div className="py-10 text-center text-[12px]" style={{ color: 'var(--text-muted)' }}>
+              <StatusBanner
+                variant={boardErr ? 'alert' : 'status'}
+                className="py-10 text-center text-[12px]"
+                style={{ color: 'var(--text-muted)' }}
+              >
                 {boardErr ? `${boardErr}` : t('traders.emptyBoard')}
-              </div>
+              </StatusBanner>
             ) : (
               pageBoard.map((tr) => {
                 const pinned = selectedMap.get(tr.id);
@@ -603,16 +608,25 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
             </div>
 
             {hiddenSelectedNames.length > 0 ? (
-              <span className="text-[11px]" style={{ color: 'var(--state-warn)' }}>
+              <StatusBanner
+                as="span"
+                variant="status"
+                className="text-[11px]"
+                style={{ color: 'var(--state-warn)' }}
+              >
                 {hiddenSelectedNames.join(', ')}: {t('traders.hiddenRecords')}
-              </span>
+              </StatusBanner>
             ) : null}
           </div>
 
           {selected.length === 0 ? (
-            <div className="py-8 text-center" style={{ color: 'var(--text-muted)' }}>
+            <StatusBanner
+              variant="status"
+              className="py-8 text-center"
+              style={{ color: 'var(--text-muted)' }}
+            >
               {t('traders.emptySelected', { count: MAX_SELECTED_TRADERS })}
-            </div>
+            </StatusBanner>
           ) : (() => {
             const combinedItems: Array<
               | { kind: 'pos'; key: string; pos: (typeof mergedPositions)[number] }
@@ -699,11 +713,15 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
 
               {mergedDeliveries.length === 0 && mergedPositions.length === 0 ? (
                 loadingRecords ? (
-                  <TraderRowSkeleton count={5} />
+                  <TraderRowSkeleton count={5} label={t('traders.loadingRecords')} />
                 ) : (
-                  <div className="py-10 text-center text-[12px]" style={{ color: 'var(--text-muted)' }}>
+                  <StatusBanner
+                    variant="status"
+                    className="py-10 text-center text-[12px]"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
                     {t('traders.noDeliveries')}
-                  </div>
+                  </StatusBanner>
                 )
               ) : (
                 visibleDeliveries.map((d) => (

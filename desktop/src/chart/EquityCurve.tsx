@@ -10,6 +10,7 @@ import {
   type TickMarkType,
   type Time,
 } from 'lightweight-charts';
+import { useLiveAnnouncer } from '../components/LiveAnnouncer';
 import { SegmentedControl, type SegmentedOption } from '../components/SegmentedControl';
 import { useI18n, type Locale } from '../i18n';
 import type { EquityPoint } from '../types/kairos';
@@ -58,6 +59,10 @@ export default function EquityCurve({
   const localeRef = useRef<Locale>(locale);
   localeRef.current = locale;
   const hoveredTimeRef = useRef<number | null>(null);
+  const { announce } = useLiveAnnouncer();
+  const prevModeRef = useRef<'equity' | 'drawdown'>(mode);
+  const modeRef = useRef<'equity' | 'drawdown'>(mode);
+  modeRef.current = mode;
 
   const sortedPoints = useMemo(() => {
     const byTime = new Map<number, EquityPoint>();
@@ -91,8 +96,31 @@ export default function EquityCurve({
   const formatAxisPriceRef = useRef(formatAxisPrice);
   formatAxisPriceRef.current = formatAxisPrice;
 
+  const formatReadoutAnnouncement = useCallback(
+    (pt: EquityPoint, activeMode: 'equity' | 'drawdown') => {
+      const modeLabel =
+        activeMode === 'drawdown' ? t('equity.modeDrawdown') : t('equity.modeEquity');
+      const timeLabel = fmtDateTimeSec(pt.time);
+      if (activeMode === 'drawdown') {
+        const ddLabel = t('equity.readoutDrawdown', {
+          value: fmtPctPoints(-Math.abs(pt.drawdown_pct), 2, false),
+        });
+        return `${modeLabel}, ${timeLabel}, ${ddLabel}`;
+      }
+      const bankrollLabel = t('equity.readoutBankroll', { value: fmtUsd(pt.bankroll_usd) });
+      const tradeLabel = t('equity.readoutTrade', { value: fmtUsd(pt.trade_pnl_usd, true) });
+      const cumRLabel = t('equity.readoutCumR', { value: fmtR(pt.cumulative_r) });
+      return `${modeLabel}, ${timeLabel}, ${bankrollLabel}, ${tradeLabel}, ${cumRLabel}`;
+    },
+    [t],
+  );
+  const formatReadoutAnnouncementRef = useRef(formatReadoutAnnouncement);
+  formatReadoutAnnouncementRef.current = formatReadoutAnnouncement;
+  const announceRef = useRef(announce);
+  announceRef.current = announce;
+
   const updateReadout = useCallback(
-    (pt?: EquityPoint) => {
+    (pt?: EquityPoint, shouldAnnounce = false) => {
       const tEl = timeSlotRef.current;
       const bEl = bankrollSlotRef.current;
       const wEl = walletSlotRef.current;
@@ -123,6 +151,13 @@ export default function EquityCurve({
       dEl.textContent = t('equity.readoutDrawdown', {
         value: fmtPctPoints(-Math.abs(pt.drawdown_pct), 2, false),
       });
+      if (shouldAnnounce) {
+        announceRef.current(
+          formatReadoutAnnouncementRef.current(pt, modeRef.current),
+          'polite',
+          { debounceMs: 250, key: 'equity-curve-readout' },
+        );
+      }
     },
     [t],
   );
@@ -222,14 +257,16 @@ export default function EquityCurve({
     const onCrosshair = (param: MouseEventParams<Time>) => {
       const list = pointsRef.current;
       if (param.time == null) {
+        const hadHover = hoveredTimeRef.current !== null;
         hoveredTimeRef.current = null;
-        updateReadoutRef.current(list[list.length - 1]);
+        updateReadoutRef.current(list[list.length - 1], hadHover);
         return;
       }
       const ts = Number(param.time);
+      const changed = hoveredTimeRef.current !== ts;
       hoveredTimeRef.current = ts;
       const match = list.find((p) => p.time === ts) ?? list[list.length - 1];
-      updateReadoutRef.current(match);
+      updateReadoutRef.current(match, changed);
     };
 
     chart.subscribeCrosshairMove(onCrosshair);
@@ -322,7 +359,9 @@ export default function EquityCurve({
       );
     }
 
-    updateReadoutRef.current(sortedPoints[sortedPoints.length - 1]);
+    const modeChanged = prevModeRef.current !== mode;
+    prevModeRef.current = mode;
+    updateReadoutRef.current(sortedPoints[sortedPoints.length - 1], modeChanged);
     chartRef.current?.timeScale().fitContent();
   }, [sortedPoints, mode]);
 
