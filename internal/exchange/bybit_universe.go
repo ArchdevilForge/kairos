@@ -123,37 +123,6 @@ func FetchTradablePerpCatalog(ctx context.Context, exchangeName string) ([]Trada
 	}
 }
 
-// FetchTradablePerpSymbols returns all active USDT linear perpetual symbols
-// supported for charting, search, and trade review on the given exchange.
-// On Bybit this includes crypto, stock, ETF, commodity, and forex linear perpetuals,
-// while MarketPulse / Top-100 discovery continues to use FetchCryptoPerpSymbols.
-func FetchTradablePerpSymbols(ctx context.Context, exchangeName string) ([]string, map[string]bool, error) {
-	catalog, allow, err := FetchTradablePerpCatalog(ctx, exchangeName)
-	if err != nil {
-		return nil, nil, err
-	}
-	syms := make([]string, 0, len(catalog))
-	for _, item := range catalog {
-		syms = append(syms, item.Symbol)
-	}
-	return syms, allow, nil
-}
-
-// FetchBybitTradablePerpSymbols returns all active Bybit USDT linear perpetual
-// symbols (including crypto, stock, ETF, commodity, and forex perpetuals) sorted
-// by 24h quote turnover descending, along with an O(1) allowlist map (cached 1h).
-func FetchBybitTradablePerpSymbols(ctx context.Context) ([]string, map[string]bool, error) {
-	catalog, allow, err := FetchBybitTradablePerpCatalog(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	syms := make([]string, 0, len(catalog))
-	for _, item := range catalog {
-		syms = append(syms, item.Symbol)
-	}
-	return syms, allow, nil
-}
-
 // TryGetTradablePerpCatalog returns cached catalog metadata immediately without blocking on network I/O.
 func TryGetTradablePerpCatalog(exchangeName string) ([]TradableInstrument, map[string]bool, bool) {
 	switch strings.ToLower(strings.TrimSpace(exchangeName)) {

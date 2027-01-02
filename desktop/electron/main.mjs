@@ -20,12 +20,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   APP_PROTOCOL_SCHEME,
   attachNavigationGuards,
+  buildContentSecurityPolicy,
+  configureSessionCsp,
   configureSessionPermissions,
   createTrustedUiTarget,
   isTrustedIpcEvent,
   isTrustedUiUrl,
   resolveAppAssetPath,
-  validateNotifyPayload,
 } from './security.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -651,18 +652,6 @@ ipcMain.handle('kairos:get-config', (event) => {
   }
   return deskConfig;
 });
-ipcMain.handle('kairos:sync-now', async (event) => {
-  if (!isTrustedIpcSender(event)) {
-    throw new Error('Untrusted IPC sender');
-  }
-  await callDaemon('/api/v1/account/sync', 'POST');
-});
-ipcMain.on('kairos:notify', (event, payload) => {
-  if (!isTrustedIpcSender(event)) return;
-  const validated = validateNotifyPayload(payload);
-  if (!validated) return;
-  showNotification(validated.id, validated.title, validated.body, validated.symbol);
-});
 ipcMain.on('kairos:set-zoom', (event, rawFactor) => {
   if (!isTrustedIpcSender(event)) return;
   const factor = Number(rawFactor);
@@ -685,12 +674,20 @@ if (!singleLock) {
 
   app.whenReady().then(async () => {
     configureSessionPermissions(session.defaultSession);
-    session.defaultSession.protocol.handle(APP_PROTOCOL_SCHEME, (request) => {
+    configureSessionCsp(session.defaultSession, trustedUiTarget);
+    session.defaultSession.protocol.handle(APP_PROTOCOL_SCHEME, async (request) => {
       const filePath = resolveAppAssetPath(request.url, trustedUiTarget.distDir);
       if (!filePath || !fs.existsSync(filePath)) {
         return new Response('Not Found', { status: 404 });
       }
-      return net.fetch(pathToFileURL(filePath).href);
+      const res = await net.fetch(pathToFileURL(filePath).href);
+      const headers = new Headers(res.headers);
+      headers.set('Content-Security-Policy', buildContentSecurityPolicy({ allowInlineScript: false }));
+      return new Response(res.body, {
+        status: res.status,
+        statusText: res.statusText,
+        headers,
+      });
     });
 
     try {
