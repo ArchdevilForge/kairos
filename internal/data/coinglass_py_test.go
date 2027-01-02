@@ -3,7 +3,9 @@ package data
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -12,6 +14,121 @@ func TestCoinGlassUsePython_Disabled(t *testing.T) {
 	t.Setenv(envCoinGlassUsePy, "0")
 	if coinGlassUsePython() {
 		t.Fatal("expected disabled")
+	}
+}
+
+func TestCoinGlassUsePython_DefaultOffWithSiblingDecrypt(t *testing.T) {
+	workspace := t.TempDir()
+	kairosDir := filepath.Join(workspace, "kairos")
+	siblingDir := filepath.Join(workspace, "coinglass-decrypt")
+	if err := os.MkdirAll(kairosDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(siblingDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(kairosDir, "go.mod"), []byte("module example.com/kairos\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(siblingDir, "decrypt.py"), []byte("# stub\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Chdir(kairosDir)
+	t.Setenv(envCoinGlassDecrypt, "")
+	t.Setenv(envCoinGlassUsePy, "")
+
+	// Sibling decrypt.py is still discoverable, but Python fallback must stay off by default.
+	if got := resolveCoinGlassDecryptRoot(); got != siblingDir {
+		t.Fatalf("resolveCoinGlassDecryptRoot() = %q, want %q", got, siblingDir)
+	}
+	if coinGlassUsePython() {
+		t.Fatal("expected coinGlassUsePython() to be false when KAIROS_COINGLASS_USE_PYTHON is unset")
+	}
+
+	for _, truthy := range []string{"1", "true", "TRUE", "yes", "on"} {
+		t.Setenv(envCoinGlassUsePy, truthy)
+		if !coinGlassUsePython() {
+			t.Fatalf("expected coinGlassUsePython() to be true for %q", truthy)
+		}
+	}
+}
+
+func TestBuildCoinGlassPythonEnv_StripsSecrets(t *testing.T) {
+	t.Setenv("TELEGRAM_BOT_TOKEN", "secret-telegram-token")
+	t.Setenv("BINANCE_API_SECRET", "secret-binance-key")
+	t.Setenv("HTTPS_PROXY", "http://proxy.internal:8080")
+	t.Setenv("no_proxy", "localhost,127.0.0.1")
+
+	envList := buildCoinGlassPythonEnv("/tmp/coinglass-decrypt")
+	envMap := make(map[string]string, len(envList))
+	for _, entry := range envList {
+		k, v, ok := strings.Cut(entry, "=")
+		if !ok {
+			t.Fatalf("invalid env entry %q", entry)
+		}
+		envMap[k] = v
+	}
+
+	if _, ok := envMap["TELEGRAM_BOT_TOKEN"]; ok {
+		t.Fatal("TELEGRAM_BOT_TOKEN should not be forwarded")
+	}
+	if _, ok := envMap["BINANCE_API_SECRET"]; ok {
+		t.Fatal("BINANCE_API_SECRET should not be forwarded")
+	}
+	if envMap[envCoinGlassDecrypt] != "/tmp/coinglass-decrypt" {
+		t.Fatalf("KAIROS_COINGLASS_DECRYPT = %q, want /tmp/coinglass-decrypt", envMap[envCoinGlassDecrypt])
+	}
+	if envMap["HTTPS_PROXY"] != "http://proxy.internal:8080" {
+		t.Fatalf("HTTPS_PROXY = %q, want http://proxy.internal:8080", envMap["HTTPS_PROXY"])
+	}
+	if envMap["no_proxy"] != "localhost,127.0.0.1" {
+		t.Fatalf("no_proxy = %q, want localhost,127.0.0.1", envMap["no_proxy"])
+	}
+}
+
+func TestFetchCoinGlassViaPython_StripsSecretEnvInSubprocess(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 not found in PATH")
+	}
+
+	decryptRoot := t.TempDir()
+	if err := os.WriteFile(filepath.Join(decryptRoot, "decrypt.py"), []byte("# stub\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	scriptPath := filepath.Join(t.TempDir(), "dump_env.py")
+	scriptBody := "import json, os\nprint(json.dumps({'data': dict(os.environ)}))\n"
+	if err := os.WriteFile(scriptPath, []byte(scriptBody), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv(envCoinGlassUsePy, "1")
+	t.Setenv(envCoinGlassDecrypt, decryptRoot)
+	t.Setenv("KAIROS_COINGLASS_FETCH_SCRIPT", scriptPath)
+	t.Setenv(envCoinGlassPython, "python3")
+	t.Setenv("TELEGRAM_BOT_TOKEN", "top-secret-token")
+	t.Setenv("EXCHANGE_API_SECRET", "top-secret-exchange")
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:8888")
+
+	got, err := fetchCoinGlassViaPython(context.Background(), "/api/test", nil, 5*time.Second)
+	if err != nil {
+		t.Fatalf("fetchCoinGlassViaPython: %v", err)
+	}
+	envMap, ok := got.(map[string]any)
+	if !ok {
+		t.Fatalf("expected map[string]any, got %T", got)
+	}
+	if _, leaked := envMap["TELEGRAM_BOT_TOKEN"]; leaked {
+		t.Fatal("TELEGRAM_BOT_TOKEN leaked into Python subprocess")
+	}
+	if _, leaked := envMap["EXCHANGE_API_SECRET"]; leaked {
+		t.Fatal("EXCHANGE_API_SECRET leaked into Python subprocess")
+	}
+	if envMap[envCoinGlassDecrypt] != decryptRoot {
+		t.Fatalf("KAIROS_COINGLASS_DECRYPT = %v, want %q", envMap[envCoinGlassDecrypt], decryptRoot)
+	}
+	if envMap["HTTPS_PROXY"] != "http://127.0.0.1:8888" {
+		t.Fatalf("HTTPS_PROXY = %v, want http://127.0.0.1:8888", envMap["HTTPS_PROXY"])
 	}
 }
 
