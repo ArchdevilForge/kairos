@@ -3,6 +3,7 @@ import {
   ChevronRight,
   Crosshair,
   FastForward,
+  History,
   Layers,
   Loader2,
   Pause,
@@ -38,6 +39,7 @@ import type {
   TrainWorkspaceProps,
 } from '../types/kairos';
 import { fmtPctPoints, fmtPrice, fmtUsd } from '../utils/format';
+import { sameSymbol } from '../utils/doctrine';
 import {
   DEFAULT_LEVERAGE,
   DEFAULT_TOTAL_TRANCHES,
@@ -308,10 +310,103 @@ interface PersistedPaperAccount {
   selectedTranches: TranchePreset | null;
   marginInput: number;
   leverage: number;
+  selectedSymbol?: string;
+  cursorTs?: number;
+  position?: PaperPosition | null;
+  trainDrawings?: ChartDrawingItem[];
 }
+
+const VALID_DRAWING_KINDS: ReadonlySet<DrawingKind> = new Set([
+  'hline',
+  'ruler',
+  'trend',
+  'ray',
+  'region',
+  'fib',
+]);
 
 function isTranchePreset(raw: unknown): raw is TranchePreset {
   return raw === 1 || raw === 2 || raw === 3;
+}
+
+function isValidPersistedSymbol(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  return Boolean(trimmed) && trimmed.toUpperCase() !== 'MARKET' && trimmed.includes('/');
+}
+
+function isValidPosition(raw: unknown): raw is PaperPosition {
+  if (!raw || typeof raw !== 'object') return false;
+  const r = raw as Record<string, unknown>;
+  return (
+    typeof r.id === 'string' &&
+    r.id.length > 0 &&
+    isValidPersistedSymbol(r.symbol) &&
+    (r.side === 'long' || r.side === 'short') &&
+    typeof r.entryPrice === 'number' &&
+    Number.isFinite(r.entryPrice) &&
+    r.entryPrice > 0 &&
+    typeof r.entryTime === 'number' &&
+    Number.isFinite(r.entryTime) &&
+    r.entryTime > 0 &&
+    typeof r.margin === 'number' &&
+    Number.isFinite(r.margin) &&
+    r.margin > 0 &&
+    typeof r.leverage === 'number' &&
+    Number.isFinite(r.leverage) &&
+    r.leverage >= 1 &&
+    r.leverage <= MAX_PAPER_LEVERAGE &&
+    typeof r.tranches === 'number' &&
+    Number.isFinite(r.tranches) &&
+    r.tranches >= 0 &&
+    typeof r.qty === 'number' &&
+    Number.isFinite(r.qty) &&
+    r.qty > 0 &&
+    typeof r.feeRate === 'number' &&
+    Number.isFinite(r.feeRate) &&
+    r.feeRate >= 0 &&
+    typeof r.entryFee === 'number' &&
+    Number.isFinite(r.entryFee) &&
+    r.entryFee >= 0 &&
+    typeof r.sl === 'number' &&
+    Number.isFinite(r.sl) &&
+    r.sl >= 0 &&
+    typeof r.tp === 'number' &&
+    Number.isFinite(r.tp) &&
+    r.tp >= 0
+  );
+}
+
+function isValidDrawingPoint(raw: unknown): raw is ChartDrawingPoint {
+  if (!raw || typeof raw !== 'object') return false;
+  const r = raw as Record<string, unknown>;
+  return (
+    typeof r.time === 'number' &&
+    Number.isFinite(r.time) &&
+    typeof r.price === 'number' &&
+    Number.isFinite(r.price) &&
+    r.price > 0
+  );
+}
+
+function isValidDrawingItem(raw: unknown): raw is ChartDrawingItem {
+  if (!raw || typeof raw !== 'object') return false;
+  const r = raw as Record<string, unknown>;
+  return (
+    typeof r.id === 'number' &&
+    Number.isFinite(r.id) &&
+    isValidPersistedSymbol(r.symbol) &&
+    typeof r.kind === 'string' &&
+    VALID_DRAWING_KINDS.has(r.kind as DrawingKind) &&
+    Array.isArray(r.points) &&
+    r.points.length > 0 &&
+    r.points.every(isValidDrawingPoint) &&
+    (r.label === undefined || typeof r.label === 'string') &&
+    typeof r.created_at === 'number' &&
+    Number.isFinite(r.created_at) &&
+    typeof r.updated_at === 'number' &&
+    Number.isFinite(r.updated_at)
+  );
 }
 
 function isValidTradeRecord(raw: unknown): raw is PaperTradeRecord {
@@ -355,6 +450,10 @@ function loadPersistedPaperAccount(): PersistedPaperAccount {
     selectedTranches: DEFAULT_TRANCHE_COUNT,
     marginInput: defaultMargin,
     leverage: DEFAULT_LEVERAGE,
+    selectedSymbol: undefined,
+    cursorTs: undefined,
+    position: null,
+    trainDrawings: [],
   };
   try {
     const raw = window.localStorage.getItem(PAPER_ACCOUNT_STORAGE_KEY);
@@ -397,14 +496,48 @@ function loadPersistedPaperAccount(): PersistedPaperAccount {
     const trades = Array.isArray(parsed.trades)
       ? parsed.trades.filter(isValidTradeRecord).slice(0, MAX_PERSISTED_TRADES)
       : [];
-    return { balance, cumulativeFees, trades, selectedTranches, marginInput, leverage };
+    const position = isValidPosition(parsed.position) ? parsed.position : null;
+    const selectedSymbol = isValidPersistedSymbol(parsed.selectedSymbol)
+      ? parsed.selectedSymbol.trim()
+      : position
+        ? position.symbol
+        : undefined;
+    const cursorTs =
+      typeof parsed.cursorTs === 'number' &&
+      Number.isFinite(parsed.cursorTs) &&
+      parsed.cursorTs > 1546300800
+        ? Math.floor(parsed.cursorTs)
+        : undefined;
+    const trainDrawings = Array.isArray(parsed.trainDrawings)
+      ? parsed.trainDrawings.filter(isValidDrawingItem)
+      : [];
+    return {
+      balance,
+      cumulativeFees,
+      trades,
+      selectedTranches,
+      marginInput,
+      leverage,
+      selectedSymbol,
+      cursorTs,
+      position,
+      trainDrawings,
+    };
   } catch {
     return defaults;
   }
 }
 
-const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap }) => {
+const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
+  client,
+  bootstrap,
+  active = true,
+  externalSymbolRequest,
+  onActiveSymbolChange,
+  onOpenInReview,
+}) => {
   const { t, locale } = useI18n();
+  const initialAccount = useMemo(() => loadPersistedPaperAccount(), []);
 
   const catalogBySymbol = useMemo(() => {
     const map = new Map<string, string>();
@@ -455,12 +588,18 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   );
 
   // Replay session state
-  const [selectedSymbol, setSelectedSymbol] = useState<string>(initialSymbol);
+  const [selectedSymbol, setSelectedSymbol] = useState<string>(
+    () => initialAccount.selectedSymbol || initialSymbol,
+  );
   const [timeInput, setTimeInput] = useState<string>(() =>
-    toDateTimeLocalValue(Math.floor(Date.now() / 1000) - 7 * 86400),
+    toDateTimeLocalValue(
+      initialAccount.cursorTs && initialAccount.cursorTs > 0
+        ? initialAccount.cursorTs
+        : Math.floor(Date.now() / 1000) - 7 * 86400,
+    ),
   );
   const [dataset, setDataset] = useState<ReplayDataset | null>(null);
-  const [cursorTs, setCursorTs] = useState<number>(0);
+  const [cursorTs, setCursorTs] = useState<number>(() => initialAccount.cursorTs ?? 0);
   const [focusedTf, setFocusedTf] = useState<ReplayTf | null>(null);
   const [syncZoom, setSyncZoom] = useState<boolean>(() => {
     try {
@@ -546,7 +685,6 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   }, [randomSymbolMode]);
 
   // Paper trading simulator state (persisted across tab switches & restarts until manual reset)
-  const initialAccount = useMemo(() => loadPersistedPaperAccount(), []);
   const [balance, setBalance] = useState<number>(() => initialAccount.balance);
   const [cumulativeFees, setCumulativeFees] = useState<number>(() => initialAccount.cumulativeFees);
   const [selectedTranches, setSelectedTranches] = useState<TranchePreset | null>(
@@ -558,16 +696,30 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   );
   const [addMarginText, setAddMarginText] = useState<string>('');
   const [leverage, setLeverage] = useState<number>(() => initialAccount.leverage);
-  const [slInput, setSlInput] = useState<string>('');
-  const [tpInput, setTpInput] = useState<string>('');
+  const [slInput, setSlInput] = useState<string>(() =>
+    initialAccount.position && initialAccount.position.sl > 0
+      ? initialAccount.position.sl.toFixed(inferPriceDecimals(initialAccount.position.entryPrice))
+      : '',
+  );
+  const [tpInput, setTpInput] = useState<string>(() =>
+    initialAccount.position && initialAccount.position.tp > 0
+      ? initialAccount.position.tp.toFixed(inferPriceDecimals(initialAccount.position.entryPrice))
+      : '',
+  );
   const [pickTarget, setPickTarget] = useState<'sl' | 'tp'>('sl');
   const [sharedDrawMode, setSharedDrawMode] = useState<ChartDrawMode>('none');
   const [tradeErr, setTradeErr] = useState<string | null>(null);
-  const [position, setPosition] = useState<PaperPosition | null>(null);
+  const [position, setPosition] = useState<PaperPosition | null>(
+    () => initialAccount.position ?? null,
+  );
   const [trades, setTrades] = useState<PaperTradeRecord[]>(() => initialAccount.trades);
   const [fills, setFills] = useState<TradeFillItem[]>([]);
-  const [trainDrawings, setTrainDrawings] = useState<ChartDrawingItem[]>([]);
-  const drawingIdRef = useRef<number>(1);
+  const [trainDrawings, setTrainDrawings] = useState<ChartDrawingItem[]>(
+    () => initialAccount.trainDrawings ?? [],
+  );
+  const drawingIdRef = useRef<number>(
+    (initialAccount.trainDrawings ?? []).reduce((max, d) => Math.max(max, d.id), 0) + 1,
+  );
 
   useEffect(() => {
     if (selectedTranches === null) return;
@@ -585,12 +737,27 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
         selectedTranches,
         marginInput,
         leverage,
+        selectedSymbol,
+        cursorTs: cursorTs > 0 ? cursorTs : undefined,
+        position,
+        trainDrawings,
       };
       window.localStorage.setItem(PAPER_ACCOUNT_STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // Ignore storage error.
     }
-  }, [balance, cumulativeFees, leverage, marginInput, selectedTranches, trades]);
+  }, [
+    balance,
+    cumulativeFees,
+    cursorTs,
+    leverage,
+    marginInput,
+    position,
+    selectedSymbol,
+    selectedTranches,
+    trades,
+    trainDrawings,
+  ]);
 
   // Refs for race-free async operations and chart sync
   const loadReqIdRef = useRef<number>(0);
@@ -642,6 +809,58 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     }
     resyncCharts();
   }, [syncZoom, resyncCharts]);
+
+  // Pause automatic replay when the Train tab is hidden.
+  useEffect(() => {
+    if (!active && playing) {
+      ++playbackRevisionRef.current;
+      setPlaying(false);
+    }
+  }, [active, playing]);
+
+  // Sync chart dimensions and crosshair group cleanly when returning to Train.
+  const wasActiveRef = useRef<boolean>(active);
+  useEffect(() => {
+    const wasActive = wasActiveRef.current;
+    wasActiveRef.current = active;
+    if (!active || wasActive) return;
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        for (const handle of syncHandlesRef.current.values()) {
+          try {
+            const parent = handle.chart.chartElement().parentElement;
+            if (parent && parent.clientWidth > 0 && parent.clientHeight > 0) {
+              handle.chart.applyOptions({
+                width: parent.clientWidth,
+                height: parent.clientHeight,
+              });
+            }
+          } catch {
+            // Ignore detached chart instances.
+          }
+        }
+        resyncCharts();
+        window.dispatchEvent(new Event('resize'));
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+    };
+  }, [active, resyncCharts]);
+
+  // Keep App TopStatusBar display in sync with Train's active symbol.
+  useEffect(() => {
+    onActiveSymbolChange?.(selectedSymbol);
+  }, [onActiveSymbolChange, selectedSymbol]);
+
+  useEffect(() => {
+    return () => {
+      onActiveSymbolChange?.(null);
+    };
+  }, [onActiveSymbolChange]);
 
   useEffect(() => {
     try {
@@ -954,7 +1173,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     async (
       symbol: string,
       rawTargetTs: number,
-      opts?: { exact?: boolean; mode?: TrainLoadMode },
+      opts?: { exact?: boolean; mode?: TrainLoadMode; preserveSession?: boolean },
     ) => {
       const reqId = ++loadReqIdRef.current;
       const signal = replayAbortRef.current?.signal;
@@ -970,12 +1189,14 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       setReplayNotice(null);
 
       // Settle any unclosed simulated position on the old chart cleanly before switching.
-      if (position && markPrice > 0 && cursorTs > 0) {
-        settleActivePosition(markPrice, cursorTs - 300, 'manual', position);
-      } else {
-        setPosition(null);
-        setSlInput('');
-        setTpInput('');
+      if (!opts?.preserveSession) {
+        if (position && markPrice > 0 && cursorTs > 0) {
+          settleActivePosition(markPrice, cursorTs - 300, 'manual', position);
+        } else {
+          setPosition(null);
+          setSlInput('');
+          setTpInput('');
+        }
       }
 
       const nowSec = Math.floor(Date.now() / 1000);
@@ -1158,7 +1379,9 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
         setForwardInFlight(0);
         setLoadingMoreByTf({ '1h': false, '15m': false, '5m': false });
         setReplayNotice(null);
-        setTrainDrawings([]);
+        if (!opts?.preserveSession) {
+          setTrainDrawings([]);
+        }
         setPickTarget('sl');
         setSharedDrawMode('none');
         setSelectedSymbol(symbol);
@@ -1235,16 +1458,25 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     [client, cursorTs, markPrice, position, prefetchForwardBars, settleActivePosition, t],
   );
 
-  // Launch immediately into a naked 3-TF chart replay on mount.
+  // Launch immediately into a naked 3-TF chart replay on mount (restoring saved session if present).
   useEffect(() => {
     if (didBootRef.current) return;
     const timer = window.setTimeout(() => {
       didBootRef.current = true;
-      const defaultTs = Math.floor(Date.now() / 1000) - 7 * 86400;
-      void loadReplayAt(initialSymbol, defaultTs, { exact: false, mode: 'boot' });
+      const restoredSymbol = initialAccount.selectedSymbol || initialSymbol;
+      const hasRestoredCursor =
+        typeof initialAccount.cursorTs === 'number' && initialAccount.cursorTs > 1546300800;
+      const bootTs = hasRestoredCursor
+        ? initialAccount.cursorTs!
+        : Math.floor(Date.now() / 1000) - 7 * 86400;
+      void loadReplayAt(restoredSymbol, bootTs, {
+        exact: hasRestoredCursor,
+        mode: 'boot',
+        preserveSession: hasRestoredCursor,
+      });
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [initialSymbol, loadReplayAt]);
+  }, [initialAccount, initialSymbol, loadReplayAt]);
 
   const handleRandomSession = useCallback(() => {
     let nextSym = selectedSymbol;
@@ -1274,6 +1506,18 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     },
     [cursorTs, loadReplayAt, timeInput],
   );
+
+  // Apply symbol picks routed from TopStatusBar / CommandPalette while Train is active.
+  const lastExternalSymbolSeqRef = useRef<number>(externalSymbolRequest?.seq ?? 0);
+  useEffect(() => {
+    if (!externalSymbolRequest || externalSymbolRequest.seq === lastExternalSymbolSeqRef.current) {
+      return;
+    }
+    lastExternalSymbolSeqRef.current = externalSymbolRequest.seq;
+    if (!sameSymbol(externalSymbolRequest.symbol, selectedSymbol)) {
+      handleSymbolChange(externalSymbolRequest.symbol);
+    }
+  }, [externalSymbolRequest, handleSymbolChange, selectedSymbol]);
 
   // Seamless scroll-left infinite history pagination (capped at MAX_BARS_PER_TF)
   const handleLoadMoreHistory = useCallback(
@@ -1413,13 +1657,13 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
 
   // Playback timer
   useEffect(() => {
-    if (!playing) return;
+    if (!active || !playing) return;
     const revision = playbackRevisionRef.current;
     const id = window.setInterval(() => {
       void stepForward(1, false, revision);
     }, SPEED_MS[playSpeed]);
     return () => window.clearInterval(id);
-  }, [playSpeed, playing, stepForward]);
+  }, [active, playSpeed, playing, stepForward]);
 
   const openPaperPosition = useCallback(
     (side: 'long' | 'short') => {
@@ -1684,6 +1928,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
 
   // Keyboard shortcuts: Space / Right (+1), L (Long), S (Short), C (Close), R (Random), Escape (close popover)
   useEffect(() => {
+    if (!active) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && blotterOpen) {
         e.preventDefault();
@@ -1754,6 +1999,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    active,
     blotterOpen,
     closePartialPosition,
     cursorTs,
@@ -3486,6 +3732,24 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                                   {t('train.feePaid')} {fmtUsd(-tr.feeUsd, true)}
                                 </span>
                                 <span>{t(`train.reason.${tr.reason}` as Parameters<typeof t>[0])}</span>
+                                {onOpenInReview ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setBlotterOpen(false);
+                                      onOpenInReview(tr.symbol, tr.exitTime);
+                                    }}
+                                    title={t('train.reviewTradeTitle')}
+                                    className="kairos-press inline-flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 font-sans text-[10px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                                    style={{
+                                      borderColor: 'var(--border-hairline)',
+                                      color: 'var(--accent-brand-text)',
+                                    }}
+                                  >
+                                    <History className="h-2.5 w-2.5" />
+                                    <span>{t('train.reviewTrade')}</span>
+                                  </button>
+                                ) : null}
                               </span>
                             </div>
                           </div>
@@ -3632,6 +3896,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
 function areTrainPropsEqual(prev: TrainWorkspaceProps, next: TrainWorkspaceProps): boolean {
   return (
     prev.client === next.client &&
+    prev.active === next.active &&
+    prev.externalSymbolRequest === next.externalSymbolRequest &&
+    prev.onActiveSymbolChange === next.onActiveSymbolChange &&
+    prev.onOpenInReview === next.onOpenInReview &&
     prev.bootstrap.status.available_symbols === next.bootstrap.status.available_symbols &&
     prev.bootstrap.status.symbols === next.bootstrap.status.symbols &&
     prev.bootstrap.status.symbol_catalog === next.bootstrap.status.symbol_catalog

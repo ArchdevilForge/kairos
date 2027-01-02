@@ -6,6 +6,7 @@ import {
   BarChart3,
   Columns2,
   CornerDownLeft,
+  Crosshair,
   Eye,
   History,
   Keyboard,
@@ -24,6 +25,7 @@ export interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
   bootstrap: BootstrapPayload;
+  activeView?: WorkspaceTab;
   activeSymbol: string;
   onSelectSymbol: (symbol: string) => void;
   onChangeView: (view: WorkspaceTab) => void;
@@ -102,6 +104,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   open,
   onClose,
   bootstrap,
+  activeView,
   activeSymbol,
   onSelectSymbol,
   onChangeView,
@@ -173,6 +176,17 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         icon: <BarChart3 className="h-3.5 w-3.5" />,
         run: () => {
           onChangeView('stats');
+          onClose();
+        },
+      },
+      {
+        id: 'action:train',
+        group: viewsGroup,
+        label: t('palette.action.trainLabel'),
+        hint: t('palette.action.trainHint'),
+        icon: <Crosshair className="h-3.5 w-3.5" />,
+        run: () => {
+          onChangeView('train');
           onClose();
         },
       },
@@ -300,7 +314,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
       if (sym === activeSymbol) {
         hintParts.push(t('palette.symbol.current'));
       } else if (hintParts.length === 0) {
-        hintParts.push(t('palette.symbol.switchWatch'));
+        hintParts.push(
+          activeView === 'train'
+            ? t('palette.symbol.switchTrain')
+            : t('palette.symbol.switchWatch'),
+        );
       }
       const searchParts = [
         sym,
@@ -324,7 +342,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         icon: <ArrowRight className="h-3.5 w-3.5" />,
         run: () => {
           onSelectSymbol(sym);
-          onChangeView('watch');
+          if (activeView !== 'train') {
+            onChangeView('watch');
+          }
           onClose();
         },
       });
@@ -372,11 +392,16 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: `custom:${customSym}`,
         group: t('palette.group.jump'),
         label: customSym.replace(/:USDT$/, ''),
-        hint: t('palette.symbol.openWatch'),
+        hint:
+          activeView === 'train'
+            ? t('palette.symbol.openTrain')
+            : t('palette.symbol.openWatch'),
         icon: <ArrowRight className="h-3.5 w-3.5" />,
         run: () => {
           onSelectSymbol(customSym);
-          onChangeView('watch');
+          if (activeView !== 'train') {
+            onChangeView('watch');
+          }
           onClose();
         },
       });
@@ -385,6 +410,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     return filtered.slice(0, 28);
   }, [
     activeSymbol,
+    activeView,
     bootstrap.status.available_symbols,
     bootstrap.status.symbol_catalog,
     bootstrap.status.symbols,

@@ -196,6 +196,12 @@ function AppShell() {
     subjectId?: string;
   }>({ symbol: 'BTC/USDT:USDT' });
   const [reviewDisplaySymbol, setReviewDisplaySymbol] = useState<string | null>(null);
+  const [hasVisitedTrain, setHasVisitedTrain] = useState<boolean>(false);
+  const [trainDisplaySymbol, setTrainDisplaySymbol] = useState<string | null>(null);
+  const [trainSymbolRequest, setTrainSymbolRequest] = useState<{
+    symbol: string;
+    seq: number;
+  } | null>(null);
 
   const [theme, setTheme] = useState<ThemeId>(readInitialTheme);
   const [chimeEnabled, setChimeEnabled] = useState<boolean>(readInitialChime);
@@ -266,9 +272,28 @@ function AppShell() {
     }
   }, [multiTfMode]);
 
+  useEffect(() => {
+    if (activeView === 'train' && !hasVisitedTrain) {
+      setHasVisitedTrain(true);
+    }
+  }, [activeView, hasVisitedTrain]);
+
   const selectTradeableSymbol = useCallback((sym: string) => {
     setActiveSymbol((prev) => sanitizeSymbol(sym, prev || 'BTC/USDT:USDT'));
   }, []);
+
+  const handleTopBarSelectSymbol = useCallback(
+    (sym: string) => {
+      if (activeView === 'train') {
+        const clean = sanitizeSymbol(sym, trainDisplaySymbol || 'BTC/USDT:USDT');
+        setTrainDisplaySymbol(clean);
+        setTrainSymbolRequest((prev) => ({ symbol: clean, seq: (prev?.seq ?? 0) + 1 }));
+        return;
+      }
+      selectTradeableSymbol(sym);
+    },
+    [activeView, selectTradeableSymbol, trainDisplaySymbol],
+  );
 
   if (!bootstrapRunnerRef.current) {
     bootstrapRunnerRef.current = createCoalescedRunner<DeskClient>(async (active) => {
@@ -922,6 +947,13 @@ function AppShell() {
   }
 
   const anyModalOpen = paletteOpen || settingsOpen || shortcutsOpen;
+  const topBarActiveSymbol =
+    activeView === 'review' && reviewDisplaySymbol
+      ? reviewDisplaySymbol
+      : activeView === 'train' && trainDisplaySymbol
+        ? trainDisplaySymbol
+        : activeSymbol;
+  const shouldMountTrain = hasVisitedTrain || activeView === 'train';
 
   return (
     <div
@@ -936,18 +968,14 @@ function AppShell() {
           activeView={activeView}
           onChangeView={setActiveView}
           status={bootstrap.status}
-          activeSymbol={
-            activeView === 'review' && reviewDisplaySymbol
-              ? reviewDisplaySymbol
-              : activeSymbol
-          }
+          activeSymbol={topBarActiveSymbol}
           wsConnected={wsConnected}
           theme={theme}
           onToggleTheme={handleToggleTheme}
           onOpenCommandPalette={handleOpenPalette}
           onOpenSettings={handleOpenSettings}
           onOpenShortcuts={handleOpenShortcuts}
-          onSelectSymbol={selectTradeableSymbol}
+          onSelectSymbol={handleTopBarSelectSymbol}
         />
 
         {connError ? (
@@ -1025,10 +1053,26 @@ function AppShell() {
             </div>
           ) : null}
 
-          {activeView === 'train' ? (
-            <div key="view-train" className="kairos-animate-view h-full w-full">
+          {shouldMountTrain ? (
+            <div
+              key="view-train"
+              className={
+                activeView === 'train' ? 'kairos-animate-view h-full w-full' : 'hidden'
+              }
+              hidden={activeView !== 'train'}
+              aria-hidden={activeView !== 'train' || undefined}
+              inert={activeView !== 'train' ? true : undefined}
+            >
               <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
-                <TrainWorkspace key={`train-${bootstrap.status.exchange}`} client={client} bootstrap={bootstrap} />
+                <TrainWorkspace
+                  key={`train-${bootstrap.status.exchange}`}
+                  client={client}
+                  bootstrap={bootstrap}
+                  active={activeView === 'train'}
+                  externalSymbolRequest={trainSymbolRequest}
+                  onActiveSymbolChange={setTrainDisplaySymbol}
+                  onOpenInReview={handleOpenInReview}
+                />
               </Suspense>
             </div>
           ) : null}
@@ -1041,8 +1085,9 @@ function AppShell() {
             open={paletteOpen}
             onClose={handleClosePalette}
             bootstrap={bootstrap}
-            activeSymbol={activeSymbol}
-            onSelectSymbol={selectTradeableSymbol}
+            activeView={activeView}
+            activeSymbol={topBarActiveSymbol}
+            onSelectSymbol={handleTopBarSelectSymbol}
             onChangeView={setActiveView}
             onOpenTicketInReview={handleOpenInReview}
             onToggleSplit={handleToggleSplit}

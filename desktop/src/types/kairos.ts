@@ -1265,6 +1265,16 @@ export interface TraderRecordsResponse {
 export interface TrainWorkspaceProps {
   client: DeskClient;
   bootstrap: BootstrapPayload;
+  active?: boolean;
+  externalSymbolRequest?: { symbol: string; seq: number } | null;
+  onActiveSymbolChange?: (symbol: string | null) => void;
+  onOpenInReview?: (
+    symbol: string,
+    cursorTs?: number,
+    ticketId?: string,
+    subjectKind?: ReviewSubjectType,
+    subjectId?: string,
+  ) => void;
 }
 
 export interface WatchlistItem {
