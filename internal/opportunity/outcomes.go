@@ -148,7 +148,7 @@ func (s *Service) TrackOutcomes(ctx context.Context, fetch OHLCVFetcher, cfg Out
 
 		if prev, ok, _ := s.journal.GetOutcome(t.ID); ok {
 			if prev.MFE == o.MFE && prev.MAE == o.MAE && prev.MechanicalR == o.MechanicalR &&
-				prev.NetR == o.NetR && prev.Complete == o.Complete {
+				prev.NetR == o.NetR && prev.IsFinalized() == o.IsFinalized() {
 				continue
 			}
 		}

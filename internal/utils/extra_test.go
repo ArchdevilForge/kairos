@@ -495,7 +495,6 @@ func TestDeskAPIServer_HTTP_And_WS_Integration(t *testing.T) {
 		PathStartUnix:     now - 3500,
 		PathEndUnix:       now - 1800,
 		Finalized:         true,
-		Complete:          true,
 		AsOfUnix:          now - 1800,
 	})
 	_ = j.SaveAnnotation(storage.GateAnnotation{
@@ -532,7 +531,6 @@ func TestDeskAPIServer_HTTP_And_WS_Integration(t *testing.T) {
 		PathStartUnix: now - 580,
 		PathEndUnix:   now - 300,
 		Finalized:     true,
-		Complete:      true,
 		AsOfUnix:      now - 300,
 	})
 
