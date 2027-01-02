@@ -22,7 +22,84 @@ import (
 // Ported from src/kairos/data/coinglass_client.py.
 // ---------------------------------------------------------------------------
 
-const coinglassBase = "https://capi.coinglass.com"
+const (
+	coinglassBase = "https://capi.coinglass.com"
+
+	maxCoinGlassKeyBytes     int64 = 1 << 10  // 1 KiB cap for decrypted AES key
+	maxCoinGlassPayloadBytes int64 = 16 << 20 // 16 MiB cap for decrypted JSON payload
+	maxHTTPResponseBytes     int64 = 16 << 20 // 16 MiB cap for raw HTTP response bodies
+	maxHTTPRedirects               = 5
+)
+
+func readBounded(r io.Reader, limit int64) ([]byte, error) {
+	if limit < 0 {
+		return nil, fmt.Errorf("invalid read limit %d", limit)
+	}
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("stream exceeds limit of %d bytes", limit)
+	}
+	return data, nil
+}
+
+func newHardenedHTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout:       timeout,
+		CheckRedirect: safeCheckRedirect,
+	}
+}
+
+func safeCheckRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) == 0 {
+		return nil
+	}
+	if len(via) >= maxHTTPRedirects {
+		return fmt.Errorf("stopped after %d redirects", len(via))
+	}
+	nextScheme := strings.ToLower(req.URL.Scheme)
+	if nextScheme != "http" && nextScheme != "https" {
+		return fmt.Errorf("redirect to unsupported scheme %q is not allowed", req.URL.Scheme)
+	}
+	prev := via[len(via)-1]
+	prevScheme := strings.ToLower(prev.URL.Scheme)
+	if prevScheme == "https" && nextScheme != "https" {
+		return fmt.Errorf("redirect scheme downgrade from %s to %s is not allowed", prev.URL.Scheme, req.URL.Scheme)
+	}
+	if !sameRedirectOrigin(prev.URL, req.URL) {
+		return fmt.Errorf("cross-host redirect from %s to %s is not allowed", prev.URL.Host, req.URL.Host)
+	}
+	return nil
+}
+
+func sameRedirectOrigin(prev, next *url.URL) bool {
+	if !strings.EqualFold(prev.Hostname(), next.Hostname()) {
+		return false
+	}
+	prevPort := effectivePort(prev)
+	nextPort := effectivePort(next)
+	if prevPort == nextPort {
+		return true
+	}
+	return strings.EqualFold(prev.Scheme, "http") && prevPort == "80" &&
+		strings.EqualFold(next.Scheme, "https") && nextPort == "443"
+}
+
+func effectivePort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	default:
+		return ""
+	}
+}
 
 // keyTable maps encryption version identifiers to key seeds.
 var keyTable = map[string]string{
@@ -160,7 +237,7 @@ func DecryptCoinGlassResponse(encryptedBody []byte, userTokenB64, v, reqURL, cac
 	if err != nil {
 		return nil, &CoinGlassDecodeError{CoinGlassError{msg: fmt.Sprintf("step1 gunzip: %v", err)}}
 	}
-	actualKey, err := io.ReadAll(gzr1)
+	actualKey, err := readBounded(gzr1, maxCoinGlassKeyBytes)
 	_ = gzr1.Close()
 	if err != nil {
 		return nil, &CoinGlassDecodeError{CoinGlassError{msg: fmt.Sprintf("step1 gunzip read: %v", err)}}
@@ -175,7 +252,7 @@ func DecryptCoinGlassResponse(encryptedBody []byte, userTokenB64, v, reqURL, cac
 	if err != nil {
 		return nil, &CoinGlassDecodeError{CoinGlassError{msg: fmt.Sprintf("step2 gunzip: %v", err)}}
 	}
-	plaintext, err := io.ReadAll(gzr2)
+	plaintext, err := readBounded(gzr2, maxCoinGlassPayloadBytes)
 	_ = gzr2.Close()
 	if err != nil {
 		return nil, &CoinGlassDecodeError{CoinGlassError{msg: fmt.Sprintf("step2 gunzip read: %v", err)}}
@@ -217,7 +294,11 @@ func deriveKey0(v, reqURL, cacheTs, timeHeader string) (string, error) {
 		}
 		constant = seed
 	}
-	return base64.StdEncoding.EncodeToString([]byte(constant))[:16], nil
+	encoded := base64.StdEncoding.EncodeToString([]byte(constant))
+	if len(encoded) < 16 {
+		return "", fmt.Errorf("v=%s key seed too short: base64 length %d < 16", v, len(encoded))
+	}
+	return encoded[:16], nil
 }
 
 // ---------------------------------------------------------------------------
@@ -225,9 +306,9 @@ func deriveKey0(v, reqURL, cacheTs, timeHeader string) (string, error) {
 // ---------------------------------------------------------------------------
 
 // FetchCoinGlassEndpoint fetches a CoinGlass endpoint and handles decryption.
-// Prefers Python coinglass-decrypt when available; falls back to native Go
-// decrypt. The caller context bounds both paths so pipeline shutdown can
-// cancel in-flight requests.
+// Uses Python coinglass-decrypt only when explicitly enabled via
+// KAIROS_COINGLASS_USE_PYTHON; otherwise uses native Go decrypt. The caller
+// context bounds both paths so pipeline shutdown can cancel in-flight requests.
 func FetchCoinGlassEndpoint(ctx context.Context, path string, params map[string]string, timeout time.Duration) (any, error) {
 	if raw, err := fetchCoinGlassViaPython(ctx, path, params, timeout); err == nil {
 		return raw, nil
@@ -272,14 +353,14 @@ func fetchCoinGlassNative(ctx context.Context, path string, params map[string]st
 	req.Header.Set("Referer", "https://www.coinglass.com")
 	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) Chrome/125.0.0.0 Safari/537.36")
 
-	cli := &http.Client{Timeout: timeout}
+	cli := newHardenedHTTPClient(timeout)
 	resp, err := cli.Do(req)
 	if err != nil {
 		return nil, &CoinGlassAPIError{CoinGlassError{msg: fmt.Sprintf("request failed for %s: %v", path, err)}}
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := readBounded(resp.Body, maxHTTPResponseBytes)
 	if err != nil {
 		return nil, &CoinGlassAPIError{CoinGlassError{msg: fmt.Sprintf("read response for %s: %v", path, err)}}
 	}

@@ -6,7 +6,9 @@ import {
   Tray,
   ipcMain,
   nativeImage,
+  net,
   powerMonitor,
+  protocol,
   screen,
   session,
 } from 'electron';
@@ -15,13 +17,15 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
+  APP_PROTOCOL_SCHEME,
   attachNavigationGuards,
   configureSessionPermissions,
   createTrustedUiTarget,
   isTrustedIpcEvent,
   isTrustedUiUrl,
+  resolveAppAssetPath,
   validateNotifyPayload,
 } from './security.mjs';
 import {
@@ -64,6 +68,19 @@ if (process.platform === 'linux') {
   app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
   app.commandLine.appendSwitch('enable-features', 'WaylandWindowDecorations');
 }
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: APP_PROTOCOL_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+]);
 
 let mainWindow = null;
 let tray = null;
@@ -261,12 +278,25 @@ function startDaemon() {
   const binPath = resolveKairosdBinary();
   const cfgPath = resolveConfigPath();
 
+  const spawnEnv = { ...process.env };
+  if (trustedUiTarget.mode === 'dev' && trustedUiTarget.origin) {
+    const existing = (spawnEnv.KAIROS_DESK_ALLOWED_ORIGINS || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!existing.includes(trustedUiTarget.origin)) {
+      existing.push(trustedUiTarget.origin);
+    }
+    spawnEnv.KAIROS_DESK_ALLOWED_ORIGINS = existing.join(',');
+  }
+
   return new Promise((resolve, reject) => {
     const proc = spawn(
       binPath,
       ['--desk-listen', '127.0.0.1:0', '--config', cfgPath],
       {
         cwd: REPO_ROOT,
+        env: spawnEnv,
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     );
@@ -373,11 +403,12 @@ function connectDaemonNotifications() {
   }
   if (wsClient || isQuitting) return;
 
-  const sep = deskConfig.wsUrl.includes('?') ? '&' : '?';
-  const url = `${deskConfig.wsUrl}${sep}token=${encodeURIComponent(deskConfig.token)}`;
-
   try {
-    const ws = new WebSocket(url);
+    const ws = new WebSocket(deskConfig.wsUrl, {
+      headers: {
+        Authorization: `Bearer ${deskConfig.token}`,
+      },
+    });
     wsClient = ws;
 
     ws.onopen = () => {
@@ -574,11 +605,7 @@ function createMainWindow() {
     }
   });
 
-  if (trustedUiTarget.mode === 'dev' && trustedUiTarget.url) {
-    mainWindow.loadURL(trustedUiTarget.url);
-  } else {
-    mainWindow.loadFile(trustedUiTarget.filePath);
-  }
+  mainWindow.loadURL(trustedUiTarget.url);
 }
 
 function updateTrayMenu() {
@@ -731,6 +758,13 @@ if (!singleLock) {
 
   app.whenReady().then(async () => {
     configureSessionPermissions(session.defaultSession);
+    session.defaultSession.protocol.handle(APP_PROTOCOL_SCHEME, (request) => {
+      const filePath = resolveAppAssetPath(request.url, trustedUiTarget.distDir);
+      if (!filePath || !fs.existsSync(filePath)) {
+        return new Response('Not Found', { status: 404 });
+      }
+      return net.fetch(pathToFileURL(filePath).href);
+    });
     shellStateFilePath = path.join(app.getPath('userData'), 'shell-state.json');
     shellState = loadShellState(shellStateFilePath);
 

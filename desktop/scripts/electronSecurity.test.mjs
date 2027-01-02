@@ -3,12 +3,15 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import {
+  APP_PROTOCOL_ENTRY_URL,
+  APP_PROTOCOL_ORIGIN,
   NOTIFY_LIMITS,
   attachNavigationGuards,
   configureSessionPermissions,
   createTrustedUiTarget,
   isTrustedIpcEvent,
   isTrustedUiUrl,
+  resolveAppAssetPath,
   resolveDevUiUrl,
   validateNotifyPayload,
 } from '../electron/security.mjs';
@@ -38,7 +41,7 @@ test('resolveDevUiUrl rejects remote origins, non-http schemes, credentials, and
   assert.equal(resolveDevUiUrl(undefined, false), null);
 });
 
-test('isTrustedUiUrl enforces exact dist/index.html path in file mode', () => {
+test('isTrustedUiUrl enforces kairos-app://desk origin in app mode and rejects file://', () => {
   const distIndex = path.resolve('/tmp/kairos/desktop/dist/index.html');
   const target = createTrustedUiTarget({
     distIndexPath: distIndex,
@@ -46,19 +49,43 @@ test('isTrustedUiUrl enforces exact dist/index.html path in file mode', () => {
     isPackaged: false,
   });
 
-  assert.equal(target.mode, 'file');
-  const trustedFileUrl = pathToFileURL(distIndex).href;
-  assert.equal(isTrustedUiUrl(trustedFileUrl, target), true);
-  assert.equal(isTrustedUiUrl(`${trustedFileUrl}#chart`, target), true);
-  assert.equal(isTrustedUiUrl(`${trustedFileUrl}?view=desk`, target), true);
+  assert.equal(target.mode, 'app');
+  assert.equal(target.origin, APP_PROTOCOL_ORIGIN);
+  assert.equal(target.url, APP_PROTOCOL_ENTRY_URL);
+  assert.equal(isTrustedUiUrl(APP_PROTOCOL_ENTRY_URL, target), true);
+  assert.equal(isTrustedUiUrl(`${APP_PROTOCOL_ORIGIN}/`, target), true);
+  assert.equal(isTrustedUiUrl(`${APP_PROTOCOL_ENTRY_URL}#chart`, target), true);
+  assert.equal(isTrustedUiUrl(`${APP_PROTOCOL_ENTRY_URL}?view=desk`, target), true);
 
-  // Reject other file paths, traversal, and non-file schemes.
-  assert.equal(isTrustedUiUrl(pathToFileURL('/tmp/kairos/desktop/dist/other.html').href, target), false);
+  // Reject other paths, other hosts, file:// URLs, and non-app schemes.
+  assert.equal(isTrustedUiUrl(`${APP_PROTOCOL_ORIGIN}/other.html`, target), false);
+  assert.equal(isTrustedUiUrl('kairos-app://evil/index.html', target), false);
+  assert.equal(isTrustedUiUrl(pathToFileURL(distIndex).href, target), false);
   assert.equal(isTrustedUiUrl(pathToFileURL('/etc/passwd').href, target), false);
   assert.equal(isTrustedUiUrl('https://evil.example.com/', target), false);
   assert.equal(isTrustedUiUrl('http://127.0.0.1:5173/', target), false);
   assert.equal(isTrustedUiUrl('about:blank', target), false);
   assert.equal(isTrustedUiUrl('data:text/html,hi', target), false);
+});
+
+test('resolveAppAssetPath confines kairos-app://desk requests strictly inside distDir', () => {
+  const distDir = path.resolve('/tmp/kairos/desktop/dist');
+  assert.equal(
+    resolveAppAssetPath('kairos-app://desk/', distDir),
+    path.join(distDir, 'index.html'),
+  );
+  assert.equal(
+    resolveAppAssetPath('kairos-app://desk/assets/app.js', distDir),
+    path.join(distDir, 'assets', 'app.js'),
+  );
+
+  // Reject traversal, wrong scheme/host, credentials, and null bytes.
+  assert.equal(resolveAppAssetPath('kairos-app://desk/../package.json', distDir), null);
+  assert.equal(resolveAppAssetPath('kairos-app://desk/%2e%2e/package.json', distDir), null);
+  assert.equal(resolveAppAssetPath('kairos-app://evil/index.html', distDir), null);
+  assert.equal(resolveAppAssetPath('file:///etc/passwd', distDir), null);
+  assert.equal(resolveAppAssetPath('kairos-app://user:pass@desk/index.html', distDir), null);
+  assert.equal(resolveAppAssetPath('kairos-app://desk/index.html%00.js', distDir), null);
 });
 
 test('isTrustedUiUrl enforces exact origin in dev mode', () => {
@@ -83,7 +110,7 @@ test('isTrustedUiUrl enforces exact origin in dev mode', () => {
 
 test('isTrustedIpcEvent allows only the trusted top-level mainWindow frame', () => {
   const distIndex = path.resolve('/tmp/kairos/desktop/dist/index.html');
-  const trustedUrl = pathToFileURL(distIndex).href;
+  const trustedUrl = APP_PROTOCOL_ENTRY_URL;
   const target = createTrustedUiTarget({
     distIndexPath: distIndex,
     devUrl: undefined,
