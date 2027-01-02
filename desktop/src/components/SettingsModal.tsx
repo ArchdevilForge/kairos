@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bell,
   BellOff,
@@ -35,11 +35,13 @@ import {
   type AccountExchange,
 } from '../utils/doctrine';
 import { THEME_OPTIONS, type ThemeId } from '../utils/themes';
+import { isSettingsFormDirty, resolveDirtyCloseAction } from '../utils/confirmGuards';
 import { SegmentedControl, type SegmentedOption } from './SegmentedControl';
 
 export interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
+  requestCloseRef?: React.MutableRefObject<(() => boolean) | null>;
   status: DeskStatus;
   chimeEnabled: boolean;
   onToggleChime: () => void;
@@ -56,6 +58,7 @@ export interface SettingsModalProps {
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   onClose,
+  requestCloseRef,
   status,
   chimeEnabled,
   onToggleChime,
@@ -69,21 +72,100 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const displayPrefs = useDisplayPrefs();
   const initialMarketExchange = resolveMarketExchange(status);
   const initialAccountExchange = resolveAccountExchange(status);
+  const initialTimezone = status.timezone || 'Asia/Shanghai';
+  const initialProxyUrl = status.proxy_url ?? '';
 
   const [marketExchange, setMarketExchange] = useState<AccountExchange>(initialMarketExchange);
   const [accountExchange, setAccountExchange] = useState<AccountExchange>(initialAccountExchange);
-  const [timezone, setTimezone] = useState(status.timezone || 'Asia/Shanghai');
-  const [proxyUrl, setProxyUrl] = useState(status.proxy_url ?? '');
+  const [timezone, setTimezone] = useState(initialTimezone);
+  const [proxyUrl, setProxyUrl] = useState(initialProxyUrl);
   const [apiKey, setApiKey] = useState('');
   const [apiSecret, setApiSecret] = useState('');
   const [apiPassphrase, setApiPassphrase] = useState('');
   const [showSecret, setShowSecret] = useState(false);
   const [section, setSection] = useState<'display' | 'market' | 'account' | 'prefs' | 'appearance' | 'network'>('display');
   const [saving, setSaving] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
+
+  const isDirty = useMemo(
+    () =>
+      isSettingsFormDirty(
+        {
+          marketExchange,
+          accountExchange,
+          timezone,
+          proxyUrl,
+          apiKey,
+          apiSecret,
+          apiPassphrase,
+        },
+        {
+          marketExchange: initialMarketExchange,
+          accountExchange: initialAccountExchange,
+          timezone: initialTimezone,
+          proxyUrl: initialProxyUrl,
+        },
+      ),
+    [
+      marketExchange,
+      accountExchange,
+      timezone,
+      proxyUrl,
+      apiKey,
+      apiSecret,
+      apiPassphrase,
+      initialMarketExchange,
+      initialAccountExchange,
+      initialTimezone,
+      initialProxyUrl,
+    ],
+  );
+
+  const handleRequestClose = useCallback((): boolean => {
+    if (resolveDirtyCloseAction(isDirty) === 'prompt') {
+      setConfirmDiscard(true);
+      return false;
+    }
+    setConfirmDiscard(false);
+    onClose();
+    return true;
+  }, [isDirty, onClose]);
+
+  const handleRequestCloseRef = useRef(handleRequestClose);
+  handleRequestCloseRef.current = handleRequestClose;
+
+  useEffect(() => {
+    if (!requestCloseRef) return;
+    if (!open) {
+      requestCloseRef.current = null;
+      return;
+    }
+    requestCloseRef.current = () => handleRequestCloseRef.current();
+    return () => {
+      requestCloseRef.current = null;
+    };
+  }, [open, requestCloseRef]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        handleRequestCloseRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, { capture: true });
+    return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
+  }, [open]);
+
+  useEffect(() => {
+    setConfirmDiscard(false);
+  }, [marketExchange, accountExchange, timezone, proxyUrl, apiKey, apiSecret, apiPassphrase]);
 
   useEffect(() => {
     if (!open) return;
@@ -121,20 +203,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!open) return;
     setMarketExchange(initialMarketExchange);
     setAccountExchange(initialAccountExchange);
-    setTimezone(status.timezone || 'Asia/Shanghai');
-    setProxyUrl(status.proxy_url ?? '');
+    setTimezone(initialTimezone);
+    setProxyUrl(initialProxyUrl);
     setApiKey('');
     setApiSecret('');
     setApiPassphrase('');
     setShowSecret(false);
+    setConfirmDiscard(false);
     setErrorMsg(null);
     setSuccessMsg(null);
   }, [
     open,
     initialMarketExchange,
     initialAccountExchange,
-    status.timezone,
-    status.proxy_url,
+    initialTimezone,
+    initialProxyUrl,
   ]);
 
   if (!open) return null;
@@ -286,6 +369,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setErrorMsg(null);
     try {
       await onSaveSettings(req, syncAfter);
+      setConfirmDiscard(false);
       onClose();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : t('settings.err.saveFailed'));
@@ -342,7 +426,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   return (
     <ModalShell
-      onClose={onClose}
+      onClose={handleRequestClose}
       title={activeNavLabel}
       ariaLabel={t('settings.title')}
       closeAriaLabel={t('settings.closeAria')}
@@ -384,45 +468,82 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
       }
       footer={
-        <>
-          <button
-            type="button"
-            onClick={onClose}
-            className="kairos-btn rounded-[6px] px-3 py-1.5 text-[12px] font-medium hover:bg-[var(--bg-hover)]"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            {t('settings.cancel')}
-          </button>
+        confirmDiscard ? (
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <span className="text-[12px] font-medium" style={{ color: 'var(--pnl-neg)' }}>
+              {t('settings.unsavedPrompt')}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmDiscard(false)}
+                className="kairos-btn rounded-[6px] border px-3 py-1.5 text-[12px] font-medium hover:bg-[var(--bg-hover)]"
+                style={{
+                  backgroundColor: 'var(--bg-elevated)',
+                  borderColor: 'var(--border-hairline)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                {t('settings.keepEditing')}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmDiscard(false);
+                  onClose();
+                }}
+                className="kairos-btn rounded-[6px] border px-3 py-1.5 text-[12px] font-medium"
+                style={{
+                  backgroundColor: 'var(--candle-bear-soft)',
+                  borderColor: 'var(--border-hairline)',
+                  color: 'var(--pnl-neg)',
+                }}
+              >
+                {t('settings.discardChanges')}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={handleRequestClose}
+              className="kairos-btn rounded-[6px] px-3 py-1.5 text-[12px] font-medium hover:bg-[var(--bg-hover)]"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              {t('settings.cancel')}
+            </button>
 
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void submit(false)}
-            className="kairos-btn flex items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-[12px] font-medium disabled:opacity-60"
-            style={{
-              backgroundColor: 'var(--bg-elevated)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-primary)',
-            }}
-          >
-            <Save className="h-3.5 w-3.5" />
-            {t('settings.save')}
-          </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void submit(false)}
+              className="kairos-btn flex items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-[12px] font-medium disabled:opacity-60"
+              style={{
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <Save className="h-3.5 w-3.5" />
+              {t('settings.save')}
+            </button>
 
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void submit(true)}
-            className="kairos-press flex items-center gap-1.5 rounded-[6px] px-3.5 py-1.5 text-[12px] font-medium hover:brightness-105 disabled:opacity-60"
-            style={{
-              backgroundColor: 'var(--accent-brand-solid)',
-              color: 'var(--bg-canvas)',
-            }}
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${saving ? 'animate-spin' : ''}`} />
-            {t('settings.saveAndSync')}
-          </button>
-        </>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void submit(true)}
+              className="kairos-press flex items-center gap-1.5 rounded-[6px] px-3.5 py-1.5 text-[12px] font-medium hover:brightness-105 disabled:opacity-60"
+              style={{
+                backgroundColor: 'var(--accent-brand-solid)',
+                color: 'var(--bg-canvas)',
+              }}
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${saving ? 'animate-spin' : ''}`} />
+              {t('settings.saveAndSync')}
+            </button>
+          </>
+        )
       }
     >
       {section === 'display' ? (

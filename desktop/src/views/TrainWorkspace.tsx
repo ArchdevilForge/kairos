@@ -38,6 +38,7 @@ import type {
   TrainWorkspaceProps,
 } from '../types/kairos';
 import { fmtPctPoints, fmtPrice, fmtUsd } from '../utils/format';
+import { CONFIRM_ARM_TIMEOUT_MS, stepTwoStepConfirm } from '../utils/confirmGuards';
 import {
   DEFAULT_LEVERAGE,
   DEFAULT_TOTAL_TRANCHES,
@@ -2058,8 +2059,31 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   const isSlPickActive = sharedDrawMode === 'none' && pickTarget === 'sl';
   const isTpPickActive = sharedDrawMode === 'none' && pickTarget === 'tp';
 
+  const [confirmReset, setConfirmReset] = useState(false);
+  const resetBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    setConfirmReset(false);
+  }, [blotterOpen, selectedSymbol]);
+
+  useEffect(() => {
+    if (!confirmReset) return;
+    const timer = window.setTimeout(() => setConfirmReset(false), CONFIRM_ARM_TIMEOUT_MS);
+    const onPointerDown = (e: PointerEvent) => {
+      if (resetBtnRef.current && !resetBtnRef.current.contains(e.target as Node)) {
+        setConfirmReset(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('pointerdown', onPointerDown, true);
+    };
+  }, [confirmReset]);
+
   const handleResetAccount = useCallback(() => {
     const resetMargin = calcTrancheMargin(INITIAL_BALANCE_USD, DEFAULT_TRANCHE_COUNT);
+    setConfirmReset(false);
     setPlaying(false);
     setPosition(null);
     setAddMarginText('');
@@ -2082,6 +2106,14 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       // Ignore storage error.
     }
   }, []);
+
+  const handleResetButtonClick = useCallback(() => {
+    const { nextArmed, shouldExecute } = stepTwoStepConfirm(confirmReset);
+    setConfirmReset(nextArmed);
+    if (shouldExecute) {
+      handleResetAccount();
+    }
+  }, [confirmReset, handleResetAccount]);
 
   return (
     <div
@@ -2503,14 +2535,20 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
                 {t('train.equity')}
               </span>
               <button
+                ref={resetBtnRef}
                 type="button"
-                onClick={handleResetAccount}
-                className="kairos-btn flex items-center gap-1 rounded-[4px] border border-transparent px-1.5 py-0.5 text-[10px]"
-                style={{ color: 'var(--text-muted)' }}
-                title={t('train.resetAccount')}
+                onClick={handleResetButtonClick}
+                className="kairos-btn flex items-center gap-1 rounded-[4px] border px-1.5 py-0.5 text-[10px] font-medium"
+                style={{
+                  backgroundColor: confirmReset ? 'var(--candle-bear-soft)' : 'transparent',
+                  borderColor: confirmReset ? 'var(--border-hairline)' : 'transparent',
+                  color: confirmReset ? 'var(--pnl-neg)' : 'var(--text-muted)',
+                }}
+                title={confirmReset ? t('train.resetAccountConfirmTitle') : t('train.resetAccount')}
+                aria-label={confirmReset ? t('train.resetAccountConfirmTitle') : t('train.resetAccount')}
               >
                 <RotateCcw className="h-2.5 w-2.5" />
-                <span>{t('train.resetAccount')}</span>
+                <span>{confirmReset ? t('train.resetAccountConfirm') : t('train.resetAccount')}</span>
               </button>
             </div>
             <div className="flex items-baseline justify-between gap-2">

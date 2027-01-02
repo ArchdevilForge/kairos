@@ -652,6 +652,7 @@ function AppShell() {
     shortcutsOpen: false,
   });
   modalStateRef.current = { paletteOpen, settingsOpen, shortcutsOpen };
+  const settingsRequestCloseRef = useRef<(() => boolean) | null>(null);
 
   useEffect(() => {
     applyDisplayPrefs(loadDisplayPrefs());
@@ -682,6 +683,10 @@ function AppShell() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         e.stopImmediatePropagation();
+        if (m.settingsOpen) {
+          const closed = settingsRequestCloseRef.current ? settingsRequestCloseRef.current() : true;
+          if (!closed) return;
+        }
         setSettingsOpen(false);
         setShortcutsOpen(false);
         setPaletteOpen((prev) => !prev);
@@ -689,12 +694,22 @@ function AppShell() {
       }
 
       if (e.key === 'Escape' && anyModalOpen) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        if (m.paletteOpen) setPaletteOpen(false);
-        else if (m.settingsOpen) setSettingsOpen(false);
-        else if (m.shortcutsOpen) setShortcutsOpen(false);
-        return;
+        if (m.paletteOpen) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setPaletteOpen(false);
+          return;
+        }
+        if (m.settingsOpen) {
+          // Delegated to SettingsModal so dirty-close confirmation can intercept Escape.
+          return;
+        }
+        if (m.shortcutsOpen) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setShortcutsOpen(false);
+          return;
+        }
       }
 
       if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -1059,6 +1074,7 @@ function AppShell() {
           <SettingsModal
             open={settingsOpen}
             onClose={handleCloseSettings}
+            requestCloseRef={settingsRequestCloseRef}
             status={bootstrap.status}
             chimeEnabled={chimeEnabled}
             onToggleChime={handleToggleChime}

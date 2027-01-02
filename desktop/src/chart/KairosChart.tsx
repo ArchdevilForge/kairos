@@ -64,6 +64,7 @@ import {
   type TradeFillItem,
 } from '../types/kairos';
 import { findBarByTime, snapPriceToOhlc } from '../utils/chartMagnet';
+import { CONFIRM_ARM_TIMEOUT_MS, stepTwoStepConfirm } from '../utils/confirmGuards';
 import {
   clearRulerCanvas,
   drawPersistedDrawing,
@@ -806,6 +807,23 @@ const KairosChart = memo(function KairosChart({
   const [selectedDrawingId, setSelectedDrawingId] = useState<number | null>(null);
   const selectedDrawingIdRef = useRef<number | null>(null);
   selectedDrawingIdRef.current = selectedDrawingId;
+  const [confirmEraseDrawings, setConfirmEraseDrawings] = useState(false);
+
+  useEffect(() => {
+    setConfirmEraseDrawings(false);
+  }, [symbol]);
+
+  useEffect(() => {
+    if (drawings.length === 0) {
+      setConfirmEraseDrawings(false);
+    }
+  }, [drawings.length]);
+
+  useEffect(() => {
+    if (!confirmEraseDrawings) return;
+    const timer = window.setTimeout(() => setConfirmEraseDrawings(false), CONFIRM_ARM_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [confirmEraseDrawings]);
 
   const [localDrawMode, setLocalDrawMode] = useState<DrawMode>('none');
   const isControlledDrawMode = drawModeProp !== undefined;
@@ -3469,18 +3487,45 @@ const KairosChart = memo(function KairosChart({
           </div>
 
           {drawings.length > 0 && onEraseDrawings ? (
-            <ToolButton
-              active={false}
-              title={t('chart.clearDrawingsTitle', { count: drawings.length })}
+            <button
+              type="button"
+              title={
+                confirmEraseDrawings
+                  ? t('chart.clearDrawingsConfirmTitle', { count: drawings.length })
+                  : t('chart.clearDrawingsTitle', { count: drawings.length })
+              }
+              aria-label={
+                confirmEraseDrawings
+                  ? t('chart.clearDrawingsConfirmTitle', { count: drawings.length })
+                  : t('chart.clearDrawingsTitle', { count: drawings.length })
+              }
+              onBlur={() => setConfirmEraseDrawings(false)}
               onClick={() => {
+                const { nextArmed, shouldExecute } = stepTwoStepConfirm(confirmEraseDrawings);
+                setConfirmEraseDrawings(nextArmed);
+                if (!shouldExecute) return;
                 clearTransientRuler();
                 setSelectedDrawingId(null);
                 setDrawMode('none');
                 onEraseDrawings();
               }}
+              className={
+                confirmEraseDrawings
+                  ? 'kairos-btn flex items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap'
+                  : 'kairos-btn rounded-[5px] border p-1'
+              }
+              style={{
+                backgroundColor: confirmEraseDrawings ? 'var(--candle-bear-soft)' : 'transparent',
+                borderColor: confirmEraseDrawings ? 'var(--border-hairline)' : 'transparent',
+                color: confirmEraseDrawings ? 'var(--pnl-neg)' : 'var(--text-secondary)',
+              }}
             >
-              <Trash2 className="h-3.5 w-3.5" />
-            </ToolButton>
+              {confirmEraseDrawings ? (
+                t('chart.clearDrawingsConfirm')
+              ) : (
+                <Trash2 className="h-3.5 w-3.5" />
+              )}
+            </button>
           ) : null}
           {onClosePane ? (
             <ToolButton
