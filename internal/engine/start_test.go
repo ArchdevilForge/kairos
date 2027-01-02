@@ -158,7 +158,6 @@ func TestPipeline_DeskHelpers_And_CatchUpAndBackfill(t *testing.T) {
 	cfg.Exchanges.Primary = "mock"
 	cfg.DataManager.Exchanges = []string{"mock"}
 	cfg.Storage.DatabasePath = filepath.Join(tmp, "kairos.db")
-	cfg.Storage.WatchHintsPath = filepath.Join(tmp, "hints.jsonl")
 	cfg.Notice.Enabled = true
 
 	p := NewPipeline(cfg, nil)
@@ -276,7 +275,6 @@ func TestPipeline_DeskHelpers_And_CatchUpAndBackfill(t *testing.T) {
 		Severity:  types.SeverityHigh,
 		Timestamp: float64(now),
 	})
-	p.recordWatchHint("BTC/USDT:USDT", "volume_spike", "mock")
 	if p.isMarketPulseActive() {
 		t.Fatal("expected inactive market pulse with no detector")
 	}

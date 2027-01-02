@@ -52,7 +52,6 @@ func newDeliveryPipeline(t *testing.T, cfg *types.Config) (*Pipeline, *dingTestS
 	}
 	client.SetHTTPClient(ding.srv.Client())
 	p := NewPipeline(cfg, nil)
-	p.hints = nil // avoid writing watch-hints.jsonl into the repo during tests
 	p.SetDingTalk(client)
 	return p, ding
 }
@@ -365,7 +364,6 @@ func (f *fakeAlertChannel) SendText(ctx context.Context, _ string) error {
 
 func TestSendToChannels_ParallelFanOutAndBoundedTimeout(t *testing.T) {
 	p := NewPipeline(&types.Config{}, nil)
-	p.hints = nil
 	tg := &fakeAlertChannel{delay: 150 * time.Millisecond}
 	dt := &fakeAlertChannel{delay: 120 * time.Millisecond}
 	p.tg = tg
@@ -403,7 +401,6 @@ func TestDeliverEvent_ConcurrentWorkersEnforceDedupCooldownAndBudget(t *testing.
 		MarketPulse: types.MarketPulseConfig{MaxAlertsPerDay: 1},
 	}
 	p := NewPipeline(cfg, nil)
-	p.hints = nil
 	p.dedupWindowSeconds = 0 // isolate in-flight symbol cooldown and market budget
 	p.symbolCooldownSeconds = 3600
 
@@ -559,7 +556,6 @@ func TestDeliveryBurst_NoAggregatorStallOrDetectorDrops(t *testing.T) {
 	cfg.Notice.SuppressInsideBox = &suppress
 
 	p := NewPipeline(cfg, nil)
-	p.hints = nil
 	p.dedupWindowSeconds = 0
 	p.symbolCooldownSeconds = 0
 	p.cfg.Exchanges.Primary = "mock"
