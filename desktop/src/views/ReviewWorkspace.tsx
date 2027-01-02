@@ -464,6 +464,7 @@ export function ReviewWorkspace({
   onSelectSymbol,
   onActiveSymbolChange,
   syncingAccount = false,
+  onOpenSettings,
 }: ReviewWorkspaceProps) {
   const { t, locale } = useI18n();
   const { pushToast } = useToast();
@@ -3574,6 +3575,7 @@ export function ReviewWorkspace({
         deliveriesError={deliveriesError}
         deliveriesHidden={deliveriesHidden}
         onRefreshDeliveries={handleRefreshDeliveries}
+        onOpenSettings={onOpenSettings}
         onOpenImport={() => setImportModalOpen(true)}
         onDeleteImportedTrader={handleDeleteImportedTrader}
         isDeliveryCached={isDeliveryCached}

@@ -35,6 +35,7 @@ import {
   type AccountExchange,
 } from '../utils/doctrine';
 import { THEME_OPTIONS, type ThemeId } from '../utils/themes';
+import { detectSystemTimezone } from '../utils/timezone';
 import { SegmentedControl, type SegmentedOption } from './SegmentedControl';
 
 export interface SettingsModalProps {
@@ -70,9 +71,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const initialMarketExchange = resolveMarketExchange(status);
   const initialAccountExchange = resolveAccountExchange(status);
 
+  const defaultTimezone = useMemo(() => detectSystemTimezone(), []);
   const [marketExchange, setMarketExchange] = useState<AccountExchange>(initialMarketExchange);
   const [accountExchange, setAccountExchange] = useState<AccountExchange>(initialAccountExchange);
-  const [timezone, setTimezone] = useState(status.timezone || 'Asia/Shanghai');
+  const [timezone, setTimezone] = useState(() => status.timezone?.trim() || detectSystemTimezone());
   const [proxyUrl, setProxyUrl] = useState(status.proxy_url ?? '');
   const [apiKey, setApiKey] = useState('');
   const [apiSecret, setApiSecret] = useState('');
@@ -121,7 +123,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!open) return;
     setMarketExchange(initialMarketExchange);
     setAccountExchange(initialAccountExchange);
-    setTimezone(status.timezone || 'Asia/Shanghai');
+    setTimezone(status.timezone?.trim() || detectSystemTimezone());
     setProxyUrl(status.proxy_url ?? '');
     setApiKey('');
     setApiSecret('');
@@ -204,7 +206,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
 
     const req: UpdateSettingsRequest = {
-      timezone: timezone.trim() || 'Asia/Shanghai',
+      timezone: timezone.trim() || detectSystemTimezone(),
       proxy_url: proxyUrl.trim(),
       market_exchange: marketExchange,
       account_exchange: accountExchange,
@@ -795,7 +797,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               type="text"
               value={timezone}
               onChange={(e) => setTimezone(e.target.value)}
-              placeholder="Asia/Shanghai"
+              placeholder={defaultTimezone}
               className="w-[210px] rounded-[7px] border px-3 py-1.5 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
               style={{
                 backgroundColor: 'var(--bg-canvas)',

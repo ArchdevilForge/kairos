@@ -1006,6 +1006,8 @@ function AppShell() {
                   onRefreshBootstrap={() => refreshBootstrap()}
                   syncingAccount={syncingAccount}
                   onSyncAccount={handleSyncAccount}
+                  onOpenSettings={handleOpenSettings}
+                  onChangeView={setActiveView}
                 />
               </Suspense>
             </div>
@@ -1020,6 +1022,8 @@ function AppShell() {
                   onDrillDownReview={handleOpenInReview}
                   syncingAccount={syncingAccount}
                   onSyncAccount={handleSyncAccount}
+                  onOpenSettings={handleOpenSettings}
+                  onChangeView={setActiveView}
                 />
               </Suspense>
             </div>

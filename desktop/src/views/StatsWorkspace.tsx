@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowUpRight, RefreshCw } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, GraduationCap, KeyRound, RefreshCw } from 'lucide-react';
 import EquityCurve from '../chart/EquityCurve';
 import { PaginationBar } from '../components/PaginationBar';
 import { StatsSkeleton } from '../components/Skeleton';
@@ -80,10 +80,20 @@ export function StatsWorkspace({
   onDrillDownReview,
   syncingAccount = false,
   onSyncAccount,
+  onOpenSettings,
+  onChangeView,
 }: StatsWorkspaceProps) {
   const { t, locale } = useI18n();
   const activeExchange = resolveAccountExchange(bootstrap.status);
   const exchangeLabel = formatExchangeLabel(activeExchange, locale);
+  const activeAccountEntry = bootstrap.status.accounts?.[activeExchange];
+  const primaryAccountMatches =
+    !bootstrap.status.account.exchange ||
+    bootstrap.status.account.exchange.trim().toLowerCase() === activeExchange;
+  const accountConfigured = Boolean(
+    activeAccountEntry?.configured ??
+      (primaryAccountMatches ? bootstrap.status.account.configured : false),
+  );
   const [stats, setStats] = useState<StatsPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorState, setErrorState] = useState<{ raw: string | null } | null>(null);
@@ -118,11 +128,11 @@ export function StatsWorkspace({
   }, [client]);
 
   const handleSyncAndRefresh = useCallback(async () => {
-    if (bootstrap.status.account.configured && onSyncAccount) {
+    if (accountConfigured && onSyncAccount) {
       await onSyncAccount();
     }
     await fetchStats();
-  }, [bootstrap.status.account.configured, onSyncAccount, fetchStats]);
+  }, [accountConfigured, onSyncAccount, fetchStats]);
 
   const error = errorState
     ? errorState.raw !== null
@@ -321,6 +331,15 @@ export function StatsWorkspace({
   const rBuckets = rDist?.buckets ?? [];
   const closedCount = recon.closed_trades_count ?? rDist.total_trades;
   const openCount = recon.open_positions_count ?? openPositions.length;
+  const hasSyncedActivity =
+    closedCount > 0 ||
+    openCount > 0 ||
+    tradeCount > 0 ||
+    openPosCount > 0 ||
+    bySymbol.length > 0 ||
+    rBuckets.length > 0 ||
+    (stats.equity_curve?.length ?? 0) > 0;
+  const isUnconfiguredEmpty = !accountConfigured && !hasSyncedActivity;
   const winCount = recon.win_count ?? Math.round(rDist.win_rate * closedCount);
   const lossCount = recon.loss_count ?? Math.max(0, closedCount - winCount);
   const equityVal =
@@ -426,128 +445,159 @@ export function StatsWorkspace({
           className="grid grid-cols-1 border-y min-[480px]:grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-[var(--border-hairline)]"
           style={{ borderColor: 'var(--border-hairline)' }}
         >
-          <MetricCard
-            label={t('stats.metric.netPnl')}
-            value={fmtUsd(recon.net_pnl_usd, true)}
-            sub={t('stats.metric.netPnlSub', {
-              gross: fmtUsd(recon.realized_pnl_usd, true),
-              fee: fmtUsd(recon.fee_usd === 0 ? 0 : -recon.fee_usd, true),
-              funding: fmtUsd(recon.funding_usd, true),
-            })}
-            tone={recon.net_pnl_usd >= 0 ? 'pos' : 'neg'}
-          />
-          <MetricCard
-            label={t('stats.metric.accountEquity', { exchange: exchangeLabel })}
-            value={fmtUsd(equityVal)}
-            sub={t('stats.metric.accountEquitySub', {
-              avail: fmtUsd(recon.available_balance_usd ?? recon.wallet_balance_usd),
-              im: fmtUsd(recon.initial_margin_usd ?? 0),
-              upl: fmtUsd(recon.unrealized_pnl_usd, true),
-            })}
-            tone="neutral"
-          />
-          <MetricCard
-            label={t('stats.metric.winRate')}
-            value={closedCount > 0 ? fmtRatioPct(rDist.win_rate) : '—'}
-            secondaryValue={closedCount > 0 ? `PF ${pfDisplay}` : undefined}
-            secondaryTone="muted"
-            sub={t('stats.metric.winRateSub', {
-              wins: winCount,
-              losses: lossCount,
-              closed: closedCount,
-              lev: fmtLev(recon.avg_leverage),
-            })}
-            tone={
-              closedCount === 0
-                ? 'neutral'
-                : rDist.win_rate >= 0.5 || recon.net_pnl_usd >= 0
-                  ? 'pos'
-                  : 'neg'
-            }
-          />
-          <MetricCard
-            label={t('stats.metric.openRisk')}
-            value={
-              openCount > 0
-                ? String(openCount)
-                : `${compliance.compliance_score.toFixed(0)}%`
-            }
-            secondaryValue={
-              openCount > 0 ? fmtUsd(recon.unrealized_pnl_usd, true) : undefined
-            }
-            secondaryTone={
-              openCount > 0
-                ? recon.unrealized_pnl_usd >= 0
-                  ? 'pos'
-                  : 'neg'
-                : undefined
-            }
-            capacityMeter={
-              <div
-                className="mt-2 flex items-center gap-2"
-                aria-label={t('stats.positions.trancheTag', {
-                  used: formatTrancheCount(statsTrancheUsage.usedTranches),
+          {isUnconfiguredEmpty ? (
+            <>
+              <MetricCard
+                label={t('stats.metric.netPnl')}
+                value="—"
+                sub={t('stats.unconfigured.netPnlSub', { exchange: exchangeLabel })}
+                tone="muted"
+              />
+              <MetricCard
+                label={t('stats.metric.accountEquity', { exchange: exchangeLabel })}
+                value="—"
+                sub={t('stats.unconfigured.equitySub')}
+                tone="muted"
+              />
+              <MetricCard
+                label={t('stats.metric.winRate')}
+                value="—"
+                sub={t('stats.unconfigured.winRateSub')}
+                tone="muted"
+              />
+              <MetricCard
+                label={t('stats.metric.openRisk')}
+                value="—"
+                sub={t('stats.unconfigured.openRiskSub')}
+                tone="muted"
+              />
+            </>
+          ) : (
+            <>
+              <MetricCard
+                label={t('stats.metric.netPnl')}
+                value={fmtUsd(recon.net_pnl_usd, true)}
+                sub={t('stats.metric.netPnlSub', {
+                  gross: fmtUsd(recon.realized_pnl_usd, true),
+                  fee: fmtUsd(recon.fee_usd === 0 ? 0 : -recon.fee_usd, true),
+                  funding: fmtUsd(recon.funding_usd, true),
                 })}
-              >
-                <div className="grid flex-1 grid-cols-3 gap-1.5" aria-hidden="true">
-                  {[0, 1, 2].map((idx) => {
-                    const fill = Math.max(
-                      0,
-                      Math.min(1, statsTrancheUsage.usedTranches - idx),
-                    );
-                    return (
-                      <div
-                        key={idx}
-                        className="h-1.5 overflow-hidden rounded-full border"
-                        style={{
-                          backgroundColor: 'var(--bg-elevated)',
-                          borderColor:
-                            fill > 0 ? 'var(--accent-brand)' : 'var(--border-hairline)',
-                        }}
-                      >
-                        {fill > 0 ? (
+                tone={recon.net_pnl_usd >= 0 ? 'pos' : 'neg'}
+              />
+              <MetricCard
+                label={t('stats.metric.accountEquity', { exchange: exchangeLabel })}
+                value={fmtUsd(equityVal)}
+                sub={t('stats.metric.accountEquitySub', {
+                  avail: fmtUsd(recon.available_balance_usd ?? recon.wallet_balance_usd),
+                  im: fmtUsd(recon.initial_margin_usd ?? 0),
+                  upl: fmtUsd(recon.unrealized_pnl_usd, true),
+                })}
+                tone="neutral"
+              />
+              <MetricCard
+                label={t('stats.metric.winRate')}
+                value={closedCount > 0 ? fmtRatioPct(rDist.win_rate) : '—'}
+                secondaryValue={closedCount > 0 ? `PF ${pfDisplay}` : undefined}
+                secondaryTone="muted"
+                sub={t('stats.metric.winRateSub', {
+                  wins: winCount,
+                  losses: lossCount,
+                  closed: closedCount,
+                  lev: fmtLev(recon.avg_leverage),
+                })}
+                tone={
+                  closedCount === 0
+                    ? 'neutral'
+                    : rDist.win_rate >= 0.5 || recon.net_pnl_usd >= 0
+                      ? 'pos'
+                      : 'neg'
+                }
+              />
+              <MetricCard
+                label={t('stats.metric.openRisk')}
+                value={
+                  openCount > 0
+                    ? String(openCount)
+                    : `${compliance.compliance_score.toFixed(0)}%`
+                }
+                secondaryValue={
+                  openCount > 0 ? fmtUsd(recon.unrealized_pnl_usd, true) : undefined
+                }
+                secondaryTone={
+                  openCount > 0
+                    ? recon.unrealized_pnl_usd >= 0
+                      ? 'pos'
+                      : 'neg'
+                    : undefined
+                }
+                capacityMeter={
+                  <div
+                    className="mt-2 flex items-center gap-2"
+                    aria-label={t('stats.positions.trancheTag', {
+                      used: formatTrancheCount(statsTrancheUsage.usedTranches),
+                    })}
+                  >
+                    <div className="grid flex-1 grid-cols-3 gap-1.5" aria-hidden="true">
+                      {[0, 1, 2].map((idx) => {
+                        const fill = Math.max(
+                          0,
+                          Math.min(1, statsTrancheUsage.usedTranches - idx),
+                        );
+                        return (
                           <div
-                            className="h-full rounded-full transition-[width] duration-300"
+                            key={idx}
+                            className="h-1.5 overflow-hidden rounded-full border"
                             style={{
-                              width: `${Math.round(fill * 100)}%`,
-                              backgroundColor: 'var(--accent-brand)',
+                              backgroundColor: 'var(--bg-elevated)',
+                              borderColor:
+                                fill > 0 ? 'var(--accent-brand)' : 'var(--border-hairline)',
                             }}
-                          />
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-                <span
-                  className="shrink-0 whitespace-nowrap font-mono text-[10.5px] font-medium tabular-nums"
-                  style={{
-                    color:
-                      statsTrancheUsage.usedTranches > 0
-                        ? 'var(--accent-brand-text)'
-                        : 'var(--text-muted)',
-                  }}
-                >
-                  {formatTrancheCount(statsTrancheUsage.usedTranches)}/3
-                </span>
-              </div>
-            }
-            sub={
-              trancheSummaryText ||
-              t('stats.metric.openRiskSub', {
-                bankroll: fmtUsd(recon.trading_bankroll_usd),
-                upl: fmtUsd(recon.unrealized_pnl_usd, true),
-                compliance: `${compliance.compliance_score.toFixed(0)}%`,
-              })
-            }
-            subItems={trancheSubItems ?? undefined}
-            tone={
-              openCount > 0
-                ? 'neutral'
-                : compliance.compliance_score >= 80
-                  ? 'pos'
-                  : 'warn'
-            }
-          />
+                          >
+                            {fill > 0 ? (
+                              <div
+                                className="h-full rounded-full transition-[width] duration-300"
+                                style={{
+                                  width: `${Math.round(fill * 100)}%`,
+                                  backgroundColor: 'var(--accent-brand)',
+                                }}
+                              />
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <span
+                      className="shrink-0 whitespace-nowrap font-mono text-[10.5px] font-medium tabular-nums"
+                      style={{
+                        color:
+                          statsTrancheUsage.usedTranches > 0
+                            ? 'var(--accent-brand-text)'
+                            : 'var(--text-muted)',
+                      }}
+                    >
+                      {formatTrancheCount(statsTrancheUsage.usedTranches)}/3
+                    </span>
+                  </div>
+                }
+                sub={
+                  trancheSummaryText ||
+                  t('stats.metric.openRiskSub', {
+                    bankroll: fmtUsd(recon.trading_bankroll_usd),
+                    upl: fmtUsd(recon.unrealized_pnl_usd, true),
+                    compliance: `${compliance.compliance_score.toFixed(0)}%`,
+                  })
+                }
+                subItems={trancheSubItems ?? undefined}
+                tone={
+                  openCount > 0
+                    ? 'neutral'
+                    : compliance.compliance_score >= 80
+                      ? 'pos'
+                      : 'warn'
+                }
+              />
+            </>
+          )}
         </div>
 
         {/* Underline Workspace Tabs (Single-Screen, No Page Scrollbar) */}
@@ -594,12 +644,38 @@ export function StatsWorkspace({
           <EquityCurve
             points={stats.equity_curve ?? []}
             height={openPositions.length > 0 ? 220 : 320}
-            walletSummary={t('stats.walletSummary', {
-              exchange: exchangeLabel,
-              balance: fmtUsd(recon.wallet_balance_usd),
-              equity: fmtUsd(equityVal),
-              unrealized: fmtUsd(recon.unrealized_pnl_usd, true),
-            })}
+            walletSummary={
+              isUnconfiguredEmpty
+                ? undefined
+                : t('stats.walletSummary', {
+                    exchange: exchangeLabel,
+                    balance: fmtUsd(recon.wallet_balance_usd),
+                    equity: fmtUsd(equityVal),
+                    unrealized: fmtUsd(recon.unrealized_pnl_usd, true),
+                  })
+            }
+            emptyContent={
+              <StatsEmptyStateCard
+                title={
+                  isUnconfiguredEmpty
+                    ? t('stats.emptyCard.unconfiguredTitle', { exchange: exchangeLabel })
+                    : t('equity.title')
+                }
+                description={
+                  isUnconfiguredEmpty
+                    ? t('stats.emptyCard.unconfiguredDesc')
+                    : t('equity.emptyHint')
+                }
+                unconfigured={!accountConfigured}
+                onOpenSettings={onOpenSettings}
+                onOpenTrain={onChangeView ? () => onChangeView('train') : undefined}
+                onSyncAccount={() => void handleSyncAndRefresh()}
+                syncing={syncingAccount}
+                connectLabel={t('stats.emptyCard.connectApi')}
+                trainLabel={t('stats.emptyCard.openTrain')}
+                syncLabel={syncingAccount ? t('stats.syncing') : t('stats.refresh')}
+              />
+            }
           />
 
         {/* Live Open Positions */}
@@ -826,12 +902,27 @@ export function StatsWorkspace({
             </h2>
 
             {bySymbol.length === 0 ? (
-              <div
-                className="py-12 text-center text-xs"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                {t('stats.bySymbol.empty')}
-              </div>
+              <StatsEmptyStateCard
+                title={
+                  !accountConfigured
+                    ? t('stats.emptyCard.unconfiguredTitle', { exchange: exchangeLabel })
+                    : t('stats.bySymbol.title')
+                }
+                description={
+                  !accountConfigured
+                    ? t('stats.emptyCard.unconfiguredDesc')
+                    : t('stats.bySymbol.empty')
+                }
+                unconfigured={!accountConfigured}
+                onOpenSettings={onOpenSettings}
+                onOpenTrain={onChangeView ? () => onChangeView('train') : undefined}
+                onSyncAccount={() => void handleSyncAndRefresh()}
+                syncing={syncingAccount}
+                connectLabel={t('stats.emptyCard.connectApi')}
+                trainLabel={t('stats.emptyCard.openTrain')}
+                syncLabel={syncingAccount ? t('stats.syncing') : t('stats.refresh')}
+                compact
+              />
             ) : (
               <div className="overflow-x-auto">
                 <div className="min-w-[440px]">
@@ -947,12 +1038,27 @@ export function StatsWorkspace({
             </h2>
 
             {recentRecords.length === 0 ? (
-              <div
-                className="py-12 text-center text-xs"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                {t('stats.recent.empty')}
-              </div>
+              <StatsEmptyStateCard
+                title={
+                  !accountConfigured
+                    ? t('stats.emptyCard.unconfiguredTitle', { exchange: exchangeLabel })
+                    : t('stats.recent.title')
+                }
+                description={
+                  !accountConfigured
+                    ? t('stats.emptyCard.unconfiguredDesc')
+                    : t('stats.recent.empty')
+                }
+                unconfigured={!accountConfigured}
+                onOpenSettings={onOpenSettings}
+                onOpenTrain={onChangeView ? () => onChangeView('train') : undefined}
+                onSyncAccount={() => void handleSyncAndRefresh()}
+                syncing={syncingAccount}
+                connectLabel={t('stats.emptyCard.connectApi')}
+                trainLabel={t('stats.emptyCard.openTrain')}
+                syncLabel={syncingAccount ? t('stats.syncing') : t('stats.refresh')}
+                compact
+              />
             ) : (
               <div className="divide-y divide-[var(--border-hairline)]">
                 {recentRecords.slice((Math.min(Math.max(1, recentPage), Math.max(1, Math.ceil(recentRecords.length / 6))) - 1) * 6, Math.min(Math.max(1, recentPage), Math.max(1, Math.ceil(recentRecords.length / 6))) * 6).map((row) => {
@@ -1061,7 +1167,7 @@ export function StatsWorkspace({
                 className="font-mono text-[11px] tabular-nums"
                 style={{ color: 'var(--text-muted)' }}
               >
-                {t('stats.metric.meanR')}: {fmtR(rDist.mean_r)}
+                {t('stats.metric.meanR')}: {isUnconfiguredEmpty ? '—' : fmtR(rDist.mean_r)}
               </span>
             </div>
             {hoveredBucket && totalBucketTrades > 0 ? (
@@ -1080,12 +1186,26 @@ export function StatsWorkspace({
           </div>
 
           {rBuckets.length === 0 ? (
-            <div
-              className="py-10 text-center text-xs"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              {t('stats.rDist.empty')}
-            </div>
+            <StatsEmptyStateCard
+              title={
+                !accountConfigured
+                  ? t('stats.emptyCard.unconfiguredTitle', { exchange: exchangeLabel })
+                  : t('stats.rDist.title')
+              }
+              description={
+                !accountConfigured
+                  ? t('stats.emptyCard.unconfiguredDesc')
+                  : t('stats.rDist.empty')
+              }
+              unconfigured={!accountConfigured}
+              onOpenSettings={onOpenSettings}
+              onOpenTrain={onChangeView ? () => onChangeView('train') : undefined}
+              onSyncAccount={() => void handleSyncAndRefresh()}
+              syncing={syncingAccount}
+              connectLabel={t('stats.emptyCard.connectApi')}
+              trainLabel={t('stats.emptyCard.openTrain')}
+              syncLabel={syncingAccount ? t('stats.syncing') : t('stats.refresh')}
+            />
           ) : (
             <div className="space-y-2">
               {rBuckets.map((b) => {
@@ -1180,6 +1300,104 @@ function renderSubSegment(part: string) {
   );
 }
 
+function StatsEmptyStateCard({
+  title,
+  description,
+  unconfigured,
+  onOpenSettings,
+  onOpenTrain,
+  onSyncAccount,
+  syncing = false,
+  connectLabel,
+  trainLabel,
+  syncLabel,
+  compact = false,
+}: {
+  title: string;
+  description: string;
+  unconfigured: boolean;
+  onOpenSettings?: () => void;
+  onOpenTrain?: () => void;
+  onSyncAccount?: () => void;
+  syncing?: boolean;
+  connectLabel: string;
+  trainLabel: string;
+  syncLabel: string;
+  compact?: boolean;
+}) {
+  return (
+    <div
+      className={`flex flex-col items-center justify-center rounded-[8px] border border-dashed text-center ${
+        compact ? 'px-4 py-8' : 'px-6 py-10'
+      }`}
+      style={{
+        backgroundColor: 'var(--bg-surface)',
+        borderColor: 'var(--border-hairline)',
+      }}
+    >
+      <div
+        className="text-[13px] font-medium"
+        style={{ color: 'var(--text-primary)' }}
+      >
+        {title}
+      </div>
+      <p
+        className="mt-1.5 max-w-[440px] text-[12px] leading-relaxed"
+        style={{ color: 'var(--text-muted)' }}
+      >
+        {description}
+      </p>
+      <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+        {unconfigured && onOpenSettings ? (
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="kairos-press flex items-center gap-1.5 rounded-[6px] px-3 py-1.5 text-[12px] font-medium hover:brightness-105"
+            style={{
+              backgroundColor: 'var(--accent-brand-solid)',
+              color: 'var(--bg-canvas)',
+            }}
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            <span>{connectLabel}</span>
+          </button>
+        ) : onSyncAccount ? (
+          <button
+            type="button"
+            disabled={syncing}
+            onClick={onSyncAccount}
+            className="kairos-btn flex items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-[12px] font-medium disabled:opacity-60"
+            style={{
+              backgroundColor: 'var(--bg-elevated)',
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${syncing ? 'animate-spin' : ''}`} />
+            <span>{syncLabel}</span>
+          </button>
+        ) : null}
+
+        {onOpenTrain ? (
+          <button
+            type="button"
+            onClick={onOpenTrain}
+            className="kairos-btn flex items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-[12px] font-medium hover:bg-[var(--bg-hover)]"
+            style={{
+              backgroundColor: 'transparent',
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <GraduationCap className="h-3.5 w-3.5" />
+            <span>{trainLabel}</span>
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 function MetricCard({
   label,
   value,
@@ -1197,7 +1415,7 @@ function MetricCard({
   sub: string;
   subItems?: string[];
   capacityMeter?: React.ReactNode;
-  tone: 'pos' | 'neg' | 'warn' | 'neutral';
+  tone: 'pos' | 'neg' | 'warn' | 'neutral' | 'muted';
 }) {
   const valueColor =
     tone === 'pos'
@@ -1206,7 +1424,9 @@ function MetricCard({
         ? 'var(--pnl-neg)'
         : tone === 'warn'
           ? 'var(--state-warn)'
-          : 'var(--text-primary)';
+          : tone === 'muted'
+            ? 'var(--text-muted)'
+            : 'var(--text-primary)';
 
   const secondaryColor =
     secondaryTone === 'pos'

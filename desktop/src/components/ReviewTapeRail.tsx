@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   History,
+  KeyRound,
   Loader2,
   Pin,
   RefreshCw,
@@ -10,6 +11,7 @@ import {
   Search,
   Trash2,
   Upload,
+  Users,
 } from 'lucide-react';
 import { ModalShell } from './ModalShell';
 import { ListRowSkeleton } from './Skeleton';
@@ -205,6 +207,7 @@ export interface ReviewTapeRailProps {
   deliveriesError: string | null;
   deliveriesHidden: boolean;
   onRefreshDeliveries: () => void;
+  onOpenSettings?: () => void;
   onOpenImport?: () => void;
   onDeleteImportedTrader?: (trader: TraderProfile) => void;
   isDeliveryCached: (delivery: TraderDelivery) => boolean;
@@ -239,6 +242,7 @@ export function ReviewTapeRail({
   deliveriesError,
   deliveriesHidden,
   onRefreshDeliveries,
+  onOpenSettings,
   onOpenImport,
   onDeleteImportedTrader,
   isDeliveryCached,
@@ -507,11 +511,72 @@ export function ReviewTapeRail({
 
           <div className="min-h-0 flex-1 divide-y overflow-y-auto" style={{ borderColor: 'var(--border-hairline)' }}>
             {mySubjects.length === 0 ? (
-              <div
-                className="px-3 py-10 text-center text-[11px]"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                {t('review.selector.emptyFiltered')}
+              <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
+                <div
+                  className="text-[12.5px] font-medium"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  {t('review.mineEmpty.title')}
+                </div>
+                <p
+                  className="mt-1.5 max-w-[300px] text-[11.5px] leading-relaxed"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  {t('review.mineEmpty.desc')}
+                </p>
+                <div className="mt-4 flex w-full max-w-[260px] flex-col gap-2">
+                  {onOpenSettings ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onCollapse();
+                        onOpenSettings();
+                      }}
+                      className="kairos-press flex w-full items-center justify-center gap-1.5 rounded-[6px] px-3 py-1.5 text-[12px] font-medium hover:brightness-105"
+                      style={{
+                        backgroundColor: 'var(--accent-brand-solid)',
+                        color: 'var(--bg-canvas)',
+                      }}
+                    >
+                      <KeyRound className="h-3.5 w-3.5" />
+                      <span>{t('review.mineEmpty.connectApi')}</span>
+                    </button>
+                  ) : null}
+                  {onOpenImport ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onCollapse();
+                        onOpenImport();
+                      }}
+                      className="kairos-btn flex w-full items-center justify-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-[12px] font-medium hover:bg-[var(--bg-hover)]"
+                      style={{
+                        backgroundColor: 'var(--bg-elevated)',
+                        borderColor: 'var(--border-hairline)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>{t('review.mineEmpty.importTrades')}</span>
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDropdownOpen(false);
+                      onSourceModeChange('traders');
+                    }}
+                    className="kairos-btn flex w-full items-center justify-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-[12px] font-medium hover:bg-[var(--bg-hover)]"
+                    style={{
+                      backgroundColor: 'transparent',
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <Users className="h-3.5 w-3.5" />
+                    <span>{t('review.mineEmpty.browseTraders')}</span>
+                  </button>
+                </div>
               </div>
             ) : (
               mySubjects.map((subj) => {

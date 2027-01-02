@@ -27,6 +27,7 @@ export interface EquityCurveProps {
   points: EquityPoint[];
   height?: number;
   emptyHint?: string;
+  emptyContent?: React.ReactNode;
   walletSummary?: string;
 }
 
@@ -34,6 +35,7 @@ export default function EquityCurve({
   points,
   height = 240,
   emptyHint,
+  emptyContent,
   walletSummary,
 }: EquityCurveProps) {
   const { t, locale } = useI18n();
@@ -368,17 +370,21 @@ export default function EquityCurve({
             </div>
           ) : null}
         </div>
-        <div
-          className="flex items-center justify-center rounded-[4px] border border-dashed px-4 py-12 text-xs"
-          style={{
-            height,
-            backgroundColor: 'transparent',
-            borderColor: 'var(--border-hairline)',
-            color: 'var(--text-muted)',
-          }}
-        >
-          {resolvedEmptyHint}
-        </div>
+        {emptyContent ? (
+          emptyContent
+        ) : (
+          <div
+            className="flex items-center justify-center rounded-[4px] border border-dashed px-4 py-12 text-xs"
+            style={{
+              height,
+              backgroundColor: 'transparent',
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-muted)',
+            }}
+          >
+            {resolvedEmptyHint}
+          </div>
+        )}
       </section>
     );
   }

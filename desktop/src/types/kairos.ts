@@ -875,6 +875,8 @@ export interface WatchWorkspaceProps {
   onSelectTf: (tf: Timeframe) => void;
 }
 
+export type WorkspaceTab = 'watch' | 'review' | 'stats' | 'train';
+
 export interface ReviewWorkspaceProps {
   client: DeskClient;
   bootstrap: BootstrapPayload;
@@ -888,6 +890,8 @@ export interface ReviewWorkspaceProps {
   onRefreshBootstrap: () => Promise<void>;
   syncingAccount?: boolean;
   onSyncAccount?: () => Promise<AccountSyncResponse | undefined>;
+  onOpenSettings?: () => void;
+  onChangeView?: (view: WorkspaceTab) => void;
 }
 
 export interface StatsWorkspaceProps {
@@ -902,6 +906,8 @@ export interface StatsWorkspaceProps {
   ) => void;
   syncingAccount?: boolean;
   onSyncAccount?: () => Promise<AccountSyncResponse | undefined>;
+  onOpenSettings?: () => void;
+  onChangeView?: (view: WorkspaceTab) => void;
 }
 
 // -----------------------------------------------------------------------------
