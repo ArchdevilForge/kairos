@@ -6,12 +6,14 @@ import {
   EyeOff,
   Plus,
   RefreshCw,
-  Search,
   Users,
   X,
 } from 'lucide-react';
+import { IconButton } from './IconButton';
+import { LabeledField } from './LabeledField';
 import { ModalShell } from './ModalShell';
 import { PaginationBar } from './PaginationBar';
+import { SearchInput } from './SearchInput';
 import { TraderRowSkeleton } from './Skeleton';
 import { useI18n } from '../i18n';
 import type { DeskClient } from '../services/deskClient';
@@ -236,16 +238,16 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
             <span>{enabled ? t('traders.toggleOn') : t('traders.toggleOff')}</span>
           </button>
 
-          <button
-            type="button"
+          <IconButton
             onClick={() => onRefreshRecords(true)}
             disabled={loadingRecords || selected.length === 0}
             className="kairos-btn grid h-7 w-7 place-items-center rounded-[6px] border border-transparent hover:bg-[var(--bg-hover)] disabled:opacity-40"
             style={{ color: 'var(--text-secondary)' }}
-            title={t('traders.loadingRecords')}
+            ariaLabel={t('traders.refreshRecords')}
+            title={t('traders.refreshRecords')}
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loadingRecords ? 'animate-spin' : ''}`} />
-          </button>
+          </IconButton>
         </>
       }
       subHeader={
@@ -354,24 +356,21 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
               })}
             </div>
 
-            <div className="relative min-w-[160px] flex-1">
-              <Search
-                className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2"
-                style={{ color: 'var(--text-muted)' }}
-              />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={t('traders.searchPlaceholder')}
-                className="w-full rounded-[6px] border py-1.5 pr-2.5 pl-8 text-[12px] outline-none focus:border-[var(--accent-brand)]"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-primary)',
-                }}
-              />
-            </div>
+            <SearchInput
+              label={t('traders.searchLabel')}
+              containerClassName="relative min-w-[160px] flex-1"
+              iconClassName="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2"
+              iconStyle={{ color: 'var(--text-muted)' }}
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={t('traders.searchPlaceholder')}
+              inputClassName="w-full rounded-[6px] border py-1.5 pr-2.5 pl-8 text-[12px] outline-none focus:border-[var(--accent-brand)]"
+              inputStyle={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-primary)',
+              }}
+            />
 
             <select
               aria-label="Sort"
@@ -524,7 +523,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
 
           {/* Subtle manual add strip */}
           <div
-            className="flex items-center gap-2 border-t px-5 py-2.5"
+            className="flex items-end gap-2 border-t px-5 py-2.5"
             style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
           >
             <select
@@ -542,13 +541,16 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
               <option value="okx">OKX</option>
               <option value="binance">Binance</option>
             </select>
-            <input
+            <LabeledField
+              label={t('traders.customIdLabel')}
+              containerClassName="min-w-0 flex-1 space-y-1"
+              labelClassName="block text-[10.5px] font-medium"
               type="text"
               value={customId}
               onChange={(e) => setCustomId(e.target.value)}
               placeholder={t('traders.customPlaceholder')}
-              className="min-w-0 flex-1 rounded-[6px] border px-2.5 py-1.5 font-mono text-[11.5px] outline-none focus:border-[var(--accent-brand)]"
-              style={{
+              inputClassName="w-full rounded-[6px] border px-2.5 py-1.5 font-mono text-[11.5px] outline-none focus:border-[var(--accent-brand)]"
+              inputStyle={{
                 backgroundColor: 'var(--bg-surface)',
                 borderColor: 'var(--border-hairline)',
                 color: 'var(--text-primary)',

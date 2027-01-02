@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Bookmark, Plus, Trash2 } from 'lucide-react';
+import { LabeledField } from './LabeledField';
 import { ModalShell } from './ModalShell';
 import { useI18n } from '../i18n';
 import type { TrainEventTone, TrainKeyEvent } from '../utils/trainEvents';
@@ -166,40 +167,44 @@ export const KeyEventsPopover: React.FC<KeyEventsPopoverProps> = ({
             <option value="bull">{t('train.eventsToneBull')}</option>
           </select>
         </div>
-        <div className="flex items-center gap-1.5">
-          <input
-            type="text"
-            value={newTitle}
-            onChange={(e) => setNewTitle(e.target.value)}
-            placeholder={t('train.eventsTitlePlaceholder')}
-            className="min-w-0 flex-1 rounded border px-2 py-1 text-[11px]"
-            style={{
-              backgroundColor: 'var(--bg-surface)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-primary)',
-            }}
-          />
-          <button
-            type="button"
-            disabled={!newTitle.trim()}
-            onClick={submitEvent}
-            className="kairos-press flex shrink-0 items-center gap-1 rounded px-2.5 py-1 text-[10px] font-semibold disabled:opacity-45"
-            style={{
-              backgroundColor: 'var(--accent-brand)',
-              color: 'var(--bg-canvas)',
-            }}
-          >
-            <Plus className="h-3 w-3" />
-            <span>{t('train.eventsAddBtn')}</span>
-          </button>
-        </div>
-        <input
+        <LabeledField
+          label={t('train.eventsTitleLabel')}
+          labelClassName="block text-[10px] font-medium"
+          type="text"
+          value={newTitle}
+          onChange={(e) => setNewTitle(e.target.value)}
+          placeholder={t('train.eventsTitlePlaceholder')}
+          inputClassName="min-w-0 flex-1 rounded border px-2 py-1 text-[11px]"
+          inputStyle={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--border-hairline)',
+            color: 'var(--text-primary)',
+          }}
+          action={
+            <button
+              type="button"
+              disabled={!newTitle.trim()}
+              onClick={submitEvent}
+              className="kairos-press flex shrink-0 items-center gap-1 rounded px-2.5 py-1 text-[10px] font-semibold disabled:opacity-45"
+              style={{
+                backgroundColor: 'var(--accent-brand)',
+                color: 'var(--bg-canvas)',
+              }}
+            >
+              <Plus className="h-3 w-3" aria-hidden="true" />
+              <span>{t('train.eventsAddBtn')}</span>
+            </button>
+          }
+        />
+        <LabeledField
+          label={t('train.eventsNoteLabel')}
+          labelClassName="block text-[10px] font-medium"
           type="text"
           value={newNote}
           onChange={(e) => setNewNote(e.target.value)}
           placeholder={t('train.eventsNotePlaceholder')}
-          className="w-full rounded border px-2 py-1 text-[10px]"
-          style={{
+          inputClassName="w-full rounded border px-2 py-1 text-[10px]"
+          inputStyle={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-hairline)',
             color: 'var(--text-secondary)',

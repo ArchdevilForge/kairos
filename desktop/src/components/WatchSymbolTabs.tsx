@@ -9,7 +9,6 @@ import {
   PinOff,
   Plus,
   RotateCcw,
-  Search,
   Star,
   X,
 } from 'lucide-react';
@@ -17,6 +16,7 @@ import { useI18n } from '../i18n';
 import type { SymbolCatalogItem } from '../types/kairos';
 import { normalizeSymbolKey, sameSymbol } from '../utils/doctrine';
 import { fmtPrice } from '../utils/format';
+import { SearchInput } from './SearchInput';
 
 export interface SymbolLeaderBadge {
   tier: 'true_leader' | 'emerging' | 'follower';
@@ -583,34 +583,32 @@ export function WatchSymbolTabs({
               className="kairos-floating kairos-animate-popover fixed z-[80] w-[304px] overflow-hidden rounded-[10px]"
               style={{ top: pickerPos.top, left: pickerPos.left }}
             >
-              <div
-                className="flex items-center gap-2 border-b px-3 py-2"
-                style={{ borderColor: 'var(--border-hairline)' }}
-              >
-                <Search className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
-                <input
-                  ref={inputRef}
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'ArrowDown') {
-                      e.preventDefault();
-                      setHighlightIdx((i) => Math.min(candidates.length - 1, i + 1));
-                    } else if (e.key === 'ArrowUp') {
-                      e.preventDefault();
-                      setHighlightIdx((i) => Math.max(0, i - 1));
-                    } else if (e.key === 'Enter' && candidates[highlightIdx]) {
-                      e.preventDefault();
-                      onAddTab(candidates[highlightIdx]);
-                      setPickerOpen(false);
-                    }
-                  }}
-                  placeholder={t('watch.tabs.searchPlaceholder')}
-                  className="w-full bg-transparent font-mono text-[12px] outline-none"
-                  style={{ color: 'var(--text-primary)' }}
-                />
-              </div>
+              <SearchInput
+                ref={inputRef}
+                label={t('watch.tabs.searchLabel')}
+                containerClassName="flex items-center gap-2 border-b px-3 py-2"
+                containerStyle={{ borderColor: 'var(--border-hairline)' }}
+                iconClassName="h-3.5 w-3.5 shrink-0"
+                iconStyle={{ color: 'var(--text-muted)' }}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setHighlightIdx((i) => Math.min(candidates.length - 1, i + 1));
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setHighlightIdx((i) => Math.max(0, i - 1));
+                  } else if (e.key === 'Enter' && candidates[highlightIdx]) {
+                    e.preventDefault();
+                    onAddTab(candidates[highlightIdx]);
+                    setPickerOpen(false);
+                  }
+                }}
+                placeholder={t('watch.tabs.searchPlaceholder')}
+                inputClassName="w-full bg-transparent font-mono text-[12px] outline-none"
+                inputStyle={{ color: 'var(--text-primary)' }}
+              />
 
               {recentlyClosed.length > 0 && onReopenClosed && !query.trim() ? (
                 <div

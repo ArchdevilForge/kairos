@@ -295,6 +295,7 @@ export function ReviewCampaignModal({
                       const cycleLabel = b.cycle
                         ? `${t(`review.cycle.${b.cycle.regime}` as Parameters<typeof t>[0])}·${t(`review.cycle.${b.cycle.sentiment}` as Parameters<typeof t>[0])}`
                         : '';
+                      const summaryLabel = `${b.label} · ${b.tradeCount}${t('review.camp.tradesUnit')} · ${shortPair(b.topSymbol)} · ${fmtUsd(b.netPnl, true)}${cycleLabel ? ` · ${cycleLabel}` : ''}`;
                       return (
                         <button
                           key={b.key}
@@ -303,11 +304,13 @@ export function ReviewCampaignModal({
                             onJumpDensity(b, false);
                             onClose();
                           }}
-                          title={`${b.label} · ${b.tradeCount}${t('review.camp.tradesUnit')} · ${shortPair(b.topSymbol)} · ${fmtUsd(b.netPnl, true)}${cycleLabel ? ` · ${cycleLabel}` : ''}`}
+                          aria-label={summaryLabel}
+                          title={summaryLabel}
                           className="h-full min-w-[4px] flex-1 flex items-end transition-opacity hover:opacity-100"
                           style={{ opacity: b.tradeCount >= maxWeeklyCount * 0.5 ? 1 : 0.72 }}
                         >
                           <span
+                            aria-hidden="true"
                             className="w-full rounded-t-[2px]"
                             style={{ height: `${pct}%`, backgroundColor: c.bar }}
                           />

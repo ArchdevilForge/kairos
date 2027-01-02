@@ -3,7 +3,9 @@ export const shellZh = {
   'app.loading': '正在连接 Kairos 守护进程…',
   'app.daemonUnavailable': 'Kairos 守护进程不可用',
   'app.daemonUnavailableDesc': '无法从 kairosd 获取初始状态。',
+  'app.daemonUrlLabel': '守护进程地址',
   'app.daemonUrlPlaceholder': '守护进程地址（Vite 代理下可留空，如 http://127.0.0.1:9530）',
+  'app.tokenLabel': '认证令牌 (Bearer Token)',
   'app.tokenPlaceholder': '来自 KAIROSD_DESK_READY 的 Bearer Token',
   'app.connectRetry': '连接并重试',
   'app.daemonWarning': '守护进程告警：{message}',
@@ -100,6 +102,11 @@ export const shellZh = {
   'settings.section.network': '网络与代理',
   'settings.showSecretAria': '显示密钥',
   'settings.hideSecretAria': '隐藏密钥',
+  'settings.showChartGridLabel': '显示图表网格线',
+  'settings.reduceMotionLabel': '精简界面动效',
+  'settings.apiKeyLabel': 'API Key',
+  'settings.apiSecretLabel': 'API Secret',
+  'settings.apiPassphraseLabel': 'OKX Passphrase',
 
   // SettingsModal
   'settings.title': '设置',
@@ -141,6 +148,7 @@ export const shellZh = {
 
   // CommandPalette
   'palette.ariaLabel': '快捷指令面板',
+  'palette.searchLabel': '搜索标的、候选票或指令',
   'palette.searchPlaceholder': '搜索标的（如 BTC、NVDA、NVIDIA、美股）、候选票或指令…',
   'palette.empty': '没有匹配的标的、候选票或指令。',
   'palette.group.views': '视图',
@@ -203,10 +211,13 @@ export const shellZh = {
   'traders.sortPnl': '按 30D 收益',
   'traders.sortWin': '按胜率',
   'traders.sortAum': '按管理资金',
+  'traders.searchLabel': '搜索交易员',
   'traders.searchPlaceholder': '搜索交易员昵称或钱包地址（含币安 / OKX / Hyperliquid）…',
+  'traders.customIdLabel': '交易员地址 / ID',
   'traders.customPlaceholder': '手动添加：Hyperliquid 0x地址 / OKX uniqueCode / 币安 portfolioId',
   'traders.customAdd': '添加',
   'traders.loadingRecords': '正在同步实盘交割单…',
+  'traders.refreshRecords': '刷新实盘交割单',
   'traders.emptyBoard': '未找到匹配的公开交易员，可切换交易所或粘贴地址添加',
   'traders.emptySelected': '默认叠加榜单前 {count} 位交易员；可勾选或手动添加，也可清空后重选',
   'traders.selectAll': '全选',
@@ -229,7 +240,9 @@ export const shellEn: Record<keyof typeof shellZh, string> = {
   'app.loading': 'Connecting to Kairos daemon...',
   'app.daemonUnavailable': 'Kairos Daemon Unavailable',
   'app.daemonUnavailableDesc': 'Unable to fetch initial state from kairosd.',
+  'app.daemonUrlLabel': 'Daemon API URL',
   'app.daemonUrlPlaceholder': 'Daemon URL (optional in Vite proxy, e.g. http://127.0.0.1:9530)',
+  'app.tokenLabel': 'Auth Token (Bearer)',
   'app.tokenPlaceholder': 'Bearer token from KAIROSD_DESK_READY',
   'app.connectRetry': 'Connect & Retry',
   'app.daemonWarning': 'Daemon warning: {message}',
@@ -326,6 +339,11 @@ export const shellEn: Record<keyof typeof shellZh, string> = {
   'settings.section.network': 'Network Proxy',
   'settings.showSecretAria': 'Show secret',
   'settings.hideSecretAria': 'Hide secret',
+  'settings.showChartGridLabel': 'Show Chart Grid',
+  'settings.reduceMotionLabel': 'Reduce Motion',
+  'settings.apiKeyLabel': 'API Key',
+  'settings.apiSecretLabel': 'API Secret',
+  'settings.apiPassphraseLabel': 'OKX Passphrase',
 
   // SettingsModal
   'settings.title': 'Settings',
@@ -367,6 +385,7 @@ export const shellEn: Record<keyof typeof shellZh, string> = {
 
   // CommandPalette
   'palette.ariaLabel': 'Command Palette',
+  'palette.searchLabel': 'Search symbols, tickets, or commands',
   'palette.searchPlaceholder': 'Search symbol (e.g. BTC, NVDA, NVIDIA, Stock), ticket, or command...',
   'palette.empty': 'No matching symbols, tickets, or commands.',
   'palette.group.views': 'Views',
@@ -429,10 +448,13 @@ export const shellEn: Record<keyof typeof shellZh, string> = {
   'traders.sortPnl': '30D PnL',
   'traders.sortWin': 'Win Rate',
   'traders.sortAum': 'AUM',
+  'traders.searchLabel': 'Search traders',
   'traders.searchPlaceholder': 'Search trader nickname or 0x address across Binance / OKX / HL…',
+  'traders.customIdLabel': 'Trader ID / Address',
   'traders.customPlaceholder': 'Add by Hyperliquid 0x address / OKX uniqueCode / Binance portfolioId',
   'traders.customAdd': 'Add',
   'traders.loadingRecords': 'Syncing public delivery orders…',
+  'traders.refreshRecords': 'Refresh trader records',
   'traders.emptyBoard': 'No matching public traders found; switch exchange or paste an ID/address',
   'traders.emptySelected':
     'The top {count} leaderboard traders are overlaid by default; pick rows or add an ID, or clear and re-select',

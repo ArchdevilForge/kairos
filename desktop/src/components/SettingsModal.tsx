@@ -35,7 +35,10 @@ import {
   type AccountExchange,
 } from '../utils/doctrine';
 import { THEME_OPTIONS, type ThemeId } from '../utils/themes';
+import { IconButton } from './IconButton';
+import { LabeledField } from './LabeledField';
 import { SegmentedControl, type SegmentedOption } from './SegmentedControl';
+import { SwitchRow } from './SwitchRow';
 
 export interface SettingsModalProps {
   open: boolean;
@@ -523,61 +526,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          <div
-            className="flex flex-wrap items-center justify-between gap-4 border-b py-4"
-            style={{ borderColor: 'var(--border-hairline)' }}
-          >
-            <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
-              {locale === 'zh' ? '显示图表网格线' : 'Show Chart Grid'}
-            </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={displayPrefs.showChartGrid}
-              onClick={() => updateDisplayPrefs({ showChartGrid: !displayPrefs.showChartGrid })}
-              className="relative inline-flex h-[20px] w-[36px] shrink-0 items-center rounded-full border transition-colors duration-200"
-              style={{
-                backgroundColor: displayPrefs.showChartGrid ? 'var(--accent-brand)' : 'var(--bg-elevated)',
-                borderColor: displayPrefs.showChartGrid ? 'var(--accent-brand)' : 'var(--border-strong)',
-              }}
-            >
-              <span
-                className="inline-block h-[16px] w-[16px] rounded-full transition-transform duration-200"
-                style={{
-                  backgroundColor: displayPrefs.showChartGrid ? 'var(--bg-canvas)' : 'var(--text-primary)',
-                  transform: displayPrefs.showChartGrid ? 'translateX(17px)' : 'translateX(1px)',
-                }}
-              />
-            </button>
-          </div>
+          <SwitchRow
+            label={t('settings.showChartGridLabel')}
+            checked={displayPrefs.showChartGrid}
+            onToggle={() => updateDisplayPrefs({ showChartGrid: !displayPrefs.showChartGrid })}
+          />
 
-          <div
-            className="flex flex-wrap items-center justify-between gap-4 border-b py-4"
-            style={{ borderColor: 'var(--border-hairline)' }}
-          >
-            <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
-              {locale === 'zh' ? '精简界面动效' : 'Reduce Motion'}
-            </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={displayPrefs.reducedMotion}
-              onClick={() => updateDisplayPrefs({ reducedMotion: !displayPrefs.reducedMotion })}
-              className="relative inline-flex h-[20px] w-[36px] shrink-0 items-center rounded-full border transition-colors duration-200"
-              style={{
-                backgroundColor: displayPrefs.reducedMotion ? 'var(--accent-brand)' : 'var(--bg-elevated)',
-                borderColor: displayPrefs.reducedMotion ? 'var(--accent-brand)' : 'var(--border-strong)',
-              }}
-            >
-              <span
-                className="inline-block h-[16px] w-[16px] rounded-full transition-transform duration-200"
-                style={{
-                  backgroundColor: displayPrefs.reducedMotion ? 'var(--bg-canvas)' : 'var(--text-primary)',
-                  transform: displayPrefs.reducedMotion ? 'translateX(17px)' : 'translateX(1px)',
-                }}
-              />
-            </button>
-          </div>
+          <SwitchRow
+            label={t('settings.reduceMotionLabel')}
+            checked={displayPrefs.reducedMotion}
+            onToggle={() => updateDisplayPrefs({ reducedMotion: !displayPrefs.reducedMotion })}
+          />
 
           <div className="flex items-center justify-between pt-4">
             <span className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
@@ -659,7 +618,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </span>
             </div>
 
-            <input
+            <LabeledField
+              label={t('settings.apiKeyLabel')}
               type="text"
               value={apiKey}
               onChange={(e) => handleApiKeyChange(e.target.value)}
@@ -669,49 +629,50 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   : t('settings.apiKeyPlaceholder', { envPrefix })
               }
               autoComplete="off"
-              className="tabular-nums w-full rounded-[7px] border px-3 py-2 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
-              style={{
+              inputClassName="tabular-nums w-full rounded-[7px] border px-3 py-2 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+              inputStyle={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
                 color: 'var(--text-primary)',
               }}
             />
 
-            <div className="relative">
-              <input
-                type={showSecret ? 'text' : 'password'}
-                value={apiSecret}
-                onChange={(e) => {
-                  setErrorMsg(null);
-                  setSuccessMsg(null);
-                  setApiSecret(e.target.value);
-                }}
-                placeholder={t('settings.apiSecretPlaceholder', { envPrefix })}
-                autoComplete="new-password"
-                className="tabular-nums w-full rounded-[7px] border py-2 pr-9 pl-3 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-primary)',
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => setShowSecret((v) => !v)}
-                className="kairos-press absolute top-1/2 right-2 -translate-y-1/2 rounded p-1 hover:bg-[var(--bg-hover)]"
-                style={{ color: 'var(--text-muted)' }}
-                aria-label={
-                  showSecret
-                    ? t('settings.hideSecretAria')
-                    : t('settings.showSecretAria')
-                }
-              >
-                {showSecret ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-              </button>
-            </div>
+            <LabeledField
+              label={t('settings.apiSecretLabel')}
+              type={showSecret ? 'text' : 'password'}
+              value={apiSecret}
+              onChange={(e) => {
+                setErrorMsg(null);
+                setSuccessMsg(null);
+                setApiSecret(e.target.value);
+              }}
+              placeholder={t('settings.apiSecretPlaceholder', { envPrefix })}
+              autoComplete="new-password"
+              inputClassName="tabular-nums w-full rounded-[7px] border py-2 pr-9 pl-3 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+              inputStyle={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-primary)',
+              }}
+              endAdornment={
+                <IconButton
+                  onClick={() => setShowSecret((v) => !v)}
+                  className="kairos-press absolute top-1/2 right-2 -translate-y-1/2 rounded p-1 hover:bg-[var(--bg-hover)]"
+                  style={{ color: 'var(--text-muted)' }}
+                  ariaLabel={
+                    showSecret
+                      ? t('settings.hideSecretAria')
+                      : t('settings.showSecretAria')
+                  }
+                >
+                  {showSecret ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                </IconButton>
+              }
+            />
 
             {accountExchange === 'okx' ? (
-              <input
+              <LabeledField
+                label={t('settings.apiPassphraseLabel')}
                 type={showSecret ? 'text' : 'password'}
                 value={apiPassphrase}
                 onChange={(e) => {
@@ -721,8 +682,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }}
                 placeholder={t('settings.apiPassphrasePlaceholder')}
                 autoComplete="new-password"
-                className="tabular-nums w-full rounded-[7px] border px-3 py-2 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
-                style={{
+                inputClassName="tabular-nums w-full rounded-[7px] border px-3 py-2 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+                inputStyle={{
                   backgroundColor: 'var(--bg-canvas)',
                   borderColor: 'var(--border-hairline)',
                   color: 'var(--text-primary)',
@@ -786,58 +747,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             />
           </div>
 
-          <div
-            className="flex flex-wrap items-center justify-between gap-4 border-b py-4"
-            style={{ borderColor: 'var(--border-hairline)' }}
-          >
-            <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
-              {t('settings.timezoneLabel')}
-            </div>
-            <input
-              type="text"
-              value={timezone}
-              onChange={(e) => setTimezone(e.target.value)}
-              placeholder="Asia/Shanghai"
-              className="w-[210px] rounded-[7px] border px-3 py-1.5 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
-              style={{
-                backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--text-primary)',
-              }}
-            />
-          </div>
+          <LabeledField
+            layout="row"
+            label={t('settings.timezoneLabel')}
+            containerClassName="flex flex-wrap items-center justify-between gap-4 border-b py-4"
+            containerStyle={{ borderColor: 'var(--border-hairline)' }}
+            type="text"
+            value={timezone}
+            onChange={(e) => setTimezone(e.target.value)}
+            placeholder="Asia/Shanghai"
+            inputClassName="w-[210px] rounded-[7px] border px-3 py-1.5 text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+            inputStyle={{
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-primary)',
+            }}
+          />
 
-          <div className="flex flex-wrap items-center justify-between gap-4 py-4">
-            <div className="flex items-center gap-2">
-              {chimeEnabled ? (
+          <SwitchRow
+            label={t('settings.chimeLabel')}
+            checked={chimeEnabled}
+            onToggle={onToggleChime}
+            borderBottom={false}
+            leadingIcon={
+              chimeEnabled ? (
                 <Bell className="h-3.5 w-3.5" style={{ color: 'var(--accent-brand)' }} />
               ) : (
                 <BellOff className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
-              )}
-              <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
-                {t('settings.chimeLabel')}
-              </span>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={chimeEnabled}
-              onClick={onToggleChime}
-              className="relative inline-flex h-[20px] w-[36px] shrink-0 items-center rounded-full border transition-colors duration-200"
-              style={{
-                backgroundColor: chimeEnabled ? 'var(--accent-brand)' : 'var(--bg-elevated)',
-                borderColor: chimeEnabled ? 'var(--accent-brand)' : 'var(--border-strong)',
-              }}
-            >
-              <span
-                className="inline-block h-[16px] w-[16px] rounded-full transition-transform duration-200"
-                style={{
-                  backgroundColor: chimeEnabled ? 'var(--bg-canvas)' : 'var(--text-primary)',
-                  transform: chimeEnabled ? 'translateX(17px)' : 'translateX(1px)',
-                }}
-              />
-            </button>
-          </div>
+              )
+            }
+          />
         </div>
       ) : null}
 
@@ -904,32 +843,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       ) : null}
 
       {section === 'network' ? (
-        <div className="space-y-3">
-          <div>
-            <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
-              {t('settings.proxyLabel')}
-            </div>
-            <p className="mt-1 text-[12px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-              {t('settings.proxyHint')}
-            </p>
-          </div>
-          <input
-            type="text"
-            value={proxyUrl}
-            onChange={(e) => {
-              setErrorMsg(null);
-              setSuccessMsg(null);
-              setProxyUrl(e.target.value);
-            }}
-            placeholder={t('settings.proxyPlaceholder')}
-            className="w-full rounded-[7px] border px-3 py-2 font-mono text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
-            style={{
-              backgroundColor: 'var(--bg-canvas)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-primary)',
-            }}
-          />
-        </div>
+        <LabeledField
+          label={t('settings.proxyLabel')}
+          hint={t('settings.proxyHint')}
+          containerClassName="space-y-3"
+          labelClassName="block text-[13px] font-medium"
+          labelStyle={{ color: 'var(--text-primary)' }}
+          type="text"
+          value={proxyUrl}
+          onChange={(e) => {
+            setErrorMsg(null);
+            setSuccessMsg(null);
+            setProxyUrl(e.target.value);
+          }}
+          placeholder={t('settings.proxyPlaceholder')}
+          inputClassName="w-full rounded-[7px] border px-3 py-2 font-mono text-[12.5px] outline-none transition-colors focus:border-[var(--accent-brand)]"
+          inputStyle={{
+            backgroundColor: 'var(--bg-canvas)',
+            borderColor: 'var(--border-hairline)',
+            color: 'var(--text-primary)',
+          }}
+        />
       ) : null}
 
       {successMsg ? (

@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { IconButton } from '../components/IconButton';
 import { useDisplayPrefs, type DisplayPrefs } from '../utils/displayPrefs';
 import {
   CandlestickSeries,
@@ -3152,24 +3153,24 @@ const KairosChart = memo(function KairosChart({
               className="flex flex-wrap items-center gap-1 border-r pr-1.5 sm:mr-1 sm:pr-2"
               style={{ borderColor: 'var(--border-hairline)' }}
             >
-              <button
-                type="button"
+              <IconButton
+                ariaLabel={t('chart.stepBackTitle')}
                 title={t('chart.stepBackTitle')}
                 onClick={() => onStepCursor(-1)}
                 className="kairos-btn rounded border border-transparent p-1"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
+              </IconButton>
+              <IconButton
+                ariaLabel={t('chart.stepForwardTitle')}
                 title={t('chart.stepForwardTitle')}
                 onClick={() => onStepCursor(1)}
                 className="kairos-btn rounded border border-transparent p-1"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 <ChevronRight className="h-3.5 w-3.5" />
-              </button>
+              </IconButton>
             </div>
           ) : null}
 
@@ -3190,6 +3191,7 @@ const KairosChart = memo(function KairosChart({
 
           <ToolButton
             active={magnetEnabled}
+            ariaLabel={t('chart.magnetTitle')}
             title={t('chart.magnetTitle')}
             onClick={() => setMagnetEnabled((v) => !v)}
           >
@@ -3198,6 +3200,7 @@ const KairosChart = memo(function KairosChart({
 
           <ToolButton
             active={drawMode === 'ruler'}
+            ariaLabel={t('chart.rulerTitle')}
             title={t('chart.rulerTitle')}
             onClick={() => toggleDrawTool('ruler')}
           >
@@ -3205,6 +3208,7 @@ const KairosChart = memo(function KairosChart({
           </ToolButton>
           <ToolButton
             active={drawMode === 'hline'}
+            ariaLabel={t('chart.hlineTitle')}
             title={t('chart.hlineTitle')}
             onClick={() => toggleDrawTool('hline')}
           >
@@ -3213,9 +3217,9 @@ const KairosChart = memo(function KairosChart({
 
           {/* Compact portal popover menu for Trend / Ray / Region / Fib drawing tools */}
           <div className="relative">
-            <button
+            <IconButton
               ref={drawMenuTriggerRef}
-              type="button"
+              ariaLabel={t('chart.moreToolsTitle')}
               title={t('chart.moreToolsTitle')}
               aria-expanded={drawMenuOpen}
               aria-haspopup="menu"
@@ -3238,7 +3242,7 @@ const KairosChart = memo(function KairosChart({
             >
               <Pencil className="h-3.5 w-3.5" />
               <ChevronDown className="h-2.5 w-2.5 opacity-75" />
-            </button>
+            </IconButton>
 
             {drawMenuOpen && drawMenuPos && typeof document !== 'undefined'
               ? createPortal(
@@ -3315,6 +3319,7 @@ const KairosChart = memo(function KairosChart({
           {drawings.length > 0 && onEraseDrawings ? (
             <ToolButton
               active={false}
+              ariaLabel={t('chart.clearDrawingsTitle', { count: drawings.length })}
               title={t('chart.clearDrawingsTitle', { count: drawings.length })}
               onClick={() => {
                 clearTransientRuler();
@@ -3329,6 +3334,7 @@ const KairosChart = memo(function KairosChart({
           {onClosePane ? (
             <ToolButton
               active={false}
+              ariaLabel={t('chart.closePaneTitle')}
               title={t('chart.closePaneTitle')}
               onClick={onClosePane}
             >
@@ -3440,18 +3446,20 @@ export default KairosChart;
 
 function ToolButton({
   active,
+  ariaLabel,
   title,
   onClick,
   children,
 }: {
   active: boolean;
+  ariaLabel: string;
   title: string;
   onClick: () => void;
   children: ReactNode;
 }) {
   return (
-    <button
-      type="button"
+    <IconButton
+      ariaLabel={ariaLabel}
       title={title}
       aria-pressed={active}
       onClick={onClick}
@@ -3463,6 +3471,6 @@ function ToolButton({
       }}
     >
       {children}
-    </button>
+    </IconButton>
   );
 }

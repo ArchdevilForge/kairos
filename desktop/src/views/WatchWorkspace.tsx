@@ -12,7 +12,6 @@ import {
   Link2,
   Maximize2,
   Radar,
-  Search,
   Star,
   Users,
   X,
@@ -24,9 +23,11 @@ import KairosChart, {
   type ChartTraderDelivery,
 } from '../chart/KairosChart';
 import { syncChartGroup, type SyncChartHandle } from '../chart/syncCharts';
+import { IconButton } from '../components/IconButton';
 import { KeyEventsPopover } from '../components/KeyEventsPopover';
 import { ModalShell } from '../components/ModalShell';
 import { PaginationBar } from '../components/PaginationBar';
+import { SearchInput } from '../components/SearchInput';
 import { SegmentedControl, type SegmentedOption } from '../components/SegmentedControl';
 import { ToolbarDropdown } from '../components/ToolbarDropdown';
 import { useToast } from '../components/ToastViewport';
@@ -3744,8 +3745,8 @@ export function WatchWorkspace({
                 </span>
               ) : null}
             </div>
-            <button
-              type="button"
+            <IconButton
+              ariaLabel={t('watch.events.dismissAria')}
               onClick={() => {
                 setPinnedWatchEvent(null);
                 setWatchVisibleRange(null);
@@ -3754,7 +3755,7 @@ export function WatchWorkspace({
               style={{ color: 'var(--text-muted)' }}
             >
               <X className="h-3.5 w-3.5" />
-            </button>
+            </IconButton>
           </div>
         ) : null}
 
@@ -4283,28 +4284,26 @@ function CompareSymbolPicker({
                 left: `${popupPos.left}px`,
               }}
             >
-              <div
-                className="flex items-center gap-1.5 border-b px-2 py-1.5"
-                style={{ borderColor: 'var(--border-hairline)' }}
-              >
-                <Search className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
-                <input
-                  ref={inputRef}
-                  type="text"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && filtered.length > 0) {
-                      e.preventDefault();
-                      onSelect(filtered[0]);
-                      setOpen(false);
-                    }
-                  }}
-                  placeholder={t('watch.comparePicker.searchPlaceholder')}
-                  className="w-full bg-transparent font-mono text-xs outline-none"
-                  style={{ color: 'var(--text-primary)' }}
-                />
-              </div>
+              <SearchInput
+                ref={inputRef}
+                label={t('watch.comparePicker.searchLabel')}
+                containerClassName="flex items-center gap-1.5 border-b px-2 py-1.5"
+                containerStyle={{ borderColor: 'var(--border-hairline)' }}
+                iconClassName="h-3 w-3 shrink-0"
+                iconStyle={{ color: 'var(--text-muted)' }}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && filtered.length > 0) {
+                    e.preventDefault();
+                    onSelect(filtered[0]);
+                    setOpen(false);
+                  }
+                }}
+                placeholder={t('watch.comparePicker.searchPlaceholder')}
+                inputClassName="w-full bg-transparent font-mono text-xs outline-none"
+                inputStyle={{ color: 'var(--text-primary)' }}
+              />
               <div
                 role="listbox"
                 className="overflow-y-auto p-1"

@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   ChevronLeft,
@@ -623,6 +623,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
   onDrillDownReview,
 }) => {
   const { t, locale } = useI18n();
+  const openSlId = useId();
+  const openTpId = useId();
 
   const catalogBySymbol = useMemo(() => {
     const map = new Map<string, string>();
@@ -3513,7 +3515,9 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
               >
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-[10px]">
-                    <span style={{ color: 'var(--pnl-neg)' }}>{t('train.stopLoss')}</span>
+                    <label htmlFor={openSlId} style={{ color: 'var(--pnl-neg)' }}>
+                      {t('train.stopLoss')}
+                    </label>
                     <button
                       type="button"
                       aria-pressed={isSlPickActive}
@@ -3525,11 +3529,12 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                         color: isSlPickActive ? 'var(--pnl-neg)' : 'var(--text-muted)',
                       }}
                     >
-                      <Crosshair className="h-2.5 w-2.5" />
+                      <Crosshair className="h-2.5 w-2.5" aria-hidden="true" />
                       <span>{t('train.pickOnChart')}</span>
                     </button>
                   </div>
                   <input
+                    id={openSlId}
                     type="text"
                     value={slInput}
                     onChange={(e) => updateOpenSl(e.target.value)}
@@ -3564,7 +3569,9 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                 </div>
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-[10px]">
-                    <span style={{ color: 'var(--pnl-pos)' }}>{t('train.takeProfit')}</span>
+                    <label htmlFor={openTpId} style={{ color: 'var(--pnl-pos)' }}>
+                      {t('train.takeProfit')}
+                    </label>
                     <button
                       type="button"
                       aria-pressed={isTpPickActive}
@@ -3576,11 +3583,12 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                         color: isTpPickActive ? 'var(--pnl-pos)' : 'var(--text-muted)',
                       }}
                     >
-                      <Crosshair className="h-2.5 w-2.5" />
+                      <Crosshair className="h-2.5 w-2.5" aria-hidden="true" />
                       <span>{t('train.pickOnChart')}</span>
                     </button>
                   </div>
                   <input
+                    id={openTpId}
                     type="text"
                     value={tpInput}
                     onChange={(e) => updateOpenTp(e.target.value)}
