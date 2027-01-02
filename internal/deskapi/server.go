@@ -1055,9 +1055,9 @@ func (s *Server) handleCreateDrawing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch req.Kind {
-	case "hline", "ruler", "trend", "ray", "region", "fib":
+	case "hline", "ruler", "trend", "ray", "region", "fib", "long_rr", "short_rr":
 	default:
-		writeError(w, http.StatusBadRequest, "kind must be hline|ruler|trend|ray|region|fib", "INVALID_KIND")
+		writeError(w, http.StatusBadRequest, "kind must be hline|ruler|trend|ray|region|fib|long_rr|short_rr", "INVALID_KIND")
 		return
 	}
 	item, err := s.cache.CreateDrawing(r.Context(), cache.ChartDrawing{
@@ -1065,6 +1065,9 @@ func (s *Server) handleCreateDrawing(w http.ResponseWriter, r *http.Request) {
 		Kind:   req.Kind,
 		Points: req.Points,
 		Label:  req.Label,
+		Style:  req.Style,
+		Hidden: req.Hidden,
+		Locked: req.Locked,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error(), "CACHE_ERROR")
@@ -1089,7 +1092,13 @@ func (s *Server) handleUpdateDrawing(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error(), "INVALID_JSON")
 		return
 	}
-	item, err := s.cache.UpdateDrawing(r.Context(), id, req.Points, req.Label)
+	item, err := s.cache.UpdateDrawing(r.Context(), id, cache.ChartDrawingUpdate{
+		Points: req.Points,
+		Label:  req.Label,
+		Style:  req.Style,
+		Hidden: req.Hidden,
+		Locked: req.Locked,
+	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "drawing not found", "NOT_FOUND")

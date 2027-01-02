@@ -25,6 +25,7 @@ import KairosChart, {
 } from '../chart/KairosChart';
 import { syncChartGroup, type SyncChartHandle } from '../chart/syncCharts';
 import { KeyEventsPopover } from '../components/KeyEventsPopover';
+import { DrawingObjectTreeDrawer } from '../components/DrawingObjectTreeDrawer';
 import { ModalShell } from '../components/ModalShell';
 import { PaginationBar } from '../components/PaginationBar';
 import { SegmentedControl, type SegmentedOption } from '../components/SegmentedControl';
@@ -40,6 +41,7 @@ import {
   type Bar,
   type ChartDrawingItem,
   type ChartDrawingPoint,
+  type ChartDrawingStyle,
   type CycleMap,
   type CycleNode,
   type DrawingKind,
@@ -1141,7 +1143,64 @@ export function WatchWorkspace({
   const pendingJumpRef = useRef<{ symbol: string; tf: Timeframe } | null>(null);
   const jumpGuardRef = useRef(createLatestRequestGuard());
   const [drawings, setDrawings] = useState<ChartDrawingItem[]>([]);
+  const drawingsRef = useRef<ChartDrawingItem[]>(drawings);
+  drawingsRef.current = drawings;
   const [compareDrawings, setCompareDrawings] = useState<ChartDrawingItem[]>([]);
+  const [objectTreeOpen, setObjectTreeOpen] = useState(false);
+
+  type DrawingUndoAction =
+    | { type: 'create'; drawing: ChartDrawingItem }
+    | { type: 'delete'; drawing: ChartDrawingItem }
+    | { type: 'update'; id: number; before: ChartDrawingItem; after: ChartDrawingItem }
+    | { type: 'clear'; drawings: ChartDrawingItem[] };
+
+  const drawingHistoryRef = useRef<
+    Map<string, { past: DrawingUndoAction[]; future: DrawingUndoAction[] }>
+  >(new Map());
+  const [historyRev, setHistoryRev] = useState(0);
+
+  const getHistoryBucket = useCallback((sym: string) => {
+    const key = sym.toUpperCase();
+    let bucket = drawingHistoryRef.current.get(key);
+    if (!bucket) {
+      bucket = { past: [], future: [] };
+      drawingHistoryRef.current.set(key, bucket);
+    }
+    return bucket;
+  }, []);
+
+  const pushHistoryAction = useCallback(
+    (sym: string, action: DrawingUndoAction) => {
+      const bucket = getHistoryBucket(sym);
+      bucket.past.push(action);
+      if (bucket.past.length > 50) bucket.past.shift();
+      bucket.future = [];
+      setHistoryRev((v) => v + 1);
+    },
+    [getHistoryBucket],
+  );
+
+  const remapHistoryDrawingId = useCallback(
+    (sym: string, oldId: number, newId: number) => {
+      const bucket = getHistoryBucket(sym);
+      const patchList = (list: DrawingUndoAction[]) => {
+        for (const a of list) {
+          if (a.type === 'create' || a.type === 'delete') {
+            if (a.drawing.id === oldId) a.drawing = { ...a.drawing, id: newId };
+          } else if (a.type === 'update') {
+            if (a.id === oldId) a.id = newId;
+            if (a.before.id === oldId) a.before = { ...a.before, id: newId };
+            if (a.after.id === oldId) a.after = { ...a.after, id: newId };
+          } else if (a.type === 'clear') {
+            a.drawings = a.drawings.map((d) => (d.id === oldId ? { ...d, id: newId } : d));
+          }
+        }
+      };
+      patchList(bucket.past);
+      patchList(bucket.future);
+    },
+    [getHistoryBucket],
+  );
 
   // Per-pane infinite scroll guards & in-memory K-line slice cache
   const primaryHistoryRef = useRef<HistoryLoadGuard>({ key: '', inFlight: false, exhausted: false });
@@ -2540,7 +2599,7 @@ export function WatchWorkspace({
     return syncChartGroup(handles, { syncRange: true, syncRangeMode: 'exact' });
   }, [multiTfMode, timeSync, multiHandleRev, uniqueMultiTfsKey, multiHasBarsKey]);
 
-  // Drawing persistence handlers (0ms optimistic updates)
+  // Drawing persistence handlers (0ms optimistic updates + per-symbol undo/redo)
   const handleUserDrawing = useCallback(
     async (kind: DrawingKind, points: ChartDrawingPoint[]) => {
       const nowSec = Math.floor(Date.now() / 1000);
@@ -2554,12 +2613,14 @@ export function WatchWorkspace({
         updated_at: nowSec,
       };
       setDrawings((prev) => [...prev, optimistic]);
+      pushHistoryAction(activeSymbol, { type: 'create', drawing: optimistic });
       try {
         const created = await client.createDrawing({
           symbol: activeSymbol,
           kind,
           points,
         });
+        remapHistoryDrawingId(activeSymbol, tempId, created.id);
         setDrawings((prev) =>
           prev.map((d) => (d.id === tempId ? { ...created, points: d.points } : d)),
         );
@@ -2567,11 +2628,16 @@ export function WatchWorkspace({
         console.warn('保存画线失败', err);
       }
     },
-    [client, activeSymbol],
+    [client, activeSymbol, pushHistoryAction, remapHistoryDrawingId],
   );
 
   const handleDeleteDrawing = useCallback(
     async (id: number) => {
+      const existing = drawingsRef.current.find((d) => d.id === id);
+      if (existing?.locked) return;
+      if (existing) {
+        pushHistoryAction(activeSymbol, { type: 'delete', drawing: existing });
+      }
       setDrawings((prev) => prev.filter((d) => d.id !== id));
       if (id <= 0) return;
       try {
@@ -2580,11 +2646,17 @@ export function WatchWorkspace({
         console.warn('删除画线失败', err);
       }
     },
-    [client],
+    [client, activeSymbol, pushHistoryAction],
   );
 
   const handleUpdateDrawing = useCallback(
     async (id: number, points: ChartDrawingPoint[]) => {
+      const before = drawingsRef.current.find((d) => d.id === id);
+      if (before?.locked) return;
+      if (before) {
+        const after: ChartDrawingItem = { ...before, points };
+        pushHistoryAction(activeSymbol, { type: 'update', id, before, after });
+      }
       setDrawings((prev) => prev.map((d) => (d.id === id ? { ...d, points } : d)));
       if (id <= 0) return;
       try {
@@ -2594,10 +2666,59 @@ export function WatchWorkspace({
         console.warn('更新画线失败', err);
       }
     },
-    [client],
+    [client, activeSymbol, pushHistoryAction],
+  );
+
+  const handleUpdateDrawingMeta = useCallback(
+    async (
+      id: number,
+      patch: {
+        label?: string;
+        style?: ChartDrawingStyle;
+        hidden?: boolean;
+        locked?: boolean;
+      },
+    ) => {
+      const before = drawingsRef.current.find((d) => d.id === id);
+      if (before) {
+        const after: ChartDrawingItem = {
+          ...before,
+          ...(patch.label !== undefined ? { label: patch.label } : {}),
+          ...(patch.style !== undefined ? { style: patch.style } : {}),
+          ...(patch.hidden !== undefined ? { hidden: patch.hidden } : {}),
+          ...(patch.locked !== undefined ? { locked: patch.locked } : {}),
+        };
+        pushHistoryAction(activeSymbol, { type: 'update', id, before, after });
+      }
+      setDrawings((prev) =>
+        prev.map((d) =>
+          d.id === id
+            ? {
+                ...d,
+                ...(patch.label !== undefined ? { label: patch.label } : {}),
+                ...(patch.style !== undefined ? { style: patch.style } : {}),
+                ...(patch.hidden !== undefined ? { hidden: patch.hidden } : {}),
+                ...(patch.locked !== undefined ? { locked: patch.locked } : {}),
+              }
+            : d,
+        ),
+      );
+      if (id <= 0) return;
+      try {
+        const updated = await client.updateDrawing(id, patch);
+        setDrawings((prev) => prev.map((d) => (d.id === id ? updated : d)));
+      } catch (err) {
+        console.warn('更新画线属性失败', err);
+      }
+    },
+    [client, activeSymbol, pushHistoryAction],
   );
 
   const handleEraseDrawings = useCallback(async () => {
+    const snapshot = drawingsRef.current.slice();
+    if (snapshot.length > 0) {
+      pushHistoryAction(activeSymbol, { type: 'clear', drawings: snapshot });
+    }
     setDrawings([]);
     try {
       await client.deleteDrawingsForSymbol(activeSymbol);
@@ -2605,7 +2726,181 @@ export function WatchWorkspace({
     } catch (err) {
       console.warn('清空画线失败', err);
     }
-  }, [client, activeSymbol, pushToast, t]);
+  }, [client, activeSymbol, pushToast, t, pushHistoryAction]);
+
+  const handleUndoDrawing = useCallback(async () => {
+    const bucket = getHistoryBucket(activeSymbol);
+    const action = bucket.past.pop();
+    if (!action) return;
+    bucket.future.push(action);
+    setHistoryRev((v) => v + 1);
+
+    if (action.type === 'create') {
+      const targetId = action.drawing.id;
+      setDrawings((prev) => prev.filter((d) => d.id !== targetId));
+      if (targetId > 0) {
+        try {
+          await client.deleteDrawing(targetId);
+        } catch (err) {
+          console.warn('撤销画线失败', err);
+        }
+      }
+    } else if (action.type === 'delete') {
+      const d = action.drawing;
+      setDrawings((prev) => [...prev, d]);
+      try {
+        const created = await client.createDrawing({
+          symbol: activeSymbol,
+          kind: d.kind,
+          points: d.points,
+          label: d.label,
+          style: d.style,
+          hidden: d.hidden,
+          locked: d.locked,
+        });
+        remapHistoryDrawingId(activeSymbol, d.id, created.id);
+        setDrawings((prev) => prev.map((item) => (item.id === d.id ? created : item)));
+      } catch (err) {
+        console.warn('撤销删除画线失败', err);
+      }
+    } else if (action.type === 'update') {
+      const target = action.before;
+      setDrawings((prev) => prev.map((d) => (d.id === action.id ? target : d)));
+      if (action.id > 0) {
+        try {
+          const updated = await client.updateDrawing(action.id, {
+            points: target.points,
+            label: target.label ?? '',
+            style: target.style,
+            hidden: Boolean(target.hidden),
+            locked: Boolean(target.locked),
+          });
+          setDrawings((prev) => prev.map((d) => (d.id === action.id ? updated : d)));
+        } catch (err) {
+          console.warn('撤销更新画线失败', err);
+        }
+      }
+    } else if (action.type === 'clear') {
+      const restored: ChartDrawingItem[] = [];
+      setDrawings(action.drawings);
+      for (const d of action.drawings) {
+        try {
+          const created = await client.createDrawing({
+            symbol: activeSymbol,
+            kind: d.kind,
+            points: d.points,
+            label: d.label,
+            style: d.style,
+            hidden: d.hidden,
+            locked: d.locked,
+          });
+          remapHistoryDrawingId(activeSymbol, d.id, created.id);
+          restored.push(created);
+        } catch (err) {
+          console.warn('恢复画线失败', err);
+        }
+      }
+      if (restored.length > 0) {
+        setDrawings(restored);
+      }
+    }
+  }, [activeSymbol, client, getHistoryBucket, remapHistoryDrawingId]);
+
+  const handleRedoDrawing = useCallback(async () => {
+    const bucket = getHistoryBucket(activeSymbol);
+    const action = bucket.future.pop();
+    if (!action) return;
+    bucket.past.push(action);
+    setHistoryRev((v) => v + 1);
+
+    if (action.type === 'create') {
+      const d = action.drawing;
+      setDrawings((prev) => [...prev, d]);
+      try {
+        const created = await client.createDrawing({
+          symbol: activeSymbol,
+          kind: d.kind,
+          points: d.points,
+          label: d.label,
+          style: d.style,
+          hidden: d.hidden,
+          locked: d.locked,
+        });
+        remapHistoryDrawingId(activeSymbol, d.id, created.id);
+        setDrawings((prev) => prev.map((item) => (item.id === d.id ? created : item)));
+      } catch (err) {
+        console.warn('重做画线失败', err);
+      }
+    } else if (action.type === 'delete') {
+      const targetId = action.drawing.id;
+      setDrawings((prev) => prev.filter((d) => d.id !== targetId));
+      if (targetId > 0) {
+        try {
+          await client.deleteDrawing(targetId);
+        } catch (err) {
+          console.warn('重做删除画线失败', err);
+        }
+      }
+    } else if (action.type === 'update') {
+      const target = action.after;
+      setDrawings((prev) => prev.map((d) => (d.id === action.id ? target : d)));
+      if (action.id > 0) {
+        try {
+          const updated = await client.updateDrawing(action.id, {
+            points: target.points,
+            label: target.label ?? '',
+            style: target.style,
+            hidden: Boolean(target.hidden),
+            locked: Boolean(target.locked),
+          });
+          setDrawings((prev) => prev.map((d) => (d.id === action.id ? updated : d)));
+        } catch (err) {
+          console.warn('重做更新画线失败', err);
+        }
+      }
+    } else if (action.type === 'clear') {
+      setDrawings([]);
+      try {
+        await client.deleteDrawingsForSymbol(activeSymbol);
+      } catch (err) {
+        console.warn('重做清空画线失败', err);
+      }
+    }
+  }, [activeSymbol, client, getHistoryBucket, remapHistoryDrawingId]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        void handleUndoDrawing();
+      } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+        e.preventDefault();
+        void handleRedoDrawing();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndoDrawing, handleRedoDrawing]);
+
+  const activeHistoryBucket = useMemo(
+    () => {
+      void historyRev;
+      return getHistoryBucket(activeSymbol);
+    },
+    [activeSymbol, getHistoryBucket, historyRev],
+  );
 
   const handleCompareDrawing = useCallback(
     async (kind: DrawingKind, points: ChartDrawingPoint[]) => {
@@ -3211,6 +3506,21 @@ export function WatchWorkspace({
                 setEventsPanelOpen((v) => !v);
                 setTraderPanelOpen(false);
                 setScreenerOpen(false);
+                setObjectTreeOpen(false);
+              },
+            },
+            {
+              id: 'object-tree',
+              label: locale === 'zh' ? '对象树' : 'Object Tree',
+              icon: <Layers className="h-3.5 w-3.5" />,
+              active: objectTreeOpen,
+              meta: drawings.length > 0 ? drawings.length : undefined,
+              title: locale === 'zh' ? '管理画线样式、隐藏、锁定与撤销重做' : 'Manage drawing styles, visibility, locks & undo/redo',
+              onSelect: () => {
+                setObjectTreeOpen((v) => !v);
+                setTraderPanelOpen(false);
+                setEventsPanelOpen(false);
+                setScreenerOpen(false);
               },
             },
           ]}
@@ -3287,9 +3597,11 @@ export function WatchWorkspace({
       activeWatchlisted,
       cycleHintText,
       drawerOpen,
+      drawings.length,
       eventsPanelOpen,
       handleToggleWatchlist,
       locale,
+      objectTreeOpen,
       queueItems.length,
       screenerOpen,
       setLayoutMode,
@@ -4104,6 +4416,20 @@ export function WatchWorkspace({
           />
         )}
       </section>
+
+      <DrawingObjectTreeDrawer
+        open={objectTreeOpen}
+        onClose={() => setObjectTreeOpen(false)}
+        symbol={activeSymbol}
+        drawings={drawings}
+        canUndo={activeHistoryBucket.past.length > 0}
+        canRedo={activeHistoryBucket.future.length > 0}
+        onUndo={() => void handleUndoDrawing()}
+        onRedo={() => void handleRedoDrawing()}
+        onUpdateMeta={(id, patch) => void handleUpdateDrawingMeta(id, patch)}
+        onDelete={(id) => void handleDeleteDrawing(id)}
+        onEraseAll={() => void handleEraseDrawings()}
+      />
 
       <WatchScreenerPanel
         open={screenerOpen}

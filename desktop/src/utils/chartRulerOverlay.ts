@@ -23,11 +23,81 @@ export type RulerMeasure = {
 export type Point2D = { x: number; y: number };
 
 export type DrawingVisualState = 'normal' | 'hover' | 'selected' | 'preview';
-export type DrawingHitPart = 'p0' | 'p1' | 'p01' | 'p10' | 'body';
+export type DrawingHitPart = 'p0' | 'p1' | 'p2' | 'p01' | 'p10' | 'body';
 
 export interface DrawingHitResult {
   drawing: ChartDrawingItem;
   part: DrawingHitPart;
+}
+
+/** Build 3-point [entry, stopLoss, takeProfit] anchors for a Long or Short R:R tool. */
+export function buildRrPoints(
+  kind: 'long_rr' | 'short_rr',
+  p0: ChartDrawingPoint,
+  p1: ChartDrawingPoint,
+): ChartDrawingPoint[] {
+  const entry = p0.price;
+  const t0 = p0.time;
+  const t1 = p1.time === p0.time ? p0.time + 3600 : p1.time;
+  let stopPrice: number;
+  let targetPrice: number;
+
+  if (kind === 'long_rr') {
+    if (p1.price < entry) {
+      stopPrice = p1.price;
+      const risk = Math.max(Math.abs(entry - stopPrice), entry * 0.002);
+      targetPrice = entry + risk * 2;
+    } else {
+      targetPrice = p1.price;
+      const reward = Math.max(Math.abs(targetPrice - entry), entry * 0.004);
+      stopPrice = Math.max(0.0000001, entry - reward / 2);
+    }
+  } else {
+    if (p1.price > entry) {
+      stopPrice = p1.price;
+      const risk = Math.max(Math.abs(stopPrice - entry), entry * 0.002);
+      targetPrice = Math.max(0.0000001, entry - risk * 2);
+    } else {
+      targetPrice = p1.price;
+      const reward = Math.max(Math.abs(entry - targetPrice), entry * 0.004);
+      stopPrice = entry + reward / 2;
+    }
+  }
+
+  return [
+    { time: t0, price: entry },
+    { time: t1, price: stopPrice },
+    { time: t1, price: targetPrice },
+  ];
+}
+
+function resolveDrawingColor(color: string | undefined, theme: ChartTheme, fallback: string): string {
+  switch (color) {
+    case 'brand':
+      return theme.accentBrand;
+    case 'info':
+      return theme.accentInfo;
+    case 'bull':
+      return theme.candleBull;
+    case 'bear':
+      return theme.candleBear;
+    case 'warn':
+      return theme.stateWarn;
+    case 'primary':
+      return theme.textPrimary;
+    default:
+      return color && color.trim() ? color.trim() : fallback;
+  }
+}
+
+function resolveLineDash(
+  lineStyle: string | undefined,
+  isPreview: boolean,
+): number[] {
+  if (isPreview) return [5, 4];
+  if (lineStyle === 'dashed') return [6, 4];
+  if (lineStyle === 'dotted') return [2, 3];
+  return [];
 }
 
 const HANDLE_HIT_RADIUS_PX = 10;
@@ -276,21 +346,34 @@ export function drawPersistedDrawing(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
-  drawing: Pick<ChartDrawingItem, 'kind' | 'points' | 'label'>,
+  drawing: Pick<ChartDrawingItem, 'kind' | 'points' | 'label' | 'style' | 'hidden' | 'locked'>,
   mapPoint: (p: ChartDrawingPoint) => Point2D | null,
   priceToY: (price: number) => number | null,
   theme: ChartTheme,
   state: DrawingVisualState = 'normal',
   stepSec = 300,
 ): void {
+  if (drawing.hidden) return;
   const isPreview = state === 'preview';
   const showHandles = state === 'hover' || state === 'selected' || isPreview;
+  const baseColor = resolveDrawingColor(drawing.style?.color, theme, theme.accentInfo);
   const strokeColor =
     state === 'selected' || isPreview
-      ? theme.accentBrand
+      ? drawing.style?.color
+        ? baseColor
+        : theme.accentBrand
       : state === 'hover'
         ? theme.textPrimary
-        : theme.accentInfo;
+        : baseColor;
+  const customWidth =
+    drawing.style?.line_width && Number.isFinite(drawing.style.line_width) && drawing.style.line_width > 0
+      ? drawing.style.line_width
+      : null;
+  const dash = resolveLineDash(drawing.style?.line_style, isPreview);
+  const fillAlpha =
+    drawing.style?.fill_alpha != null && Number.isFinite(drawing.style.fill_alpha)
+      ? Math.max(0.02, Math.min(0.6, drawing.style.fill_alpha))
+      : null;
 
   ctx.save();
 
@@ -301,20 +384,21 @@ export function drawPersistedDrawing(
       return;
     }
     ctx.strokeStyle = strokeColor;
-    ctx.lineWidth = state === 'selected' ? 2 : 1.35;
-    ctx.setLineDash(isPreview ? [5, 4] : []);
+    ctx.lineWidth = state === 'selected' ? (customWidth ?? 1.5) + 0.6 : (customWidth ?? 1.35);
+    ctx.setLineDash(dash);
     ctx.beginPath();
     ctx.moveTo(0, y);
     ctx.lineTo(width, y);
     ctx.stroke();
 
-    if (showHandles) {
+    if (showHandles && !drawing.locked) {
       drawHandle(ctx, width * 0.5, y, strokeColor, theme);
     }
 
+    const prefix = drawing.locked ? '[LOCK] ' : '';
     const text = drawing.label
-      ? `${drawing.label} ${fmtPrice(drawing.points[0].price)}`
-      : fmtPrice(drawing.points[0].price);
+      ? `${prefix}${drawing.label} ${fmtPrice(drawing.points[0].price)}`
+      : `${prefix}${fmtPrice(drawing.points[0].price)}`;
     ctx.font = `10px ${theme.fontMono}`;
     const tw = ctx.measureText(text).width;
     const py = Math.max(2, y - 16);
@@ -323,6 +407,103 @@ export function drawPersistedDrawing(
     ctx.fillStyle = strokeColor;
     ctx.textBaseline = 'middle';
     ctx.fillText(text, 13, py + 7);
+    ctx.restore();
+    return;
+  }
+
+  if (drawing.kind === 'long_rr' || drawing.kind === 'short_rr') {
+    const rrPts =
+      drawing.points.length >= 3
+        ? drawing.points
+        : drawing.points.length >= 2
+          ? buildRrPoints(drawing.kind, drawing.points[0], drawing.points[1])
+          : null;
+    if (!rrPts) {
+      ctx.restore();
+      return;
+    }
+    const pEntry = mapPoint(rrPts[0]);
+    const pStop = mapPoint(rrPts[1]);
+    const pTarget = mapPoint(rrPts[2]);
+    if (!pEntry || !pStop || !pTarget) {
+      ctx.restore();
+      return;
+    }
+    const xLeft = Math.min(pEntry.x, pStop.x, pTarget.x);
+    const xRight = Math.max(xLeft + 44, Math.max(pEntry.x, pStop.x, pTarget.x));
+    const boxW = xRight - xLeft;
+
+    const entryPrice = rrPts[0].price;
+    const stopPrice = rrPts[1].price;
+    const targetPrice = rrPts[2].price;
+    const riskAbs = Math.abs(entryPrice - stopPrice);
+    const rewardAbs = Math.abs(targetPrice - entryPrice);
+    const rrMultiple = riskAbs > 1e-12 ? rewardAbs / riskAbs : 0;
+    const slPct = entryPrice > 0 ? ((stopPrice - entryPrice) / entryPrice) * 100 : 0;
+    const tpPct = entryPrice > 0 ? ((targetPrice - entryPrice) / entryPrice) * 100 : 0;
+
+    const alpha = fillAlpha ?? (isPreview ? 0.16 : 0.14);
+    // Reward zone (Entry <-> TP)
+    const rewardTop = Math.min(pEntry.y, pTarget.y);
+    const rewardH = Math.abs(pTarget.y - pEntry.y);
+    ctx.fillStyle = withAlpha(theme.candleBull, alpha);
+    ctx.fillRect(xLeft, rewardTop, boxW, rewardH);
+    ctx.strokeStyle = withAlpha(theme.candleBull, 0.72);
+    ctx.lineWidth = customWidth ?? 1;
+    ctx.setLineDash(dash);
+    ctx.strokeRect(xLeft, rewardTop, boxW, rewardH);
+
+    // Risk zone (Entry <-> SL)
+    const riskTop = Math.min(pEntry.y, pStop.y);
+    const riskH = Math.abs(pStop.y - pEntry.y);
+    ctx.fillStyle = withAlpha(theme.candleBear, alpha);
+    ctx.fillRect(xLeft, riskTop, boxW, riskH);
+    ctx.strokeStyle = withAlpha(theme.candleBear, 0.72);
+    ctx.lineWidth = customWidth ?? 1;
+    ctx.setLineDash(dash);
+    ctx.strokeRect(xLeft, riskTop, boxW, riskH);
+
+    // Entry midline
+    ctx.strokeStyle = state === 'selected' ? theme.accentBrand : strokeColor;
+    ctx.lineWidth = state === 'selected' ? (customWidth ?? 1.5) + 0.5 : (customWidth ?? 1.4);
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(xLeft, pEntry.y);
+    ctx.lineTo(xRight, pEntry.y);
+    ctx.stroke();
+
+    // Live R-multiple label on entry line
+    const dirTag = drawing.kind === 'long_rr' ? 'LONG' : 'SHORT';
+    const customPrefix = drawing.label ? `${drawing.label} · ` : '';
+    const lockPrefix = drawing.locked ? '[LOCK] ' : '';
+    const rrLabel = `${lockPrefix}${customPrefix}${dirTag} ${rrMultiple.toFixed(2)}R · TP ${tpPct >= 0 ? '+' : ''}${tpPct.toFixed(2)}% · SL ${slPct >= 0 ? '+' : ''}${slPct.toFixed(2)}%`;
+    ctx.font = `10.5px ${theme.fontMono}`;
+    const tw = ctx.measureText(rrLabel).width;
+    const pillW = tw + 12;
+    const pillH = 17;
+    const lx = Math.min(Math.max(4, xLeft + 4), Math.max(4, width - pillW - 4));
+    const ly = Math.min(Math.max(4, pEntry.y - pillH / 2), Math.max(4, height - pillH - 4));
+    ctx.fillStyle = theme.bgElevated;
+    ctx.strokeStyle = withAlpha(theme.accentBrand, 0.6);
+    ctx.lineWidth = 1;
+    ctx.fillRect(lx, ly, pillW, pillH);
+    ctx.strokeRect(lx, ly, pillW, pillH);
+    ctx.fillStyle = theme.textPrimary;
+    ctx.textBaseline = 'middle';
+    ctx.fillText(rrLabel, lx + 6, ly + pillH / 2);
+
+    // TP & SL price tags
+    ctx.font = `9.5px ${theme.fontMono}`;
+    ctx.fillStyle = theme.candleBull;
+    ctx.fillText(`TP ${fmtPrice(targetPrice)}`, xLeft + 4, Math.max(10, pTarget.y - 7));
+    ctx.fillStyle = theme.candleBear;
+    ctx.fillText(`SL ${fmtPrice(stopPrice)}`, xLeft + 4, Math.min(height - 6, pStop.y + 8));
+
+    if (showHandles && !drawing.locked) {
+      drawHandle(ctx, pEntry.x, pEntry.y, theme.accentBrand, theme);
+      drawHandle(ctx, pStop.x, pStop.y, theme.candleBear, theme);
+      drawHandle(ctx, pTarget.x, pTarget.y, theme.candleBull, theme);
+    }
     ctx.restore();
     return;
   }
@@ -367,14 +548,14 @@ export function drawPersistedDrawing(
   if (drawing.kind === 'trend' || drawing.kind === 'ray') {
     const endPt = drawing.kind === 'ray' ? extendRayToBounds(a, b, width, height) : b;
     ctx.strokeStyle = strokeColor;
-    ctx.lineWidth = state === 'selected' ? 2 : 1.5;
-    ctx.setLineDash(isPreview ? [5, 4] : []);
+    ctx.lineWidth = state === 'selected' ? (customWidth ?? 1.5) + 0.5 : (customWidth ?? 1.5);
+    ctx.setLineDash(dash);
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
     ctx.lineTo(endPt.x, endPt.y);
     ctx.stroke();
 
-    if (showHandles) {
+    if (showHandles && !drawing.locked) {
       drawHandle(ctx, a.x, a.y, strokeColor, theme);
       drawHandle(ctx, b.x, b.y, strokeColor, theme);
     }
@@ -387,14 +568,14 @@ export function drawPersistedDrawing(
     const top = Math.min(a.y, b.y);
     const rectW = Math.abs(b.x - a.x);
     const rectH = Math.abs(b.y - a.y);
-    ctx.fillStyle = withAlpha(strokeColor, isPreview ? 0.14 : 0.1);
+    ctx.fillStyle = withAlpha(strokeColor, fillAlpha ?? (isPreview ? 0.14 : 0.1));
     ctx.fillRect(left, top, rectW, rectH);
     ctx.strokeStyle = strokeColor;
-    ctx.lineWidth = state === 'selected' ? 1.75 : 1.25;
-    ctx.setLineDash(isPreview ? [5, 4] : []);
+    ctx.lineWidth = state === 'selected' ? (customWidth ?? 1.25) + 0.5 : (customWidth ?? 1.25);
+    ctx.setLineDash(dash);
     ctx.strokeRect(left, top, rectW, rectH);
 
-    if (showHandles) {
+    if (showHandles && !drawing.locked) {
       drawHandle(ctx, a.x, a.y, strokeColor, theme);
       drawHandle(ctx, b.x, b.y, strokeColor, theme);
       drawHandle(ctx, a.x, b.y, strokeColor, theme);
@@ -471,9 +652,32 @@ function hitTestSingleDrawing(
   priceToY: (price: number) => number | null,
   tolerancePx: number,
 ): DrawingHitPart | null {
+  if (d.hidden) return null;
   if (d.kind === 'hline' && d.points.length >= 1) {
     const ly = priceToY(d.points[0].price);
     return ly != null && Math.abs(y - ly) <= tolerancePx ? 'body' : null;
+  }
+  if ((d.kind === 'long_rr' || d.kind === 'short_rr') && d.points.length >= 3) {
+    const p0 = mapPoint(d.points[0]);
+    const p1 = mapPoint(d.points[1]);
+    const p2 = mapPoint(d.points[2]);
+    if (!p0 || !p1 || !p2) return null;
+    if (Math.hypot(x - p0.x, y - p0.y) <= HANDLE_HIT_RADIUS_PX) return 'p0';
+    if (Math.hypot(x - p1.x, y - p1.y) <= HANDLE_HIT_RADIUS_PX) return 'p1';
+    if (Math.hypot(x - p2.x, y - p2.y) <= HANDLE_HIT_RADIUS_PX) return 'p2';
+    const xLeft = Math.min(p0.x, p1.x, p2.x);
+    const xRight = Math.max(xLeft + 44, Math.max(p0.x, p1.x, p2.x));
+    const yTop = Math.min(p0.y, p1.y, p2.y);
+    const yBottom = Math.max(p0.y, p1.y, p2.y);
+    if (
+      x >= xLeft - tolerancePx &&
+      x <= xRight + tolerancePx &&
+      y >= yTop - tolerancePx &&
+      y <= yBottom + tolerancePx
+    ) {
+      return 'body';
+    }
+    return null;
   }
   if (d.points.length < 2) return null;
   const a = mapPoint(d.points[0]);

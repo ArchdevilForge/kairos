@@ -37,7 +37,24 @@ export type TicketStatus =
 export type HumanDecision = 'accepted' | 'waiting' | 'rejected' | 'missed';
 export type Severity = 'LOW' | 'MEDIUM' | 'HIGH';
 export type MarginMode = 'isolated' | 'cross' | string;
-export type DrawingKind = 'hline' | 'ruler' | 'trend' | 'ray' | 'region' | 'fib';
+export type DrawingKind =
+  | 'hline'
+  | 'ruler'
+  | 'trend'
+  | 'ray'
+  | 'region'
+  | 'fib'
+  | 'long_rr'
+  | 'short_rr';
+
+export type DrawingLineStyle = 'solid' | 'dashed' | 'dotted';
+
+export interface ChartDrawingStyle {
+  color?: string;
+  line_width?: number;
+  line_style?: DrawingLineStyle;
+  fill_alpha?: number;
+}
 export type ReviewSubjectType = 'ticket' | 'trade' | 'position';
 
 export type ReasonCode =
@@ -589,6 +606,9 @@ export interface ChartDrawingItem {
   kind: DrawingKind;
   points: ChartDrawingPoint[];
   label?: string;
+  style?: ChartDrawingStyle;
+  hidden?: boolean;
+  locked?: boolean;
   created_at: number;
   updated_at: number;
 }
@@ -598,11 +618,17 @@ export interface CreateDrawingRequest {
   kind: DrawingKind;
   points: ChartDrawingPoint[];
   label?: string;
+  style?: ChartDrawingStyle;
+  hidden?: boolean;
+  locked?: boolean;
 }
 
 export interface UpdateDrawingRequest {
-  points: ChartDrawingPoint[];
+  points?: ChartDrawingPoint[];
   label?: string;
+  style?: ChartDrawingStyle;
+  hidden?: boolean;
+  locked?: boolean;
 }
 
 export interface ReplayStateResponse {

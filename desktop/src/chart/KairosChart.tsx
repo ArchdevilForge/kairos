@@ -14,6 +14,7 @@ import {
   ColorType,
   CrosshairMode,
   HistogramSeries,
+  LineSeries,
   LineStyle,
   createChart,
   createSeriesMarkers,
@@ -28,6 +29,7 @@ import {
   type Time,
 } from 'lightweight-charts';
 import {
+  Activity,
   ArrowUpRight,
   ChevronDown,
   ChevronLeft,
@@ -44,6 +46,7 @@ import {
   SlidersHorizontal,
   Square,
   Trash2,
+  TrendingDown,
   TrendingUp,
   X,
 } from 'lucide-react';
@@ -65,6 +68,7 @@ import {
 } from '../types/kairos';
 import { findBarByTime, snapPriceToOhlc } from '../utils/chartMagnet';
 import {
+  buildRrPoints,
   clearRulerCanvas,
   drawPersistedDrawing,
   drawPriceDragPreview,
@@ -82,6 +86,14 @@ import {
   type TimeAnnotationRenderSpec,
 } from '../utils/chartRulerOverlay';
 import { type ChartTheme, readChartTheme, withAlpha } from '../utils/chartTheme';
+import {
+  computeEMA,
+  computeRSI,
+  computeVWAP,
+  loadIndicatorsState,
+  saveIndicatorsState,
+  type ChartIndicatorsState,
+} from '../utils/indicators';
 import {
   TIMEFRAME_SECONDS,
   fmtChartCrosshair,
@@ -125,7 +137,16 @@ export interface ChartPricePickPreviewSpec {
   referencePrice: number;
 }
 
-export type ChartDrawMode = 'none' | 'ruler' | 'hline' | 'trend' | 'ray' | 'region' | 'fib';
+export type ChartDrawMode =
+  | 'none'
+  | 'ruler'
+  | 'hline'
+  | 'trend'
+  | 'ray'
+  | 'region'
+  | 'fib'
+  | 'long_rr'
+  | 'short_rr';
 type DrawMode = ChartDrawMode;
 const EMPTY_TIME_ANNOTATIONS: readonly ChartTimeAnnotation[] = [];
 const EMPTY_TRADER_DELIVERIES: readonly ChartTraderDelivery[] = [];
@@ -157,6 +178,8 @@ const TWO_POINT_HINT_KEYS: Partial<Record<DrawMode, TranslationKey>> = {
   ray: 'chart.hintRay',
   region: 'chart.hintRegion',
   fib: 'chart.hintFib',
+  long_rr: 'chart.hintLongRr',
+  short_rr: 'chart.hintShortRr',
 };
 
 export interface ChartTradeSegmentInput {
@@ -276,6 +299,10 @@ interface ChartBundle {
   volumeSeries: ISeriesApi<'Histogram'>;
   markerApi: ISeriesMarkersPluginApi<Time>;
   primitive: KairosOverlayPrimitive;
+  ema20Series?: ISeriesApi<'Line'>;
+  ema50Series?: ISeriesApi<'Line'>;
+  vwapSeries?: ISeriesApi<'Line'>;
+  rsiSeries?: ISeriesApi<'Line'>;
 }
 
 interface PinTooltipInfo {
@@ -835,6 +862,170 @@ const KairosChart = memo(function KairosChart({
   const [smcOpen, setSmcOpen] = useState<boolean>(false);
   const [pinTooltip, setPinTooltip] = useState<PinTooltipInfo | null>(null);
   const [chartEpoch, setChartEpoch] = useState(0);
+  const [indicators, setIndicators] = useState<ChartIndicatorsState>(() => loadIndicatorsState());
+  const [indMenuOpen, setIndMenuOpen] = useState<boolean>(false);
+  const indMenuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const indMenuRef = useRef<HTMLDivElement | null>(null);
+  const [indMenuPos, setIndMenuPos] = useState<{ top: number; left: number } | null>(null);
+
+  const toggleIndicator = useCallback((key: keyof ChartIndicatorsState) => {
+    setIndicators((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      saveIndicatorsState(next);
+      return next;
+    });
+  }, []);
+
+  const activeIndicatorCount =
+    (indicators.ema20 ? 1 : 0) +
+    (indicators.ema50 ? 1 : 0) +
+    (indicators.vwap ? 1 : 0) +
+    (indicators.rsi14 ? 1 : 0);
+
+  useEffect(() => {
+    if (!indMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (
+        (indMenuRef.current && target && indMenuRef.current.contains(target)) ||
+        (indMenuBtnRef.current && target && indMenuBtnRef.current.contains(target))
+      ) {
+        return;
+      }
+      setIndMenuOpen(false);
+      setIndMenuPos(null);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIndMenuOpen(false);
+        setIndMenuPos(null);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [indMenuOpen]);
+
+  // Compute and render local standard indicators (EMA 20, EMA 50, VWAP, RSI 14) from cached bars
+  useEffect(() => {
+    const bundle = bundleRef.current;
+    if (!bundle) return;
+    const { chart } = bundle;
+
+    const syncLineSeries = (
+      key: 'ema20Series' | 'ema50Series' | 'vwapSeries',
+      enabled: boolean,
+      color: string,
+      title: string,
+      points: Array<{ time: number; value: number }>,
+    ) => {
+      if (!enabled || points.length === 0) {
+        if (bundle[key]) {
+          try {
+            chart.removeSeries(bundle[key]!);
+          } catch {
+            // ignore
+          }
+          bundle[key] = undefined;
+        }
+        return;
+      }
+      if (!bundle[key]) {
+        bundle[key] = chart.addSeries(
+          LineSeries,
+          {
+            color,
+            lineWidth: 1,
+            priceLineVisible: false,
+            lastValueVisible: true,
+            crosshairMarkerVisible: false,
+            title,
+          },
+          0,
+        );
+      } else {
+        bundle[key]!.applyOptions({ color, title });
+      }
+      bundle[key]!.setData(points.map((p) => ({ time: p.time as Time, value: p.value })));
+    };
+
+    syncLineSeries(
+      'ema20Series',
+      indicators.ema20,
+      theme.accentBrand,
+      'EMA20',
+      indicators.ema20 ? computeEMA(bars, 20) : [],
+    );
+    syncLineSeries(
+      'ema50Series',
+      indicators.ema50,
+      theme.accentInfo,
+      'EMA50',
+      indicators.ema50 ? computeEMA(bars, 50) : [],
+    );
+    syncLineSeries(
+      'vwapSeries',
+      indicators.vwap,
+      theme.stateWarn,
+      'VWAP',
+      indicators.vwap ? computeVWAP(bars) : [],
+    );
+
+    // RSI(14) in dedicated sub-pane (pane index 1)
+    if (!indicators.rsi14 || bars.length <= 14) {
+      if (bundle.rsiSeries) {
+        try {
+          chart.removeSeries(bundle.rsiSeries);
+        } catch {
+          // ignore
+        }
+        bundle.rsiSeries = undefined;
+      }
+    } else {
+      const rsiPts = computeRSI(bars, 14);
+      if (!bundle.rsiSeries) {
+        const rsiSeries = chart.addSeries(
+          LineSeries,
+          {
+            color: theme.accentInfo,
+            lineWidth: 1,
+            priceLineVisible: false,
+            lastValueVisible: true,
+            crosshairMarkerVisible: true,
+            title: 'RSI14',
+          },
+          1,
+        );
+        rsiSeries.createPriceLine({
+          price: 70,
+          color: withAlpha(theme.candleBear, 0.5),
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: false,
+          title: '70',
+        });
+        rsiSeries.createPriceLine({
+          price: 30,
+          color: withAlpha(theme.candleBull, 0.5),
+          lineWidth: 1,
+          lineStyle: LineStyle.Dashed,
+          axisLabelVisible: false,
+          title: '30',
+        });
+        const panes = chart.panes();
+        if (panes[1] && typeof panes[1].setHeight === 'function') {
+          panes[1].setHeight(96);
+        }
+        bundle.rsiSeries = rsiSeries;
+      } else {
+        bundle.rsiSeries.applyOptions({ color: theme.accentInfo });
+      }
+      bundle.rsiSeries.setData(rsiPts.map((p) => ({ time: p.time as Time, value: p.value })));
+    }
+  }, [bars, indicators, theme, chartEpoch]);
 
   const rulerCornerRef = useRef<RulerCorner | null>(null);
   const rulerPreviewRef = useRef<RulerCorner | null>(null);
@@ -2159,10 +2350,13 @@ const KairosChart = memo(function KairosChart({
 
     const commitTwoPointShape = (mode: DrawMode, pending: RulerCorner, end: RulerCorner) => {
       if (mode !== 'none' && mode !== 'hline') {
-        onUserDrawingRef.current?.(mode as DrawingKind, [
-          { time: Number(pending.time), price: pending.price },
-          { time: Number(end.time), price: end.price },
-        ]);
+        const p0 = { time: Number(pending.time), price: pending.price };
+        const p1 = { time: Number(end.time), price: end.price };
+        const pts =
+          mode === 'long_rr' || mode === 'short_rr'
+            ? buildRrPoints(mode, p0, p1)
+            : [p0, p1];
+        onUserDrawingRef.current?.(mode as DrawingKind, pts);
       }
       rulerCornerRef.current = null;
       rulerPreviewRef.current = null;
@@ -2320,21 +2514,23 @@ const KairosChart = memo(function KairosChart({
         suppressChartClickUntilRef.current = performance.now() + 200;
         selectedDrawingIdRef.current = hit.drawing.id;
         setSelectedDrawingId(hit.drawing.id);
-        const origPts = hit.drawing.points.map((p) => ({
-          x: timeToContinuousX(p.time) ?? x,
-          y: priceToY(p.price) ?? y,
-          time: p.time,
-          price: p.price,
-        }));
-        editDragRef.current = {
-          drawing: hit.drawing,
-          part: hit.part,
-          startX: x,
-          startY: y,
-          origPts,
-          previewPoints: hit.drawing.points.map((p) => ({ ...p })),
-          moved: false,
-        };
+        if (!hit.drawing.locked) {
+          const origPts = hit.drawing.points.map((p) => ({
+            x: timeToContinuousX(p.time) ?? x,
+            y: priceToY(p.price) ?? y,
+            time: p.time,
+            price: p.price,
+          }));
+          editDragRef.current = {
+            drawing: hit.drawing,
+            part: hit.part,
+            startX: x,
+            startY: y,
+            origPts,
+            previewPoints: hit.drawing.points.map((p) => ({ ...p })),
+            moved: false,
+          };
+        }
         paintOverlayRef.current();
         e.preventDefault();
         e.stopPropagation();
@@ -2463,6 +2659,33 @@ const KairosChart = memo(function KairosChart({
           const pt = xToContinuousPoint(x, y, { forceMagnet: useMagnet });
           if (pt) {
             ed.previewPoints = [{ time: ed.origPts[0]?.time ?? Number(pt.time), price: pt.price }];
+          }
+        } else if ((kind === 'long_rr' || kind === 'short_rr') && ed.origPts.length >= 3) {
+          const part = ed.part;
+          if (part === 'p0' || part === 'p1' || part === 'p2') {
+            const pt = xToContinuousPoint(x, y, { forceMagnet: useMagnet });
+            if (pt) {
+              const nextPts = ed.previewPoints.map((p) => ({ ...p }));
+              const idx = part === 'p0' ? 0 : part === 'p1' ? 1 : 2;
+              nextPts[idx] = { time: Number(pt.time), price: pt.price };
+              if (idx === 1 && nextPts[2]) {
+                nextPts[2].time = Number(pt.time);
+              } else if (idx === 2 && nextPts[1]) {
+                nextPts[1].time = Number(pt.time);
+              }
+              ed.previewPoints = nextPts;
+              magnetRingRef.current = pt.snapped ? { x: pt.x, y: pt.y } : null;
+            }
+          } else {
+            const dx = x - ed.startX;
+            const dy = y - ed.startY;
+            const nextPts = ed.origPts.map((op) => {
+              const moved = xToContinuousPoint(op.x + dx, op.y + dy, { forceMagnet: false });
+              return moved
+                ? { time: Number(moved.time), price: moved.price }
+                : { time: op.time, price: op.price };
+            });
+            ed.previewPoints = nextPts;
           }
         } else if (ed.origPts.length >= 2) {
           const part = ed.part;
@@ -2952,9 +3175,13 @@ const KairosChart = memo(function KairosChart({
         return;
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && selectedDrawingIdRef.current != null) {
+        const targetId = selectedDrawingIdRef.current;
+        const targetDrawing = drawingsRef.current.find((d) => d.id === targetId);
+        if (targetDrawing?.locked) {
+          return;
+        }
         e.preventDefault();
         e.stopImmediatePropagation();
-        const targetId = selectedDrawingIdRef.current;
         selectedDrawingIdRef.current = null;
         setSelectedDrawingId(null);
         hoveredHitRef.current = null;
@@ -3087,11 +3314,18 @@ const KairosChart = memo(function KairosChart({
       { mode: 'ray', label: t('chart.toolRay'), icon: <ArrowUpRight className="h-3.5 w-3.5" /> },
       { mode: 'region', label: t('chart.toolRegion'), icon: <Square className="h-3.5 w-3.5" /> },
       { mode: 'fib', label: t('chart.toolFib'), icon: <SlidersHorizontal className="h-3.5 w-3.5" /> },
+      { mode: 'long_rr', label: t('chart.toolLongRr'), icon: <TrendingUp className="h-3.5 w-3.5" style={{ color: 'var(--candle-bull)' }} /> },
+      { mode: 'short_rr', label: t('chart.toolShortRr'), icon: <TrendingDown className="h-3.5 w-3.5" style={{ color: 'var(--candle-bear)' }} /> },
     ],
     [loading, t],
   );
   const isExtraDrawActive =
-    drawMode === 'trend' || drawMode === 'ray' || drawMode === 'region' || drawMode === 'fib';
+    drawMode === 'trend' ||
+    drawMode === 'ray' ||
+    drawMode === 'region' ||
+    drawMode === 'fib' ||
+    drawMode === 'long_rr' ||
+    drawMode === 'short_rr';
 
   const displaySymbol = symbol ? symbol.replace(/:USDT$/, '') : '—';
   const twoPointHintKey = TWO_POINT_HINT_KEYS[drawMode];
@@ -3346,6 +3580,38 @@ const KairosChart = memo(function KairosChart({
             SMC
           </button>
 
+          <button
+            ref={indMenuBtnRef}
+            type="button"
+            aria-expanded={indMenuOpen}
+            aria-haspopup="menu"
+            onClick={() => {
+              if (indMenuOpen) {
+                setIndMenuOpen(false);
+                setIndMenuPos(null);
+              } else {
+                const r = indMenuBtnRef.current?.getBoundingClientRect();
+                if (r) {
+                  setIndMenuPos({ top: r.bottom + 4, left: Math.max(8, r.left - 40) });
+                }
+                setIndMenuOpen(true);
+              }
+            }}
+            title={t('chart.indicatorsTitle')}
+            className="kairos-btn flex items-center gap-1 rounded-[5px] border px-1.5 py-0.5 font-mono text-[10px] font-medium"
+            style={{
+              backgroundColor: activeIndicatorCount > 0 ? 'var(--accent-brand-soft)' : 'transparent',
+              borderColor: activeIndicatorCount > 0 ? 'var(--accent-brand)' : 'var(--border-hairline)',
+              color: activeIndicatorCount > 0 ? 'var(--accent-brand)' : 'var(--text-secondary)',
+            }}
+          >
+            <Activity className="h-3 w-3" />
+            <span>{t('chart.indicatorsBtn')}</span>
+            {activeIndicatorCount > 0 ? (
+              <span className="tabular-nums">{activeIndicatorCount}</span>
+            ) : null}
+          </button>
+
           <ToolButton
             active={magnetEnabled}
             title={t('chart.magnetTitle')}
@@ -3590,6 +3856,61 @@ const KairosChart = memo(function KairosChart({
           </div>
         ) : null}
       </div>
+      {indMenuOpen && indMenuPos && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              ref={indMenuRef}
+              role="menu"
+              className="kairos-floating kairos-animate-popover fixed z-50 min-w-[170px] rounded-[8px] border p-1.5 shadow-lg"
+              style={{
+                top: indMenuPos.top,
+                left: indMenuPos.left,
+                backgroundColor: 'var(--bg-elevated)',
+                borderColor: 'var(--border-hairline)',
+              }}
+            >
+              {(
+                [
+                  { key: 'ema20', label: 'EMA 20', colorVar: 'var(--accent-brand)' },
+                  { key: 'ema50', label: 'EMA 50', colorVar: 'var(--accent-info)' },
+                  { key: 'vwap', label: 'VWAP', colorVar: 'var(--state-warn)' },
+                  { key: 'rsi14', label: 'RSI (14)', colorVar: 'var(--accent-info)' },
+                ] as const
+              ).map((item) => {
+                const active = indicators[item.key];
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={active}
+                    onClick={() => toggleIndicator(item.key)}
+                    className="flex w-full items-center justify-between gap-2 rounded-[5px] px-2 py-1.5 text-left text-[11.5px] transition-colors hover:bg-[var(--bg-hover)]"
+                    style={{
+                      backgroundColor: active ? 'var(--bg-active)' : 'transparent',
+                      color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    <span className="flex items-center gap-2">
+                      <span
+                        className="inline-block h-2 w-2 rounded-full"
+                        style={{ backgroundColor: item.colorVar, opacity: active ? 1 : 0.35 }}
+                      />
+                      <span className="font-mono">{item.label}</span>
+                    </span>
+                    <span
+                      className="font-mono text-[10px]"
+                      style={{ color: active ? 'var(--accent-brand)' : 'var(--text-muted)' }}
+                    >
+                      {active ? 'ON' : 'OFF'}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 });
