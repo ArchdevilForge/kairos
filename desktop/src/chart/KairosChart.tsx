@@ -2,6 +2,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -36,12 +37,16 @@ import {
   Magnet,
   Minus,
   Pencil,
+  RotateCcw,
   Ruler,
   SlidersHorizontal,
   Square,
+  Table2,
   Trash2,
   TrendingUp,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { SegmentedControl, type SegmentedOption } from '../components/SegmentedControl';
 import { CandlestickLoader } from '../components/Skeleton';
@@ -99,6 +104,17 @@ import {
   type TicketOverlaySpec,
 } from './ticketPrimitive';
 import { computeSmcOverlay } from '../utils/smc';
+import {
+  computeNextCursorIndex,
+  panLogicalRange,
+  summarizeBarsRange,
+  zoomLogicalRange,
+} from './chartA11yUtils';
+import { useThrottledAnnouncement } from './useChartA11y';
+import {
+  KairosChartDataDrawer,
+  type RepositionDrawingTarget,
+} from './KairosChartDataDrawer';
 
 const INCREMENTAL_UPDATE_MAX_APPEND = 2;
 
@@ -750,6 +766,30 @@ const KairosChart = memo(function KairosChart({
   const [selectedDrawingId, setSelectedDrawingId] = useState<number | null>(null);
   const selectedDrawingIdRef = useRef<number | null>(null);
   selectedDrawingIdRef.current = selectedDrawingId;
+
+  const drawerId = useId();
+  const drawerToggleRef = useRef<HTMLButtonElement | null>(null);
+  const [dataDrawerOpen, setDataDrawerOpen] = useState(false);
+  const dataDrawerOpenRef = useRef(false);
+  dataDrawerOpenRef.current = dataDrawerOpen;
+  const [visibleRangeIndices, setVisibleRangeIndices] = useState<{
+    from: number;
+    to: number;
+  } | null>(null);
+  const [kbdCursorIndex, setKbdCursorIndex] = useState<number | null>(null);
+  const kbdCursorIndexRef = useRef<number | null>(null);
+  kbdCursorIndexRef.current = kbdCursorIndex;
+  const [activePricePickLineId, setActivePricePickLineId] = useState<string | null>(null);
+  const activePricePickLineIdRef = useRef<string | null>(null);
+  activePricePickLineIdRef.current = activePricePickLineId;
+  const [repositionTarget, setRepositionTarget] = useState<RepositionDrawingTarget | null>(null);
+  const repositionTargetRef = useRef<RepositionDrawingTarget | null>(null);
+  repositionTargetRef.current = repositionTarget;
+  const { announcement, announce } = useThrottledAnnouncement(180);
+  const announceRef = useRef(announce);
+  announceRef.current = announce;
+  const tRef = useRef(t);
+  tRef.current = t;
 
   const [localDrawMode, setLocalDrawMode] = useState<DrawMode>('none');
   const isControlledDrawMode = drawModeProp !== undefined;
@@ -1437,6 +1477,22 @@ const KairosChart = memo(function KairosChart({
     const onLogicalRangeChange = () => {
       schedulePaintOverlay();
       reportVisibleBgCountRef.current();
+      if (dataDrawerOpenRef.current) {
+        try {
+          const lr = chart.timeScale().getVisibleLogicalRange();
+          if (lr && Number.isFinite(lr.from) && Number.isFinite(lr.to)) {
+            const nextFrom = Math.floor(lr.from);
+            const nextTo = Math.ceil(lr.to);
+            setVisibleRangeIndices((prev) =>
+              prev && prev.from === nextFrom && prev.to === nextTo
+                ? prev
+                : { from: nextFrom, to: nextTo },
+            );
+          }
+        } catch {
+          // Ignore unready range read.
+        }
+      }
       if (isRestoringPrependRef.current) return;
       try {
         const logical = chart.timeScale().getVisibleLogicalRange();
@@ -2026,6 +2082,9 @@ const KairosChart = memo(function KairosChart({
   useEffect(() => {
     clearTransientRuler();
     setSelectedDrawingId(null);
+    setKbdCursorIndex(null);
+    setActivePricePickLineId(null);
+    setRepositionTarget(null);
     hoveredHitRef.current = null;
     editDragRef.current = null;
     hoverPreviewRef.current = null;
@@ -2105,6 +2164,8 @@ const KairosChart = memo(function KairosChart({
       if (!isInsidePlot(x, y, plotWidth, pane0Height)) return;
       if (
         drawModeRef.current !== 'none' ||
+        activePricePickLineIdRef.current != null ||
+        repositionTargetRef.current != null ||
         e.shiftKey ||
         editDragRef.current != null ||
         cursorDragRef.current ||
@@ -2131,6 +2192,62 @@ const KairosChart = memo(function KairosChart({
       const mode = drawModeRef.current;
       const useMagnet = magnetRef.current !== (e.ctrlKey || e.metaKey);
       overlayHandledPointerRef.current = false;
+
+      // Single-pointer click-to-set for Entry/Stop/Target price lines (WCAG 2.2 SC 2.5.7)
+      const pickLineId = activePricePickLineIdRef.current;
+      if (pickLineId != null) {
+        const pt = xToContinuousPoint(x, y, { forceMagnet: useMagnet });
+        if (pt && pt.price > 0) {
+          overlayHandledPointerRef.current = true;
+          suppressChartClickUntilRef.current = performance.now() + 200;
+          const lineSpec = priceLinesRef.current.find((l) => l.id === pickLineId);
+          onDragPriceLineRef.current?.(pickLineId, pt.price);
+          setActivePricePickLineId(null);
+          announceRef.current(
+            tRef.current('chart.announcePriceLineUpdated', {
+              title: lineSpec?.title ?? pickLineId,
+              price: fmtPrice(pt.price),
+            }),
+            true,
+          );
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+      }
+
+      // Single-pointer click-to-reposition for drawing anchors p0/p1/p01/p10 (WCAG 2.2 SC 2.5.7)
+      const repo = repositionTargetRef.current;
+      if (repo != null) {
+        const pt = xToContinuousPoint(x, y, { forceMagnet: useMagnet });
+        const targetDrawing = drawingsRef.current.find((d) => d.id === repo.drawingId);
+        if (pt && targetDrawing) {
+          overlayHandledPointerRef.current = true;
+          suppressChartClickUntilRef.current = performance.now() + 200;
+          let nextPts = targetDrawing.points.map((p) => ({ ...p }));
+          if (targetDrawing.kind === 'hline') {
+            nextPts = [{ time: nextPts[0]?.time ?? Number(pt.time), price: pt.price }];
+          } else if (nextPts.length >= 2) {
+            if (repo.part === 'p0') {
+              nextPts[0] = { time: Number(pt.time), price: pt.price };
+            } else if (repo.part === 'p1') {
+              nextPts[1] = { time: Number(pt.time), price: pt.price };
+            } else if (repo.part === 'p01') {
+              nextPts[0] = { ...nextPts[0], time: Number(pt.time) };
+              nextPts[1] = { ...nextPts[1], price: pt.price };
+            } else if (repo.part === 'p10') {
+              nextPts[1] = { ...nextPts[1], time: Number(pt.time) };
+              nextPts[0] = { ...nextPts[0], price: pt.price };
+            }
+          }
+          onUpdateDrawingRef.current?.(targetDrawing.id, nextPts);
+          setRepositionTarget(null);
+          announceRef.current(tRef.current('chart.announceDrawingUpdated'), true);
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+      }
 
       if (mode !== 'none') {
         overlayHandledPointerRef.current = true;
@@ -2846,6 +2963,18 @@ const KairosChart = memo(function KairosChart({
         return;
       }
       if (e.key === 'Escape') {
+        if (activePricePickLineIdRef.current != null) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setActivePricePickLineId(null);
+          return;
+        }
+        if (repositionTargetRef.current != null) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setRepositionTarget(null);
+          return;
+        }
         if (
           drawModeRef.current !== 'none' ||
           rulerCornerRef.current ||
@@ -2877,6 +3006,7 @@ const KairosChart = memo(function KairosChart({
         setSelectedDrawingId(null);
         hoveredHitRef.current = null;
         onDeleteDrawingRef.current?.(targetId);
+        announceRef.current(tRef.current('chart.announceDrawingDeleted'), true);
         paintOverlayRef.current();
       }
     };
@@ -2890,7 +3020,7 @@ const KairosChart = memo(function KairosChart({
     };
     const onPointerDownOutside = (e: PointerEvent) => {
       if (selectedDrawingIdRef.current == null) return;
-      const root = containerRef.current;
+      const root = shellRef.current;
       const target = e.target;
       if (root && target instanceof Node && !root.contains(target)) {
         selectedDrawingIdRef.current = null;
@@ -3012,19 +3142,337 @@ const KairosChart = memo(function KairosChart({
     drawMode === 'trend' || drawMode === 'ray' || drawMode === 'region' || drawMode === 'fib';
 
   const displaySymbol = symbol ? symbol.replace(/:USDT$/, '') : '—';
+
+  const chartAriaLabel = useMemo(() => {
+    const summary = summarizeBarsRange(bars);
+    if (!summary) {
+      return t('chart.canvasAriaEmpty', { symbol: displaySymbol, timeframe });
+    }
+    return t('chart.canvasAriaSummary', {
+      symbol: displaySymbol,
+      timeframe,
+      count: bars.length,
+      low: fmtPrice(summary.low),
+      high: fmtPrice(summary.high),
+      close: fmtPrice(summary.latest.close),
+    });
+  }, [bars, displaySymbol, timeframe, t]);
+
+  const focusBarByIndex = useCallback(
+    (idx: number) => {
+      const list = barsRef.current;
+      if (list.length === 0) return;
+      const clamped = Math.max(0, Math.min(list.length - 1, idx));
+      const bar = list[clamped];
+      setKbdCursorIndex(clamped);
+      isHoveringCrosshairRef.current = true;
+      hoveredBarTimeRef.current = bar.time;
+      renderLegendRef.current(bar);
+
+      const notes = notesByTimeRef.current.get(bar.time);
+      if (notes && notes.length > 0) {
+        setPinTooltip({ timeSec: bar.time, items: notes });
+      } else {
+        setPinTooltip((prev) => (prev === null ? prev : null));
+      }
+
+      const bundle = bundleRef.current;
+      if (bundle) {
+        try {
+          bundle.chart.setCrosshairPosition(bar.close, bar.time as Time, bundle.candleSeries);
+          const lr = bundle.chart.timeScale().getVisibleLogicalRange();
+          if (lr && (clamped < lr.from || clamped > lr.to)) {
+            const span = Math.max(10, lr.to - lr.from);
+            bundle.chart.timeScale().setVisibleLogicalRange({
+              from: clamped - span / 2,
+              to: clamped + span / 2,
+            });
+          }
+        } catch {
+          // Ignore chart positioning error while unmounted.
+        }
+      }
+
+      const chg = bar.open !== 0 ? ((bar.close - bar.open) / bar.open) * 100 : 0;
+      const sign = chg >= 0 ? '+' : '';
+      let msg = t('chart.announceBar', {
+        time: fmtDateTimeSec(bar.time),
+        open: fmtPrice(bar.open),
+        high: fmtPrice(bar.high),
+        low: fmtPrice(bar.low),
+        close: fmtPrice(bar.close),
+        sign,
+        chg: chg.toFixed(2),
+        volume: fmtQty(bar.volume),
+      });
+      if (notes && notes.length > 0) {
+        msg += t('chart.announcePinSuffix', { notes: notes.join('; ') });
+      }
+      announce(msg);
+    },
+    [announce, t],
+  );
+
+  const handleViewportZoom = useCallback(
+    (factor: number) => {
+      const bundle = bundleRef.current;
+      if (!bundle) return;
+      try {
+        const lr = bundle.chart.timeScale().getVisibleLogicalRange();
+        if (!lr) return;
+        bundle.chart.timeScale().setVisibleLogicalRange(zoomLogicalRange(lr, factor, 6, 2000));
+        announce(factor < 1 ? t('chart.announceZoomIn') : t('chart.announceZoomOut'), true);
+      } catch {
+        // Ignore range error.
+      }
+    },
+    [announce, t],
+  );
+
+  const handleViewportPan = useCallback(
+    (direction: -1 | 1) => {
+      const bundle = bundleRef.current;
+      if (!bundle) return;
+      try {
+        const lr = bundle.chart.timeScale().getVisibleLogicalRange();
+        if (!lr) return;
+        bundle.chart.timeScale().setVisibleLogicalRange(panLogicalRange(lr, direction, 0.25));
+        announce(direction < 0 ? t('chart.announcePanLeft') : t('chart.announcePanRight'), true);
+      } catch {
+        // Ignore range error.
+      }
+    },
+    [announce, t],
+  );
+
+  const handleViewportReset = useCallback(() => {
+    const bundle = bundleRef.current;
+    if (!bundle) return;
+    try {
+      const list = barsRef.current;
+      bundle.candleSeries.priceScale().applyOptions({ autoScale: true });
+      if (list.length > 160) {
+        bundle.chart.timeScale().setVisibleLogicalRange({
+          from: list.length - 160,
+          to: list.length - 1 + 6,
+        });
+      } else {
+        bundle.chart.timeScale().fitContent();
+      }
+      announce(t('chart.announceResetView'), true);
+    } catch {
+      // Ignore reset error.
+    }
+  }, [announce, t]);
+
+  const toggleDataDrawer = useCallback(() => {
+    setDataDrawerOpen((prev) => {
+      const next = !prev;
+      if (next && bundleRef.current) {
+        try {
+          const lr = bundleRef.current.chart.timeScale().getVisibleLogicalRange();
+          if (lr && Number.isFinite(lr.from) && Number.isFinite(lr.to)) {
+            setVisibleRangeIndices({ from: Math.floor(lr.from), to: Math.ceil(lr.to) });
+          }
+        } catch {
+          // Ignore unready range read.
+        }
+      }
+      return next;
+    });
+  }, []);
+
+  const closeDataDrawer = useCallback((returnFocus = false) => {
+    setDataDrawerOpen(false);
+    if (returnFocus) {
+      requestAnimationFrame(() => drawerToggleRef.current?.focus());
+    }
+  }, []);
+
+  const handlePlaceDrawingAtCursor = useCallback(
+    (kind: DrawingKind) => {
+      const list = barsRef.current;
+      if (list.length === 0) return;
+      const idx = kbdCursorIndexRef.current ?? list.length - 1;
+      const bar = list[Math.max(0, Math.min(list.length - 1, idx))];
+      if (kind === 'hline') {
+        onUserDrawingRef.current?.('hline', [{ time: bar.time, price: bar.close }]);
+      } else {
+        const startIdx = Math.max(0, idx - 12);
+        const startBar = list[startIdx];
+        onUserDrawingRef.current?.(kind, [
+          { time: startBar.time, price: startBar.low },
+          { time: bar.time, price: bar.high },
+        ]);
+      }
+      announce(t('chart.announceDrawingCreated', { kind }), true);
+    },
+    [announce, t],
+  );
+
+  const handleChartKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      const list = barsRef.current;
+      if (list.length === 0) return;
+
+      const nextIdx = computeNextCursorIndex(kbdCursorIndexRef.current, list.length, e.key, 10);
+      if (nextIdx != null) {
+        e.preventDefault();
+        e.stopPropagation();
+        focusBarByIndex(nextIdx);
+        return;
+      }
+
+      if (e.key === '+' || e.key === '=') {
+        e.preventDefault();
+        handleViewportZoom(0.75);
+        return;
+      }
+      if (e.key === '-' || e.key === '_') {
+        e.preventDefault();
+        handleViewportZoom(1.33);
+        return;
+      }
+      if (e.key === '0') {
+        e.preventDefault();
+        handleViewportReset();
+        return;
+      }
+
+      if (e.key === 'Enter' || e.key === ' ') {
+        const idx = kbdCursorIndexRef.current ?? list.length - 1;
+        const bar = list[Math.max(0, Math.min(list.length - 1, idx))];
+        if (!bar) return;
+
+        // Commit single-pointer/keyboard price line pick
+        const pickLineId = activePricePickLineIdRef.current;
+        if (pickLineId != null) {
+          e.preventDefault();
+          const lineSpec = priceLinesRef.current.find((l) => l.id === pickLineId);
+          onDragPriceLineRef.current?.(pickLineId, bar.close);
+          setActivePricePickLineId(null);
+          announce(
+            t('chart.announcePriceLineUpdated', {
+              title: lineSpec?.title ?? pickLineId,
+              price: fmtPrice(bar.close),
+            }),
+            true,
+          );
+          return;
+        }
+
+        // Commit drawing handle reposition
+        const repo = repositionTargetRef.current;
+        if (repo != null) {
+          const targetDrawing = drawingsRef.current.find((d) => d.id === repo.drawingId);
+          if (targetDrawing) {
+            e.preventDefault();
+            let nextPts = targetDrawing.points.map((p) => ({ ...p }));
+            if (targetDrawing.kind === 'hline') {
+              nextPts = [{ time: nextPts[0]?.time ?? bar.time, price: bar.close }];
+            } else if (nextPts.length >= 2) {
+              if (repo.part === 'p0') nextPts[0] = { time: bar.time, price: bar.close };
+              else if (repo.part === 'p1') nextPts[1] = { time: bar.time, price: bar.close };
+              else if (repo.part === 'p01') {
+                nextPts[0] = { ...nextPts[0], time: bar.time };
+                nextPts[1] = { ...nextPts[1], price: bar.close };
+              } else if (repo.part === 'p10') {
+                nextPts[1] = { ...nextPts[1], time: bar.time };
+                nextPts[0] = { ...nextPts[0], price: bar.close };
+              }
+            }
+            onUpdateDrawingRef.current?.(targetDrawing.id, nextPts);
+            setRepositionTarget(null);
+            announce(t('chart.announceDrawingUpdated'), true);
+            return;
+          }
+        }
+
+        // Commit 2-step keyboard drawing placement when a draw tool is active
+        const mode = drawModeRef.current;
+        if (mode !== 'none') {
+          e.preventDefault();
+          if (mode === 'hline') {
+            onUserDrawingRef.current?.('hline', [{ time: bar.time, price: bar.close }]);
+            setDrawMode('none');
+            announce(t('chart.announceDrawingCreated', { kind: mode }), true);
+            paintOverlayRef.current();
+            return;
+          }
+          const x = timeToContinuousX(bar.time) ?? 0;
+          const y = priceToY(bar.close) ?? 0;
+          const pt: RulerCorner = { time: bar.time as Time, price: bar.close, x, y, logical: idx };
+          const pending = rulerCornerRef.current;
+          if (!pending) {
+            rulerCornerRef.current = pt;
+            rulerPreviewRef.current = pt;
+            setRulerHintKey(mode === 'ruler' ? 'chart.hintRulerStep2' : 'chart.hintShapeStep2');
+            announce(t('chart.announceAnchorPlaced'), true);
+            paintOverlayRef.current();
+          } else {
+            onUserDrawingRef.current?.(mode as DrawingKind, [
+              { time: Number(pending.time), price: pending.price },
+              { time: bar.time, price: bar.close },
+            ]);
+            rulerCornerRef.current = null;
+            rulerPreviewRef.current = null;
+            setRulerHintKey(null);
+            setDrawMode('none');
+            announce(t('chart.announceDrawingCreated', { kind: mode }), true);
+            paintOverlayRef.current();
+          }
+          return;
+        }
+      }
+
+      if (e.key === 'Escape' && kbdCursorIndexRef.current != null) {
+        if (
+          drawModeRef.current === 'none' &&
+          activePricePickLineIdRef.current == null &&
+          repositionTargetRef.current == null &&
+          selectedDrawingIdRef.current == null
+        ) {
+          e.preventDefault();
+          setKbdCursorIndex(null);
+          isHoveringCrosshairRef.current = false;
+          hoveredBarTimeRef.current = null;
+          bundleRef.current?.chart.clearCrosshairPosition();
+          renderLegendRef.current(list[list.length - 1]);
+          setPinTooltip(null);
+        }
+      }
+    },
+    [
+      focusBarByIndex,
+      handleViewportZoom,
+      handleViewportReset,
+      announce,
+      t,
+      setDrawMode,
+      timeToContinuousX,
+      priceToY,
+    ],
+  );
+
   const twoPointHintKey = TWO_POINT_HINT_KEYS[drawMode];
-  const activeToolHint =
-    drawMode === 'none'
-      ? ''
-      : rulerHintKey
-        ? t(rulerHintKey)
-        : drawMode === 'hline'
-          ? t('chart.hintHline')
-          : drawMode === 'ruler'
-            ? t('chart.hintRuler')
-            : twoPointHintKey
-              ? t(twoPointHintKey)
-              : '';
+  const pickingLineTitle = activePricePickLineId
+    ? (priceLines.find((l) => l.id === activePricePickLineId)?.title ?? activePricePickLineId)
+    : null;
+  const activeToolHint = pickingLineTitle
+    ? t('chart.pricePickHint', { title: pickingLineTitle })
+    : repositionTarget
+      ? t('chart.repositionHint', { handle: repositionTarget.part.toUpperCase() })
+      : drawMode === 'none'
+        ? ''
+        : rulerHintKey
+          ? t(rulerHintKey)
+          : drawMode === 'hline'
+            ? t('chart.hintHline')
+            : drawMode === 'ruler'
+              ? t('chart.hintRuler')
+              : twoPointHintKey
+                ? t(twoPointHintKey)
+                : '';
 
   return (
     <div
@@ -3154,6 +3602,7 @@ const KairosChart = memo(function KairosChart({
             >
               <button
                 type="button"
+                aria-label={t('chart.stepBackTitle')}
                 title={t('chart.stepBackTitle')}
                 onClick={() => onStepCursor(-1)}
                 className="kairos-btn rounded border border-transparent p-1"
@@ -3163,6 +3612,7 @@ const KairosChart = memo(function KairosChart({
               </button>
               <button
                 type="button"
+                aria-label={t('chart.stepForwardTitle')}
                 title={t('chart.stepForwardTitle')}
                 onClick={() => onStepCursor(1)}
                 className="kairos-btn rounded border border-transparent p-1"
@@ -3173,9 +3623,86 @@ const KairosChart = memo(function KairosChart({
             </div>
           ) : null}
 
+          {/* Keyboard-operable viewport controls (Zoom / Pan / Reset) + Data Drawer toggle */}
+          <div
+            className="flex items-center gap-0.5 border-r pr-1"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <button
+              type="button"
+              aria-label={t('chart.zoomIn')}
+              title={t('chart.zoomIn')}
+              onClick={() => handleViewportZoom(0.75)}
+              className="kairos-btn rounded-[5px] border border-transparent p-1"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <ZoomIn className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label={t('chart.zoomOut')}
+              title={t('chart.zoomOut')}
+              onClick={() => handleViewportZoom(1.33)}
+              className="kairos-btn rounded-[5px] border border-transparent p-1"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <ZoomOut className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label={t('chart.panLeft')}
+              title={t('chart.panLeft')}
+              onClick={() => handleViewportPan(-1)}
+              className="kairos-btn rounded-[5px] border border-transparent p-1"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label={t('chart.panRight')}
+              title={t('chart.panRight')}
+              onClick={() => handleViewportPan(1)}
+              className="kairos-btn rounded-[5px] border border-transparent p-1"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label={t('chart.resetView')}
+              title={t('chart.resetView')}
+              onClick={handleViewportReset}
+              className="kairos-btn rounded-[5px] border border-transparent p-1"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <button
+            ref={drawerToggleRef}
+            type="button"
+            aria-expanded={dataDrawerOpen}
+            aria-controls={drawerId}
+            aria-label={t('chart.dataDrawerToggle')}
+            title={t('chart.dataDrawerToggle')}
+            onClick={toggleDataDrawer}
+            className="kairos-btn flex items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-[11px] font-medium"
+            style={{
+              backgroundColor: dataDrawerOpen ? 'var(--accent-brand-soft)' : 'transparent',
+              borderColor: dataDrawerOpen ? 'var(--accent-brand)' : 'var(--border-hairline)',
+              color: dataDrawerOpen ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
+            }}
+          >
+            <Table2 className="h-3 w-3" />
+            <span>{t('chart.dataDrawer')}</span>
+          </button>
+
           <button
             type="button"
             aria-pressed={smcOpen}
+            aria-label={t('chart.smcTitle')}
             onClick={() => setSmcOpen((v) => !v)}
             title={t('chart.smcTitle')}
             className="kairos-btn rounded-[5px] border px-1.5 py-0.5 font-mono text-[10px] font-medium"
@@ -3216,6 +3743,7 @@ const KairosChart = memo(function KairosChart({
             <button
               ref={drawMenuTriggerRef}
               type="button"
+              aria-label={t('chart.moreToolsTitle')}
               title={t('chart.moreToolsTitle')}
               aria-expanded={drawMenuOpen}
               aria-haspopup="menu"
@@ -3345,7 +3873,14 @@ const KairosChart = memo(function KairosChart({
             <div className={loading ? 'kairos-progress-bar' : 'kairos-progress-bar kairos-progress-bar-info'} />
           </div>
         ) : null}
-        <div ref={containerRef} className="absolute inset-0" />
+        <div
+          ref={containerRef}
+          role="img"
+          tabIndex={0}
+          aria-label={chartAriaLabel}
+          onKeyDown={handleChartKeyDown}
+          className="kairos-chart-focus absolute inset-0"
+        />
         <canvas
           ref={overlayCanvasRef}
           className="pointer-events-none absolute inset-0 h-full w-full"
@@ -3432,6 +3967,117 @@ const KairosChart = memo(function KairosChart({
           </div>
         ) : null}
       </div>
+
+      {/* Polite live region for keyboard cursor stepping, zoom/pan, and drawing updates */}
+      <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+        {announcement}
+      </div>
+
+      {/* Lazy-mounted collapsible Data Drawer (zero overhead when closed) */}
+      {dataDrawerOpen ? (
+        <KairosChartDataDrawer
+          drawerId={drawerId}
+          symbol={displaySymbol}
+          timeframeSec={TIMEFRAME_SECONDS[timeframe] ?? 300}
+          bars={bars}
+          visibleRangeIndices={visibleRangeIndices}
+          activeCursorIndex={kbdCursorIndex}
+          priceLines={priceLines}
+          drawings={drawings}
+          anomalies={anomalies}
+          fills={fills}
+          backgroundTrades={backgroundTrades}
+          selectedDrawingId={selectedDrawingId}
+          activePricePickLineId={activePricePickLineId}
+          repositionTarget={repositionTarget}
+          drawMode={drawMode}
+          onClose={closeDataDrawer}
+          onInspectBar={(idx) => {
+            focusBarByIndex(idx);
+            containerRef.current?.focus();
+          }}
+          onUpdatePriceLine={
+            onDragPriceLine
+              ? (id, nextPrice) => {
+                  const lineSpec = priceLines.find((l) => l.id === id);
+                  onDragPriceLine(id, nextPrice);
+                  announce(
+                    t('chart.announcePriceLineUpdated', {
+                      title: lineSpec?.title ?? id,
+                      price: fmtPrice(nextPrice),
+                    }),
+                    true,
+                  );
+                }
+              : undefined
+          }
+          onTogglePricePickLine={(id) => {
+            setRepositionTarget(null);
+            setActivePricePickLineId(id);
+            if (id != null) {
+              setDrawMode('none');
+              containerRef.current?.focus();
+            }
+          }}
+          onSelectDrawing={(id) => {
+            selectedDrawingIdRef.current = id;
+            setSelectedDrawingId(id);
+            paintOverlayRef.current();
+            if (id != null) {
+              const target = drawings.find((d) => d.id === id);
+              announce(
+                t('chart.announceDrawingSelected', { kind: target?.kind ?? '' }),
+                true,
+              );
+            }
+          }}
+          onStartTwoClickDrawing={(kind) => {
+            setActivePricePickLineId(null);
+            setRepositionTarget(null);
+            clearTransientRuler();
+            setDrawMode(kind);
+            containerRef.current?.focus();
+          }}
+          onPlaceDrawingAtCursor={handlePlaceDrawingAtCursor}
+          onUpdateDrawing={
+            onUpdateDrawing
+              ? (id, pts) => {
+                  onUpdateDrawing(id, pts);
+                  announce(t('chart.announceDrawingUpdated'), true);
+                }
+              : undefined
+          }
+          onDeleteDrawing={
+            onDeleteDrawing
+              ? (id) => {
+                  if (selectedDrawingIdRef.current === id) {
+                    selectedDrawingIdRef.current = null;
+                    setSelectedDrawingId(null);
+                  }
+                  onDeleteDrawing(id);
+                  announce(t('chart.announceDrawingDeleted'), true);
+                  paintOverlayRef.current();
+                }
+              : undefined
+          }
+          onToggleRepositionHandle={(target) => {
+            setActivePricePickLineId(null);
+            setRepositionTarget(target);
+            if (target != null) {
+              setDrawMode('none');
+              containerRef.current?.focus();
+            }
+          }}
+          onSelectBackgroundTrade={
+            onSelectBackgroundTrade
+              ? (id) => {
+                  onSelectBackgroundTrade(id);
+                  announce(t('chart.announceTradeSelected', { id }), true);
+                }
+              : undefined
+          }
+        />
+      ) : null}
     </div>
   );
 });
@@ -3452,6 +4098,7 @@ function ToolButton({
   return (
     <button
       type="button"
+      aria-label={title}
       title={title}
       aria-pressed={active}
       onClick={onClick}

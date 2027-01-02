@@ -488,6 +488,11 @@
     outline-offset: 2px;
   }
 
+  .kairos-chart-focus:focus-visible {
+    outline: 2px solid var(--accent-brand);
+    outline-offset: -2px;
+  }
+
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
