@@ -18,11 +18,19 @@ import (
 
 const (
 	tickerThrottleIntervalMs  = 500
+	coldCatalogResolveTimeout = 2 * time.Second
+	flushCoalesceWindow       = 16 * time.Millisecond
 	defaultKlineFlushInterval = 250 * time.Millisecond
 	defaultKlineBatchCap      = 64
 )
 
 type wsRawJSON []byte
+
+type queuedKline struct {
+	barTime int64
+	closed  bool
+	raw     wsRawJSON
+}
 
 type klineSubKey struct {
 	symbol string
@@ -223,14 +231,14 @@ func (h *wsHub) observer() engine.DesktopObserver {
 				h.mu.Unlock()
 				return
 			}
-			var msg wsTickerMsg
+			var raw wsRawJSON
 			sent := false
 			for c := range h.clients {
 				if !c.wantsSymbol(t.Symbol) {
 					continue
 				}
 				if !sent {
-					msg = wsTickerMsg{
+					msg := wsTickerMsg{
 						Type:           "ticker",
 						Symbol:         t.Symbol,
 						TS:             nowMs / 1000,
@@ -240,10 +248,16 @@ func (h *wsHub) observer() engine.DesktopObserver {
 						OpenInterest:   t.OpenInterest,
 						FundingRate:    t.FundingRate,
 					}
+					b, err := json.Marshal(msg)
+					if err != nil {
+						h.mu.Unlock()
+						return
+					}
+					raw = wsRawJSON(b)
 					sent = true
 					h.lastTickerAt[t.Symbol] = nowMs
 				}
-				c.enqueueTicker(msg)
+				c.enqueueTicker(t.Symbol, raw)
 			}
 			h.mu.Unlock()
 		},
@@ -409,27 +423,43 @@ func (h *wsHub) onUpstreamKline(subEx, sym, tf string, candle types.Candle, clos
 	if h.hasNoClients() {
 		return
 	}
-	msg := wsKlineMsg{
-		Type:   "kline",
-		Symbol: sym,
-		TF:     tf,
-		Bar: Bar{
-			Time:     candle.Timestamp,
-			Open:     candle.Open,
-			High:     candle.High,
-			Low:      candle.Low,
-			Close:    candle.Close,
-			Volume:   candle.Volume,
-			QuoteVol: candle.QuoteVol,
-		},
-		Closed: closed,
-	}
 	key := klineSubKey{symbol: sym, tf: tf}
+	var entry queuedKline
+	marshaled := false
 	h.mu.Lock()
 	for c := range h.clients {
-		if c.wantsKline(sym, tf) {
-			c.enqueueKline(key, msg)
+		if !c.wantsKline(sym, tf) {
+			continue
 		}
+		if !marshaled {
+			msg := wsKlineMsg{
+				Type:   "kline",
+				Symbol: sym,
+				TF:     tf,
+				Bar: Bar{
+					Time:     candle.Timestamp,
+					Open:     candle.Open,
+					High:     candle.High,
+					Low:      candle.Low,
+					Close:    candle.Close,
+					Volume:   candle.Volume,
+					QuoteVol: candle.QuoteVol,
+				},
+				Closed: closed,
+			}
+			b, err := json.Marshal(msg)
+			if err != nil {
+				h.mu.Unlock()
+				return
+			}
+			entry = queuedKline{
+				barTime: candle.Timestamp,
+				closed:  closed,
+				raw:     wsRawJSON(b),
+			}
+			marshaled = true
+		}
+		c.enqueueKline(key, entry)
 	}
 	h.mu.Unlock()
 }
@@ -442,15 +472,15 @@ func (h *wsHub) addClient(c *wsClient) {
 }
 
 func (h *wsHub) removeClient(c *wsClient) {
-	c.subMu.Lock()
-	oldKlines := c.subKlines
-	c.subSymbols = nil
-	c.subKlines = nil
-	c.subMu.Unlock()
-
 	h.mu.Lock()
 	delete(h.clients, c)
 	h.clientCount.Store(int32(len(h.clients)))
+	c.subMu.Lock()
+	oldKlines := c.subKlines
+	c.subSeq++
+	c.subSymbols = nil
+	c.subKlines = nil
+	c.subMu.Unlock()
 	for key := range oldKlines {
 		h.releaseKlineLocked(key)
 	}
@@ -462,24 +492,8 @@ type wsSubSpec struct {
 	TFs    []string `json:"tfs"`
 }
 
-func (h *wsHub) setClientSubscriptions(c *wsClient, subs []wsSubSpec) []wsSubSpec {
-	newSyms := make(map[string]bool, len(subs))
-	newKlines := make(map[klineSubKey]bool, len(subs)*2)
-	applied := make([]wsSubSpec, 0, len(subs))
-
-	resolveSym := func(sym string) string {
-		if h.server == nil || sym == "" {
-			return sym
-		}
-		ctx, cancel := context.WithTimeout(h.ctx, 2*time.Second)
-		resolved, allowKnown, allowed := exchange.ResolveTradableSymbolCached(ctx, h.server.activeExchange(), sym)
-		cancel()
-		if allowKnown && allowed && resolved != "" {
-			return resolved
-		}
-		return sym
-	}
-
+func normalizeSubSpecs(subs []wsSubSpec) []wsSubSpec {
+	out := make([]wsSubSpec, 0, len(subs))
 	for _, item := range subs {
 		sym := canonicalSymbol(item.Symbol)
 		if sym == "MARKET" {
@@ -488,11 +502,80 @@ func (h *wsHub) setClientSubscriptions(c *wsClient, subs []wsSubSpec) []wsSubSpe
 		if sym == "" {
 			continue
 		}
-		sym = resolveSym(sym)
-		newSyms[sym] = true
+		seenTF := make(map[string]bool, len(item.TFs))
 		normTFs := make([]string, 0, len(item.TFs))
 		for _, rawTF := range item.TFs {
 			tf := normalizeTF(rawTF)
+			if !seenTF[tf] {
+				seenTF[tf] = true
+				normTFs = append(normTFs, tf)
+			}
+		}
+		out = append(out, wsSubSpec{Symbol: sym, TFs: normTFs})
+	}
+	return out
+}
+
+func (h *wsHub) resolveSubSpecsFast(subs []wsSubSpec) ([]wsSubSpec, bool) {
+	norm := normalizeSubSpecs(subs)
+	if h.server == nil || len(norm) == 0 {
+		return norm, false
+	}
+	exName := h.server.activeExchange()
+	for i := range norm {
+		resolved, allowKnown, allowed := exchange.ResolveTradableSymbolNonBlocking(exName, norm[i].Symbol)
+		if !allowKnown {
+			return nil, true
+		}
+		if allowed && resolved != "" {
+			norm[i].Symbol = resolved
+		}
+	}
+	return norm, false
+}
+
+func (h *wsHub) resolveSubSpecsCold(ctx context.Context, subs []wsSubSpec) []wsSubSpec {
+	norm := normalizeSubSpecs(subs)
+	if h.server == nil || len(norm) == 0 {
+		return norm
+	}
+	exName := h.server.activeExchange()
+	attemptedFetch := false
+	for i := range norm {
+		sym := norm[i].Symbol
+		if resolved, allowKnown, allowed := exchange.ResolveTradableSymbolNonBlocking(exName, sym); allowKnown {
+			if allowed && resolved != "" {
+				norm[i].Symbol = resolved
+			}
+			continue
+		}
+		if attemptedFetch {
+			continue
+		}
+		attemptedFetch = true
+		rCtx, cancel := context.WithTimeout(ctx, coldCatalogResolveTimeout)
+		resolved, allowKnown, allowed := exchange.ResolveTradableSymbolCached(rCtx, exName, sym)
+		cancel()
+		if allowKnown && allowed && resolved != "" {
+			norm[i].Symbol = resolved
+		}
+	}
+	return norm
+}
+
+func (h *wsHub) applyResolvedSubscriptions(c *wsClient, resolved []wsSubSpec, seq uint64, checkSeq bool) ([]wsSubSpec, bool) {
+	newSyms := make(map[string]bool, len(resolved))
+	newKlines := make(map[klineSubKey]bool, len(resolved)*2)
+	applied := make([]wsSubSpec, 0, len(resolved))
+
+	for _, item := range resolved {
+		sym := item.Symbol
+		if sym == "" {
+			continue
+		}
+		newSyms[sym] = true
+		normTFs := make([]string, 0, len(item.TFs))
+		for _, tf := range item.TFs {
 			key := klineSubKey{symbol: sym, tf: tf}
 			if !newKlines[key] {
 				newKlines[key] = true
@@ -502,13 +585,27 @@ func (h *wsHub) setClientSubscriptions(c *wsClient, subs []wsSubSpec) []wsSubSpe
 		applied = append(applied, wsSubSpec{Symbol: sym, TFs: normTFs})
 	}
 
+	h.mu.Lock()
+	if checkSeq {
+		if _, ok := h.clients[c]; !ok {
+			h.mu.Unlock()
+			return nil, false
+		}
+	}
 	c.subMu.Lock()
+	if checkSeq && c.subSeq != seq {
+		c.subMu.Unlock()
+		h.mu.Unlock()
+		return nil, false
+	}
+	if !checkSeq {
+		c.subSeq++
+	}
 	oldKlines := c.subKlines
 	c.subSymbols = newSyms
 	c.subKlines = newKlines
 	c.subMu.Unlock()
 
-	h.mu.Lock()
 	for key := range newKlines {
 		if !oldKlines[key] {
 			h.acquireKlineLocked(key)
@@ -520,7 +617,31 @@ func (h *wsHub) setClientSubscriptions(c *wsClient, subs []wsSubSpec) []wsSubSpe
 		}
 	}
 	h.mu.Unlock()
+	return applied, true
+}
+
+func (h *wsHub) setClientSubscriptions(c *wsClient, subs []wsSubSpec) []wsSubSpec {
+	resolved, needsCold := h.resolveSubSpecsFast(subs)
+	if needsCold {
+		resolved = h.resolveSubSpecsCold(h.ctx, subs)
+	}
+	applied, _ := h.applyResolvedSubscriptions(c, resolved, 0, false)
 	return applied
+}
+
+func enqueueSubscribedAck(client *wsClient, applied []wsSubSpec) {
+	firstSym := ""
+	var firstTFs []string
+	if len(applied) > 0 {
+		firstSym = applied[0].Symbol
+		firstTFs = applied[0].TFs
+	}
+	client.enqueueDiscrete(map[string]any{
+		"type":   "subscribed",
+		"symbol": firstSym,
+		"tfs":    firstTFs,
+		"subs":   applied,
+	})
 }
 
 func (h *wsHub) acquireKlineLocked(key klineSubKey) {
@@ -613,18 +734,21 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 
-	client := &wsClient{
-		hub:     s.wsHub,
-		conn:    conn,
-		tickers: make(map[string]wsTickerMsg),
-		klines:  make(map[klineSubKey]wsKlineMsg),
-		done:    make(chan struct{}),
-	}
+	client := newWSClient(s.wsHub, conn)
 	s.wsHub.addClient(client)
 	defer s.wsHub.removeClient(client)
 
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+
+	var subWG sync.WaitGroup
+	var subCancel context.CancelFunc
+	defer func() {
+		if subCancel != nil {
+			subCancel()
+		}
+		subWG.Wait()
+	}()
 
 	go client.flushLoop(ctx)
 
@@ -652,19 +776,34 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			if len(specs) == 0 && strings.TrimSpace(req.Symbol) != "" {
 				specs = []wsSubSpec{{Symbol: req.Symbol, TFs: req.TFs}}
 			}
-			applied := s.wsHub.setClientSubscriptions(client, specs)
-			firstSym := ""
-			var firstTFs []string
-			if len(applied) > 0 {
-				firstSym = applied[0].Symbol
-				firstTFs = applied[0].TFs
+			if subCancel != nil {
+				subCancel()
+				subCancel = nil
 			}
-			client.enqueueDiscrete(map[string]any{
-				"type":   "subscribed",
-				"symbol": firstSym,
-				"tfs":    firstTFs,
-				"subs":   applied,
-			})
+			seq := client.nextSubSeq()
+			resolved, needsCold := s.wsHub.resolveSubSpecsFast(specs)
+			if !needsCold {
+				if applied, ok := s.wsHub.applyResolvedSubscriptions(client, resolved, seq, true); ok {
+					enqueueSubscribedAck(client, applied)
+				}
+				continue
+			}
+
+			subCtx, cancelSub := context.WithCancel(ctx)
+			subCancel = cancelSub
+			specsCopy := append([]wsSubSpec(nil), specs...)
+			subWG.Add(1)
+			go func(resolveCtx context.Context, stop context.CancelFunc, reqSeq uint64, reqSpecs []wsSubSpec) {
+				defer subWG.Done()
+				defer stop()
+				resolved := s.wsHub.resolveSubSpecsCold(resolveCtx, reqSpecs)
+				if resolveCtx.Err() != nil {
+					return
+				}
+				if applied, ok := s.wsHub.applyResolvedSubscriptions(client, resolved, reqSeq, true); ok {
+					enqueueSubscribedAck(client, applied)
+				}
+			}(subCtx, cancelSub, seq, specsCopy)
 		}
 	}
 }
@@ -699,16 +838,49 @@ type wsClient struct {
 	conn *websocket.Conn
 
 	subMu      sync.RWMutex
+	subSeq     uint64
 	subSymbols map[string]bool
 	subKlines  map[klineSubKey]bool
 
 	bufMu    sync.Mutex
-	tickers  map[string]wsTickerMsg
-	klines   map[klineSubKey]wsKlineMsg
+	tickers  map[string]wsRawJSON
+	klines   map[klineSubKey]queuedKline
 	pulse    wsRawJSON
 	discrete []wsRawJSON
 
-	done chan struct{}
+	wake         chan struct{}
+	done         chan struct{}
+	flushWakeups atomic.Uint64
+	flushBatches atomic.Uint64
+}
+
+func newWSClient(hub *wsHub, conn *websocket.Conn) *wsClient {
+	return &wsClient{
+		hub:     hub,
+		conn:    conn,
+		tickers: make(map[string]wsRawJSON),
+		klines:  make(map[klineSubKey]queuedKline),
+		wake:    make(chan struct{}, 1),
+		done:    make(chan struct{}),
+	}
+}
+
+func (c *wsClient) nextSubSeq() uint64 {
+	c.subMu.Lock()
+	c.subSeq++
+	seq := c.subSeq
+	c.subMu.Unlock()
+	return seq
+}
+
+func (c *wsClient) signalWake() {
+	if c.wake == nil {
+		return
+	}
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
 }
 
 func (c *wsClient) wantsSymbol(sym string) bool {
@@ -725,25 +897,29 @@ func (c *wsClient) wantsKline(sym, tf string) bool {
 	return match
 }
 
-func (c *wsClient) enqueueTicker(msg wsTickerMsg) {
+func (c *wsClient) enqueueTicker(sym string, raw wsRawJSON) {
 	c.bufMu.Lock()
-	c.tickers[msg.Symbol] = msg
+	c.tickers[sym] = raw
 	c.bufMu.Unlock()
+	c.signalWake()
 }
 
-func (c *wsClient) enqueueKline(key klineSubKey, msg wsKlineMsg) {
+func (c *wsClient) enqueueKline(key klineSubKey, entry queuedKline) {
 	c.bufMu.Lock()
-	if prev, ok := c.klines[key]; ok && prev.Closed && !msg.Closed && prev.Bar.Time == msg.Bar.Time {
-		msg.Closed = true
+	if prev, ok := c.klines[key]; ok && prev.closed && !entry.closed && prev.barTime == entry.barTime {
+		c.bufMu.Unlock()
+		return
 	}
-	c.klines[key] = msg
+	c.klines[key] = entry
 	c.bufMu.Unlock()
+	c.signalWake()
 }
 
 func (c *wsClient) enqueuePulse(raw wsRawJSON) {
 	c.bufMu.Lock()
 	c.pulse = raw
 	c.bufMu.Unlock()
+	c.signalWake()
 }
 
 func (c *wsClient) enqueueDiscrete(msg any) {
@@ -762,11 +938,71 @@ func (c *wsClient) enqueueDiscreteRaw(raw wsRawJSON) {
 	}
 	c.discrete = append(c.discrete, raw)
 	c.bufMu.Unlock()
+	c.signalWake()
+}
+
+func (c *wsClient) hasPending() bool {
+	c.bufMu.Lock()
+	pending := len(c.tickers) > 0 || len(c.klines) > 0 || len(c.pulse) > 0 || len(c.discrete) > 0
+	c.bufMu.Unlock()
+	return pending
+}
+
+func (c *wsClient) flushPending(ctx context.Context) bool {
+	c.bufMu.Lock()
+	if len(c.tickers) == 0 && len(c.klines) == 0 && len(c.pulse) == 0 && len(c.discrete) == 0 {
+		c.bufMu.Unlock()
+		return true
+	}
+	var tickers map[string]wsRawJSON
+	if len(c.tickers) > 0 {
+		tickers = c.tickers
+		c.tickers = make(map[string]wsRawJSON)
+	}
+	var klines map[klineSubKey]queuedKline
+	if len(c.klines) > 0 {
+		klines = c.klines
+		c.klines = make(map[klineSubKey]queuedKline)
+	}
+	pulse := c.pulse
+	discrete := c.discrete
+	c.pulse = nil
+	c.discrete = nil
+	c.bufMu.Unlock()
+
+	c.flushBatches.Add(1)
+
+	for _, item := range discrete {
+		if !c.writeRaw(ctx, item) {
+			return false
+		}
+	}
+	if len(pulse) > 0 {
+		if !c.writeRaw(ctx, pulse) {
+			return false
+		}
+	}
+	for _, tk := range tickers {
+		if !c.writeRaw(ctx, tk) {
+			return false
+		}
+	}
+	for _, kl := range klines {
+		if !c.writeRaw(ctx, kl.raw) {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *wsClient) flushLoop(ctx context.Context) {
-	ticker := time.NewTicker(16 * time.Millisecond)
-	defer ticker.Stop()
+	var timer *time.Timer
+	var timerCh <-chan time.Time
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
 
 	for {
 		select {
@@ -774,58 +1010,28 @@ func (c *wsClient) flushLoop(ctx context.Context) {
 			return
 		case <-c.done:
 			return
-		case <-ticker.C:
-			c.bufMu.Lock()
-			if len(c.tickers) == 0 && len(c.klines) == 0 && len(c.pulse) == 0 && len(c.discrete) == 0 {
-				c.bufMu.Unlock()
-				continue
-			}
-			var tickers map[string]wsTickerMsg
-			if len(c.tickers) > 0 {
-				tickers = c.tickers
-				c.tickers = make(map[string]wsTickerMsg)
-			}
-			var klines map[klineSubKey]wsKlineMsg
-			if len(c.klines) > 0 {
-				klines = c.klines
-				c.klines = make(map[klineSubKey]wsKlineMsg)
-			}
-			pulse := c.pulse
-			discrete := c.discrete
-			c.pulse = nil
-			c.discrete = nil
-			c.bufMu.Unlock()
-
-			for _, item := range discrete {
-				if !c.writeRaw(ctx, item) {
-					return
+		case <-c.wake:
+			c.flushWakeups.Add(1)
+			if timerCh == nil {
+				if timer == nil {
+					timer = time.NewTimer(flushCoalesceWindow)
+				} else {
+					timer.Reset(flushCoalesceWindow)
 				}
+				timerCh = timer.C
 			}
-			if len(pulse) > 0 {
-				if !c.writeRaw(ctx, pulse) {
-					return
-				}
+		case <-timerCh:
+			timerCh = nil
+			c.flushWakeups.Add(1)
+			if !c.flushPending(ctx) {
+				return
 			}
-			for _, tk := range tickers {
-				if !c.writeJSON(ctx, tk) {
-					return
-				}
-			}
-			for _, kl := range klines {
-				if !c.writeJSON(ctx, kl) {
-					return
-				}
+			if c.hasPending() {
+				timer.Reset(flushCoalesceWindow)
+				timerCh = timer.C
 			}
 		}
 	}
-}
-
-func (c *wsClient) writeJSON(ctx context.Context, payload any) bool {
-	b, err := json.Marshal(payload)
-	if err != nil {
-		return true
-	}
-	return c.writeRaw(ctx, b)
 }
 
 func (c *wsClient) writeRaw(ctx context.Context, b []byte) bool {
