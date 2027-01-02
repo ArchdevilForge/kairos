@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Activity,
+  AlertTriangle,
   Bookmark,
   ChevronDown,
   Columns2,
   Grid2x2,
   GripHorizontal,
+  Info,
   Layers,
   LayoutGrid,
   Link2,
@@ -14,6 +16,8 @@ import {
   Radar,
   Search,
   Star,
+  TrendingDown,
+  TrendingUp,
   Users,
   X,
 } from 'lucide-react';
@@ -3268,9 +3272,15 @@ export function WatchWorkspace({
           <span>{t('watch.queue.toggleLabel')}</span>
           {queueItems.length > 0 ? (
             <span
-              className="inline-flex h-1.5 w-1.5 rounded-full"
-              style={{ backgroundColor: 'var(--accent-brand)' }}
-            />
+              className="inline-flex min-w-[16px] items-center justify-center rounded-full px-1 font-mono text-[9.5px] font-semibold leading-[15px] tabular-nums"
+              style={{
+                backgroundColor: 'var(--accent-brand-soft)',
+                color: 'var(--accent-brand-text)',
+              }}
+              aria-label={t('watch.queue.countAria', { count: queueItems.length })}
+            >
+              {queueItems.length > 99 ? '99+' : queueItems.length}
+            </span>
           ) : null}
         </button>
       </div>
@@ -3719,19 +3729,53 @@ export function WatchWorkspace({
             style={{ backgroundColor: 'var(--bg-elevated)', borderColor: 'var(--border-hairline)' }}
           >
             <div className="flex min-w-0 items-center gap-2">
-              <span
-                className="inline-block h-2 w-2 shrink-0 rounded-full"
-                style={{
-                  backgroundColor:
-                    watchActiveContextEvent.tone === 'bear'
-                      ? 'var(--candle-bear)'
-                      : watchActiveContextEvent.tone === 'bull'
-                        ? 'var(--candle-bull)'
-                        : watchActiveContextEvent.tone === 'warn'
-                          ? 'var(--state-warn)'
-                          : 'var(--accent-info)',
-                }}
-              />
+              {(() => {
+                const tone = watchActiveContextEvent.tone;
+                const toneColor =
+                  tone === 'bear'
+                    ? 'var(--pnl-neg)'
+                    : tone === 'bull'
+                      ? 'var(--pnl-pos)'
+                      : tone === 'warn'
+                        ? 'var(--state-warn)'
+                        : 'var(--accent-info)';
+                const toneBg =
+                  tone === 'bear'
+                    ? 'var(--candle-bear-soft)'
+                    : tone === 'bull'
+                      ? 'var(--candle-bull-soft)'
+                      : tone === 'warn'
+                        ? 'var(--state-warn-soft)'
+                        : 'var(--accent-info-soft)';
+                const toneLabel =
+                  tone === 'bear'
+                    ? t('watch.event.toneBear')
+                    : tone === 'bull'
+                      ? t('watch.event.toneBull')
+                      : tone === 'warn'
+                        ? t('watch.event.toneWarn')
+                        : t('watch.event.toneInfo');
+                return (
+                  <span
+                    className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[9.5px] font-semibold leading-none"
+                    style={{
+                      backgroundColor: toneBg,
+                      color: toneColor,
+                    }}
+                  >
+                    {tone === 'bear' ? (
+                      <TrendingDown className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    ) : tone === 'bull' ? (
+                      <TrendingUp className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    ) : tone === 'warn' ? (
+                      <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <Info className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{toneLabel}</span>
+                  </span>
+                );
+              })()}
               <span className="shrink-0 font-mono text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
                 {fmtDateTimeSec(watchActiveContextEvent.time)}
               </span>

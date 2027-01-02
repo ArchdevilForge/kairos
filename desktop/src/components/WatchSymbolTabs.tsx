@@ -487,6 +487,16 @@ export function WatchSymbolTabs({
 
               {badge && badge.tier !== 'follower' ? (
                 <span
+                  title={
+                    badge.tier === 'true_leader'
+                      ? t('watch.screener.leaderTrue')
+                      : t('watch.screener.leaderEmerging')
+                  }
+                  aria-label={
+                    badge.tier === 'true_leader'
+                      ? t('watch.screener.leaderTrue')
+                      : t('watch.screener.leaderEmerging')
+                  }
                   className="shrink-0 rounded px-1 font-sans text-[9px] font-semibold leading-[15px]"
                   style={{
                     backgroundColor:
@@ -499,7 +509,9 @@ export function WatchSymbolTabs({
                         : 'var(--pnl-pos)',
                   }}
                 >
-                  {t('watch.screener.leaderShort')}
+                  {badge.tier === 'true_leader'
+                    ? t('watch.screener.leaderShort')
+                    : t('watch.screener.emergingShort')}
                 </span>
               ) : isTopRec ? (
                 <span

@@ -12,6 +12,8 @@ import {
   Settings,
   ShieldAlert,
   Sun,
+  TrendingDown,
+  TrendingUp,
 } from 'lucide-react';
 import type { DeskStatus, SymbolMove } from '../types/kairos';
 import { useI18n } from '../i18n';
@@ -153,6 +155,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
     title: string;
     quiet?: boolean;
     live?: boolean;
+    direction?: 'up' | 'down' | 'warn';
   };
   if (lockedCount > 0) {
     alertPill = {
@@ -162,6 +165,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
       bg: 'var(--candle-bear-soft)',
       title: t('top.pulse.lockedTitle', { symbols: lockedList.join(', ') }),
       live: true,
+      direction: 'warn',
     };
   } else if (cooldownCount > 0) {
     alertPill = {
@@ -171,6 +175,7 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
       bg: 'var(--state-warn-soft)',
       title: t('top.pulse.cooldownTitle', { count: cooldownCount }),
       live: true,
+      direction: 'warn',
     };
   } else if (hasActivePulse) {
     const med60 =
@@ -188,11 +193,12 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
     const side = isDownPulse ? t('top.pulse.sideBear') : t('top.pulse.sideBull');
     alertPill = {
       text: t('top.pulse.activeText', { regime: regimePrefix, breadth: breadthPct }),
-      shortText: `${breadthPct}%`,
+      shortText: `${side} ${breadthPct}%`,
       color: isDownPulse ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
       bg: isDownPulse ? 'var(--candle-bear-soft)' : 'var(--candle-bull-soft)',
       title: t('top.pulse.activeTitle', { med, side, breadth: breadthPct }),
       live: true,
+      direction: isDownPulse ? 'down' : 'up',
     };
   } else {
     alertPill = {
@@ -326,17 +332,15 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
               color: alertPill.color,
             }}
             title={alertPill.title}
+            aria-label={alertPill.text}
           >
-            <span className="relative flex h-1.5 w-1.5 shrink-0">
-              <span
-                className="kairos-pulse-ring absolute inline-flex h-full w-full rounded-full"
-                style={{ backgroundColor: alertPill.color }}
-              />
-              <span
-                className="relative inline-flex h-1.5 w-1.5 rounded-full"
-                style={{ backgroundColor: alertPill.color }}
-              />
-            </span>
+            {alertPill.direction === 'down' ? (
+              <TrendingDown className="h-3 w-3 shrink-0" aria-hidden="true" />
+            ) : alertPill.direction === 'up' ? (
+              <TrendingUp className="h-3 w-3 shrink-0" aria-hidden="true" />
+            ) : (
+              <ShieldAlert className="h-3 w-3 shrink-0" aria-hidden="true" />
+            )}
             <span className="whitespace-nowrap">{alertPill.shortText}</span>
           </div>
         ) : null}

@@ -648,22 +648,44 @@ export function StatsWorkspace({
                     liqBufferPct != null
                       ? Math.max(6, Math.min(100, (liqBufferPct / 25) * 100))
                       : 0;
-                  const liqTextColor =
+                  const liqTier: 'critical' | 'caution' | 'safe' | null =
                     liqBufferPct == null
-                      ? 'var(--state-warn)'
+                      ? null
                       : liqBufferPct < 5
-                        ? 'var(--pnl-neg)'
+                        ? 'critical'
                         : liqBufferPct < 12
+                          ? 'caution'
+                          : 'safe';
+                  const liqTextColor =
+                    liqTier == null
+                      ? 'var(--state-warn)'
+                      : liqTier === 'critical'
+                        ? 'var(--pnl-neg)'
+                        : liqTier === 'caution'
                           ? 'var(--state-warn)'
                           : 'var(--pnl-pos)';
                   const liqBarColor =
-                    liqBufferPct == null
+                    liqTier == null
                       ? 'var(--state-warn)'
-                      : liqBufferPct < 5
+                      : liqTier === 'critical'
                         ? 'var(--candle-bear)'
-                        : liqBufferPct < 12
+                        : liqTier === 'caution'
                           ? 'var(--state-warn)'
                           : 'var(--candle-bull)';
+                  const liqTierBg =
+                    liqTier === 'critical'
+                      ? 'var(--candle-bear-soft)'
+                      : liqTier === 'caution'
+                        ? 'var(--state-warn-soft)'
+                        : 'var(--candle-bull-soft)';
+                  const liqTierLabel =
+                    liqTier === 'critical'
+                      ? t('stats.positions.liqCritical')
+                      : liqTier === 'caution'
+                        ? t('stats.positions.liqCaution')
+                        : liqTier === 'safe'
+                          ? t('stats.positions.liqSafe')
+                          : null;
                   const roeBarWidth =
                     roe != null ? Math.max(6, Math.min(100, (Math.abs(roe) / 50) * 100)) : 0;
                   return (
@@ -729,9 +751,15 @@ export function StatsWorkspace({
                       </span>
                       <span className="text-right">
                         <span className="block whitespace-nowrap" style={{ color: 'var(--pnl-pos)' }}>
+                          <span className="mr-1 text-[9.5px] font-medium opacity-80">
+                            {t('stats.positions.tpShort')}
+                          </span>
                           {pos.take_profit && pos.take_profit > 0 ? fmtPrice(pos.take_profit) : '—'}
                         </span>
                         <span className="block whitespace-nowrap text-[10px]" style={{ color: 'var(--pnl-neg)' }}>
+                          <span className="mr-1 text-[9.5px] font-medium opacity-80">
+                            {t('stats.positions.slShort')}
+                          </span>
                           {pos.stop_loss && pos.stop_loss > 0 ? fmtPrice(pos.stop_loss) : '—'}
                         </span>
                       </span>
@@ -743,9 +771,9 @@ export function StatsWorkspace({
                           {pos.liq_price > 0 ? fmtPrice(pos.liq_price) : '—'}
                         </span>
                         {liqBufferPct != null ? (
-                          <span className="mt-1 flex items-center justify-end gap-1.5">
+                          <span className="mt-1 flex items-center justify-end gap-1">
                             <span
-                              className="block h-1 w-10 overflow-hidden rounded-full"
+                              className="hidden h-1 w-6 shrink-0 overflow-hidden rounded-full xl:block"
                               style={{ backgroundColor: 'var(--bg-elevated)' }}
                               aria-hidden="true"
                             >
@@ -763,6 +791,20 @@ export function StatsWorkspace({
                             >
                               {liqBufferPct.toFixed(1)}%
                             </span>
+                            {liqTierLabel ? (
+                              <span
+                                className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded px-1 py-0 text-[9px] font-semibold leading-[14px]"
+                                style={{
+                                  backgroundColor: liqTierBg,
+                                  color: liqTextColor,
+                                }}
+                              >
+                                {liqTier === 'critical' ? (
+                                  <AlertTriangle className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                                ) : null}
+                                {liqTierLabel}
+                              </span>
+                            ) : null}
                           </span>
                         ) : null}
                       </span>

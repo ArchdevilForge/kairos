@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Info, Radar, RefreshCw, Star, X } from 'lucide-react';
+import { AlertTriangle, Info, Radar, RefreshCw, Star, X } from 'lucide-react';
 import { ModalShell } from './ModalShell';
 import { PaginationBar } from './PaginationBar';
 import { ListRowSkeleton, OptionsPairSkeleton } from './Skeleton';
@@ -650,11 +650,26 @@ export function WatchScreenerPanel({
                           <span style={{ color: 'var(--text-muted)' }}>
                             {t('watch.screener.callWall')}
                           </span>
-                          <span style={{ color: opt.near_wall ? 'var(--state-warn)' : 'var(--pnl-neg)' }}>
+                          <span
+                            className="inline-flex items-baseline gap-1"
+                            style={{ color: opt.near_wall ? 'var(--state-warn)' : 'var(--pnl-neg)' }}
+                          >
                             {fmtStrike(opt.call_wall_strike)}{' '}
                             <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
                               {fmtPctPoints(opt.call_wall_dist_pct, 1, true)}
                             </span>
+                            {opt.near_wall ? (
+                              <span
+                                className="inline-flex items-center gap-0.5 rounded px-1 py-0 text-[9px] font-semibold leading-[14px]"
+                                style={{
+                                  backgroundColor: 'var(--state-warn-soft)',
+                                  color: 'var(--state-warn)',
+                                }}
+                              >
+                                <AlertTriangle className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                                <span>{t('watch.screener.nearWall')}</span>
+                              </span>
+                            ) : null}
                           </span>
                         </div>
 
@@ -662,11 +677,26 @@ export function WatchScreenerPanel({
                           <span style={{ color: 'var(--text-muted)' }}>
                             {t('watch.screener.putWall')}
                           </span>
-                          <span style={{ color: opt.near_wall ? 'var(--state-warn)' : 'var(--pnl-pos)' }}>
+                          <span
+                            className="inline-flex items-baseline gap-1"
+                            style={{ color: opt.near_wall ? 'var(--state-warn)' : 'var(--pnl-pos)' }}
+                          >
                             {fmtStrike(opt.put_wall_strike)}{' '}
                             <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
                               {fmtPctPoints(opt.put_wall_dist_pct, 1, true)}
                             </span>
+                            {opt.near_wall ? (
+                              <span
+                                className="inline-flex items-center gap-0.5 rounded px-1 py-0 text-[9px] font-semibold leading-[14px]"
+                                style={{
+                                  backgroundColor: 'var(--state-warn-soft)',
+                                  color: 'var(--state-warn)',
+                                }}
+                              >
+                                <AlertTriangle className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                                <span>{t('watch.screener.nearWall')}</span>
+                              </span>
+                            ) : null}
                           </span>
                         </div>
 
@@ -898,6 +928,18 @@ export function WatchScreenerPanel({
                       : tier === 'avoid'
                         ? 'var(--pnl-neg)'
                         : 'var(--text-muted)';
+                  const tierBg =
+                    tier === 'top'
+                      ? 'var(--accent-brand-soft)'
+                      : tier === 'avoid'
+                        ? 'var(--candle-bear-soft)'
+                        : 'var(--bg-elevated)';
+                  const tierLabel =
+                    tier === 'top'
+                      ? t('watch.screener.tierTop')
+                      : tier === 'avoid'
+                        ? t('watch.screener.tierAvoid')
+                        : t('watch.screener.tierWatch');
                   const biasLabel =
                     item.rec_bias === 'long'
                       ? t('watch.screener.biasLong')
@@ -1009,12 +1051,19 @@ export function WatchScreenerPanel({
                           </span>
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-3 font-mono text-[11.5px] tabular-nums">
+                        <div className="flex shrink-0 items-center gap-2 font-mono text-[11.5px] tabular-nums">
                           <span
                             title={scoreTip}
+                            className="inline-flex items-center gap-1"
                             style={{ color: tierFg, fontWeight: tier === 'top' ? 600 : 400 }}
                           >
-                            {fmtScore(fitScore)}
+                            <span
+                              className="rounded px-1 py-0 font-sans text-[9px] font-semibold leading-[14px]"
+                              style={{ backgroundColor: tierBg, color: tierFg }}
+                            >
+                              {tierLabel}
+                            </span>
+                            <span>{fmtScore(fitScore)}</span>
                           </span>
                           <span
                             className="w-[54px] text-right font-medium"
@@ -1029,11 +1078,22 @@ export function WatchScreenerPanel({
                         className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-5 font-mono text-[9.5px] tabular-nums"
                         style={{ color: 'var(--text-muted)' }}
                       >
-                        <span>
+                        <span className="inline-flex items-center gap-1">
                           {t('watch.screener.metricSqueeze')}{' '}
                           <span style={{ color: item.bbw_pctile_4h <= 25 ? 'var(--accent-info)' : 'var(--text-secondary)' }}>
                             P{Math.round(item.bbw_pctile_4h)}
                           </span>
+                          {item.bbw_pctile_4h <= 25 ? (
+                            <span
+                              className="rounded px-1 py-0 font-sans text-[8.5px] font-semibold leading-[13px]"
+                              style={{
+                                backgroundColor: 'var(--accent-info-soft)',
+                                color: 'var(--accent-info)',
+                              }}
+                            >
+                              {t('watch.screener.squeezeTight')}
+                            </span>
+                          ) : null}
                         </span>
                         <span>
                           {t('watch.screener.metricRs')}{' '}
@@ -1055,11 +1115,23 @@ export function WatchScreenerPanel({
                             {fmtOiPct(item.oi_chg_24h_pct)}
                           </span>
                         </span>
-                        <span>
+                        <span className="inline-flex items-center gap-1">
                           {t('watch.screener.metricFunding')}{' '}
                           <span style={{ color: item.crowded ? 'var(--pnl-neg)' : 'var(--text-secondary)' }}>
                             {fmtFundingPct(item.funding_rate_pct)}
                           </span>
+                          {item.crowded ? (
+                            <span
+                              className="inline-flex items-center gap-0.5 rounded px-1 py-0 font-sans text-[8.5px] font-semibold leading-[13px]"
+                              style={{
+                                backgroundColor: 'var(--candle-bear-soft)',
+                                color: 'var(--pnl-neg)',
+                              }}
+                            >
+                              <AlertTriangle className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                              <span>{t('watch.screener.crowdedShort')}</span>
+                            </span>
+                          ) : null}
                         </span>
                         <span title={t('watch.screener.metricAtr4hTitle')}>
                           {t('watch.screener.metricAtr4h')}{' '}

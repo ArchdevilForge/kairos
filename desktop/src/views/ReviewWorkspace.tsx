@@ -4007,75 +4007,138 @@ export function ReviewWorkspace({
 
             {/* Interactive timeline track with entry & revealed-exit pin markers */}
             <div className="relative flex h-6 min-w-[72px] flex-1 items-center">
-              {entryPinPct != null ? (
-                <button
-                  type="button"
-                  aria-label={t('review.scrub.entryPin')}
-                  title={`${t('review.scrub.entryPin')} · ${fmtDateTimeWithSec(selectedBounds.entrySec)}`}
-                  onClick={handleJumpEntry}
-                  className="absolute top-0 bottom-0 z-10 flex -translate-x-1/2 flex-col items-center justify-center"
-                  style={{ left: `${entryPinPct}%` }}
-                >
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{
-                      backgroundColor:
-                        activeDelivery?.side === 'short'
-                          ? 'var(--candle-bear)'
-                          : activeDelivery?.side === 'long'
-                            ? 'var(--candle-bull)'
-                            : 'var(--accent-brand)',
-                      boxShadow: '0 0 0 1.5px var(--bg-surface)',
-                    }}
-                  />
-                  <span
-                    className="mt-0.5 h-2.5 w-[1.5px]"
-                    style={{
-                      backgroundColor:
-                        activeDelivery?.side === 'short'
-                          ? 'var(--candle-bear)'
-                          : activeDelivery?.side === 'long'
-                            ? 'var(--candle-bull)'
-                            : 'var(--accent-brand)',
-                    }}
-                  />
-                </button>
-              ) : null}
+              {entryPinPct != null ? (() => {
+                const entrySide = activeDelivery?.side;
+                const entryColor =
+                  entrySide === 'short'
+                    ? 'var(--candle-bear)'
+                    : entrySide === 'long'
+                      ? 'var(--candle-bull)'
+                      : 'var(--accent-brand)';
+                const entryLabel =
+                  entrySide === 'short'
+                    ? t('review.scrub.entryPinShort')
+                    : entrySide === 'long'
+                      ? t('review.scrub.entryPinLong')
+                      : t('review.scrub.entryPin');
+                return (
+                  <button
+                    type="button"
+                    aria-label={`${entryLabel} · ${fmtDateTimeWithSec(selectedBounds.entrySec)}`}
+                    title={`${entryLabel} · ${fmtDateTimeWithSec(selectedBounds.entrySec)}`}
+                    onClick={handleJumpEntry}
+                    className="absolute top-0 bottom-0 z-10 flex -translate-x-1/2 flex-col items-center justify-center"
+                    style={{ left: `${entryPinPct}%` }}
+                  >
+                    <svg
+                      width="10"
+                      height="10"
+                      viewBox="0 0 10 10"
+                      aria-hidden="true"
+                      className="shrink-0 overflow-visible"
+                    >
+                      {entrySide === 'long' ? (
+                        <polygon
+                          points="5,1 9,9 1,9"
+                          fill={entryColor}
+                          stroke="var(--bg-surface)"
+                          strokeWidth="1.2"
+                        />
+                      ) : entrySide === 'short' ? (
+                        <polygon
+                          points="1,1 9,1 5,9"
+                          fill={entryColor}
+                          stroke="var(--bg-surface)"
+                          strokeWidth="1.2"
+                        />
+                      ) : (
+                        <rect
+                          x="2"
+                          y="2"
+                          width="6"
+                          height="6"
+                          rx="1"
+                          fill={entryColor}
+                          stroke="var(--bg-surface)"
+                          strokeWidth="1.2"
+                        />
+                      )}
+                    </svg>
+                    <span
+                      aria-hidden="true"
+                      className="mt-0.5 h-2 w-[1.5px]"
+                      style={{ backgroundColor: entryColor }}
+                    />
+                  </button>
+                );
+              })() : null}
 
-              {exitPinPct != null ? (
-                <button
-                  type="button"
-                  aria-label={t('review.scrub.exitPin')}
-                  title={`${t('review.scrub.exitPin')} · ${fmtDateTimeWithSec(selectedBounds.exitSec)}`}
-                  onClick={handleJumpExit}
-                  className="absolute top-0 bottom-0 z-10 flex -translate-x-1/2 flex-col items-center justify-center"
-                  style={{ left: `${exitPinPct}%` }}
-                >
-                  <span
-                    className="h-2 w-2 rounded-full"
-                    style={{
-                      backgroundColor:
-                        activeDelivery != null
-                          ? activeDelivery.realized_pnl >= 0
-                            ? 'var(--candle-bull)'
-                            : 'var(--candle-bear)'
-                          : 'var(--accent-info)',
-                      boxShadow: '0 0 0 1.5px var(--bg-surface)',
-                    }}
-                  />
-                  <span
-                    className="mt-0.5 h-2.5 w-[1.5px]"
-                    style={{
-                      backgroundColor:
-                        activeDelivery != null
-                          ? activeDelivery.realized_pnl >= 0
-                            ? 'var(--candle-bull)'
-                            : 'var(--candle-bear)'
-                          : 'var(--accent-info)',
-                    }}
-                  />
-                </button>
-              ) : null}
+              {exitPinPct != null ? (() => {
+                const hasExitOutcome = activeDelivery != null;
+                const exitProfit = hasExitOutcome && activeDelivery.realized_pnl >= 0;
+                const exitColor = hasExitOutcome
+                  ? exitProfit
+                    ? 'var(--candle-bull)'
+                    : 'var(--candle-bear)'
+                  : 'var(--accent-info)';
+                const exitLabel = hasExitOutcome
+                  ? exitProfit
+                    ? t('review.scrub.exitPinProfit')
+                    : t('review.scrub.exitPinLoss')
+                  : t('review.scrub.exitPin');
+                return (
+                  <button
+                    type="button"
+                    aria-label={`${exitLabel} · ${fmtDateTimeWithSec(selectedBounds.exitSec)}`}
+                    title={`${exitLabel} · ${fmtDateTimeWithSec(selectedBounds.exitSec)}`}
+                    onClick={handleJumpExit}
+                    className="absolute top-0 bottom-0 z-10 flex -translate-x-1/2 flex-col items-center justify-center"
+                    style={{ left: `${exitPinPct}%` }}
+                  >
+                    <svg
+                      width="10"
+                      height="10"
+                      viewBox="0 0 10 10"
+                      aria-hidden="true"
+                      className="shrink-0 overflow-visible"
+                    >
+                      {hasExitOutcome ? (
+                        exitProfit ? (
+                          <polygon
+                            points="5,0.8 9.2,5 5,9.2 0.8,5"
+                            fill={exitColor}
+                            stroke="var(--bg-surface)"
+                            strokeWidth="1.2"
+                          />
+                        ) : (
+                          <circle
+                            cx="5"
+                            cy="5"
+                            r="3.4"
+                            fill="var(--bg-surface)"
+                            stroke={exitColor}
+                            strokeWidth="2"
+                          />
+                        )
+                      ) : (
+                        <circle
+                          cx="5"
+                          cy="5"
+                          r="3.5"
+                          fill={exitColor}
+                          stroke="var(--bg-surface)"
+                          strokeWidth="1.2"
+                        />
+                      )}
+                    </svg>
+                    <span
+                      aria-hidden="true"
+                      className="mt-0.5 h-2 w-[1.5px]"
+                      style={{ backgroundColor: exitColor }}
+                    />
+                  </button>
+                );
+              })() : null}
 
               <input
                 type="range"

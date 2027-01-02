@@ -10,6 +10,7 @@ import {
   Search,
   Trash2,
   Upload,
+  Zap,
 } from 'lucide-react';
 import { ModalShell } from './ModalShell';
 import { ListRowSkeleton } from './Skeleton';
@@ -1506,13 +1507,14 @@ export function ReviewTapeRail({
                               <span
                                 title={t('review.tape.cachedTitle')}
                                 aria-label={t('review.tape.cached')}
-                                className="inline-flex items-center gap-0.5 text-[9px]"
-                                style={{ color: 'var(--text-muted)' }}
+                                className="inline-flex items-center gap-0.5 rounded px-1 py-0 text-[8.5px] font-semibold leading-[14px]"
+                                style={{
+                                  backgroundColor: 'var(--accent-info-soft)',
+                                  color: 'var(--accent-info)',
+                                }}
                               >
-                                <span
-                                  className="inline-block h-1.5 w-1.5 rounded-full"
-                                  style={{ backgroundColor: 'var(--accent-info)' }}
-                                />
+                                <Zap className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                                <span>{t('review.tape.cachedShort')}</span>
                               </span>
                             ) : null}
                           </span>

@@ -47,11 +47,57 @@ function fmtShortDate(sec: number): string {
   return s.length >= 10 ? s.slice(5, 10) : s;
 }
 
-function regimeColors(cycle: BtcCycleSnapshot | null): { bg: string; fg: string; bar: string } {
-  if (!cycle) return { bg: 'var(--bg-elevated)', fg: 'var(--text-muted)', bar: 'var(--border-strong)' };
-  if (cycle.regime === 'bull') return { bg: 'var(--candle-bull-soft)', fg: 'var(--pnl-pos)', bar: 'var(--candle-bull)' };
-  if (cycle.regime === 'bear') return { bg: 'var(--candle-bear-soft)', fg: 'var(--pnl-neg)', bar: 'var(--candle-bear)' };
-  return { bg: 'var(--bg-elevated)', fg: 'var(--text-secondary)', bar: 'var(--accent-info)' };
+type RegimeVisualKey = 'bull' | 'bear' | 'range' | 'unknown';
+
+interface RegimeVisual {
+  key: RegimeVisualKey;
+  bg: string;
+  fg: string;
+  bar: string;
+  pattern: string;
+  borderTop?: string;
+}
+
+const REGIME_VISUALS: Record<RegimeVisualKey, RegimeVisual> = {
+  bull: {
+    key: 'bull',
+    bg: 'var(--candle-bull-soft)',
+    fg: 'var(--pnl-pos)',
+    bar: 'var(--candle-bull)',
+    pattern: 'none',
+  },
+  bear: {
+    key: 'bear',
+    bg: 'var(--candle-bear-soft)',
+    fg: 'var(--pnl-neg)',
+    bar: 'var(--candle-bear)',
+    pattern:
+      'repeating-linear-gradient(-45deg, transparent 0 2px, color-mix(in srgb, var(--bg-canvas) 55%, transparent) 2px 4px)',
+  },
+  range: {
+    key: 'range',
+    bg: 'var(--bg-elevated)',
+    fg: 'var(--text-secondary)',
+    bar: 'var(--accent-info)',
+    pattern:
+      'repeating-linear-gradient(0deg, transparent 0 2px, color-mix(in srgb, var(--bg-canvas) 55%, transparent) 2px 4px)',
+  },
+  unknown: {
+    key: 'unknown',
+    bg: 'var(--bg-elevated)',
+    fg: 'var(--text-muted)',
+    bar: 'var(--border-strong)',
+    pattern:
+      'repeating-linear-gradient(45deg, transparent 0 2px, color-mix(in srgb, var(--bg-canvas) 65%, transparent) 2px 3.5px)',
+    borderTop: '1px dashed var(--text-muted)',
+  },
+};
+
+function regimeColors(cycle: BtcCycleSnapshot | null): RegimeVisual {
+  if (!cycle) return REGIME_VISUALS.unknown;
+  if (cycle.regime === 'bull') return REGIME_VISUALS.bull;
+  if (cycle.regime === 'bear') return REGIME_VISUALS.bear;
+  return REGIME_VISUALS.range;
 }
 
 export function ReviewCampaignModal({
@@ -288,13 +334,33 @@ export function ReviewCampaignModal({
                   className="rounded-[8px] border p-2.5"
                   style={{ backgroundColor: 'var(--bg-canvas)', borderColor: 'var(--border-hairline)' }}
                 >
+                  <div className="mb-2 flex flex-wrap items-center justify-end gap-x-3 gap-y-1 text-[9.5px]" style={{ color: 'var(--text-secondary)' }}>
+                    {(['bull', 'bear', 'range', 'unknown'] as const).map((rk) => {
+                      const rv = REGIME_VISUALS[rk];
+                      return (
+                        <span key={rk} className="inline-flex items-center gap-1 whitespace-nowrap">
+                          <span
+                            aria-hidden="true"
+                            className="inline-block h-2.5 w-3.5 rounded-[2px]"
+                            style={{
+                              backgroundColor: rv.bar,
+                              backgroundImage: rv.pattern,
+                              borderTop: rv.borderTop,
+                            }}
+                          />
+                          <span>{t(`review.cycle.${rk}` as Parameters<typeof t>[0])}</span>
+                        </span>
+                      );
+                    })}
+                  </div>
                   <div className="flex h-[84px] items-end gap-[2px] overflow-x-auto">
                     {densityBuckets.map((b) => {
                       const pct = Math.max(8, Math.round((b.tradeCount / maxWeeklyCount) * 100));
                       const c = regimeColors(b.cycle);
                       const cycleLabel = b.cycle
                         ? `${t(`review.cycle.${b.cycle.regime}` as Parameters<typeof t>[0])}·${t(`review.cycle.${b.cycle.sentiment}` as Parameters<typeof t>[0])}`
-                        : '';
+                        : t('review.cycle.unknown');
+                      const barSummary = `${b.label} · ${b.tradeCount}${t('review.camp.tradesUnit')} · ${shortPair(b.topSymbol)} · ${fmtUsd(b.netPnl, true)} · ${cycleLabel}`;
                       return (
                         <button
                           key={b.key}
@@ -303,13 +369,19 @@ export function ReviewCampaignModal({
                             onJumpDensity(b, false);
                             onClose();
                           }}
-                          title={`${b.label} · ${b.tradeCount}${t('review.camp.tradesUnit')} · ${shortPair(b.topSymbol)} · ${fmtUsd(b.netPnl, true)}${cycleLabel ? ` · ${cycleLabel}` : ''}`}
+                          title={barSummary}
+                          aria-label={barSummary}
                           className="h-full min-w-[4px] flex-1 flex items-end transition-opacity hover:opacity-100"
                           style={{ opacity: b.tradeCount >= maxWeeklyCount * 0.5 ? 1 : 0.72 }}
                         >
                           <span
                             className="w-full rounded-t-[2px]"
-                            style={{ height: `${pct}%`, backgroundColor: c.bar }}
+                            style={{
+                              height: `${pct}%`,
+                              backgroundColor: c.bar,
+                              backgroundImage: c.pattern,
+                              borderTop: c.borderTop,
+                            }}
                           />
                         </button>
                       );

@@ -3,6 +3,7 @@ import {
   AreaSeries,
   ColorType,
   LineSeries,
+  LineStyle,
   createChart,
   type IChartApi,
   type ISeriesApi,
@@ -195,6 +196,7 @@ export default function EquityCurve({
       {
         color: withAlpha(currentTheme.accentInfo, 0.85),
         lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
         priceLineVisible: false,
         lastValueVisible: false,
       },
@@ -393,11 +395,19 @@ export default function EquityCurve({
           {mode === 'equity' ? (
             <div className="flex items-center gap-4 text-[11px]">
               <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
-                <span className="inline-block h-[2px] w-3 rounded-full" style={{ backgroundColor: 'var(--candle-bull)' }} />
+                <span
+                  aria-hidden="true"
+                  className="inline-block h-[2px] w-3.5 rounded-full"
+                  style={{ backgroundColor: 'var(--candle-bull)' }}
+                />
                 {t('equity.legendBankroll')}
               </span>
               <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
-                <span className="inline-block h-[1.5px] w-3 rounded-full" style={{ backgroundColor: 'var(--accent-info)' }} />
+                <span
+                  aria-hidden="true"
+                  className="inline-block w-3.5 border-t-[2px] border-dashed"
+                  style={{ borderColor: 'var(--accent-info)' }}
+                />
                 {t('equity.legendWallet')}
               </span>
             </div>
