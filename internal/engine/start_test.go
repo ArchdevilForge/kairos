@@ -249,7 +249,7 @@ func TestPipeline_DeskHelpers_And_CatchUpAndBackfill(t *testing.T) {
 	}
 
 	// CatchUpAndBackfill populates klines for open position + active ticket + BTC.
-	_ = store.ReplaceOpenPositions(context.Background(), []cache.OpenPosition{
+	_ = store.ReplaceOpenPositionsForExchange(context.Background(), "mock", []cache.OpenPosition{
 		{Symbol: "ETH/USDT:USDT", PositionSide: "BOTH", MarginMode: "isolated", Leverage: 5, Qty: 1},
 	})
 	_ = p.Journal().SaveTicket(types.DecisionTicket{
@@ -261,7 +261,7 @@ func TestPipeline_DeskHelpers_And_CatchUpAndBackfill(t *testing.T) {
 	if err := p.CatchUpAndBackfill(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	klines, err := store.GetKlines(context.Background(), "BTC/USDT:USDT", "5m", 100, 0)
+	klines, err := store.GetKlinesForSource(context.Background(), "BTC/USDT:USDT", "5m", "mock", 100, 0)
 	if err != nil || len(klines) == 0 {
 		t.Fatalf("expected backfilled BTC klines, got len=%d err=%v", len(klines), err)
 	}

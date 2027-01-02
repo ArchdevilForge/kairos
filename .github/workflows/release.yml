@@ -12,7 +12,11 @@ on:
         type: string
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   # Never publish binaries that were not verified. A tag push used to go
@@ -20,13 +24,20 @@ jobs:
   check:
     name: verify
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.ver.outputs.tag }}
+      semver: ${{ steps.ver.outputs.semver }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Verify release tag format
+        id: ver
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ github.event.inputs.tag }}"
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            TAG="${INPUT_TAG}"
           else
             TAG="${GITHUB_REF_NAME}"
           fi
@@ -34,6 +45,9 @@ jobs:
             echo "Invalid release tag '$TAG' (expected vMAJOR.MINOR.PATCH)" >&2
             exit 1
           fi
+          SEMVER="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "semver=${SEMVER}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-go@v5
         with:
@@ -114,18 +128,6 @@ jobs:
           cache: pnpm
           cache-dependency-path: desktop/pnpm-lock.yaml
 
-      - name: Resolve version
-        id: ver
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ github.event.inputs.tag }}"
-          else
-            TAG="${GITHUB_REF_NAME}"
-          fi
-          SEMVER="${TAG#v}"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "semver=${SEMVER}" >> "$GITHUB_OUTPUT"
-
       - name: Build kairosd sidecar
         env:
           CGO_ENABLED: "0"
@@ -146,12 +148,14 @@ jobs:
           pnpm --dir desktop run build
 
       - name: Package desktop app
+        env:
+          RELEASE_SEMVER: ${{ needs.check.outputs.semver }}
         run: |
           set -euo pipefail
           pnpm --dir desktop exec electron-builder \
             ${{ matrix.eb_args }} \
             --config electron-builder.json \
-            -c.extraMetadata.version="${{ steps.ver.outputs.semver }}" \
+            -c.extraMetadata.version="${RELEASE_SEMVER}" \
             --publish never
           ls -lh desktop/release/
 
@@ -168,19 +172,12 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [desktop]
+    needs: [check, desktop]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
-
-      - name: Resolve version
-        id: ver
-        run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "tag=${{ github.event.inputs.tag }}" >> "$GITHUB_OUTPUT"
-          else
-            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-          fi
 
       - name: Download artifacts
         uses: actions/download-artifact@v4
@@ -197,9 +194,9 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.ver.outputs.tag }}
-          name: ${{ steps.ver.outputs.tag }}
+          tag_name: ${{ needs.check.outputs.tag }}
+          name: ${{ needs.check.outputs.tag }}
           generate_release_notes: true
           files: dist/*
           draft: false
-          prerelease: ${{ contains(steps.ver.outputs.tag, '-') }}
+          prerelease: ${{ contains(needs.check.outputs.tag, '-') }}
