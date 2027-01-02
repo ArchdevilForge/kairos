@@ -90,22 +90,14 @@ export function fmtR(v: number | null | undefined, signed = true, decimals = 2):
 }
 
 /** Format a value already expressed in percentage points (e.g. 0.75 -> 0.75%). */
-export function fmtPctPoints(
-  v: number | null | undefined,
-  decimals = 2,
-  signed = true,
-): string {
+export function fmtPctPoints(v: number | null | undefined, decimals = 2, signed = true): string {
   if (v == null || !Number.isFinite(v)) return '—';
   const sign = signed && v > 0 ? '+' : '';
   return `${sign}${v.toFixed(decimals)}%`;
 }
 
 /** Format a 0..1 ratio as percentage (e.g. 0.429 -> 42.9%). */
-export function fmtRatioPct(
-  v: number | null | undefined,
-  decimals = 1,
-  signed = false,
-): string {
+export function fmtRatioPct(v: number | null | undefined, decimals = 1, signed = false): string {
   if (v == null || !Number.isFinite(v)) return '—';
   const pct = v * 100;
   const sign = signed && pct > 0 ? '+' : '';
@@ -230,5 +222,3 @@ export function fmtDurationSec(sec: number | null | undefined): string {
   const rh = h % 24;
   return rh > 0 ? t('fmt.duration.dayHour', { d, h: rh }) : t('fmt.duration.day', { d });
 }
-
-

@@ -49,14 +49,7 @@ function distToSegment(
   return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
 }
 
-function distToRay(
-  px: number,
-  py: number,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-): number {
+function distToRay(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {
   const dx = x2 - x1;
   const dy = y2 - y1;
   const lenSq = dx * dx + dy * dy;
@@ -86,11 +79,7 @@ export function timeToUnixSec(t: Time): number | null {
   return null;
 }
 
-export function measureRuler(
-  a: RulerCorner,
-  b: RulerCorner,
-  stepSec: number,
-): RulerMeasure {
+export function measureRuler(a: RulerCorner, b: RulerCorner, stepSec: number): RulerMeasure {
   const pa = a.price;
   const pb = b.price;
   const priceDelta = pb - pa;
@@ -624,9 +613,7 @@ export function drawPriceDragPreview(
       ? ((price - referencePrice) / referencePrice) * 100
       : null;
   const pctStr =
-    pct != null && Number.isFinite(pct)
-      ? ` (${pct > 0 ? '+' : ''}${pct.toFixed(2)}%)`
-      : '';
+    pct != null && Number.isFinite(pct) ? ` (${pct > 0 ? '+' : ''}${pct.toFixed(2)}%)` : '';
   const label = `${title} ${fmtPrice(price)}${pctStr}`;
   ctx.font = `11px ${theme.fontMono}`;
   const tw = ctx.measureText(label).width;
@@ -701,8 +688,7 @@ export function drawTimeAnnotations(
             ? theme.stateWarn
             : theme.accentInfo;
 
-    const shortTitle =
-      item.title.length > 14 ? `${item.title.slice(0, 13)}…` : item.title;
+    const shortTitle = item.title.length > 14 ? `${item.title.slice(0, 13)}…` : item.title;
     const tw = ctx.measureText(shortTitle).width;
     const pillW = Math.min(Math.max(32, tw + 12), Math.max(32, width - 8));
     const lx = Math.min(Math.max(4, item.x - pillW / 2), Math.max(4, width - pillW - 4));

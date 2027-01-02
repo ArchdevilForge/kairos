@@ -12,7 +12,12 @@
     "dev:ui": "vite",
     "build:ui": "tsc --noEmit && vite build",
     "build": "pnpm run build:ui",
-    "typecheck": "tsc --noEmit --pretty false",
+    "lint": "biome lint .",
+    "lint:fix": "biome lint --write .",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "typecheck": "tsc --noEmit --pretty false && tsc -p tsconfig.node.json --noEmit --pretty false",
+    "test": "node --test scripts/*.test.mjs && vitest run",
     "verify:tokens": "node scripts/verify-tokens.mjs",
     "desktop": "node scripts/run-electron.mjs",
     "pack:dir": "electron-builder --dir --config electron-builder.json --publish never",
@@ -29,6 +34,7 @@
     "tailwindcss": "^4.1.18"
   },
   "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.2.3",
@@ -36,6 +42,7 @@
     "electron": "^45.8.3",
     "electron-builder": "^26.18.1",
     "typescript": "~5.9.3",
-    "vite": "^7.2.4"
+    "vite": "^7.2.4",
+    "vitest": "^5.1.2"
   }
 }

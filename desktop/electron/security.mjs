@@ -178,9 +178,13 @@ export function isTrustedUiUrl(candidateUrl, trustedTarget) {
  */
 export function isTrustedIpcEvent(
   event,
-  { mainWindow, trustedTarget, platform = process.platform },
+  { mainWindow, trustedTarget, platform: _platform = process.platform },
 ) {
-  if (!event || !mainWindow || (typeof mainWindow.isDestroyed === 'function' && mainWindow.isDestroyed())) {
+  if (
+    !event ||
+    !mainWindow ||
+    (typeof mainWindow.isDestroyed === 'function' && mainWindow.isDestroyed())
+  ) {
     return false;
   }
 
@@ -306,17 +310,19 @@ export function configureSessionPermissions(targetSession) {
  */
 export function buildContentSecurityPolicy({ allowInlineScript = false } = {}) {
   const scriptSrc = allowInlineScript ? "script-src 'self' 'unsafe-inline'" : "script-src 'self'";
-  return [
-    "default-src 'self'",
-    scriptSrc,
-    "object-src 'none'",
-    "base-uri 'self'",
-    "frame-ancestors 'none'",
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "font-src 'self' data: https://fonts.gstatic.com",
-    "connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:* http://[::1]:* ws://[::1]:*",
-    "img-src 'self' data: blob:",
-  ].join('; ') + ';';
+  return (
+    [
+      "default-src 'self'",
+      scriptSrc,
+      "object-src 'none'",
+      "base-uri 'self'",
+      "frame-ancestors 'none'",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+      "font-src 'self' data: https://fonts.gstatic.com",
+      "connect-src 'self' http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:* http://[::1]:* ws://[::1]:*",
+      "img-src 'self' data: blob:",
+    ].join('; ') + ';'
+  );
 }
 
 function isDevServerResponseUrl(rawUrl, trustedTarget) {

@@ -62,10 +62,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const value = useMemo(
-    () => ({ pushToast, dismissToast }),
-    [pushToast, dismissToast],
-  );
+  const value = useMemo(() => ({ pushToast, dismissToast }), [pushToast, dismissToast]);
 
   return (
     <ToastContext.Provider value={value}>
@@ -76,24 +73,14 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         className="pointer-events-none fixed right-3 bottom-3 z-[60] flex max-h-[45dvh] w-[min(92vw,340px)] flex-col gap-2 overflow-y-auto p-0.5"
       >
         {toasts.map((toast) => (
-          <ToastCard
-            key={`${toast.id}:${toast.version}`}
-            toast={toast}
-            onDismiss={dismissToast}
-          />
+          <ToastCard key={`${toast.id}:${toast.version}`} toast={toast} onDismiss={dismissToast} />
         ))}
       </div>
     </ToastContext.Provider>
   );
 }
 
-function ToastCard({
-  toast,
-  onDismiss,
-}: {
-  toast: ToastRecord;
-  onDismiss: (id: string) => void;
-}) {
+function ToastCard({ toast, onDismiss }: { toast: ToastRecord; onDismiss: (id: string) => void }) {
   const [paused, setPaused] = useState(false);
   const remainingRef = useRef<number>(toast.durationMs);
   const startedAtRef = useRef<number>(Date.now());
@@ -146,10 +133,7 @@ function ToastCard({
         className="absolute top-0 bottom-0 left-0 w-[2.5px]"
         style={{ backgroundColor: accentColor }}
       />
-      <Icon
-        className="mt-0.5 h-3.5 w-3.5 shrink-0"
-        style={{ color: accentColor }}
-      />
+      <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0" style={{ color: accentColor }} />
       <div className="min-w-0 flex-1">
         <div
           className="text-[12px] font-medium leading-snug"

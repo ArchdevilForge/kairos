@@ -120,7 +120,8 @@ function paintPillBadge(
 ): void {
   // Subtle stem connecting beacon node to callout pill
   const targetX = Math.max(box.x, Math.min(box.x + box.w, anchorX));
-  const targetY = anchorY < box.y ? box.y : anchorY > box.y + box.h ? box.y + box.h : box.y + box.h / 2;
+  const targetY =
+    anchorY < box.y ? box.y : anchorY > box.y + box.h ? box.y + box.h : box.y + box.h / 2;
   const dx = targetX - anchorX;
   const dy = targetY - anchorY;
   const dist = Math.hypot(dx, dy);
@@ -159,7 +160,9 @@ function paintPillBadge(
     drawRoundedRectPath(ctx, box.x, box.y, box.w, box.h, 4.5 * opts.vRatio);
   }
 
-  ctx.strokeStyle = opts.solid ? withAlpha(opts.halo ?? opts.border, 0.92) : withAlpha(opts.border, 0.9);
+  ctx.strokeStyle = opts.solid
+    ? withAlpha(opts.halo ?? opts.border, 0.92)
+    : withAlpha(opts.border, 0.9);
   ctx.lineWidth = Math.max(1, (opts.borderWidth ?? 1.25) * opts.vRatio);
   ctx.stroke();
 
@@ -465,6 +468,7 @@ class KairosOverlayRenderer implements IPrimitivePaneRenderer {
     const { chart, series } = param;
     const timeScale = chart.timeScale();
 
+    // biome-ignore lint/correctness/useHookAtTopLevel: Lightweight Charts canvas coordinate API, not a React hook
     target.useBitmapCoordinateSpace((scope) => {
       const ctx = scope.context;
       const hRatio = scope.horizontalPixelRatio;
@@ -605,10 +609,7 @@ class KairosOverlayRenderer implements IPrimitivePaneRenderer {
       // Anchor X for EntryZone & 1R/2R/3R projections
       const anchorX = Math.max(
         0,
-        Math.min(
-          width,
-          xForTime(this.spec.signalAt ?? this.spec.firstBarTime, 0),
-        ),
+        Math.min(width, xForTime(this.spec.signalAt ?? this.spec.firstBarTime, 0)),
       );
       const endX = width;
 
@@ -640,8 +641,7 @@ class KairosOverlayRenderer implements IPrimitivePaneRenderer {
         const yStop = yForPrice(stop);
         const oneR = Math.abs(entry - stop);
         const isShort =
-          this.spec.direction === 'down' ||
-          (this.spec.direction !== 'up' && stop > entry);
+          this.spec.direction === 'down' || (this.spec.direction !== 'up' && stop > entry);
         const dirSign = isShort ? -1 : 1;
 
         if (yEntry != null && yStop != null) {
@@ -683,7 +683,11 @@ class KairosOverlayRenderer implements IPrimitivePaneRenderer {
           ctx.fillStyle = withAlpha(this.theme.candleBull, 0.9);
           const lbl = `${mult}R ${fmtPrice(levelPrice)}`;
           const tw = ctx.measureText(lbl).width;
-          ctx.fillText(lbl, Math.max(anchorX + 4 * hRatio, endX - tw - 10 * hRatio), yLv - 2 * vRatio);
+          ctx.fillText(
+            lbl,
+            Math.max(anchorX + 4 * hRatio, endX - tw - 10 * hRatio),
+            yLv - 2 * vRatio,
+          );
         }
       }
 
@@ -715,6 +719,7 @@ class TradeSegmentCalloutRenderer implements IPrimitivePaneRenderer {
     const { chart, series } = param;
     const timeScale = chart.timeScale();
 
+    // biome-ignore lint/correctness/useHookAtTopLevel: Lightweight Charts canvas coordinate API, not a React hook
     target.useBitmapCoordinateSpace((scope) => {
       const ctx = scope.context;
       const hRatio = scope.horizontalPixelRatio;
@@ -789,7 +794,18 @@ class TradeSegmentCalloutRenderer implements IPrimitivePaneRenderer {
         const exitBox =
           hasExit && seg.exitLabel ? tryActiveBox(x2, y2, seg.exitLabel, exitAbove) : null;
         if (exitBox) placedBoxes.push(exitBox);
-        return { seg, hasEntry, hasExit, x1, y1: y1 ?? 0, x2, y2: y2 ?? 0, entryBox, exitBox, activeFontSize };
+        return {
+          seg,
+          hasEntry,
+          hasExit,
+          x1,
+          y1: y1 ?? 0,
+          x2,
+          y2: y2 ?? 0,
+          entryBox,
+          exitBox,
+          activeFontSize,
+        };
       })();
 
       // Draw visible background trades with high-contrast triangles/diamonds + collision-free pills.
@@ -948,16 +964,24 @@ class TradeSegmentCalloutRenderer implements IPrimitivePaneRenderer {
 
           for (const cl of clusters.values()) {
             const finalLabel = cl.count > 1 ? `${cl.label} ×${cl.count}` : cl.label;
-            const box = findNonOverlappingPillBox(ctx, cl.x, cl.y, finalLabel, cl.above, placedBoxes, {
-              hRatio,
-              vRatio,
-              width,
-              height,
-              baseOffsetY: 14 * vRatio,
-              fontSize: bgFontSize,
-              pad: 3 * vRatio,
-              maxAttempts: 4,
-            });
+            const box = findNonOverlappingPillBox(
+              ctx,
+              cl.x,
+              cl.y,
+              finalLabel,
+              cl.above,
+              placedBoxes,
+              {
+                hRatio,
+                vRatio,
+                width,
+                height,
+                baseOffsetY: 14 * vRatio,
+                fontSize: bgFontSize,
+                pad: 3 * vRatio,
+                maxAttempts: 4,
+              },
+            );
             if (!box) continue;
             placedBoxes.push(box);
             paintPillBadge(ctx, box, cl.x, cl.y, finalLabel, {
@@ -1065,8 +1089,18 @@ class TradeSegmentCalloutRenderer implements IPrimitivePaneRenderer {
         return;
       }
 
-      const { seg: aSeg, hasEntry, hasExit, x1, y1, x2, y2, entryBox, exitBox, activeFontSize } =
-        activeDraw;
+      const {
+        seg: aSeg,
+        hasEntry,
+        hasExit,
+        x1,
+        y1,
+        x2,
+        y2,
+        entryBox,
+        exitBox,
+        activeFontSize,
+      } = activeDraw;
       const entryColor =
         aSeg.side === 'short'
           ? this.theme.candleBear

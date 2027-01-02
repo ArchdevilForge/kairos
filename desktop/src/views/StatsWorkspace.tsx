@@ -13,14 +13,7 @@ import type {
 } from '../types/kairos';
 import { createLatestRequestGuard } from '../utils/asyncGuards';
 import { formatExchangeLabel, resolveAccountExchange, sameSymbol } from '../utils/doctrine';
-import {
-  fmtDateTimeSec,
-  fmtPctPoints,
-  fmtPrice,
-  fmtR,
-  fmtRatioPct,
-  fmtUsd,
-} from '../utils/format';
+import { fmtDateTimeSec, fmtPctPoints, fmtPrice, fmtR, fmtRatioPct, fmtUsd } from '../utils/format';
 import { isShortPosition } from '../utils/positionDirection';
 import {
   calcEquivalentTranches,
@@ -149,10 +142,7 @@ export function StatsWorkspace({
     return stats.r_distribution.buckets.reduce((sum, b) => sum + b.count, 0);
   }, [stats?.r_distribution?.buckets]);
 
-  const openPositions = useMemo(
-    () => bootstrap.open_positions ?? [],
-    [bootstrap.open_positions],
-  );
+  const openPositions = useMemo(() => bootstrap.open_positions ?? [], [bootstrap.open_positions]);
 
   const openTradeTimeByKey = useMemo(() => {
     const map = new Map<string, number>();
@@ -169,7 +159,8 @@ export function StatsWorkspace({
     const openPosKeys = new Set<string>();
     for (const pos of openPositions) {
       openPosKeys.add(`${pos.symbol}|${pos.position_side}`);
-      const entrySec = openTradeTimeByKey.get(`${pos.symbol}|${pos.position_side}`) ?? pos.updated_at;
+      const entrySec =
+        openTradeTimeByKey.get(`${pos.symbol}|${pos.position_side}`) ?? pos.updated_at;
       const isShort = isShortPosition(pos);
       const dir = isShort ? t('review.dir.short') : t('review.dir.long');
       list.push({
@@ -202,11 +193,7 @@ export function StatsWorkspace({
         badge: `${dir} ${b.ticket.grade}`,
         badgeTone: isShort ? 'neg' : 'pos',
         metricText:
-          netR != null
-            ? fmtR(netR)
-            : netPnl != null
-              ? fmtUsd(netPnl, true)
-              : b.ticket.status,
+          netR != null ? fmtR(netR) : netPnl != null ? fmtUsd(netPnl, true) : b.ticket.status,
         metricPositive: (netR ?? netPnl ?? 0) >= 0,
       });
     }
@@ -243,7 +230,8 @@ export function StatsWorkspace({
 
   const handleDrillPosition = useCallback(
     (pos: PositionSnapshot) => {
-      const entrySec = openTradeTimeByKey.get(`${pos.symbol}|${pos.position_side}`) ?? pos.updated_at;
+      const entrySec =
+        openTradeTimeByKey.get(`${pos.symbol}|${pos.position_side}`) ?? pos.updated_at;
       onDrillDownReview(
         pos.symbol,
         entrySec > 0 ? entrySec : undefined,
@@ -358,8 +346,7 @@ export function StatsWorkspace({
       ? [rawTrancheParts[0], rawTrancheParts[2], rawTrancheParts[1]]
       : rawTrancheParts
     : null;
-  const pfDisplay =
-    rDist.profit_factor >= 99 ? '∞' : rDist.profit_factor.toFixed(2);
+  const pfDisplay = rDist.profit_factor >= 99 ? '∞' : rDist.profit_factor.toFixed(2);
   const acctModeParts = [
     exchangeLabel,
     recon.account_type === 'UNIFIED' ? 'UTA' : recon.account_type || '',
@@ -467,20 +454,10 @@ export function StatsWorkspace({
           />
           <MetricCard
             label={t('stats.metric.openRisk')}
-            value={
-              openCount > 0
-                ? String(openCount)
-                : `${compliance.compliance_score.toFixed(0)}%`
-            }
-            secondaryValue={
-              openCount > 0 ? fmtUsd(recon.unrealized_pnl_usd, true) : undefined
-            }
+            value={openCount > 0 ? String(openCount) : `${compliance.compliance_score.toFixed(0)}%`}
+            secondaryValue={openCount > 0 ? fmtUsd(recon.unrealized_pnl_usd, true) : undefined}
             secondaryTone={
-              openCount > 0
-                ? recon.unrealized_pnl_usd >= 0
-                  ? 'pos'
-                  : 'neg'
-                : undefined
+              openCount > 0 ? (recon.unrealized_pnl_usd >= 0 ? 'pos' : 'neg') : undefined
             }
             capacityMeter={
               <div
@@ -491,18 +468,14 @@ export function StatsWorkspace({
               >
                 <div className="grid flex-1 grid-cols-3 gap-1.5" aria-hidden="true">
                   {[0, 1, 2].map((idx) => {
-                    const fill = Math.max(
-                      0,
-                      Math.min(1, statsTrancheUsage.usedTranches - idx),
-                    );
+                    const fill = Math.max(0, Math.min(1, statsTrancheUsage.usedTranches - idx));
                     return (
                       <div
                         key={idx}
                         className="h-1.5 overflow-hidden rounded-full border"
                         style={{
                           backgroundColor: 'var(--bg-elevated)',
-                          borderColor:
-                            fill > 0 ? 'var(--accent-brand)' : 'var(--border-hairline)',
+                          borderColor: fill > 0 ? 'var(--accent-brand)' : 'var(--border-hairline)',
                         }}
                       >
                         {fill > 0 ? (
@@ -540,13 +513,7 @@ export function StatsWorkspace({
               })
             }
             subItems={trancheSubItems ?? undefined}
-            tone={
-              openCount > 0
-                ? 'neutral'
-                : compliance.compliance_score >= 80
-                  ? 'pos'
-                  : 'warn'
-            }
+            tone={openCount > 0 ? 'neutral' : compliance.compliance_score >= 80 ? 'pos' : 'warn'}
           />
         </div>
 
@@ -558,8 +525,16 @@ export function StatsWorkspace({
           {(
             [
               { id: 'overview', label: locale === 'zh' ? '资金曲线' : 'Equity Curve' },
-              { id: 'breakdown', label: locale === 'zh' ? '分品种与记录' : 'Symbols & Recent', count: bySymbol.length + recentRecords.length },
-              { id: 'rdist', label: locale === 'zh' ? 'R 倍数分布' : 'R Distribution', count: rBuckets.length },
+              {
+                id: 'breakdown',
+                label: locale === 'zh' ? '分品种与记录' : 'Symbols & Recent',
+                count: bySymbol.length + recentRecords.length,
+              },
+              {
+                id: 'rdist',
+                label: locale === 'zh' ? 'R 倍数分布' : 'R Distribution',
+                count: rBuckets.length,
+              },
             ] as const
           ).map((item) => {
             const active = statsTab === item.id;
@@ -574,7 +549,9 @@ export function StatsWorkspace({
               >
                 <span>{item.label}</span>
                 {'count' in item && item.count > 0 ? (
-                  <span className="font-mono text-[10.5px] tabular-nums opacity-65">{item.count}</span>
+                  <span className="font-mono text-[10.5px] tabular-nums opacity-65">
+                    {item.count}
+                  </span>
                 ) : null}
                 {active ? (
                   <span
@@ -590,577 +567,630 @@ export function StatsWorkspace({
 
         {/* Tab 1: Equity Curve + Live Positions */}
         {statsTab === 'overview' ? (
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden">
-          <EquityCurve
-            points={stats.equity_curve ?? []}
-            height={openPositions.length > 0 ? 220 : 320}
-            walletSummary={t('stats.walletSummary', {
-              exchange: exchangeLabel,
-              balance: fmtUsd(recon.wallet_balance_usd),
-              equity: fmtUsd(equityVal),
-              unrealized: fmtUsd(recon.unrealized_pnl_usd, true),
-            })}
-          />
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden">
+            <EquityCurve
+              points={stats.equity_curve ?? []}
+              height={openPositions.length > 0 ? 220 : 320}
+              walletSummary={t('stats.walletSummary', {
+                exchange: exchangeLabel,
+                balance: fmtUsd(recon.wallet_balance_usd),
+                equity: fmtUsd(equityVal),
+                unrealized: fmtUsd(recon.unrealized_pnl_usd, true),
+              })}
+            />
 
-        {/* Live Open Positions */}
-        {openPositions.length > 0 ? (
-          <section className="kairos-contain-panel">
-            <h2
-              className="mb-2.5 border-b pb-2 font-editorial text-[19px] font-medium tracking-[-0.015em]"
-              style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
-            >
-              {t('stats.positions.title')}
-            </h2>
-            <div className="overflow-x-auto">
-              <div className="min-w-[640px]">
-                <div
-                  className="grid grid-cols-[1.15fr_1fr_1.1fr_1.15fr_1.05fr_1fr_1.25fr] gap-3 border-b px-2.5 pb-2 text-[10.5px] font-medium tracking-[0.02em]"
-                  style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }}
+            {/* Live Open Positions */}
+            {openPositions.length > 0 ? (
+              <section className="kairos-contain-panel">
+                <h2
+                  className="mb-2.5 border-b pb-2 font-editorial text-[19px] font-medium tracking-[-0.015em]"
+                  style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
                 >
-                  <span>{t('stats.positions.colSymbol')}</span>
-                  <span>{t('stats.positions.colSideLev')}</span>
-                  <span className="text-right">{t('stats.positions.colSizeVal')}</span>
-                  <span className="text-right">{t('stats.positions.colEntryMark')}</span>
-                  <span className="text-right">{t('stats.positions.colSlTp')}</span>
-                  <span className="text-right">{t('stats.positions.colLiq')}</span>
-                  <span className="text-right">{t('stats.positions.colPnl')}</span>
-                </div>
-                <div className="divide-y divide-[var(--border-hairline)]">
-                {openPositions.map((pos) => {
-                  const isShort = isShortPosition(pos);
-                  const dir = isShort ? t('review.dir.short') : t('review.dir.long');
-                  const mmLabel =
-                    pos.margin_mode === 'isolated'
-                      ? t('review.detail.marginIsolated')
-                      : t('review.detail.marginCross');
-                  const posVal =
-                    pos.position_value && pos.position_value > 0
-                      ? pos.position_value
-                      : Math.abs(pos.qty * pos.entry_price);
-                  const margin =
-                    pos.isolated_wallet > 0
-                      ? pos.isolated_wallet
-                      : posVal / Math.max(1, pos.leverage);
-                  const posTranches = calcEquivalentTranches(trancheRefCapital, margin);
-                  const roe = margin > 0 ? (pos.unrealized_pnl / margin) * 100 : null;
-                  const liqBufferPct = calcLiqBufferPct(pos);
-                  const liqBarWidth =
-                    liqBufferPct != null
-                      ? Math.max(6, Math.min(100, (liqBufferPct / 25) * 100))
-                      : 0;
-                  const liqTextColor =
-                    liqBufferPct == null
-                      ? 'var(--state-warn)'
-                      : liqBufferPct < 5
-                        ? 'var(--pnl-neg)'
-                        : liqBufferPct < 12
-                          ? 'var(--state-warn)'
-                          : 'var(--pnl-pos)';
-                  const liqBarColor =
-                    liqBufferPct == null
-                      ? 'var(--state-warn)'
-                      : liqBufferPct < 5
-                        ? 'var(--candle-bear)'
-                        : liqBufferPct < 12
-                          ? 'var(--state-warn)'
-                          : 'var(--candle-bull)';
-                  const roeBarWidth =
-                    roe != null ? Math.max(6, Math.min(100, (Math.abs(roe) / 50) * 100)) : 0;
-                  return (
-                    <button
-                      key={`${pos.symbol}:${pos.position_side}`}
-                      type="button"
-                      onClick={() => handleDrillPosition(pos)}
-                      className="group grid w-full grid-cols-[1.15fr_1fr_1.1fr_1.15fr_1.05fr_1fr_1.25fr] items-center gap-3 px-2.5 py-3 text-left font-mono text-[11.5px] tabular-nums transition-colors duration-150 hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
-                      title={t('stats.recent.openReview')}
+                  {t('stats.positions.title')}
+                </h2>
+                <div className="overflow-x-auto">
+                  <div className="min-w-[640px]">
+                    <div
+                      className="grid grid-cols-[1.15fr_1fr_1.1fr_1.15fr_1.05fr_1fr_1.25fr] gap-3 border-b px-2.5 pb-2 text-[10.5px] font-medium tracking-[0.02em]"
+                      style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }}
                     >
-                      <span
-                        className="flex items-center gap-1 font-semibold"
-                        style={{ color: 'var(--text-primary)' }}
-                      >
-                        <span className="truncate">{cleanSymbol(pos.symbol)}</span>
-                        <ArrowUpRight
-                          className="h-3 w-3 shrink-0 opacity-45 transition-all duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100"
-                          style={{ color: 'var(--text-muted)' }}
-                        />
-                      </span>
-                      <span className="flex items-center gap-1.5">
-                        <span
-                          className="whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-medium"
-                          style={{
-                            backgroundColor: isShort
-                              ? 'var(--candle-bear-soft)'
-                              : 'var(--candle-bull-soft)',
-                            color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
-                          }}
-                        >
-                          {dir} {fmtLev(pos.leverage)}
-                        </span>
-                        <span className="whitespace-nowrap text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                          {mmLabel}
-                        </span>
-                      </span>
-                      <span className="text-right">
-                        <span className="block whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>
-                          {fmtCompactQty(pos.qty)} {baseCoin(pos.symbol)}
-                        </span>
-                        <span className="mt-0.5 inline-flex flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                          <span className="whitespace-nowrap">{fmtUsd(posVal)}</span>
-                          {posTranches != null ? (
+                      <span>{t('stats.positions.colSymbol')}</span>
+                      <span>{t('stats.positions.colSideLev')}</span>
+                      <span className="text-right">{t('stats.positions.colSizeVal')}</span>
+                      <span className="text-right">{t('stats.positions.colEntryMark')}</span>
+                      <span className="text-right">{t('stats.positions.colSlTp')}</span>
+                      <span className="text-right">{t('stats.positions.colLiq')}</span>
+                      <span className="text-right">{t('stats.positions.colPnl')}</span>
+                    </div>
+                    <div className="divide-y divide-[var(--border-hairline)]">
+                      {openPositions.map((pos) => {
+                        const isShort = isShortPosition(pos);
+                        const dir = isShort ? t('review.dir.short') : t('review.dir.long');
+                        const mmLabel =
+                          pos.margin_mode === 'isolated'
+                            ? t('review.detail.marginIsolated')
+                            : t('review.detail.marginCross');
+                        const posVal =
+                          pos.position_value && pos.position_value > 0
+                            ? pos.position_value
+                            : Math.abs(pos.qty * pos.entry_price);
+                        const margin =
+                          pos.isolated_wallet > 0
+                            ? pos.isolated_wallet
+                            : posVal / Math.max(1, pos.leverage);
+                        const posTranches = calcEquivalentTranches(trancheRefCapital, margin);
+                        const roe = margin > 0 ? (pos.unrealized_pnl / margin) * 100 : null;
+                        const liqBufferPct = calcLiqBufferPct(pos);
+                        const liqBarWidth =
+                          liqBufferPct != null
+                            ? Math.max(6, Math.min(100, (liqBufferPct / 25) * 100))
+                            : 0;
+                        const liqTextColor =
+                          liqBufferPct == null
+                            ? 'var(--state-warn)'
+                            : liqBufferPct < 5
+                              ? 'var(--pnl-neg)'
+                              : liqBufferPct < 12
+                                ? 'var(--state-warn)'
+                                : 'var(--pnl-pos)';
+                        const liqBarColor =
+                          liqBufferPct == null
+                            ? 'var(--state-warn)'
+                            : liqBufferPct < 5
+                              ? 'var(--candle-bear)'
+                              : liqBufferPct < 12
+                                ? 'var(--state-warn)'
+                                : 'var(--candle-bull)';
+                        const roeBarWidth =
+                          roe != null ? Math.max(6, Math.min(100, (Math.abs(roe) / 50) * 100)) : 0;
+                        return (
+                          <button
+                            key={`${pos.symbol}:${pos.position_side}`}
+                            type="button"
+                            onClick={() => handleDrillPosition(pos)}
+                            className="group grid w-full grid-cols-[1.15fr_1fr_1.1fr_1.15fr_1.05fr_1fr_1.25fr] items-center gap-3 px-2.5 py-3 text-left font-mono text-[11.5px] tabular-nums transition-colors duration-150 hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
+                            title={t('stats.recent.openReview')}
+                          >
                             <span
-                              className="whitespace-nowrap rounded-full border px-1.5 py-0 text-[9.5px] leading-[15px]"
-                              style={{
-                                borderColor: 'var(--border-hairline)',
-                                color: 'var(--accent-brand-text)',
-                              }}
+                              className="flex items-center gap-1 font-semibold"
+                              style={{ color: 'var(--text-primary)' }}
                             >
-                              {t('stats.positions.trancheTag', { used: formatTrancheCount(posTranches) })}
-                            </span>
-                          ) : null}
-                        </span>
-                      </span>
-                      <span className="text-right">
-                        <span className="block whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>
-                          {fmtPrice(pos.entry_price)}
-                        </span>
-                        <span className="block whitespace-nowrap text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                          {fmtPrice(pos.mark_price)}
-                        </span>
-                      </span>
-                      <span className="text-right">
-                        <span className="block whitespace-nowrap" style={{ color: 'var(--pnl-pos)' }}>
-                          {pos.take_profit && pos.take_profit > 0 ? fmtPrice(pos.take_profit) : '—'}
-                        </span>
-                        <span className="block whitespace-nowrap text-[10px]" style={{ color: 'var(--pnl-neg)' }}>
-                          {pos.stop_loss && pos.stop_loss > 0 ? fmtPrice(pos.stop_loss) : '—'}
-                        </span>
-                      </span>
-                      <span className="text-right">
-                        <span
-                          className="block whitespace-nowrap"
-                          style={{ color: pos.liq_price > 0 ? liqTextColor : 'var(--text-muted)' }}
-                        >
-                          {pos.liq_price > 0 ? fmtPrice(pos.liq_price) : '—'}
-                        </span>
-                        {liqBufferPct != null ? (
-                          <span className="mt-1 flex items-center justify-end gap-1.5">
-                            <span
-                              className="block h-1 w-10 overflow-hidden rounded-full"
-                              style={{ backgroundColor: 'var(--bg-elevated)' }}
-                              aria-hidden="true"
-                            >
-                              <span
-                                className="block h-full rounded-full transition-[width] duration-300"
-                                style={{
-                                  width: `${Math.round(liqBarWidth)}%`,
-                                  backgroundColor: liqBarColor,
-                                }}
+                              <span className="truncate">{cleanSymbol(pos.symbol)}</span>
+                              <ArrowUpRight
+                                className="h-3 w-3 shrink-0 opacity-45 transition-all duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100"
+                                style={{ color: 'var(--text-muted)' }}
                               />
                             </span>
-                            <span
-                              className="whitespace-nowrap text-[9.5px] tabular-nums"
-                              style={{ color: 'var(--text-secondary)' }}
-                            >
-                              {liqBufferPct.toFixed(1)}%
-                            </span>
-                          </span>
-                        ) : null}
-                      </span>
-                      <span className="text-right">
-                        <span
-                          className="block whitespace-nowrap font-semibold"
-                          style={{
-                            color: pos.unrealized_pnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
-                          }}
-                        >
-                          {fmtUsd(pos.unrealized_pnl, true)}
-                        </span>
-                        {roe != null ? (
-                          <span className="mt-1 flex items-center justify-end gap-1.5">
-                            <span
-                              className="block h-1 w-10 overflow-hidden rounded-full"
-                              style={{ backgroundColor: 'var(--bg-elevated)' }}
-                              aria-hidden="true"
-                            >
+                            <span className="flex items-center gap-1.5">
                               <span
-                                className="block h-full rounded-full transition-[width] duration-300"
+                                className="whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-medium"
                                 style={{
-                                  width: `${Math.round(roeBarWidth)}%`,
-                                  backgroundColor:
-                                    roe >= 0 ? 'var(--candle-bull)' : 'var(--candle-bear)',
+                                  backgroundColor: isShort
+                                    ? 'var(--candle-bear-soft)'
+                                    : 'var(--candle-bull-soft)',
+                                  color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
                                 }}
-                              />
+                              >
+                                {dir} {fmtLev(pos.leverage)}
+                              </span>
+                              <span
+                                className="whitespace-nowrap text-[10px]"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                {mmLabel}
+                              </span>
                             </span>
-                            <span
-                              className="whitespace-nowrap text-[10px] tabular-nums"
-                              style={{
-                                color: roe >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
-                              }}
-                            >
-                              {fmtPctPoints(roe, 1)}
+                            <span className="text-right">
+                              <span
+                                className="block whitespace-nowrap"
+                                style={{ color: 'var(--text-primary)' }}
+                              >
+                                {fmtCompactQty(pos.qty)} {baseCoin(pos.symbol)}
+                              </span>
+                              <span
+                                className="mt-0.5 inline-flex flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 text-[10px]"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                <span className="whitespace-nowrap">{fmtUsd(posVal)}</span>
+                                {posTranches != null ? (
+                                  <span
+                                    className="whitespace-nowrap rounded-full border px-1.5 py-0 text-[9.5px] leading-[15px]"
+                                    style={{
+                                      borderColor: 'var(--border-hairline)',
+                                      color: 'var(--accent-brand-text)',
+                                    }}
+                                  >
+                                    {t('stats.positions.trancheTag', {
+                                      used: formatTrancheCount(posTranches),
+                                    })}
+                                  </span>
+                                ) : null}
+                              </span>
                             </span>
-                          </span>
-                        ) : null}
-                      </span>
-                    </button>
-                  );
-                })}
+                            <span className="text-right">
+                              <span
+                                className="block whitespace-nowrap"
+                                style={{ color: 'var(--text-primary)' }}
+                              >
+                                {fmtPrice(pos.entry_price)}
+                              </span>
+                              <span
+                                className="block whitespace-nowrap text-[10px]"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                {fmtPrice(pos.mark_price)}
+                              </span>
+                            </span>
+                            <span className="text-right">
+                              <span
+                                className="block whitespace-nowrap"
+                                style={{ color: 'var(--pnl-pos)' }}
+                              >
+                                {pos.take_profit && pos.take_profit > 0
+                                  ? fmtPrice(pos.take_profit)
+                                  : '—'}
+                              </span>
+                              <span
+                                className="block whitespace-nowrap text-[10px]"
+                                style={{ color: 'var(--pnl-neg)' }}
+                              >
+                                {pos.stop_loss && pos.stop_loss > 0 ? fmtPrice(pos.stop_loss) : '—'}
+                              </span>
+                            </span>
+                            <span className="text-right">
+                              <span
+                                className="block whitespace-nowrap"
+                                style={{
+                                  color: pos.liq_price > 0 ? liqTextColor : 'var(--text-muted)',
+                                }}
+                              >
+                                {pos.liq_price > 0 ? fmtPrice(pos.liq_price) : '—'}
+                              </span>
+                              {liqBufferPct != null ? (
+                                <span className="mt-1 flex items-center justify-end gap-1.5">
+                                  <span
+                                    className="block h-1 w-10 overflow-hidden rounded-full"
+                                    style={{ backgroundColor: 'var(--bg-elevated)' }}
+                                    aria-hidden="true"
+                                  >
+                                    <span
+                                      className="block h-full rounded-full transition-[width] duration-300"
+                                      style={{
+                                        width: `${Math.round(liqBarWidth)}%`,
+                                        backgroundColor: liqBarColor,
+                                      }}
+                                    />
+                                  </span>
+                                  <span
+                                    className="whitespace-nowrap text-[9.5px] tabular-nums"
+                                    style={{ color: 'var(--text-secondary)' }}
+                                  >
+                                    {liqBufferPct.toFixed(1)}%
+                                  </span>
+                                </span>
+                              ) : null}
+                            </span>
+                            <span className="text-right">
+                              <span
+                                className="block whitespace-nowrap font-semibold"
+                                style={{
+                                  color:
+                                    pos.unrealized_pnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                                }}
+                              >
+                                {fmtUsd(pos.unrealized_pnl, true)}
+                              </span>
+                              {roe != null ? (
+                                <span className="mt-1 flex items-center justify-end gap-1.5">
+                                  <span
+                                    className="block h-1 w-10 overflow-hidden rounded-full"
+                                    style={{ backgroundColor: 'var(--bg-elevated)' }}
+                                    aria-hidden="true"
+                                  >
+                                    <span
+                                      className="block h-full rounded-full transition-[width] duration-300"
+                                      style={{
+                                        width: `${Math.round(roeBarWidth)}%`,
+                                        backgroundColor:
+                                          roe >= 0 ? 'var(--candle-bull)' : 'var(--candle-bear)',
+                                      }}
+                                    />
+                                  </span>
+                                  <span
+                                    className="whitespace-nowrap text-[10px] tabular-nums"
+                                    style={{
+                                      color: roe >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                                    }}
+                                  >
+                                    {fmtPctPoints(roe, 1)}
+                                  </span>
+                                </span>
+                              ) : null}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </div>
-          </section>
-        ) : null}
-        </div>
+              </section>
+            ) : null}
+          </div>
         ) : null}
 
         {/* Tab 2: Per-Symbol Breakdown + Recent Records Grid (Paginated) */}
         {statsTab === 'breakdown' ? (
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-8 overflow-hidden lg:grid-cols-5 lg:gap-10">
-          {/* Performance by Symbol */}
-          <section className="kairos-contain-panel lg:col-span-3">
-            <h2
-              className="mb-3 border-b pb-2.5 font-editorial text-[19px] font-medium tracking-[-0.015em]"
-              style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
-            >
-              {t('stats.bySymbol.title')}
-            </h2>
-
-            {bySymbol.length === 0 ? (
-              <div
-                className="py-12 text-center text-xs"
-                style={{ color: 'var(--text-muted)' }}
+          <div className="grid min-h-0 flex-1 grid-cols-1 gap-8 overflow-hidden lg:grid-cols-5 lg:gap-10">
+            {/* Performance by Symbol */}
+            <section className="kairos-contain-panel lg:col-span-3">
+              <h2
+                className="mb-3 border-b pb-2.5 font-editorial text-[19px] font-medium tracking-[-0.015em]"
+                style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
               >
-                {t('stats.bySymbol.empty')}
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <div className="min-w-[440px]">
-                  <div
-                    className="grid grid-cols-[1.25fr_0.65fr_0.75fr_0.65fr_0.95fr_0.8fr_1.05fr] gap-2 border-b px-2 pb-2.5 text-[10.5px] font-medium tracking-[0.02em]"
-                    style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }}
-                  >
-                    <span>{t('stats.bySymbol.colSymbol')}</span>
-                    <span className="text-right">{t('stats.bySymbol.colTrades')}</span>
-                    <span className="text-right">{t('stats.bySymbol.colWinRate')}</span>
-                    <span className="text-right">{t('stats.bySymbol.colLev')}</span>
-                    <span className="text-right">{t('stats.bySymbol.colNotional')}</span>
-                    <span className="text-right">{t('stats.bySymbol.colFee')}</span>
-                    <span className="text-right">{t('stats.bySymbol.colNetPnl')}</span>
-                  </div>
-                  <div className="divide-y divide-[var(--border-hairline)]">
-                  {bySymbol.slice((Math.min(Math.max(1, symbolPage), Math.max(1, Math.ceil(bySymbol.length / 6))) - 1) * 6, Math.min(Math.max(1, symbolPage), Math.max(1, Math.ceil(bySymbol.length / 6))) * 6).map((row) => {
-                    const hasClosed = row.closed_count > 0;
-                    const primaryPnl = hasClosed ? row.net_pnl_usd : row.unrealized_pnl_usd;
-                    return (
-                      <button
-                        key={row.symbol}
-                        type="button"
-                        onClick={() => handleDrillSymbolRow(row)}
-                        className="group grid w-full grid-cols-[1.25fr_0.65fr_0.75fr_0.65fr_0.95fr_0.8fr_1.05fr] items-center gap-2 px-2 py-3 text-left font-mono text-[11px] tabular-nums transition-colors duration-150 hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
-                        title={t('stats.recent.openReview')}
-                      >
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          <span
-                            className="truncate font-semibold"
-                            style={{ color: 'var(--text-primary)' }}
-                          >
-                            {cleanSymbol(row.symbol)}
-                          </span>
-                          {row.open_count > 0 ? (
-                            <span
-                              className="shrink-0 rounded px-1 py-0.5 text-[9px] font-medium"
-                              style={{
-                                backgroundColor: 'var(--bg-elevated)',
-                                color: 'var(--accent-info)',
-                              }}
-                            >
-                              {t('stats.bySymbol.openTag')}
-                            </span>
-                          ) : null}
-                          <ArrowUpRight
-                            className="h-3 w-3 shrink-0 opacity-0 transition-all duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-75"
-                            style={{ color: 'var(--text-muted)' }}
-                          />
-                        </span>
-                        <span className="whitespace-nowrap text-right" style={{ color: 'var(--text-primary)' }}>
-                          {row.closed_count}
-                          {row.open_count > 0 ? `+${row.open_count}` : ''}
-                        </span>
-                        <span className="whitespace-nowrap text-right" style={{ color: 'var(--text-secondary)' }}>
-                          {hasClosed ? fmtRatioPct(row.win_rate, 0) : '—'}
-                        </span>
-                        <span className="whitespace-nowrap text-right" style={{ color: 'var(--text-secondary)' }}>
-                          {fmtLev(row.avg_leverage)}
-                        </span>
-                        <span className="whitespace-nowrap text-right" style={{ color: 'var(--text-secondary)' }}>
-                          {fmtUsd(row.total_notional_usd)}
-                        </span>
-                        <span className="whitespace-nowrap text-right" style={{ color: 'var(--text-muted)' }}>
-                          {fmtUsd(row.fee_usd === 0 ? 0 : -row.fee_usd, true)}
-                        </span>
-                        <span className="text-right">
-                          <span
-                            className="block whitespace-nowrap font-semibold"
-                            style={{
-                              color: primaryPnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
-                            }}
-                          >
-                            {fmtUsd(primaryPnl, true)}
-                          </span>
-                          {hasClosed && Math.abs(row.unrealized_pnl_usd) > 1e-4 ? (
-                            <span
-                              className="block whitespace-nowrap text-[9.5px]"
-                              style={{
-                                color:
-                                  row.unrealized_pnl_usd >= 0
-                                    ? 'var(--pnl-pos)'
-                                    : 'var(--pnl-neg)',
-                              }}
-                            >
-                              {fmtUsd(row.unrealized_pnl_usd, true)}
-                            </span>
-                          ) : null}
-                        </span>
-                      </button>
-                    );
-                  })}
-                  </div>
+                {t('stats.bySymbol.title')}
+              </h2>
+
+              {bySymbol.length === 0 ? (
+                <div className="py-12 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                  {t('stats.bySymbol.empty')}
                 </div>
-                <PaginationBar
-                  page={symbolPage}
-                  pageSize={6}
-                  totalItems={bySymbol.length}
-                  onChangePage={setSymbolPage}
-                  className="mt-2 px-0"
-                />
-              </div>
-            )}
-          </section>
-
-          {/* Recent Records Drill-Down to Review */}
-          <section className="kairos-contain-panel lg:col-span-2">
-            <h2
-              className="mb-3 border-b pb-2.5 font-editorial text-[19px] font-medium tracking-[-0.015em]"
-              style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
-            >
-              {t('stats.recent.title')}
-            </h2>
-
-            {recentRecords.length === 0 ? (
-              <div
-                className="py-12 text-center text-xs"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                {t('stats.recent.empty')}
-              </div>
-            ) : (
-              <div className="divide-y divide-[var(--border-hairline)]">
-                {recentRecords.slice((Math.min(Math.max(1, recentPage), Math.max(1, Math.ceil(recentRecords.length / 6))) - 1) * 6, Math.min(Math.max(1, recentPage), Math.max(1, Math.ceil(recentRecords.length / 6))) * 6).map((row) => {
-                  const badgeBg =
-                    row.badgeTone === 'pos'
-                      ? 'var(--candle-bull-soft)'
-                      : row.badgeTone === 'neg'
-                        ? 'var(--candle-bear-soft)'
-                        : row.badgeTone === 'info'
-                          ? 'var(--bg-elevated)'
-                          : 'var(--state-warn-soft)';
-                  const badgeColor =
-                    row.badgeTone === 'pos'
-                      ? 'var(--pnl-pos)'
-                      : row.badgeTone === 'neg'
-                        ? 'var(--pnl-neg)'
-                        : row.badgeTone === 'info'
-                          ? 'var(--accent-info)'
-                          : 'var(--state-warn)';
-                  return (
-                    <button
-                      key={row.key}
-                      type="button"
-                      onClick={() =>
-                        onDrillDownReview(
-                          row.symbol,
-                          row.ts > 0 ? row.ts : undefined,
-                          row.ticketId,
-                          row.subjectKind,
-                          row.subjectId,
-                        )
-                      }
-                      className="group flex w-full items-center justify-between gap-3 px-2 py-3 text-left transition-colors duration-150 hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
-                      title={t('stats.recent.openReview')}
+              ) : (
+                <div className="overflow-x-auto">
+                  <div className="min-w-[440px]">
+                    <div
+                      className="grid grid-cols-[1.25fr_0.65fr_0.75fr_0.65fr_0.95fr_0.8fr_1.05fr] gap-2 border-b px-2 pb-2.5 text-[10.5px] font-medium tracking-[0.02em]"
+                      style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }}
                     >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span
-                            className="font-mono text-xs font-semibold tabular-nums"
-                            style={{ color: 'var(--text-primary)' }}
-                          >
-                            {cleanSymbol(row.symbol)}
-                          </span>
-                          <span
-                            className="whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums"
-                            style={{ backgroundColor: badgeBg, color: badgeColor }}
-                          >
-                            {row.badge}
-                          </span>
-                        </div>
-                        <div
-                          className="mt-0.5 font-mono text-[10px] tabular-nums"
-                          style={{ color: 'var(--text-muted)' }}
-                        >
-                          {row.ts > 0 ? fmtDateTimeSec(row.ts) : '—'}
-                        </div>
-                      </div>
+                      <span>{t('stats.bySymbol.colSymbol')}</span>
+                      <span className="text-right">{t('stats.bySymbol.colTrades')}</span>
+                      <span className="text-right">{t('stats.bySymbol.colWinRate')}</span>
+                      <span className="text-right">{t('stats.bySymbol.colLev')}</span>
+                      <span className="text-right">{t('stats.bySymbol.colNotional')}</span>
+                      <span className="text-right">{t('stats.bySymbol.colFee')}</span>
+                      <span className="text-right">{t('stats.bySymbol.colNetPnl')}</span>
+                    </div>
+                    <div className="divide-y divide-[var(--border-hairline)]">
+                      {bySymbol
+                        .slice(
+                          (Math.min(
+                            Math.max(1, symbolPage),
+                            Math.max(1, Math.ceil(bySymbol.length / 6)),
+                          ) -
+                            1) *
+                            6,
+                          Math.min(
+                            Math.max(1, symbolPage),
+                            Math.max(1, Math.ceil(bySymbol.length / 6)),
+                          ) * 6,
+                        )
+                        .map((row) => {
+                          const hasClosed = row.closed_count > 0;
+                          const primaryPnl = hasClosed ? row.net_pnl_usd : row.unrealized_pnl_usd;
+                          return (
+                            <button
+                              key={row.symbol}
+                              type="button"
+                              onClick={() => handleDrillSymbolRow(row)}
+                              className="group grid w-full grid-cols-[1.25fr_0.65fr_0.75fr_0.65fr_0.95fr_0.8fr_1.05fr] items-center gap-2 px-2 py-3 text-left font-mono text-[11px] tabular-nums transition-colors duration-150 hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
+                              title={t('stats.recent.openReview')}
+                            >
+                              <span className="flex min-w-0 items-center gap-1.5">
+                                <span
+                                  className="truncate font-semibold"
+                                  style={{ color: 'var(--text-primary)' }}
+                                >
+                                  {cleanSymbol(row.symbol)}
+                                </span>
+                                {row.open_count > 0 ? (
+                                  <span
+                                    className="shrink-0 rounded px-1 py-0.5 text-[9px] font-medium"
+                                    style={{
+                                      backgroundColor: 'var(--bg-elevated)',
+                                      color: 'var(--accent-info)',
+                                    }}
+                                  >
+                                    {t('stats.bySymbol.openTag')}
+                                  </span>
+                                ) : null}
+                                <ArrowUpRight
+                                  className="h-3 w-3 shrink-0 opacity-0 transition-all duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-75"
+                                  style={{ color: 'var(--text-muted)' }}
+                                />
+                              </span>
+                              <span
+                                className="whitespace-nowrap text-right"
+                                style={{ color: 'var(--text-primary)' }}
+                              >
+                                {row.closed_count}
+                                {row.open_count > 0 ? `+${row.open_count}` : ''}
+                              </span>
+                              <span
+                                className="whitespace-nowrap text-right"
+                                style={{ color: 'var(--text-secondary)' }}
+                              >
+                                {hasClosed ? fmtRatioPct(row.win_rate, 0) : '—'}
+                              </span>
+                              <span
+                                className="whitespace-nowrap text-right"
+                                style={{ color: 'var(--text-secondary)' }}
+                              >
+                                {fmtLev(row.avg_leverage)}
+                              </span>
+                              <span
+                                className="whitespace-nowrap text-right"
+                                style={{ color: 'var(--text-secondary)' }}
+                              >
+                                {fmtUsd(row.total_notional_usd)}
+                              </span>
+                              <span
+                                className="whitespace-nowrap text-right"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                {fmtUsd(row.fee_usd === 0 ? 0 : -row.fee_usd, true)}
+                              </span>
+                              <span className="text-right">
+                                <span
+                                  className="block whitespace-nowrap font-semibold"
+                                  style={{
+                                    color: primaryPnl >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                                  }}
+                                >
+                                  {fmtUsd(primaryPnl, true)}
+                                </span>
+                                {hasClosed && Math.abs(row.unrealized_pnl_usd) > 1e-4 ? (
+                                  <span
+                                    className="block whitespace-nowrap text-[9.5px]"
+                                    style={{
+                                      color:
+                                        row.unrealized_pnl_usd >= 0
+                                          ? 'var(--pnl-pos)'
+                                          : 'var(--pnl-neg)',
+                                    }}
+                                  >
+                                    {fmtUsd(row.unrealized_pnl_usd, true)}
+                                  </span>
+                                ) : null}
+                              </span>
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
+                  <PaginationBar
+                    page={symbolPage}
+                    pageSize={6}
+                    totalItems={bySymbol.length}
+                    onChangePage={setSymbolPage}
+                    className="mt-2 px-0"
+                  />
+                </div>
+              )}
+            </section>
 
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <span
-                          className="whitespace-nowrap font-mono text-xs font-medium tabular-nums"
-                          style={{
-                            color: row.metricPositive
-                              ? 'var(--pnl-pos)'
-                              : 'var(--pnl-neg)',
-                          }}
+            {/* Recent Records Drill-Down to Review */}
+            <section className="kairos-contain-panel lg:col-span-2">
+              <h2
+                className="mb-3 border-b pb-2.5 font-editorial text-[19px] font-medium tracking-[-0.015em]"
+                style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
+              >
+                {t('stats.recent.title')}
+              </h2>
+
+              {recentRecords.length === 0 ? (
+                <div className="py-12 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                  {t('stats.recent.empty')}
+                </div>
+              ) : (
+                <div className="divide-y divide-[var(--border-hairline)]">
+                  {recentRecords
+                    .slice(
+                      (Math.min(
+                        Math.max(1, recentPage),
+                        Math.max(1, Math.ceil(recentRecords.length / 6)),
+                      ) -
+                        1) *
+                        6,
+                      Math.min(
+                        Math.max(1, recentPage),
+                        Math.max(1, Math.ceil(recentRecords.length / 6)),
+                      ) * 6,
+                    )
+                    .map((row) => {
+                      const badgeBg =
+                        row.badgeTone === 'pos'
+                          ? 'var(--candle-bull-soft)'
+                          : row.badgeTone === 'neg'
+                            ? 'var(--candle-bear-soft)'
+                            : row.badgeTone === 'info'
+                              ? 'var(--bg-elevated)'
+                              : 'var(--state-warn-soft)';
+                      const badgeColor =
+                        row.badgeTone === 'pos'
+                          ? 'var(--pnl-pos)'
+                          : row.badgeTone === 'neg'
+                            ? 'var(--pnl-neg)'
+                            : row.badgeTone === 'info'
+                              ? 'var(--accent-info)'
+                              : 'var(--state-warn)';
+                      return (
+                        <button
+                          key={row.key}
+                          type="button"
+                          onClick={() =>
+                            onDrillDownReview(
+                              row.symbol,
+                              row.ts > 0 ? row.ts : undefined,
+                              row.ticketId,
+                              row.subjectKind,
+                              row.subjectId,
+                            )
+                          }
+                          className="group flex w-full items-center justify-between gap-3 px-2 py-3 text-left transition-colors duration-150 hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
+                          title={t('stats.recent.openReview')}
                         >
-                          {row.metricText}
-                        </span>
-                        <ArrowUpRight
-                          className="h-3.5 w-3.5 opacity-45 transition-all duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100"
-                          style={{ color: 'var(--text-muted)' }}
-                        />
-                      </div>
-                    </button>
-                  );
-                })}
-                <PaginationBar
-                  page={recentPage}
-                  pageSize={6}
-                  totalItems={recentRecords.length}
-                  onChangePage={setRecentPage}
-                  className="mt-2 px-0"
-                />
-              </div>
-            )}
-          </section>
-        </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className="font-mono text-xs font-semibold tabular-nums"
+                                style={{ color: 'var(--text-primary)' }}
+                              >
+                                {cleanSymbol(row.symbol)}
+                              </span>
+                              <span
+                                className="whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums"
+                                style={{ backgroundColor: badgeBg, color: badgeColor }}
+                              >
+                                {row.badge}
+                              </span>
+                            </div>
+                            <div
+                              className="mt-0.5 font-mono text-[10px] tabular-nums"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              {row.ts > 0 ? fmtDateTimeSec(row.ts) : '—'}
+                            </div>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <span
+                              className="whitespace-nowrap font-mono text-xs font-medium tabular-nums"
+                              style={{
+                                color: row.metricPositive ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                              }}
+                            >
+                              {row.metricText}
+                            </span>
+                            <ArrowUpRight
+                              className="h-3.5 w-3.5 opacity-45 transition-all duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100"
+                              style={{ color: 'var(--text-muted)' }}
+                            />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  <PaginationBar
+                    page={recentPage}
+                    pageSize={6}
+                    totalItems={recentRecords.length}
+                    onChangePage={setRecentPage}
+                    className="mt-2 px-0"
+                  />
+                </div>
+              )}
+            </section>
+          </div>
         ) : null}
 
         {/* Tab 3: R-Multiple Distribution */}
         {statsTab === 'rdist' ? (
-        <section className="kairos-contain-panel flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div
-            className="mb-4 flex items-baseline justify-between gap-2 border-b pb-2.5"
-            style={{ borderColor: 'var(--border-hairline)' }}
-          >
-            <div className="flex flex-wrap items-baseline gap-3">
-              <h2
-                className="font-editorial text-[19px] font-medium tracking-[-0.015em]"
-                style={{ color: 'var(--text-primary)' }}
-              >
-                {t('stats.rDist.title')}
-              </h2>
-              <span
-                className="font-mono text-[11px] tabular-nums"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                {t('stats.metric.meanR')}: {fmtR(rDist.mean_r)}
-              </span>
-            </div>
-            {hoveredBucket && totalBucketTrades > 0 ? (
-              <span
-                className="font-mono text-[11px] tabular-nums"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                {(() => {
-                  const hit = rBuckets.find((b) => b.label === hoveredBucket);
-                  if (!hit) return null;
-                  const share = ((hit.count / totalBucketTrades) * 100).toFixed(1);
-                  return t('stats.rDist.share', { pct: share });
-                })()}
-              </span>
-            ) : null}
-          </div>
-
-          {rBuckets.length === 0 ? (
+          <section className="kairos-contain-panel flex min-h-0 flex-1 flex-col overflow-hidden">
             <div
-              className="py-10 text-center text-xs"
-              style={{ color: 'var(--text-muted)' }}
+              className="mb-4 flex items-baseline justify-between gap-2 border-b pb-2.5"
+              style={{ borderColor: 'var(--border-hairline)' }}
             >
-              {t('stats.rDist.empty')}
+              <div className="flex flex-wrap items-baseline gap-3">
+                <h2
+                  className="font-editorial text-[19px] font-medium tracking-[-0.015em]"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  {t('stats.rDist.title')}
+                </h2>
+                <span
+                  className="font-mono text-[11px] tabular-nums"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  {t('stats.metric.meanR')}: {fmtR(rDist.mean_r)}
+                </span>
+              </div>
+              {hoveredBucket && totalBucketTrades > 0 ? (
+                <span
+                  className="font-mono text-[11px] tabular-nums"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {(() => {
+                    const hit = rBuckets.find((b) => b.label === hoveredBucket);
+                    if (!hit) return null;
+                    const share = ((hit.count / totalBucketTrades) * 100).toFixed(1);
+                    return t('stats.rDist.share', { pct: share });
+                  })()}
+                </span>
+              ) : null}
             </div>
-          ) : (
-            <div className="space-y-2">
-              {rBuckets.map((b) => {
-                const pct = (b.count / maxBucketCount) * 100;
-                const sharePct =
-                  totalBucketTrades > 0
-                    ? ((b.count / totalBucketTrades) * 100).toFixed(0)
-                    : '0';
-                const pos = b.min_r >= 0 || b.net_pnl_usd >= 0;
-                const isHovered = hoveredBucket === b.label;
-                const dimmed = hoveredBucket !== null && !isHovered;
-                return (
-                  <div
-                    key={b.label}
-                    tabIndex={0}
-                    onMouseEnter={() => setHoveredBucket(b.label)}
-                    onMouseLeave={() => setHoveredBucket(null)}
-                    onFocus={() => setHoveredBucket(b.label)}
-                    onBlur={() => setHoveredBucket(null)}
-                    onClick={() =>
-                      setHoveredBucket((prev) => (prev === b.label ? null : b.label))
-                    }
-                    aria-label={`${b.label}: ${t('stats.rDist.tradeCount', { count: b.count })}, ${t('stats.rDist.share', { pct: sharePct })}, ${fmtUsd(b.net_pnl_usd, true)}`}
-                    className="grid cursor-default grid-cols-[64px_1fr_64px_64px] items-center gap-2 rounded-[4px] px-2 py-1.5 font-mono text-[11px] tabular-nums transition-colors duration-150 sm:grid-cols-[96px_1fr_96px_84px] sm:gap-3"
-                    style={{
-                      backgroundColor: isHovered ? 'var(--bg-hover)' : 'transparent',
-                      opacity: dimmed ? 0.5 : 1,
-                    }}
-                  >
-                    <span
-                      className="truncate"
-                      style={{
-                        color: isHovered ? 'var(--text-primary)' : 'var(--text-secondary)',
-                      }}
-                    >
-                      {b.label}
-                    </span>
+
+            {rBuckets.length === 0 ? (
+              <div className="py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                {t('stats.rDist.empty')}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {rBuckets.map((b) => {
+                  const pct = (b.count / maxBucketCount) * 100;
+                  const sharePct =
+                    totalBucketTrades > 0 ? ((b.count / totalBucketTrades) * 100).toFixed(0) : '0';
+                  const pos = b.min_r >= 0 || b.net_pnl_usd >= 0;
+                  const isHovered = hoveredBucket === b.label;
+                  const dimmed = hoveredBucket !== null && !isHovered;
+                  return (
                     <div
-                      className="h-2.5 overflow-hidden rounded-[2px]"
-                      style={{ backgroundColor: 'var(--bg-hover)' }}
-                    >
-                      <div
-                        className="h-full rounded-[2px] transition-[width] duration-300"
-                        style={{
-                          width: `${Math.max(b.count > 0 ? 3 : 0, pct)}%`,
-                          backgroundColor: pos
-                            ? 'var(--candle-bull)'
-                            : 'var(--candle-bear)',
-                        }}
-                      />
-                    </div>
-                    <span
-                      className="whitespace-nowrap text-right"
-                      style={{ color: 'var(--text-primary)' }}
-                    >
-                      {t('stats.rDist.tradeCount', { count: b.count })}
-                      <span className="ml-1.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                        {sharePct}%
-                      </span>
-                    </span>
-                    <span
-                      className="whitespace-nowrap text-right"
+                      key={b.label}
+                      tabIndex={0}
+                      onMouseEnter={() => setHoveredBucket(b.label)}
+                      onMouseLeave={() => setHoveredBucket(null)}
+                      onFocus={() => setHoveredBucket(b.label)}
+                      onBlur={() => setHoveredBucket(null)}
+                      onClick={() =>
+                        setHoveredBucket((prev) => (prev === b.label ? null : b.label))
+                      }
+                      aria-label={`${b.label}: ${t('stats.rDist.tradeCount', { count: b.count })}, ${t('stats.rDist.share', { pct: sharePct })}, ${fmtUsd(b.net_pnl_usd, true)}`}
+                      className="grid cursor-default grid-cols-[64px_1fr_64px_64px] items-center gap-2 rounded-[4px] px-2 py-1.5 font-mono text-[11px] tabular-nums transition-colors duration-150 sm:grid-cols-[96px_1fr_96px_84px] sm:gap-3"
                       style={{
-                        color:
-                          b.net_pnl_usd >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                        backgroundColor: isHovered ? 'var(--bg-hover)' : 'transparent',
+                        opacity: dimmed ? 0.5 : 1,
                       }}
                     >
-                      {fmtUsd(b.net_pnl_usd, true)}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
+                      <span
+                        className="truncate"
+                        style={{
+                          color: isHovered ? 'var(--text-primary)' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {b.label}
+                      </span>
+                      <div
+                        className="h-2.5 overflow-hidden rounded-[2px]"
+                        style={{ backgroundColor: 'var(--bg-hover)' }}
+                      >
+                        <div
+                          className="h-full rounded-[2px] transition-[width] duration-300"
+                          style={{
+                            width: `${Math.max(b.count > 0 ? 3 : 0, pct)}%`,
+                            backgroundColor: pos ? 'var(--candle-bull)' : 'var(--candle-bear)',
+                          }}
+                        />
+                      </div>
+                      <span
+                        className="whitespace-nowrap text-right"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {t('stats.rDist.tradeCount', { count: b.count })}
+                        <span className="ml-1.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                          {sharePct}%
+                        </span>
+                      </span>
+                      <span
+                        className="whitespace-nowrap text-right"
+                        style={{
+                          color: b.net_pnl_usd >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                        }}
+                      >
+                        {fmtUsd(b.net_pnl_usd, true)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
         ) : null}
       </div>
     </div>

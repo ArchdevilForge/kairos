@@ -31,9 +31,7 @@ export function CandlestickLoader({
       {label || sublabel ? (
         <div
           className={
-            size === 'sm'
-              ? 'flex flex-col'
-              : 'flex flex-col items-center gap-1 text-center'
+            size === 'sm' ? 'flex flex-col' : 'flex flex-col items-center gap-1 text-center'
           }
         >
           {label ? (
@@ -148,10 +146,7 @@ export function StatsSkeleton() {
 
         <div className="grid grid-cols-1 gap-2.5 min-[420px]:grid-cols-2 sm:gap-3 lg:grid-cols-4">
           {[0, 1, 2, 3].map((idx) => (
-            <div
-              key={idx}
-              className="kairos-card rounded-[8px] p-3.5"
-            >
+            <div key={idx} className="kairos-card rounded-[8px] p-3.5">
               <SkeletonBlock className="h-3 w-20" />
               <SkeletonBlock className="mt-2.5 h-6 w-28" />
               <SkeletonBlock className="mt-2 h-3 w-36" />

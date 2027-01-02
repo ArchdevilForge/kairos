@@ -130,20 +130,29 @@ test('isTrustedIpcEvent allows only the trusted top-level mainWindow frame', () 
   };
 
   assert.equal(
-    isTrustedIpcEvent({ sender: webContents, senderFrame: mainFrame }, { mainWindow, trustedTarget: target }),
+    isTrustedIpcEvent(
+      { sender: webContents, senderFrame: mainFrame },
+      { mainWindow, trustedTarget: target },
+    ),
     true,
   );
 
   // Missing senderFrame
   assert.equal(
-    isTrustedIpcEvent({ sender: webContents, senderFrame: null }, { mainWindow, trustedTarget: target }),
+    isTrustedIpcEvent(
+      { sender: webContents, senderFrame: null },
+      { mainWindow, trustedTarget: target },
+    ),
     false,
   );
 
   // Subframe / iframe (parent != null)
   const iframe = { url: trustedUrl, parent: mainFrame, top: mainFrame };
   assert.equal(
-    isTrustedIpcEvent({ sender: webContents, senderFrame: iframe }, { mainWindow, trustedTarget: target }),
+    isTrustedIpcEvent(
+      { sender: webContents, senderFrame: iframe },
+      { mainWindow, trustedTarget: target },
+    ),
     false,
   );
 
@@ -161,7 +170,10 @@ test('isTrustedIpcEvent allows only the trusted top-level mainWindow frame', () 
 
   // Different webContents
   assert.equal(
-    isTrustedIpcEvent({ sender: {}, senderFrame: mainFrame }, { mainWindow, trustedTarget: target }),
+    isTrustedIpcEvent(
+      { sender: {}, senderFrame: mainFrame },
+      { mainWindow, trustedTarget: target },
+    ),
     false,
   );
 
@@ -218,9 +230,15 @@ test('validateNotifyPayload accepts valid payloads and rejects non-strings or ov
 
   // Oversized fields
   assert.equal(validateNotifyPayload({ title: 'a'.repeat(NOTIFY_LIMITS.title + 1) }), null);
-  assert.equal(validateNotifyPayload({ title: 'ok', body: 'b'.repeat(NOTIFY_LIMITS.body + 1) }), null);
+  assert.equal(
+    validateNotifyPayload({ title: 'ok', body: 'b'.repeat(NOTIFY_LIMITS.body + 1) }),
+    null,
+  );
   assert.equal(validateNotifyPayload({ title: 'ok', id: 'i'.repeat(NOTIFY_LIMITS.id + 1) }), null);
-  assert.equal(validateNotifyPayload({ title: 'ok', symbol: 's'.repeat(NOTIFY_LIMITS.symbol + 1) }), null);
+  assert.equal(
+    validateNotifyPayload({ title: 'ok', symbol: 's'.repeat(NOTIFY_LIMITS.symbol + 1) }),
+    null,
+  );
 
   // Boundary lengths succeed
   assert.ok(
@@ -235,6 +253,7 @@ test('validateNotifyPayload accepts valid payloads and rejects non-strings or ov
 
 test('attachNavigationGuards blocks external navigations, redirects, popups, and webviews', () => {
   const listeners = new Map();
+  /** @type {((details: { url: string }) => { action: string }) | null} */
   let windowOpenHandler = null;
   const fakeWebContents = {
     on(eventName, fn) {
@@ -256,28 +275,56 @@ test('attachNavigationGuards blocks external navigations, redirects, popups, and
   assert.equal(listeners.get('will-redirect').length, 1);
   assert.equal(listeners.get('will-attach-webview').length, 1);
 
+  assert.ok(windowOpenHandler);
   assert.deepEqual(windowOpenHandler({ url: 'https://evil.example.com' }), { action: 'deny' });
   assert.deepEqual(windowOpenHandler({ url: 'http://127.0.0.1:5173/' }), { action: 'deny' });
 
   let prevented = false;
-  listeners.get('will-navigate')[0]({ preventDefault: () => { prevented = true; } }, 'https://evil.example.com');
+  listeners.get('will-navigate')[0](
+    {
+      preventDefault: () => {
+        prevented = true;
+      },
+    },
+    'https://evil.example.com',
+  );
   assert.equal(prevented, true);
 
   prevented = false;
-  listeners.get('will-navigate')[0]({ preventDefault: () => { prevented = true; } }, 'http://127.0.0.1:5173/');
+  listeners.get('will-navigate')[0](
+    {
+      preventDefault: () => {
+        prevented = true;
+      },
+    },
+    'http://127.0.0.1:5173/',
+  );
   assert.equal(prevented, false);
 
   prevented = false;
-  listeners.get('will-redirect')[0]({ preventDefault: () => { prevented = true; } }, 'https://evil.example.com');
+  listeners.get('will-redirect')[0](
+    {
+      preventDefault: () => {
+        prevented = true;
+      },
+    },
+    'https://evil.example.com',
+  );
   assert.equal(prevented, true);
 
   prevented = false;
-  listeners.get('will-attach-webview')[0]({ preventDefault: () => { prevented = true; } });
+  listeners.get('will-attach-webview')[0]({
+    preventDefault: () => {
+      prevented = true;
+    },
+  });
   assert.equal(prevented, true);
 });
 
 test('configureSessionPermissions registers default-deny request and check handlers', () => {
+  /** @type {((wc: unknown, perm: string, cb: (allowed: boolean) => void) => void) | null} */
   let reqHandler = null;
+  /** @type {((wc: unknown, perm: string, origin: string, details: unknown) => boolean) | null} */
   let checkHandler = null;
   const fakeSession = {
     setPermissionRequestHandler(fn) {
@@ -292,6 +339,8 @@ test('configureSessionPermissions registers default-deny request and check handl
 
   assert.equal(typeof reqHandler, 'function');
   assert.equal(typeof checkHandler, 'function');
+  assert.ok(reqHandler);
+  assert.ok(checkHandler);
 
   let granted = null;
   reqHandler({}, 'media', (allowed) => {
@@ -317,6 +366,7 @@ test('buildContentSecurityPolicy enforces strict directives with frame-ancestors
 });
 
 test('configureSessionCsp attaches strict CSP for packaged app builds and relaxes script-src only for dev origin', () => {
+  /** @type {any} */
   let headersHandler = null;
   const fakeSession = {
     webRequest: {
@@ -334,11 +384,12 @@ test('configureSessionCsp attaches strict CSP for packaged app builds and relaxe
   configureSessionCsp(fakeSession, appTarget);
   assert.equal(typeof headersHandler, 'function');
 
+  /** @type {any} */
   let out = null;
   headersHandler(
     {
       url: APP_PROTOCOL_ENTRY_URL,
-      responseHeaders: { 'content-security-policy': ["default-src *"], 'X-Test': ['1'] },
+      responseHeaders: { 'content-security-policy': ['default-src *'], 'X-Test': ['1'] },
     },
     (res) => {
       out = res.responseHeaders;
@@ -356,23 +407,19 @@ test('configureSessionCsp attaches strict CSP for packaged app builds and relaxe
   });
   configureSessionCsp(fakeSession, devTarget);
 
+  /** @type {any} */
   let devOut = null;
-  headersHandler(
-    { url: 'http://127.0.0.1:5173/index.html', responseHeaders: {} },
-    (res) => {
-      devOut = res.responseHeaders;
-    },
-  );
+  headersHandler({ url: 'http://127.0.0.1:5173/index.html', responseHeaders: {} }, (res) => {
+    devOut = res.responseHeaders;
+  });
   assert.ok(devOut['Content-Security-Policy'][0].includes("script-src 'self' 'unsafe-inline';"));
   assert.ok(devOut['Content-Security-Policy'][0].includes("frame-ancestors 'none';"));
 
+  /** @type {any} */
   let otherOriginOut = null;
-  headersHandler(
-    { url: 'http://127.0.0.1:9530/api/v1/health', responseHeaders: {} },
-    (res) => {
-      otherOriginOut = res.responseHeaders;
-    },
-  );
+  headersHandler({ url: 'http://127.0.0.1:9530/api/v1/health', responseHeaders: {} }, (res) => {
+    otherOriginOut = res.responseHeaders;
+  });
   assert.ok(otherOriginOut['Content-Security-Policy'][0].includes("script-src 'self';"));
   assert.equal(
     otherOriginOut['Content-Security-Policy'][0].includes("script-src 'self' 'unsafe-inline'"),
@@ -390,7 +437,11 @@ test('desktop/index.html removes inline scripts/onload and enforces strict CSP',
   assert.equal(html.includes("script-src 'self' 'unsafe-inline'"), false);
   assert.ok(html.includes("object-src 'none';"));
   assert.ok(html.includes("base-uri 'self';"));
-  assert.equal(/\bonload\s*=/i.test(html), false, 'index.html must not contain inline onload handler');
+  assert.equal(
+    /\bonload\s*=/i.test(html),
+    false,
+    'index.html must not contain inline onload handler',
+  );
   assert.ok(html.includes('<script src="./init-theme.js"></script>'));
   // Ensure every <script> tag has a src attribute (no inline script bodies).
   const scriptTags = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];

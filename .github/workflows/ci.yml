@@ -85,7 +85,13 @@ jobs:
       - name: Audit desktop dependencies
         run: pnpm --dir desktop audit --audit-level=high
 
+      - run: pnpm --dir desktop run lint
+
+      - run: pnpm --dir desktop run format:check
+
       - run: pnpm --dir desktop run typecheck
+
+      - run: pnpm --dir desktop run test
 
       - run: pnpm --dir desktop run build
 

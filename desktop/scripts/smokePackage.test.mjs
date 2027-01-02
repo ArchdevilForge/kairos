@@ -17,7 +17,12 @@ function writeExecutableStub(filePath, scriptBody) {
 }
 
 test('parseArgs parses --resources-dir and --bin-name and rejects invalid flags', () => {
-  const parsed = parseArgs(['--resources-dir', 'desktop/release/linux-unpacked/resources', '--bin-name', 'kairosd']);
+  const parsed = parseArgs([
+    '--resources-dir',
+    'desktop/release/linux-unpacked/resources',
+    '--bin-name',
+    'kairosd',
+  ]);
   assert.equal(parsed.resourcesDir, 'desktop/release/linux-unpacked/resources');
   assert.equal(parsed.binName, 'kairosd');
 
@@ -33,7 +38,10 @@ test('verifyPackagedResources passes when kairosd -h exits 0 and config example 
     '#!/bin/sh\necho "Usage of kairosd:" >&2\necho "  -config string" >&2\necho "  -desk-listen string" >&2\nexit 0\n',
   );
   fs.mkdirSync(path.join(resourcesDir, 'config'), { recursive: true });
-  fs.writeFileSync(path.join(resourcesDir, 'config', 'config.yaml.example'), 'exchanges:\n  primary: binance\n');
+  fs.writeFileSync(
+    path.join(resourcesDir, 'config', 'config.yaml.example'),
+    'exchanges:\n  primary: binance\n',
+  );
 
   const result = verifyPackagedResources({ resourcesDir, binName: 'kairosd' });
   assert.equal(result.binPath, binPath);
@@ -43,7 +51,11 @@ test('verifyPackagedResources passes when kairosd -h exits 0 and config example 
 
 test('verifyPackagedResources fails when resources directory is missing', () => {
   assert.throws(
-    () => verifyPackagedResources({ resourcesDir: '/nonexistent/kairos-resources', binName: 'kairosd' }),
+    () =>
+      verifyPackagedResources({
+        resourcesDir: '/nonexistent/kairos-resources',
+        binName: 'kairosd',
+      }),
     /Packaged resources directory not found/,
   );
 });

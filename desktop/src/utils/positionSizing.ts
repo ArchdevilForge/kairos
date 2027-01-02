@@ -62,9 +62,11 @@ export function resolveReferenceCapital(input: {
     for (const other of Object.values(input.accounts)) {
       if (!other) continue;
       const candidate =
-        typeof other.total_equity_usd === 'number' && other.total_equity_usd >= MIN_MEANINGFUL_CAPITAL_USD
+        typeof other.total_equity_usd === 'number' &&
+        other.total_equity_usd >= MIN_MEANINGFUL_CAPITAL_USD
           ? other.total_equity_usd
-          : typeof other.wallet_balance_usd === 'number' && other.wallet_balance_usd >= MIN_MEANINGFUL_CAPITAL_USD
+          : typeof other.wallet_balance_usd === 'number' &&
+              other.wallet_balance_usd >= MIN_MEANINGFUL_CAPITAL_USD
             ? other.wallet_balance_usd
             : 0;
       if (candidate > bestOther) bestOther = candidate;
@@ -151,7 +153,12 @@ export function calcTrancheMargin(
   units: number,
   totalTranches = DEFAULT_TOTAL_TRANCHES,
 ): number {
-  if (!Number.isFinite(totalCapital) || totalCapital <= 0 || !Number.isFinite(units) || units <= 0) {
+  if (
+    !Number.isFinite(totalCapital) ||
+    totalCapital <= 0 ||
+    !Number.isFinite(units) ||
+    units <= 0
+  ) {
     return 0;
   }
   const safeTranches = totalTranches > 0 ? totalTranches : DEFAULT_TOTAL_TRANCHES;
@@ -188,7 +195,12 @@ export function calcEquivalentTranches(
   margin: number,
   totalTranches = DEFAULT_TOTAL_TRANCHES,
 ): number | null {
-  if (!Number.isFinite(totalCapital) || totalCapital <= 0 || !Number.isFinite(margin) || margin <= 0) {
+  if (
+    !Number.isFinite(totalCapital) ||
+    totalCapital <= 0 ||
+    !Number.isFinite(margin) ||
+    margin <= 0
+  ) {
     return null;
   }
   const unitMargin = totalCapital / (totalTranches > 0 ? totalTranches : DEFAULT_TOTAL_TRANCHES);
@@ -345,11 +357,14 @@ export function mergeSameSidePosition(input: PositionMergeInput): PositionMergeR
   const nextNotional = prevCostNotional + addNotional;
   const nextEntryPrice = nextQty > 0 ? nextNotional / nextQty : addPrice;
   const nextMargin = Math.min(
-    Number.isFinite(totalCapital) && totalCapital > 0 ? totalCapital : existing.margin + effectiveAddMargin,
+    Number.isFinite(totalCapital) && totalCapital > 0
+      ? totalCapital
+      : existing.margin + effectiveAddMargin,
     round2(existing.margin + effectiveAddMargin),
   );
   const nextEntryFee = existing.entryFee + addFee;
-  const rawTranches = calcEquivalentTranches(totalCapital, nextMargin, totalTranches) ?? existing.tranches;
+  const rawTranches =
+    calcEquivalentTranches(totalCapital, nextMargin, totalTranches) ?? existing.tranches;
   const remainingAfter = Math.max(0, totalCapital - nextMargin);
   const nextTranches =
     remainingAfter <= 0.02 ? totalTranches : Math.min(totalTranches, rawTranches);

@@ -149,12 +149,18 @@ export interface ReviewDensityBucket {
   cycle: BtcCycleSnapshot | null;
 }
 
-export function isBitlanglangTrader(traderId: string | null | undefined, deliveries: readonly TraderDelivery[]): boolean {
+export function isBitlanglangTrader(
+  traderId: string | null | undefined,
+  deliveries: readonly TraderDelivery[],
+): boolean {
   if (traderId && traderId.toLowerCase().includes('bitlanglang')) return true;
   return deliveries.some((d) => d.trader_id.toLowerCase().includes('bitlanglang'));
 }
 
-export function defaultStartCapital(traderId: string | null | undefined, deliveries: readonly TraderDelivery[]): number {
+export function defaultStartCapital(
+  traderId: string | null | undefined,
+  deliveries: readonly TraderDelivery[],
+): number {
   if (isBitlanglangTrader(traderId, deliveries)) return BITLANGLANG_DEFAULT_START_USD;
   const margins: number[] = [];
   for (const d of deliveries) {
@@ -193,7 +199,11 @@ export function filterDeliveriesByPhase(
 }
 
 function isSameBaseSymbol(a: string, b: string): boolean {
-  const norm = (s: string) => s.toUpperCase().replace(/\/USDT(:USDT)?$/i, '').replace(/:USDT$/i, '');
+  const norm = (s: string) =>
+    s
+      .toUpperCase()
+      .replace(/\/USDT(:USDT)?$/i, '')
+      .replace(/:USDT$/i, '');
   return norm(a) === norm(b);
 }
 
@@ -212,7 +222,10 @@ export function buildReviewCampaigns(deliveries: readonly TraderDelivery[]): Rev
     const closeSec = toEpochSec(d.close_time);
     if (openSec <= 0) continue;
     const endSec = closeSec >= openSec ? closeSec : openSec;
-    const symKey = d.symbol.toUpperCase().replace(/\/USDT(:USDT)?$/i, '').replace(/:USDT$/i, '');
+    const symKey = d.symbol
+      .toUpperCase()
+      .replace(/\/USDT(:USDT)?$/i, '')
+      .replace(/:USDT$/i, '');
     const prev = lastBySym.get(symKey);
 
     if (prev && openSec - prev.endSec <= CAMPAIGN_GAP_SEC) {
@@ -498,7 +511,8 @@ export function snapshotAccountAtCursor(
       if (d.realized_pnl >= 0) wins += 1;
       else losses += 1;
 
-      const evKind: TimelineEvent['kind'] = d.realized_pnl > 0 ? 'tp' : d.realized_pnl < 0 ? 'sl' : 'close';
+      const evKind: TimelineEvent['kind'] =
+        d.realized_pnl > 0 ? 'tp' : d.realized_pnl < 0 ? 'sl' : 'close';
       events.push({
         id: `close-${d.id}`,
         tradeId: d.id,
@@ -536,7 +550,12 @@ export function snapshotAccountAtCursor(
       if (d.leverage > maxNomLev) maxNomLev = d.leverage;
 
       let uPnl = 0;
-      if (activeMarkPrice > 0 && d.entry_price > 0 && isSameBaseSymbol(d.symbol, activeSymbol) && notional > 0) {
+      if (
+        activeMarkPrice > 0 &&
+        d.entry_price > 0 &&
+        isSameBaseSymbol(d.symbol, activeSymbol) &&
+        notional > 0
+      ) {
         const dir = d.side === 'short' ? -1 : 1;
         uPnl = ((activeMarkPrice - d.entry_price) / d.entry_price) * notional * dir;
         unrealizedPnl += uPnl;
@@ -581,7 +600,10 @@ export function snapshotAccountAtCursor(
 /**
  * Computes daily EMA20 and Wilder RSI14 strictly from closed daily bars <= cursorTs.
  */
-export function computeDailyAnchor(bars1d: readonly Bar[], cursorTs: number): DailyAnchorSnapshot | null {
+export function computeDailyAnchor(
+  bars1d: readonly Bar[],
+  cursorTs: number,
+): DailyAnchorSnapshot | null {
   const closed = bars1d.filter((b) => b.time + 86400 <= cursorTs && b.close > 0);
   if (closed.length < 5) return null;
   const slice = closed.slice(-45);
@@ -717,7 +739,13 @@ export function classifyBtcMarketCycle(
     sentiment = 'ice';
   } else if (regime === 'bear' || (ema50 != null && last < ema50 && ret30 < -10)) {
     sentiment = 'winter';
-  } else if (ema20 != null && ema50 != null && last > ema20 && ema20 > ema50 && (rsi14 == null || rsi14 >= 58)) {
+  } else if (
+    ema20 != null &&
+    ema50 != null &&
+    last > ema20 &&
+    ema20 > ema50 &&
+    (rsi14 == null || rsi14 >= 58)
+  ) {
     sentiment = 'summer';
   } else if (ret30 > 18 && rsi14 != null && rsi14 >= 68) {
     sentiment = 'autumn';
@@ -785,7 +813,10 @@ export function buildDensityBuckets(
     b.netPnl += d.realized_pnl;
     if (d.realized_pnl >= 0) b.wins += 1;
     else b.losses += 1;
-    const keySym = d.symbol.toUpperCase().replace(/\/USDT(:USDT)?$/i, '').replace(/:USDT$/i, '');
+    const keySym = d.symbol
+      .toUpperCase()
+      .replace(/\/USDT(:USDT)?$/i, '')
+      .replace(/:USDT$/i, '');
     const sc = b.symCounts.get(keySym);
     if (sc) sc.count += 1;
     else b.symCounts.set(keySym, { sym: d.symbol, count: 1, firstId: d.id });

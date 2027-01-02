@@ -40,13 +40,22 @@ test('validateLoopbackUrl allows only 127.0.0.1, localhost, and [::1] for http/h
   assert.equal(validateLoopbackUrl('http://127.0.0.1:9530/'), 'http://127.0.0.1:9530');
   assert.equal(validateLoopbackUrl('https://localhost:9530'), 'https://localhost:9530');
   assert.equal(validateLoopbackUrl('http://[::1]:9530/'), 'http://[::1]:9530');
-  assert.equal(validateLoopbackUrl('ws://127.0.0.1:9530/api/v1/ws'), 'ws://127.0.0.1:9530/api/v1/ws');
-  assert.equal(validateLoopbackUrl('wss://localhost:9530/api/v1/ws'), 'wss://localhost:9530/api/v1/ws');
+  assert.equal(
+    validateLoopbackUrl('ws://127.0.0.1:9530/api/v1/ws'),
+    'ws://127.0.0.1:9530/api/v1/ws',
+  );
+  assert.equal(
+    validateLoopbackUrl('wss://localhost:9530/api/v1/ws'),
+    'wss://localhost:9530/api/v1/ws',
+  );
   assert.equal(validateLoopbackUrl('ws://[::1]:9530/api/v1/ws'), 'ws://[::1]:9530/api/v1/ws');
 
   assert.equal(validateLoopbackHttpUrl('http://127.0.0.1:9530'), 'http://127.0.0.1:9530');
   assert.equal(validateLoopbackHttpUrl('ws://127.0.0.1:9530/api/v1/ws'), null);
-  assert.equal(validateLoopbackWsUrl('ws://127.0.0.1:9530/api/v1/ws'), 'ws://127.0.0.1:9530/api/v1/ws');
+  assert.equal(
+    validateLoopbackWsUrl('ws://127.0.0.1:9530/api/v1/ws'),
+    'ws://127.0.0.1:9530/api/v1/ws',
+  );
   assert.equal(validateLoopbackWsUrl('http://127.0.0.1:9530'), null);
 });
 
@@ -70,7 +79,11 @@ test('validateLoopbackUrl rejects remote hosts, suffix spoofing, credentials, qu
     undefined,
   ];
   for (const candidate of invalid) {
-    assert.equal(validateLoopbackUrl(candidate), null, `expected ${String(candidate)} to be rejected`);
+    assert.equal(
+      validateLoopbackUrl(candidate),
+      null,
+      `expected ${String(candidate)} to be rejected`,
+    );
   }
 });
 
@@ -79,7 +92,8 @@ test('scrubSensitiveSearchParams strips token, api, and ws while preserving othe
   const win = {
     location: {
       pathname: '/desk',
-      search: '?view=watch&token=secret123&api=http%3A%2F%2F127.0.0.1%3A9530&ws=ws%3A%2F%2F127.0.0.1%3A9530%2Fapi%2Fv1%2Fws&tab=1',
+      search:
+        '?view=watch&token=secret123&api=http%3A%2F%2F127.0.0.1%3A9530&ws=ws%3A%2F%2F127.0.0.1%3A9530%2Fapi%2Fv1%2Fws&tab=1',
       hash: '#chart',
     },
     history: {
@@ -114,7 +128,11 @@ test('resolveEnvironmentEndpoints removes legacy kairos.desk.token and never rea
   };
 
   const resolved = resolveEnvironmentEndpoints(win);
-  assert.equal(storage.has(LEGACY_TOKEN_STORAGE_KEY), false, 'legacy token must be removed on startup');
+  assert.equal(
+    storage.has(LEGACY_TOKEN_STORAGE_KEY),
+    false,
+    'legacy token must be removed on startup',
+  );
   assert.equal(resolved.token, '', 'token must not be read from localStorage');
   assert.equal(resolved.baseUrl, 'http://127.0.0.1:9530');
   assert.equal(resolved.wsUrl, 'ws://[::1]:9530/api/v1/ws');
@@ -150,7 +168,10 @@ test('resolveEnvironmentEndpoints drops non-loopback api/ws URLs from query or l
 });
 
 test('deskClient.ts and electron/main.mjs do not append ?token= to WebSocket URLs or persist kairos.desk.token', () => {
-  const deskClientSrc = fs.readFileSync(path.join(DESKTOP_ROOT, 'src/services/deskClient.ts'), 'utf8');
+  const deskClientSrc = fs.readFileSync(
+    path.join(DESKTOP_ROOT, 'src/services/deskClient.ts'),
+    'utf8',
+  );
   const mainSrc = fs.readFileSync(path.join(DESKTOP_ROOT, 'electron/main.mjs'), 'utf8');
   const appSrc = fs.readFileSync(path.join(DESKTOP_ROOT, 'src/App.tsx'), 'utf8');
 

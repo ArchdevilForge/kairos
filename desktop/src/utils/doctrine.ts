@@ -22,14 +22,13 @@ export function resolveMarketExchange(
 export function resolveAccountExchange(
   status?: Pick<DeskStatus, 'exchange' | 'account_exchange' | 'account'> | null,
 ): AccountExchange {
-  return normalizeExchangeName(status?.account_exchange || status?.account?.exchange || status?.exchange);
+  return normalizeExchangeName(
+    status?.account_exchange || status?.account?.exchange || status?.exchange,
+  );
 }
 
 /** Return localized display name for an exchange. */
-export function formatExchangeLabel(
-  exchange: AccountExchange,
-  locale: Locale,
-): string {
+export function formatExchangeLabel(exchange: AccountExchange, locale: Locale): string {
   if (exchange === 'binance') {
     return locale === 'zh' ? '币安' : 'Binance';
   }

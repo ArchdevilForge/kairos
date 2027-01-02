@@ -123,55 +123,49 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose })
       size="md"
       bodyClassName="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2"
     >
-          {groups.map((group) => (
-            <div
-              key={group.title}
-              className="rounded-[8px] border p-3"
-              style={{
-                backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-hairline)',
-              }}
-            >
-              <div
-                className="mb-2 text-[10px] font-semibold uppercase tracking-wider"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                {group.title}
+      {groups.map((group) => (
+        <div
+          key={group.title}
+          className="rounded-[8px] border p-3"
+          style={{
+            backgroundColor: 'var(--bg-canvas)',
+            borderColor: 'var(--border-hairline)',
+          }}
+        >
+          <div
+            className="mb-2 text-[10px] font-semibold uppercase tracking-wider"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            {group.title}
+          </div>
+          <div className="space-y-2">
+            {group.rows.map((row) => (
+              <div key={row.label} className="flex items-center justify-between gap-2 text-[12px]">
+                <span className="truncate" style={{ color: 'var(--text-secondary)' }}>
+                  {row.label}
+                </span>
+                <span className="flex shrink-0 items-center gap-1">
+                  {row.keys.map((k, idx) =>
+                    k === '...' ? (
+                      <span
+                        key={idx}
+                        className="text-[10px]"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        –
+                      </span>
+                    ) : (
+                      <kbd key={idx} className="kairos-kbd">
+                        {renderKeyCapContent(k)}
+                      </kbd>
+                    ),
+                  )}
+                </span>
               </div>
-              <div className="space-y-2">
-                {group.rows.map((row) => (
-                  <div
-                    key={row.label}
-                    className="flex items-center justify-between gap-2 text-[12px]"
-                  >
-                    <span
-                      className="truncate"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
-                      {row.label}
-                    </span>
-                    <span className="flex shrink-0 items-center gap-1">
-                      {row.keys.map((k, idx) =>
-                        k === '...' ? (
-                          <span
-                            key={idx}
-                            className="text-[10px]"
-                            style={{ color: 'var(--text-muted)' }}
-                          >
-                            –
-                          </span>
-                        ) : (
-                          <kbd key={idx} className="kairos-kbd">
-                            {renderKeyCapContent(k)}
-                          </kbd>
-                        ),
-                      )}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))}
+            ))}
+          </div>
+        </div>
+      ))}
     </ModalShell>
   );
 };

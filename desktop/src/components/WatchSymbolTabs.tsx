@@ -164,7 +164,8 @@ export function WatchSymbolTabs({
       if (!sym || sym.toUpperCase() === 'MARKET') continue;
       if (q) {
         const meta = catalogByUpper.get(sym.toUpperCase());
-        const hay = `${sym} ${meta?.full_name ?? ''} ${meta?.underlying_ticker ?? ''} ${meta?.symbol_type ?? ''}`.toLowerCase();
+        const hay =
+          `${sym} ${meta?.full_name ?? ''} ${meta?.underlying_ticker ?? ''} ${meta?.symbol_type ?? ''}`.toLowerCase();
         if (!hay.includes(q)) continue;
       }
       const norm = normalizeSymbolKey(sym);
@@ -172,8 +173,7 @@ export function WatchSymbolTabs({
       const tMeta = tabMeta?.get(norm);
       const badge = leaderBadges?.get(norm);
       const isTop = tMeta?.recTier === 'top' ? 1 : 0;
-      const isLeader =
-        badge?.tier === 'true_leader' ? 2 : badge?.tier === 'emerging' ? 1 : 0;
+      const isLeader = badge?.tier === 'true_leader' ? 2 : badge?.tier === 'emerging' ? 1 : 0;
       const rank = isWatch * 8 + isTop * 4 + isLeader;
       const score = tMeta?.fitScore ?? Math.abs(tMeta?.change24hPct ?? 0);
       matched.push({ sym, rank, score });
@@ -217,7 +217,15 @@ export function WatchSymbolTabs({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [tabs, activeSymbol, pinnedSet, recentlyClosed.length, onSelectTab, onCloseTab, onReopenClosed]);
+  }, [
+    tabs,
+    activeSymbol,
+    pinnedSet,
+    recentlyClosed.length,
+    onSelectTab,
+    onCloseTab,
+    onReopenClosed,
+  ]);
 
   const updatePickerPos = useCallback(() => {
     const el = addBtnRef.current;
@@ -364,7 +372,8 @@ export function WatchSymbolTabs({
           const meta = tabMeta?.get(norm);
           const changeText = fmtChange(meta?.change24hPct);
           const changeUp = (meta?.change24hPct ?? 0) >= 0;
-          const isDragOver = dropTarget != null && sameSymbol(dropTarget, sym) && dragSymbol !== sym;
+          const isDragOver =
+            dropTarget != null && sameSymbol(dropTarget, sym) && dragSymbol !== sym;
           const isTopRec = meta?.recTier === 'top';
           const canClose = tabs.length > 1 && !isPinned;
 
@@ -372,10 +381,13 @@ export function WatchSymbolTabs({
           if (meta?.price != null && meta.price > 0) tooltipParts.push(`$${fmtPrice(meta.price)}`);
           if (changeText) tooltipParts.push(`24h ${changeText}`);
           if (meta?.rsVsBtc24hPct != null && Number.isFinite(meta.rsVsBtc24hPct)) {
-            tooltipParts.push(`RS ${meta.rsVsBtc24hPct >= 0 ? '+' : ''}${meta.rsVsBtc24hPct.toFixed(1)}%`);
+            tooltipParts.push(
+              `RS ${meta.rsVsBtc24hPct >= 0 ? '+' : ''}${meta.rsVsBtc24hPct.toFixed(1)}%`,
+            );
           }
           if (badge?.tier === 'true_leader') tooltipParts.push(t('watch.screener.leaderTrue'));
-          else if (badge?.tier === 'emerging') tooltipParts.push(t('watch.screener.leaderEmerging'));
+          else if (badge?.tier === 'emerging')
+            tooltipParts.push(t('watch.screener.leaderEmerging'));
           if (idx < 9) tooltipParts.push(`Alt+${idx + 1}`);
           if (isPinned) tooltipParts.push(t('watch.tabs.pinnedBadge'));
 
@@ -494,9 +506,7 @@ export function WatchSymbolTabs({
                         ? 'var(--accent-brand-soft)'
                         : 'var(--candle-bull-soft)',
                     color:
-                      badge.tier === 'true_leader'
-                        ? 'var(--accent-brand-text)'
-                        : 'var(--pnl-pos)',
+                      badge.tier === 'true_leader' ? 'var(--accent-brand-text)' : 'var(--pnl-pos)',
                   }}
                 >
                   {t('watch.screener.leaderShort')}
@@ -680,7 +690,9 @@ export function WatchSymbolTabs({
                         }}
                       >
                         <div className="flex min-w-0 items-center gap-1.5">
-                          <span className="font-semibold whitespace-nowrap">{shortTicker(sym)}</span>
+                          <span className="font-semibold whitespace-nowrap">
+                            {shortTicker(sym)}
+                          </span>
                           {isWatch ? (
                             <span
                               className="rounded px-1 font-sans text-[9px] font-medium"
@@ -719,7 +731,10 @@ export function WatchSymbolTabs({
                           {chg ? (
                             <span
                               style={{
-                                color: (tMeta?.change24hPct ?? 0) >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                                color:
+                                  (tMeta?.change24hPct ?? 0) >= 0
+                                    ? 'var(--pnl-pos)'
+                                    : 'var(--pnl-neg)',
                               }}
                             >
                               {chg}
@@ -759,7 +774,11 @@ export function WatchSymbolTabs({
                   className="kairos-row flex w-full items-center gap-2 px-3 py-1.5 text-left"
                   style={{ color: 'var(--text-primary)' }}
                 >
-                  {menuPinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+                  {menuPinned ? (
+                    <PinOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Pin className="h-3.5 w-3.5" />
+                  )}
                   <span>{menuPinned ? t('watch.tabs.unpin') : t('watch.tabs.pin')}</span>
                 </button>
               ) : null}

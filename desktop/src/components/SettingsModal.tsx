@@ -23,11 +23,7 @@ import {
   type ModalScale,
 } from '../utils/displayPrefs';
 import { useI18n, type Locale } from '../i18n';
-import type {
-  AccountSyncResponse,
-  DeskStatus,
-  UpdateSettingsRequest,
-} from '../types/kairos';
+import type { AccountSyncResponse, DeskStatus, UpdateSettingsRequest } from '../types/kairos';
 import {
   formatExchangeLabel,
   resolveAccountExchange,
@@ -78,7 +74,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [apiSecret, setApiSecret] = useState('');
   const [apiPassphrase, setApiPassphrase] = useState('');
   const [showSecret, setShowSecret] = useState(false);
-  const [section, setSection] = useState<'display' | 'market' | 'account' | 'prefs' | 'appearance' | 'network'>('display');
+  const [section, setSection] = useState<
+    'display' | 'market' | 'account' | 'prefs' | 'appearance' | 'network'
+  >('display');
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -129,13 +127,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setShowSecret(false);
     setErrorMsg(null);
     setSuccessMsg(null);
-  }, [
-    open,
-    initialMarketExchange,
-    initialAccountExchange,
-    status.timezone,
-    status.proxy_url,
-  ]);
+  }, [open, initialMarketExchange, initialAccountExchange, status.timezone, status.proxy_url]);
 
   if (!open) return null;
 
@@ -149,11 +141,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const exchangeLabel = formatExchangeLabel(accountExchange, locale);
   const envPrefix =
-    accountExchange === 'binance'
-      ? 'BINANCE'
-      : accountExchange === 'okx'
-        ? 'OKX'
-        : 'BYBIT';
+    accountExchange === 'binance' ? 'BINANCE' : accountExchange === 'okx' ? 'OKX' : 'BYBIT';
   const permHintKey =
     accountExchange === 'binance'
       ? 'settings.apiPermHintBinance'
@@ -194,7 +182,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const hasPass = Boolean(trimmedPass);
 
     if (accountExchange === 'okx') {
-      if (!acctConfigured && (hasKey || hasSecret || hasPass) && !(hasKey && hasSecret && hasPass)) {
+      if (
+        !acctConfigured &&
+        (hasKey || hasSecret || hasPass) &&
+        !(hasKey && hasSecret && hasPass)
+      ) {
         setErrorMsg(t('settings.err.okxCredsRequired'));
         return null;
       }
@@ -354,7 +346,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       sidebar={
         <div className="flex h-full flex-col">
           <div className="px-2.5 pt-1 pb-3">
-            <div className="text-[13px] font-semibold tracking-[-0.015em]" style={{ color: 'var(--text-primary)' }}>
+            <div
+              className="text-[13px] font-semibold tracking-[-0.015em]"
+              style={{ color: 'var(--text-primary)' }}
+            >
               {t('settings.title')}
             </div>
           </div>
@@ -473,7 +468,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {locale === 'zh' ? '弹窗默认宽度' : 'Modal Width'}
               </div>
               <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
-                {locale === 'zh' ? '统一放大或收紧设置、选币、异动与复盘弹窗' : 'Scale all modal widths uniformly'}
+                {locale === 'zh'
+                  ? '统一放大或收紧设置、选币、异动与复盘弹窗'
+                  : 'Scale all modal widths uniformly'}
               </div>
             </div>
             <SegmentedControl<ModalScale>
@@ -497,7 +494,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {locale === 'zh' ? 'K 线坐标字号' : 'Chart Axis Font Size'}
               </div>
               <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
-                {locale === 'zh' ? '同步调整价格轴与时间轴字号' : 'Updates price and time axes across all charts'}
+                {locale === 'zh'
+                  ? '同步调整价格轴与时间轴字号'
+                  : 'Updates price and time axes across all charts'}
               </div>
             </div>
             <div className="flex items-center gap-1">
@@ -537,14 +536,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onClick={() => updateDisplayPrefs({ showChartGrid: !displayPrefs.showChartGrid })}
               className="relative inline-flex h-[20px] w-[36px] shrink-0 items-center rounded-full border transition-colors duration-200"
               style={{
-                backgroundColor: displayPrefs.showChartGrid ? 'var(--accent-brand)' : 'var(--bg-elevated)',
-                borderColor: displayPrefs.showChartGrid ? 'var(--accent-brand)' : 'var(--border-strong)',
+                backgroundColor: displayPrefs.showChartGrid
+                  ? 'var(--accent-brand)'
+                  : 'var(--bg-elevated)',
+                borderColor: displayPrefs.showChartGrid
+                  ? 'var(--accent-brand)'
+                  : 'var(--border-strong)',
               }}
             >
               <span
                 className="inline-block h-[16px] w-[16px] rounded-full transition-transform duration-200"
                 style={{
-                  backgroundColor: displayPrefs.showChartGrid ? 'var(--bg-canvas)' : 'var(--text-primary)',
+                  backgroundColor: displayPrefs.showChartGrid
+                    ? 'var(--bg-canvas)'
+                    : 'var(--text-primary)',
                   transform: displayPrefs.showChartGrid ? 'translateX(17px)' : 'translateX(1px)',
                 }}
               />
@@ -565,14 +570,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               onClick={() => updateDisplayPrefs({ reducedMotion: !displayPrefs.reducedMotion })}
               className="relative inline-flex h-[20px] w-[36px] shrink-0 items-center rounded-full border transition-colors duration-200"
               style={{
-                backgroundColor: displayPrefs.reducedMotion ? 'var(--accent-brand)' : 'var(--bg-elevated)',
-                borderColor: displayPrefs.reducedMotion ? 'var(--accent-brand)' : 'var(--border-strong)',
+                backgroundColor: displayPrefs.reducedMotion
+                  ? 'var(--accent-brand)'
+                  : 'var(--bg-elevated)',
+                borderColor: displayPrefs.reducedMotion
+                  ? 'var(--accent-brand)'
+                  : 'var(--border-strong)',
               }}
             >
               <span
                 className="inline-block h-[16px] w-[16px] rounded-full transition-transform duration-200"
                 style={{
-                  backgroundColor: displayPrefs.reducedMotion ? 'var(--bg-canvas)' : 'var(--text-primary)',
+                  backgroundColor: displayPrefs.reducedMotion
+                    ? 'var(--bg-canvas)'
+                    : 'var(--text-primary)',
                   transform: displayPrefs.reducedMotion ? 'translateX(17px)' : 'translateX(1px)',
                 }}
               />
@@ -581,7 +592,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
           <div className="flex items-center justify-between pt-4">
             <span className="text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
-              {locale === 'zh' ? '所有显示调整立即生效并自动保存' : 'Changes apply immediately and persist locally'}
+              {locale === 'zh'
+                ? '所有显示调整立即生效并自动保存'
+                : 'Changes apply immediately and persist locally'}
             </span>
             <button
               type="button"
@@ -601,7 +614,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
       {section === 'market' ? (
         <div className="flex flex-wrap items-start justify-between gap-4 py-1">
-          <p className="min-w-0 max-w-[360px] text-[12.5px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+          <p
+            className="min-w-0 max-w-[360px] text-[12.5px] leading-relaxed"
+            style={{ color: 'var(--text-secondary)' }}
+          >
             {t('settings.marketSourceHint')}
           </p>
           <SegmentedControl<AccountExchange>
@@ -701,9 +717,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 className="kairos-press absolute top-1/2 right-2 -translate-y-1/2 rounded p-1 hover:bg-[var(--bg-hover)]"
                 style={{ color: 'var(--text-muted)' }}
                 aria-label={
-                  showSecret
-                    ? t('settings.hideSecretAria')
-                    : t('settings.showSecretAria')
+                  showSecret ? t('settings.hideSecretAria') : t('settings.showSecretAria')
                 }
               >
                 {showSecret ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
@@ -761,7 +775,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 color: acctSyncError ? 'var(--pnl-neg)' : 'var(--text-primary)',
               }}
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${syncingAccount || saving ? 'animate-spin' : ''}`} />
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${syncingAccount || saving ? 'animate-spin' : ''}`}
+              />
               <span>{t('settings.syncNow')}</span>
             </button>
           </div>

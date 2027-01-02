@@ -28,12 +28,7 @@ import {
   resetDisplayPrefs,
   stepUiScale,
 } from './utils/displayPrefs';
-import {
-  DEFAULT_THEME,
-  isLightTheme,
-  normalizeThemeId,
-  type ThemeId,
-} from './utils/themes';
+import { DEFAULT_THEME, isLightTheme, normalizeThemeId, type ThemeId } from './utils/themes';
 import { WatchWorkspace } from './views/WatchWorkspace';
 
 const ReviewWorkspace = lazy(() =>
@@ -67,10 +62,7 @@ function isEditableElement(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 }
 
-function sanitizeSymbol(
-  raw: string | null | undefined,
-  fallback = 'BTC/USDT:USDT',
-): string {
+function sanitizeSymbol(raw: string | null | undefined, fallback = 'BTC/USDT:USDT'): string {
   const trimmed = (raw ?? '').trim();
   const upper = trimmed.toUpperCase();
   if (!trimmed || upper === 'MARKET' || !trimmed.includes('/')) {
@@ -124,8 +116,7 @@ function playSoftChime(audioCtxRef: React.MutableRefObject<AudioContext | null>)
   if (typeof window === 'undefined') return;
   const Ctor =
     window.AudioContext ||
-    (window as unknown as { webkitAudioContext?: typeof AudioContext })
-      .webkitAudioContext;
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!Ctor) return;
   try {
     if (!audioCtxRef.current) {
@@ -313,9 +304,7 @@ function AppShell() {
         });
       } catch (err) {
         if (!mountedRef.current) return;
-        setConnError(
-          err instanceof Error ? err.message : tRef.current('app.err.unreachable'),
-        );
+        setConnError(err instanceof Error ? err.message : tRef.current('app.err.unreachable'));
       }
     });
   }
@@ -331,6 +320,7 @@ function AppShell() {
   const refreshBootstrapRef = useRef(refreshBootstrap);
   refreshBootstrapRef.current = refreshBootstrap;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: initialize desk client and WebSocket connection once on mount
   useEffect(() => {
     let cancelled = false;
     let currentClient: DeskClient | null = null;
@@ -438,13 +428,9 @@ function AppShell() {
             }
             setBootstrap((prev) => {
               if (!prev) return prev;
-              const exists = prev.notices.some(
-                (n) => n.notice_id === evt.notice.notice_id,
-              );
+              const exists = prev.notices.some((n) => n.notice_id === evt.notice.notice_id);
               const nextNotices = exists
-                ? prev.notices.map((n) =>
-                    n.notice_id === evt.notice.notice_id ? evt.notice : n,
-                  )
+                ? prev.notices.map((n) => (n.notice_id === evt.notice.notice_id ? evt.notice : n))
                 : [evt.notice, ...prev.notices].slice(0, 100);
               return { ...prev, notices: nextNotices };
             });
@@ -465,9 +451,7 @@ function AppShell() {
           } else if (evt.type === 'ticket_updated') {
             setBootstrap((prev) => {
               if (!prev) return prev;
-              const idx = prev.tickets.findIndex(
-                (b) => b.ticket.id === evt.bundle.ticket.id,
-              );
+              const idx = prev.tickets.findIndex((b) => b.ticket.id === evt.bundle.ticket.id);
               const nextTickets =
                 idx >= 0
                   ? prev.tickets.map((b, i) => (i === idx ? evt.bundle : b))
@@ -524,9 +508,7 @@ function AppShell() {
         c.connectWs();
       } catch (err) {
         if (!cancelled) {
-          setConnError(
-            err instanceof Error ? err.message : i18nT('app.err.initFailed'),
-          );
+          setConnError(err instanceof Error ? err.message : i18nT('app.err.initFailed'));
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -541,7 +523,7 @@ function AppShell() {
       unsubConn?.();
       currentClient?.disconnectWs();
     };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleSyncAccount = useCallback(
     async (opts?: { rethrow?: boolean }): Promise<AccountSyncResponse | undefined> => {
@@ -888,9 +870,7 @@ function AppShell() {
         <div className="kairos-floating kairos-animate-modal w-full max-w-[460px] rounded-[12px] p-5">
           <div className="mb-3 flex items-center gap-2">
             <AlertTriangle className="h-4 w-4" style={{ color: 'var(--state-warn)' }} />
-            <h1 className="font-editorial text-[18px] font-medium">
-              {t('app.daemonUnavailable')}
-            </h1>
+            <h1 className="font-editorial text-[18px] font-medium">{t('app.daemonUnavailable')}</h1>
           </div>
           <p
             className="mb-4 text-[12px] leading-relaxed"
@@ -954,9 +934,7 @@ function AppShell() {
           onChangeView={setActiveView}
           status={bootstrap.status}
           activeSymbol={
-            activeView === 'review' && reviewDisplaySymbol
-              ? reviewDisplaySymbol
-              : activeSymbol
+            activeView === 'review' && reviewDisplaySymbol ? reviewDisplaySymbol : activeSymbol
           }
           wsConnected={wsConnected}
           theme={theme}
@@ -1047,7 +1025,11 @@ function AppShell() {
               key="view-train"
               hidden={activeView !== 'train'}
               aria-hidden={activeView !== 'train'}
-              className={activeView === 'train' ? 'kairos-animate-view h-full w-full' : 'hidden h-full w-full'}
+              className={
+                activeView === 'train'
+                  ? 'kairos-animate-view h-full w-full'
+                  : 'hidden h-full w-full'
+              }
             >
               <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
                 <TrainWorkspace

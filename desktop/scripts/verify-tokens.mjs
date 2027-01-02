@@ -120,12 +120,7 @@ function parseCssColor(raw) {
         ? Number(spaceRgbaMatch[4].slice(0, -1)) / 100
         : Number(spaceRgbaMatch[4]);
     }
-    return [
-      Number(spaceRgbaMatch[1]),
-      Number(spaceRgbaMatch[2]),
-      Number(spaceRgbaMatch[3]),
-      alpha,
-    ];
+    return [Number(spaceRgbaMatch[1]), Number(spaceRgbaMatch[2]), Number(spaceRgbaMatch[3]), alpha];
   }
 
   return null;
@@ -133,12 +128,7 @@ function parseCssColor(raw) {
 
 function alphaComposite(fg, bg) {
   const a = fg[3];
-  return [
-    fg[0] * a + bg[0] * (1 - a),
-    fg[1] * a + bg[1] * (1 - a),
-    fg[2] * a + bg[2] * (1 - a),
-    1,
-  ];
+  return [fg[0] * a + bg[0] * (1 - a), fg[1] * a + bg[1] * (1 - a), fg[2] * a + bg[2] * (1 - a), 1];
 }
 
 function srgbChannelToLinear(channel255) {
@@ -166,8 +156,7 @@ function parseThemeBlocks(cssText) {
   const stripped = cssText.replace(/\/\*[\s\S]*?\*\//g, '');
   const themes = new Map();
   const blockRe = /(?::root\s*,\s*)?\[data-theme="([^"]+)"\]\s*\{([^}]+)\}/g;
-  let match;
-  while ((match = blockRe.exec(stripped)) !== null) {
+  for (const match of stripped.matchAll(blockRe)) {
     const themeName = match[1];
     const body = match[2];
     const tokens = new Map();

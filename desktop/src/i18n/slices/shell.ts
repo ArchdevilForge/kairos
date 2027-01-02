@@ -104,7 +104,8 @@ export const shellZh = {
   // SettingsModal
   'settings.title': '设置',
   'settings.closeAria': '关闭设置',
-  'settings.marketSourceHint': '自由选择 Bybit / 币安 / OKX 行情数据源，仅接入 USDT 永续合约交易对（不含现货）。',
+  'settings.marketSourceHint':
+    '自由选择 Bybit / 币安 / OKX 行情数据源，仅接入 USDT 永续合约交易对（不含现货）。',
   'settings.accountExchangeLabel': '只读对账交易所',
   'settings.timezoneLabel': '显示时区',
   'settings.chimeLabel': '异动提示音',
@@ -122,9 +123,11 @@ export const shellZh = {
   'settings.apiKeyPlaceholder': '{envPrefix}_READONLY_API_KEY',
   'settings.apiSecretPlaceholder': '{envPrefix}_READONLY_API_SECRET（留空保持不变）',
   'settings.apiPassphrasePlaceholder': 'OKX_READONLY_API_PASSPHRASE（创建 API 时设置的密码）',
-  'settings.apiPermHintBybit': '权限要求：仅勾选只读（Unified Trading 统一交易 / 合约 + 钱包资产），禁交易、禁划转。',
+  'settings.apiPermHintBybit':
+    '权限要求：仅勾选只读（Unified Trading 统一交易 / 合约 + 钱包资产），禁交易、禁划转。',
   'settings.apiPermHintBinance': '权限要求：仅开启只读（合约 + 账户信息），禁交易、禁划转与提现。',
-  'settings.apiPermHintOkx': '权限要求：仅勾选「读取」权限（禁止交易与提币），并填写创建 API 时设置的 Passphrase，只读拉取永续合约持仓与成交。',
+  'settings.apiPermHintOkx':
+    '权限要求：仅勾选「读取」权限（禁止交易与提币），并填写创建 API 时设置的 Passphrase，只读拉取永续合约持仓与成交。',
   'settings.lastSyncError': '上次同步异常：{error}',
   'settings.secretsPrefix': '仅存本地 ',
   'settings.secretsSuffix': ' (0600)，禁交易、禁提现。',
@@ -235,7 +238,8 @@ export const shellEn: Record<keyof typeof shellZh, string> = {
   'app.daemonWarning': 'Daemon warning: {message}',
   'app.retry': 'Retry',
   'app.err.unreachable': 'Unable to reach kairosd API',
-  'app.err.invalidLoopbackUrl': 'Daemon URL must use a loopback host (127.0.0.1, localhost, or [::1])',
+  'app.err.invalidLoopbackUrl':
+    'Daemon URL must use a loopback host (127.0.0.1, localhost, or [::1])',
   'app.err.initFailed': 'Initialization failed',
   'app.err.syncFailed': 'Account sync failed',
   'app.err.timeout': 'Request timed out, please try again later',
@@ -330,13 +334,15 @@ export const shellEn: Record<keyof typeof shellZh, string> = {
   // SettingsModal
   'settings.title': 'Settings',
   'settings.closeAria': 'Close settings',
-  'settings.marketSourceHint': 'Switch chart data source freely across Bybit / Binance / OKX USDT perpetual futures only (no spot).',
+  'settings.marketSourceHint':
+    'Switch chart data source freely across Bybit / Binance / OKX USDT perpetual futures only (no spot).',
   'settings.accountExchangeLabel': 'Read-Only Account Exchange',
   'settings.timezoneLabel': 'Timezone',
   'settings.chimeLabel': 'Anomaly Chime',
   'settings.languageLabel': 'Language',
   'settings.themeLabel': 'Interface Theme',
-  'settings.themeHint': 'Themes only repaint the UI and charts; scoring, risk gates and anomaly rules stay identical.',
+  'settings.themeHint':
+    'Themes only repaint the UI and charts; scoring, risk gates and anomaly rules stay identical.',
   'settings.themeActive': 'Active',
   'settings.proxyLabel': 'Network Proxy (Global REST & WS)',
   'settings.proxyPlaceholder': 'http://127.0.0.1:7897 or socks5://127.0.0.1:1080',
@@ -348,9 +354,12 @@ export const shellEn: Record<keyof typeof shellZh, string> = {
   'settings.apiKeyPlaceholder': '{envPrefix}_READONLY_API_KEY',
   'settings.apiSecretPlaceholder': '{envPrefix}_READONLY_API_SECRET (leave blank to keep)',
   'settings.apiPassphrasePlaceholder': 'OKX_READONLY_API_PASSPHRASE',
-  'settings.apiPermHintBybit': 'Permissions: Read-Only (Unified Trading / Contract + Wallet Read-Only); no Trade or Transfer.',
-  'settings.apiPermHintBinance': 'Permissions: Read-Only (Futures + Account Read-Only); no Trade, Transfer, or Withdrawal.',
-  'settings.apiPermHintOkx': 'Permissions: Enable Read-only permission only (disable Trade & Withdraw) with your API Passphrase to sync perpetual positions & fills.',
+  'settings.apiPermHintBybit':
+    'Permissions: Read-Only (Unified Trading / Contract + Wallet Read-Only); no Trade or Transfer.',
+  'settings.apiPermHintBinance':
+    'Permissions: Read-Only (Futures + Account Read-Only); no Trade, Transfer, or Withdrawal.',
+  'settings.apiPermHintOkx':
+    'Permissions: Enable Read-only permission only (disable Trade & Withdraw) with your API Passphrase to sync perpetual positions & fills.',
   'settings.lastSyncError': 'Last sync error: {error}',
   'settings.secretsPrefix': 'Stored locally at ',
   'settings.secretsSuffix': ' (0600); no trading, no withdrawals.',
@@ -367,7 +376,8 @@ export const shellEn: Record<keyof typeof shellZh, string> = {
 
   // CommandPalette
   'palette.ariaLabel': 'Command Palette',
-  'palette.searchPlaceholder': 'Search symbol (e.g. BTC, NVDA, NVIDIA, Stock), ticket, or command...',
+  'palette.searchPlaceholder':
+    'Search symbol (e.g. BTC, NVDA, NVIDIA, Stock), ticket, or command...',
   'palette.empty': 'No matching symbols, tickets, or commands.',
   'palette.group.views': 'Views',
   'palette.group.actions': 'Actions',
@@ -430,7 +440,8 @@ export const shellEn: Record<keyof typeof shellZh, string> = {
   'traders.sortWin': 'Win Rate',
   'traders.sortAum': 'AUM',
   'traders.searchPlaceholder': 'Search trader nickname or 0x address across Binance / OKX / HL…',
-  'traders.customPlaceholder': 'Add by Hyperliquid 0x address / OKX uniqueCode / Binance portfolioId',
+  'traders.customPlaceholder':
+    'Add by Hyperliquid 0x address / OKX uniqueCode / Binance portfolioId',
   'traders.customAdd': 'Add',
   'traders.loadingRecords': 'Syncing public delivery orders…',
   'traders.emptyBoard': 'No matching public traders found; switch exchange or paste an ID/address',

@@ -33,7 +33,11 @@ import { useToast } from '../components/ToastViewport';
 import { TraderOverlayPanel } from '../components/TraderOverlayPanel';
 import { WatchMultiSymbolGrid } from '../components/WatchMultiSymbolGrid';
 import { WatchScreenerPanel } from '../components/WatchScreenerPanel';
-import { WatchSymbolTabs, type SymbolLeaderBadge, type SymbolTabMeta } from '../components/WatchSymbolTabs';
+import {
+  WatchSymbolTabs,
+  type SymbolLeaderBadge,
+  type SymbolTabMeta,
+} from '../components/WatchSymbolTabs';
 import {
   TIMEFRAMES,
   type AnomalyItem,
@@ -106,7 +110,10 @@ function readInitialSymbolTabs(activeSymbol: string): string[] {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
         const clean = parsed
-          .filter((x): x is string => typeof x === 'string' && x.includes('/') && x.toUpperCase() !== 'MARKET')
+          .filter(
+            (x): x is string =>
+              typeof x === 'string' && x.includes('/') && x.toUpperCase() !== 'MARKET',
+          )
           .slice(0, MAX_SYMBOL_TABS);
         if (clean.length > 0) {
           if (!clean.some((s) => sameSymbol(s, activeSymbol))) {
@@ -150,7 +157,12 @@ function readInitialMultiSymbols(activeSymbol: string): [string, string, string,
       list.push(fallback);
     }
   }
-  return [list[0], list[1] ?? 'ETH/USDT:USDT', list[2] ?? 'SOL/USDT:USDT', list[3] ?? 'BNB/USDT:USDT'];
+  return [
+    list[0],
+    list[1] ?? 'ETH/USDT:USDT',
+    list[2] ?? 'SOL/USDT:USDT',
+    list[3] ?? 'BNB/USDT:USDT',
+  ];
 }
 
 function readInitialMultiSymbolTfs(): [Timeframe, Timeframe, Timeframe, Timeframe] {
@@ -315,11 +327,7 @@ function mergeBarsAscending(older: Bar[], current: Bar[]): Bar[] {
   return Array.from(byTime.values()).sort((a, b) => a.time - b.time);
 }
 
-function mergeLatestBars(
-  prev: Bar[] | undefined,
-  loaded: Bar[],
-  tfSec: number,
-): Bar[] {
+function mergeLatestBars(prev: Bar[] | undefined, loaded: Bar[], tfSec: number): Bar[] {
   if (!prev || prev.length === 0 || loaded.length === 0) return loaded;
   const prevLast = prev[prev.length - 1];
   if (tfSec > 0 && loaded[0].time - prevLast.time > tfSec * 1.5) {
@@ -407,7 +415,10 @@ function extractMoverChips(
   return out;
 }
 
-function marketAnomalyMeta(a: AnomalyItem, t: WatchTranslate): {
+function marketAnomalyMeta(
+  a: AnomalyItem,
+  t: WatchTranslate,
+): {
   title: string;
   tone: 'bull' | 'bear' | 'warn' | 'muted';
   med60: number | null;
@@ -458,8 +469,7 @@ function marketAnomalyMeta(a: AnomalyItem, t: WatchTranslate): {
   }
 
   const med60 =
-    asFiniteNumber(data.median_return_60s_pct) ??
-    asFiniteNumber(data.median_return_60s);
+    asFiniteNumber(data.median_return_60s_pct) ?? asFiniteNumber(data.median_return_60s);
   const breadthRatio =
     asFiniteNumber(data.breadth) ??
     (isDown ? asFiniteNumber(data.down_breadth) : asFiniteNumber(data.up_breadth));
@@ -471,12 +481,7 @@ function marketAnomalyMeta(a: AnomalyItem, t: WatchTranslate): {
   return { title, tone, med60, breadthRatio, chips };
 }
 
-function upsertBar(
-  list: Bar[],
-  incoming: Bar,
-  tfSec: number,
-  allowGap = false,
-): Bar[] {
+function upsertBar(list: Bar[], incoming: Bar, tfSec: number, allowGap = false): Bar[] {
   if (list.length === 0) return [incoming];
   const last = list[list.length - 1];
   if (incoming.time === last.time) {
@@ -513,11 +518,7 @@ function pickNode(cycle: CycleMap | null | undefined, tfs: string[]): CycleNode 
   return null;
 }
 
-function shortNodeHint(
-  label: string,
-  node: CycleNode | null,
-  t: WatchTranslate,
-): string | null {
+function shortNodeHint(label: string, node: CycleNode | null, t: WatchTranslate): string | null {
   if (!node) return null;
   if (node.direction !== 'up' && node.direction !== 'down') {
     return t('watch.cycle.nodeNeutral', { tf: label });
@@ -878,9 +879,8 @@ export function WatchWorkspace({
   const [compareTf, setCompareTf] = useState<Timeframe>(activeTf);
 
   // 4-pane multi-timeframe layout & time-axis sync
-  const [multiTfs, setMultiTfs] = useState<[Timeframe, Timeframe, Timeframe, Timeframe]>(
-    readInitialMultiTfs,
-  );
+  const [multiTfs, setMultiTfs] =
+    useState<[Timeframe, Timeframe, Timeframe, Timeframe]>(readInitialMultiTfs);
   const [timeSync, setTimeSync] = useState<boolean>(readInitialMultiSync);
   useEffect(() => {
     try {
@@ -924,9 +924,8 @@ export function WatchWorkspace({
   const [multiSymbols, setMultiSymbols] = useState<[string, string, string, string]>(() =>
     readInitialMultiSymbols(activeSymbol),
   );
-  const [multiSymbolTfs, setMultiSymbolTfs] = useState<[Timeframe, Timeframe, Timeframe, Timeframe]>(
-    readInitialMultiSymbolTfs,
-  );
+  const [multiSymbolTfs, setMultiSymbolTfs] =
+    useState<[Timeframe, Timeframe, Timeframe, Timeframe]>(readInitialMultiSymbolTfs);
   const multiSymbolsKey = multiSymbols.join('|');
   const multiSymbolTfsKey = multiSymbolTfs.join('|');
 
@@ -1074,10 +1073,7 @@ export function WatchWorkspace({
   const handleReorderTabs = useCallback(
     (fromSym: string, toSym: string) => {
       const pinnedSet = new Set(pinnedTabKeys);
-      if (
-        pinnedSet.has(normalizeSymbolKey(fromSym)) !==
-        pinnedSet.has(normalizeSymbolKey(toSym))
-      ) {
+      if (pinnedSet.has(normalizeSymbolKey(fromSym)) !== pinnedSet.has(normalizeSymbolKey(toSym))) {
         return;
       }
       setSymbolTabs((prev) => {
@@ -1144,8 +1140,16 @@ export function WatchWorkspace({
   const [compareDrawings, setCompareDrawings] = useState<ChartDrawingItem[]>([]);
 
   // Per-pane infinite scroll guards & in-memory K-line slice cache
-  const primaryHistoryRef = useRef<HistoryLoadGuard>({ key: '', inFlight: false, exhausted: false });
-  const compareHistoryRef = useRef<HistoryLoadGuard>({ key: '', inFlight: false, exhausted: false });
+  const primaryHistoryRef = useRef<HistoryLoadGuard>({
+    key: '',
+    inFlight: false,
+    exhausted: false,
+  });
+  const compareHistoryRef = useRef<HistoryLoadGuard>({
+    key: '',
+    inFlight: false,
+    exhausted: false,
+  });
   const multiHistoryMapRef = useRef<Map<string, HistoryLoadGuard>>(new Map());
   const primaryLastTimeRef = useRef<number>(0);
   primaryLastTimeRef.current = primarySlice.bars[primarySlice.bars.length - 1]?.time ?? 0;
@@ -1370,11 +1374,12 @@ export function WatchWorkspace({
           if (older.length < 2) {
             primaryHistoryRef.current.exhausted = true;
           }
-          const latestCached = getCachedSlice(sym, activeTf) ?? getCachedSlice(activeSymbol, activeTf);
+          const latestCached =
+            getCachedSlice(sym, activeTf) ?? getCachedSlice(activeSymbol, activeTf);
           const mergedAll =
             older.length > 0 && latestCached
               ? mergeBarsAscending(older, latestCached.bars)
-              : latestCached?.bars ?? older;
+              : (latestCached?.bars ?? older);
           if (mergedAll.length === 0) return;
           const nextEntry = {
             bars: mergedAll,
@@ -1477,12 +1482,14 @@ export function WatchWorkspace({
     let cancelled = false;
     const ac = new AbortController();
     const timer = window.setTimeout(() => {
-      const inactive = symbolTabs
-        .filter((sym) => !sameSymbol(sym, activeSymbol))
-        .slice(0, 4);
+      const inactive = symbolTabs.filter((sym) => !sameSymbol(sym, activeSymbol)).slice(0, 4);
       for (const sym of inactive) {
         const existing = getCachedSlice(sym, activeTf);
-        if (existing && existing.bars.length > 0 && Date.now() - existing.updatedAt < PREFETCH_FRESH_MS) {
+        if (
+          existing &&
+          existing.bars.length > 0 &&
+          Date.now() - existing.updatedAt < PREFETCH_FRESH_MS
+        ) {
           continue;
         }
         void client
@@ -1578,7 +1585,7 @@ export function WatchWorkspace({
           const mergedAll =
             older.length > 0 && latestCached
               ? mergeBarsAscending(older, latestCached.bars)
-              : latestCached?.bars ?? older;
+              : (latestCached?.bars ?? older);
           if (mergedAll.length === 0) return;
           const nextEntry = {
             bars: mergedAll,
@@ -1687,7 +1694,15 @@ export function WatchWorkspace({
       cancelled = true;
       ac.abort();
     };
-  }, [client, activeSymbol, multiTfMode, uniqueMultiTfsKey, getCachedSlice, setCachedSlice, onSelectSymbol]);
+  }, [
+    client,
+    activeSymbol,
+    multiTfMode,
+    uniqueMultiTfsKey,
+    getCachedSlice,
+    setCachedSlice,
+    onSelectSymbol,
+  ]);
 
   // Load primary symbol drawings only when activeSymbol changes (never on timeframe switch)
   useEffect(() => {
@@ -1766,11 +1781,12 @@ export function WatchWorkspace({
           if (older.length < 2) {
             compareHistoryRef.current.exhausted = true;
           }
-          const latestCached = getCachedSlice(sym, compareTf) ?? getCachedSlice(compareSymbol, compareTf);
+          const latestCached =
+            getCachedSlice(sym, compareTf) ?? getCachedSlice(compareSymbol, compareTf);
           const mergedAll =
             older.length > 0 && latestCached
               ? mergeBarsAscending(older, latestCached.bars)
-              : latestCached?.bars ?? older;
+              : (latestCached?.bars ?? older);
           if (mergedAll.length === 0) return;
           const nextEntry = {
             bars: mergedAll,
@@ -2068,7 +2084,10 @@ export function WatchWorkspace({
           const prevCached = getCachedSlice(sym, tf);
           const mergedBars = mergeLatestBars(prevCached?.bars, loaded, tfSec);
           refreshedLastTime = mergedBars[mergedBars.length - 1]?.time ?? 0;
-          if (refreshedLastTime > 0 && gapFallbackAnchorRef.current.get(key) !== refreshedLastTime) {
+          if (
+            refreshedLastTime > 0 &&
+            gapFallbackAnchorRef.current.get(key) !== refreshedLastTime
+          ) {
             gapFallbackAnchorRef.current.delete(key);
           }
           const marketCycle = res.market_cycle ?? prevCached?.marketCycle ?? null;
@@ -2199,7 +2218,14 @@ export function WatchWorkspace({
           allowGap = true;
         } else {
           pendingGapBarRef.current.set(key, { bar, setter, isCurrent });
-          const status = refreshLatestFor(sym, tf, setter, isCurrent, false, multiTfMode ? 500 : 800);
+          const status = refreshLatestFor(
+            sym,
+            tf,
+            setter,
+            isCurrent,
+            false,
+            multiTfMode ? 500 : 800,
+          );
           if (status !== 'throttled') {
             return;
           }
@@ -2326,7 +2352,14 @@ export function WatchWorkspace({
       if (multiTfMode) {
         for (const tf of uniqueMultiTfs) {
           gapFallbackAnchorRef.current.delete(`${activeSymbol}|${tf}`);
-          refreshLatestFor(activeSymbol, tf, makeMultiSetter(tf), () => isMultiCurrent(tf), true, 500);
+          refreshLatestFor(
+            activeSymbol,
+            tf,
+            makeMultiSetter(tf),
+            () => isMultiCurrent(tf),
+            true,
+            500,
+          );
         }
         return;
       }
@@ -2347,7 +2380,14 @@ export function WatchWorkspace({
           const lastT = multiLastTimeRef.current[tf] ?? 0;
           if (lastT > 0 && nowSec - lastT >= tfSec) {
             gapFallbackAnchorRef.current.delete(`${activeSymbol}|${tf}`);
-            refreshLatestFor(activeSymbol, tf, makeMultiSetter(tf), () => isMultiCurrent(tf), false, 500);
+            refreshLatestFor(
+              activeSymbol,
+              tf,
+              makeMultiSetter(tf),
+              () => isMultiCurrent(tf),
+              false,
+              500,
+            );
           }
         }
         return;
@@ -2450,7 +2490,15 @@ export function WatchWorkspace({
       window.clearTimeout(timer);
       ac.abort();
     };
-  }, [client, activeSymbol, activeTf, multiTfMode, uniqueMultiTfsKey, getCachedSlice, setCachedSlice]);
+  }, [
+    client,
+    activeSymbol,
+    activeTf,
+    multiTfMode,
+    uniqueMultiTfsKey,
+    getCachedSlice,
+    setCachedSlice,
+  ]);
 
   // Clear WS kline subscriptions when WatchWorkspace unmounts (switching to Review/Stats/Train).
   useEffect(() => {
@@ -2507,7 +2555,14 @@ export function WatchWorkspace({
         true,
       );
     }
-  }, [client, bootstrap.status.proxy_url, refreshLatestFor, updatePrimarySlice, updateCompareSlice, makeMultiSetter]);
+  }, [
+    client,
+    bootstrap.status.proxy_url,
+    refreshLatestFor,
+    updatePrimarySlice,
+    updateCompareSlice,
+    makeMultiSetter,
+  ]);
 
   // Synchronize Top/Bottom dual charts (re-attaches cleanly once both have bars)
   useEffect(() => {
@@ -2780,8 +2835,7 @@ export function WatchWorkspace({
   const visibleSymbolNotices = useMemo(
     () =>
       bootstrap.notices.filter(
-        (n) =>
-          n.delivery_status !== 'suppressed' && sameSymbol(n.symbol, activeSymbol),
+        (n) => n.delivery_status !== 'suppressed' && sameSymbol(n.symbol, activeSymbol),
       ),
     [bootstrap.notices, activeSymbol],
   );
@@ -2822,10 +2876,8 @@ export function WatchWorkspace({
     const raw =
       bootstrap.status.available_symbols && bootstrap.status.available_symbols.length > 0
         ? bootstrap.status.available_symbols
-        : bootstrap.status.symbols ?? [];
-    return Array.from(
-      new Set(raw.filter((s) => Boolean(s) && s.toUpperCase() !== 'MARKET')),
-    );
+        : (bootstrap.status.symbols ?? []);
+    return Array.from(new Set(raw.filter((s) => Boolean(s) && s.toUpperCase() !== 'MARKET')));
   }, [bootstrap.status.available_symbols, bootstrap.status.symbols]);
 
   const tabCandidateSymbols = useMemo(() => {
@@ -3138,7 +3190,11 @@ export function WatchWorkspace({
           <Star className="h-3.5 w-3.5" fill={activeWatchlisted ? 'currentColor' : 'none'} />
         </button>
 
-        <span aria-hidden="true" className="mx-0.5 h-3.5 w-[1px]" style={{ backgroundColor: 'var(--border-hairline)' }} />
+        <span
+          aria-hidden="true"
+          className="mx-0.5 h-3.5 w-[1px]"
+          style={{ backgroundColor: 'var(--border-hairline)' }}
+        />
 
         <ToolbarDropdown
           label={layoutMeta.label}
@@ -3235,10 +3291,16 @@ export function WatchWorkspace({
             color: screenerOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
           }}
         >
-          <Radar className="h-3.5 w-3.5" style={{ color: screenerOpen ? 'var(--accent-brand)' : undefined }} />
+          <Radar
+            className="h-3.5 w-3.5"
+            style={{ color: screenerOpen ? 'var(--accent-brand)' : undefined }}
+          />
           <span>{t('watch.screener.toggleLabel')}</span>
           {watchlistItems.length > 0 ? (
-            <span className="font-mono text-[10.5px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+            <span
+              className="font-mono text-[10.5px] tabular-nums"
+              style={{ color: 'var(--text-muted)' }}
+            >
               {watchlistItems.length}
             </span>
           ) : null}
@@ -3276,27 +3338,26 @@ export function WatchWorkspace({
       </div>
     );
   }, [
-      activeIsMarket,
-      activeLayoutMode,
-      activeLeaderBadge,
-      activeSymbol,
-      activeWatchBusy,
-      activeWatchlisted,
-      cycleHintText,
-      drawerOpen,
-      eventsPanelOpen,
-      handleToggleWatchlist,
-      locale,
-      queueItems.length,
-      screenerOpen,
-      setLayoutMode,
-      setTraderOverlayEnabled,
-      t,
-      traderOverlayCount,
-      traderOverlayEnabled,
-      watchlistItems.length,
-    ],
-  );
+    activeIsMarket,
+    activeLayoutMode,
+    activeLeaderBadge,
+    activeSymbol,
+    activeWatchBusy,
+    activeWatchlisted,
+    cycleHintText,
+    drawerOpen,
+    eventsPanelOpen,
+    handleToggleWatchlist,
+    locale,
+    queueItems.length,
+    screenerOpen,
+    setLayoutMode,
+    setTraderOverlayEnabled,
+    t,
+    traderOverlayCount,
+    traderOverlayEnabled,
+    watchlistItems.length,
+  ]);
 
   const multiSlotTfHandlers = useMemo(
     () => [0, 1, 2, 3].map((slotIdx) => (nextTf: Timeframe) => updateMultiSlotTf(slotIdx, nextTf)),
@@ -3312,6 +3373,7 @@ export function WatchWorkspace({
     () =>
       multiTfs.map((tf) => (
         <button
+          key={tf}
           type="button"
           onClick={() => {
             onSelectTf(tf);
@@ -3337,355 +3399,365 @@ export function WatchWorkspace({
       style={{ backgroundColor: 'var(--bg-canvas)' }}
     >
       {/* Queue Modal Popup (keeps chart 100% unobstructed, paginated) */}
-      {drawerOpen ? (() => {
-        const queuePageSize = 7;
-        const queueTotalPages = Math.max(1, Math.ceil(queueItems.length / queuePageSize));
-        const safeQueuePage = Math.min(Math.max(1, queuePage), queueTotalPages);
-        const visibleQueueItems = queueItems.slice(
-          (safeQueuePage - 1) * queuePageSize,
-          safeQueuePage * queuePageSize,
-        );
-        return (
-        <ModalShell
-          onClose={() => setDrawerOpen(false)}
-          title={t('watch.queue.modalTitle')}
-          icon={<Activity className="h-3.5 w-3.5" />}
-          size="md"
-          maxHeightClass="max-h-[82dvh]"
-          panelRef={queueDrawerRef as React.Ref<HTMLDivElement>}
-          closeBtnRef={queueCloseBtnRef}
-          closeAriaLabel={t('watch.queue.closeAria')}
-          bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden p-0"
-          subHeader={
-            <div
-              className="shrink-0 border-b px-4 py-2.5"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-hairline)',
-              }}
-            >
-              <SegmentedControl<QueueTab>
-                options={queueTabOptions}
-                value={queueTab}
-                onChange={(next) => {
-                  setQueueTab(next);
-                  setQueuePage(1);
-                }}
-                size="xs"
-                fullWidth
-              />
-            </div>
-          }
-          footer={
-            queueItems.length > queuePageSize ? (
-              <PaginationBar
-                page={safeQueuePage}
-                pageSize={queuePageSize}
-                totalItems={queueItems.length}
-                onChangePage={setQueuePage}
-                className="w-full border-t-0 px-0 py-0"
-              />
-            ) : undefined
-          }
-        >
-          {!drawerOpen ? null : queueItems.length === 0 ? (
-            <div
-              className="px-3 py-10 text-center text-xs"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              {t('watch.queue.empty')}
-            </div>
-          ) : (
-            visibleQueueItems.map((item) => {
-              const isSelected = item.id === selectedQueueId;
-              const marketMeta =
-                item.kind === 'anomaly' && isMarketAnomaly(item.anomaly)
-                  ? marketAnomalyMeta(item.anomaly, t)
-                  : null;
-              const stripeColor =
-                item.kind === 'notice'
-                  ? 'var(--accent-brand)'
-                  : marketMeta
-                    ? marketMeta.tone === 'bear'
-                      ? 'var(--pnl-neg)'
-                      : marketMeta.tone === 'bull'
-                        ? 'var(--pnl-pos)'
-                        : marketMeta.tone === 'warn'
-                          ? 'var(--state-warn)'
-                          : 'var(--border-strong)'
-                    : item.anomaly.severity === 'HIGH'
-                      ? 'var(--pnl-neg)'
-                      : 'var(--state-warn)';
+      {drawerOpen
+        ? (() => {
+            const queuePageSize = 7;
+            const queueTotalPages = Math.max(1, Math.ceil(queueItems.length / queuePageSize));
+            const safeQueuePage = Math.min(Math.max(1, queuePage), queueTotalPages);
+            const visibleQueueItems = queueItems.slice(
+              (safeQueuePage - 1) * queuePageSize,
+              safeQueuePage * queuePageSize,
+            );
+            return (
+              <ModalShell
+                onClose={() => setDrawerOpen(false)}
+                title={t('watch.queue.modalTitle')}
+                icon={<Activity className="h-3.5 w-3.5" />}
+                size="md"
+                maxHeightClass="max-h-[82dvh]"
+                panelRef={queueDrawerRef as React.Ref<HTMLDivElement>}
+                closeBtnRef={queueCloseBtnRef}
+                closeAriaLabel={t('watch.queue.closeAria')}
+                bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden p-0"
+                subHeader={
+                  <div
+                    className="shrink-0 border-b px-4 py-2.5"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-hairline)',
+                    }}
+                  >
+                    <SegmentedControl<QueueTab>
+                      options={queueTabOptions}
+                      value={queueTab}
+                      onChange={(next) => {
+                        setQueueTab(next);
+                        setQueuePage(1);
+                      }}
+                      size="xs"
+                      fullWidth
+                    />
+                  </div>
+                }
+                footer={
+                  queueItems.length > queuePageSize ? (
+                    <PaginationBar
+                      page={safeQueuePage}
+                      pageSize={queuePageSize}
+                      totalItems={queueItems.length}
+                      onChangePage={setQueuePage}
+                      className="w-full border-t-0 px-0 py-0"
+                    />
+                  ) : undefined
+                }
+              >
+                {!drawerOpen ? null : queueItems.length === 0 ? (
+                  <div
+                    className="px-3 py-10 text-center text-xs"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    {t('watch.queue.empty')}
+                  </div>
+                ) : (
+                  visibleQueueItems.map((item) => {
+                    const isSelected = item.id === selectedQueueId;
+                    const marketMeta =
+                      item.kind === 'anomaly' && isMarketAnomaly(item.anomaly)
+                        ? marketAnomalyMeta(item.anomaly, t)
+                        : null;
+                    const stripeColor =
+                      item.kind === 'notice'
+                        ? 'var(--accent-brand)'
+                        : marketMeta
+                          ? marketMeta.tone === 'bear'
+                            ? 'var(--pnl-neg)'
+                            : marketMeta.tone === 'bull'
+                              ? 'var(--pnl-pos)'
+                              : marketMeta.tone === 'warn'
+                                ? 'var(--state-warn)'
+                                : 'var(--border-strong)'
+                          : item.anomaly.severity === 'HIGH'
+                            ? 'var(--pnl-neg)'
+                            : 'var(--state-warn)';
 
-              return (
-                <div
-                  key={item.id}
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => {
-                    selectQueueItem(item);
-                    setDrawerOpen(false);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      selectQueueItem(item);
-                      setDrawerOpen(false);
-                    }
-                  }}
-                  className="kairos-list-item relative w-full cursor-pointer border-b py-3 pr-4 pl-5 text-left transition-colors hover:bg-[var(--bg-hover)]"
-                  style={{
-                    backgroundColor: isSelected ? 'var(--bg-active)' : 'transparent',
-                    borderColor: 'var(--border-hairline)',
-                  }}
-                >
-                  <span
-                    aria-hidden="true"
-                    className="absolute top-2.5 bottom-2.5 left-0 w-[2px] rounded-r-full"
-                    style={{ backgroundColor: stripeColor }}
-                  />
-                  {item.kind === 'notice' ? (
-                    <>
-                      <div className="flex items-center justify-between gap-1">
-                        <span
-                          className="font-mono text-xs font-medium tabular-nums"
-                          style={{ color: 'var(--text-primary)' }}
-                        >
-                          {cleanSymbol(item.notice.symbol, marketAllLabel)}
-                        </span>
-                        <span
-                          className="rounded px-1 py-0.5 text-[10px] font-medium"
-                          style={{
-                            backgroundColor: 'var(--accent-brand-soft)',
-                            color: 'var(--accent-brand-text)',
-                          }}
-                        >
-                          {t('watch.queue.noticeBadge')}
-                        </span>
-                      </div>
+                    return (
                       <div
-                        className="mt-1 line-clamp-2 text-[11px]"
-                        style={{ color: 'var(--text-secondary)' }}
+                        key={item.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => {
+                          selectQueueItem(item);
+                          setDrawerOpen(false);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            selectQueueItem(item);
+                            setDrawerOpen(false);
+                          }
+                        }}
+                        className="kairos-list-item relative w-full cursor-pointer border-b py-3 pr-4 pl-5 text-left transition-colors hover:bg-[var(--bg-hover)]"
+                        style={{
+                          backgroundColor: isSelected ? 'var(--bg-active)' : 'transparent',
+                          borderColor: 'var(--border-hairline)',
+                        }}
                       >
-                        {item.notice.trigger_facts.fact_summary ||
-                          anomalyTypeLabel(item.notice.trigger_facts.event_type, t)}
-                      </div>
-                      <div
-                        className="mt-1 font-mono text-[10px] tabular-nums"
-                        style={{ color: 'var(--text-muted)' }}
-                      >
-                        {fmtIsoUtc8(item.notice.ts)}
-                      </div>
-                    </>
-                  ) : marketMeta ? (
-                    (() => {
-                      const titleColor =
-                        marketMeta.tone === 'bear'
-                          ? 'var(--pnl-neg)'
-                          : marketMeta.tone === 'bull'
-                            ? 'var(--pnl-pos)'
-                            : marketMeta.tone === 'warn'
-                              ? 'var(--state-warn)'
-                              : 'var(--text-primary)';
-                      return (
-                        <>
-                          <div className="flex items-center justify-between gap-1">
-                            <span className="text-xs font-medium" style={{ color: titleColor }}>
-                              {marketMeta.title}
-                            </span>
-                            <span
-                              className="font-mono text-[10px] tabular-nums"
+                        <span
+                          aria-hidden="true"
+                          className="absolute top-2.5 bottom-2.5 left-0 w-[2px] rounded-r-full"
+                          style={{ backgroundColor: stripeColor }}
+                        />
+                        {item.kind === 'notice' ? (
+                          <>
+                            <div className="flex items-center justify-between gap-1">
+                              <span
+                                className="font-mono text-xs font-medium tabular-nums"
+                                style={{ color: 'var(--text-primary)' }}
+                              >
+                                {cleanSymbol(item.notice.symbol, marketAllLabel)}
+                              </span>
+                              <span
+                                className="rounded px-1 py-0.5 text-[10px] font-medium"
+                                style={{
+                                  backgroundColor: 'var(--accent-brand-soft)',
+                                  color: 'var(--accent-brand-text)',
+                                }}
+                              >
+                                {t('watch.queue.noticeBadge')}
+                              </span>
+                            </div>
+                            <div
+                              className="mt-1 line-clamp-2 text-[11px]"
+                              style={{ color: 'var(--text-secondary)' }}
+                            >
+                              {item.notice.trigger_facts.fact_summary ||
+                                anomalyTypeLabel(item.notice.trigger_facts.event_type, t)}
+                            </div>
+                            <div
+                              className="mt-1 font-mono text-[10px] tabular-nums"
                               style={{ color: 'var(--text-muted)' }}
                             >
-                              {fmtDateTimeSec(item.anomaly.timestamp)}
-                            </span>
-                          </div>
-                          {item.anomaly.event_type === 'market_data_stale' ||
-                          item.anomaly.event_type === 'market_data_recovered' ? (
-                            <div
-                              className="mt-1 flex items-center justify-between font-mono text-[11px] tabular-nums"
-                              style={{ color: 'var(--text-secondary)' }}
-                            >
-                              <span>
-                                {t('watch.queue.coverage')}{' '}
-                                {(() => {
-                                  const cov = asFiniteNumber(item.anomaly.data?.coverage);
-                                  return cov != null ? `${Math.round(cov * 100)}%` : '—';
-                                })()}
-                              </span>
-                              <span>
-                                {t('watch.queue.validSymbols')}{' '}
-                                {asFiniteNumber(item.anomaly.data?.valid_symbols) ?? '—'}
-                              </span>
+                              {fmtIsoUtc8(item.notice.ts)}
                             </div>
-                          ) : (
-                            <div
-                              className="mt-1 flex items-center justify-between font-mono text-[11px] tabular-nums"
-                              style={{ color: 'var(--text-secondary)' }}
-                            >
-                              <span>
-                                {t('watch.queue.median60s')}{' '}
-                                <span
-                                  style={{
-                                    color:
-                                      marketMeta.med60 == null
-                                        ? 'var(--text-muted)'
-                                        : marketMeta.med60 >= 0
-                                          ? 'var(--pnl-pos)'
-                                          : 'var(--pnl-neg)',
-                                  }}
-                                >
-                                  {marketMeta.med60 != null ? fmtPctPoints(marketMeta.med60, 2, true) : '—'}
-                                </span>
-                              </span>
-                              <span>
-                                {t('watch.queue.breadth')}{' '}
-                                {marketMeta.breadthRatio != null
-                                  ? `${Math.round(marketMeta.breadthRatio * 100)}%`
-                                  : '—'}
-                              </span>
-                            </div>
-                          )}
-                          {marketMeta.chips.length > 0 ? (
-                            <div className="mt-1.5 flex flex-wrap gap-1">
-                              {marketMeta.chips.map((chip) => (
-                                <button
-                                  key={chip.symbol}
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setSelectedQueueId(item.id);
-                                    onSelectSymbol(chip.symbol);
-                                  }}
-                                  className="kairos-btn tabular-nums flex items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-[10px]"
-                                  style={{
-                                    backgroundColor: 'var(--bg-surface)',
-                                    borderColor: 'var(--border-hairline)',
-                                    color: 'var(--text-primary)',
-                                  }}
-                                  title={t('watch.queue.switchSymbolTitle', {
-                                    symbol: cleanSymbol(chip.symbol, marketAllLabel),
-                                  })}
-                                >
-                                  <span className="font-medium">{shortTicker(chip.symbol)}</span>
-                                  {chip.returnPct != null ? (
+                          </>
+                        ) : marketMeta ? (
+                          (() => {
+                            const titleColor =
+                              marketMeta.tone === 'bear'
+                                ? 'var(--pnl-neg)'
+                                : marketMeta.tone === 'bull'
+                                  ? 'var(--pnl-pos)'
+                                  : marketMeta.tone === 'warn'
+                                    ? 'var(--state-warn)'
+                                    : 'var(--text-primary)';
+                            return (
+                              <>
+                                <div className="flex items-center justify-between gap-1">
+                                  <span
+                                    className="text-xs font-medium"
+                                    style={{ color: titleColor }}
+                                  >
+                                    {marketMeta.title}
+                                  </span>
+                                  <span
+                                    className="font-mono text-[10px] tabular-nums"
+                                    style={{ color: 'var(--text-muted)' }}
+                                  >
+                                    {fmtDateTimeSec(item.anomaly.timestamp)}
+                                  </span>
+                                </div>
+                                {item.anomaly.event_type === 'market_data_stale' ||
+                                item.anomaly.event_type === 'market_data_recovered' ? (
+                                  <div
+                                    className="mt-1 flex items-center justify-between font-mono text-[11px] tabular-nums"
+                                    style={{ color: 'var(--text-secondary)' }}
+                                  >
+                                    <span>
+                                      {t('watch.queue.coverage')} {(() => {
+                                        const cov = asFiniteNumber(item.anomaly.data?.coverage);
+                                        return cov != null ? `${Math.round(cov * 100)}%` : '—';
+                                      })()}
+                                    </span>
+                                    <span>
+                                      {t('watch.queue.validSymbols')}{' '}
+                                      {asFiniteNumber(item.anomaly.data?.valid_symbols) ?? '—'}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <div
+                                    className="mt-1 flex items-center justify-between font-mono text-[11px] tabular-nums"
+                                    style={{ color: 'var(--text-secondary)' }}
+                                  >
+                                    <span>
+                                      {t('watch.queue.median60s')}{' '}
+                                      <span
+                                        style={{
+                                          color:
+                                            marketMeta.med60 == null
+                                              ? 'var(--text-muted)'
+                                              : marketMeta.med60 >= 0
+                                                ? 'var(--pnl-pos)'
+                                                : 'var(--pnl-neg)',
+                                        }}
+                                      >
+                                        {marketMeta.med60 != null
+                                          ? fmtPctPoints(marketMeta.med60, 2, true)
+                                          : '—'}
+                                      </span>
+                                    </span>
+                                    <span>
+                                      {t('watch.queue.breadth')}{' '}
+                                      {marketMeta.breadthRatio != null
+                                        ? `${Math.round(marketMeta.breadthRatio * 100)}%`
+                                        : '—'}
+                                    </span>
+                                  </div>
+                                )}
+                                {marketMeta.chips.length > 0 ? (
+                                  <div className="mt-1.5 flex flex-wrap gap-1">
+                                    {marketMeta.chips.map((chip) => (
+                                      <button
+                                        key={chip.symbol}
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setSelectedQueueId(item.id);
+                                          onSelectSymbol(chip.symbol);
+                                        }}
+                                        className="kairos-btn tabular-nums flex items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-[10px]"
+                                        style={{
+                                          backgroundColor: 'var(--bg-surface)',
+                                          borderColor: 'var(--border-hairline)',
+                                          color: 'var(--text-primary)',
+                                        }}
+                                        title={t('watch.queue.switchSymbolTitle', {
+                                          symbol: cleanSymbol(chip.symbol, marketAllLabel),
+                                        })}
+                                      >
+                                        <span className="font-medium">
+                                          {shortTicker(chip.symbol)}
+                                        </span>
+                                        {chip.returnPct != null ? (
+                                          <span
+                                            style={{
+                                              color:
+                                                chip.returnPct >= 0
+                                                  ? 'var(--pnl-pos)'
+                                                  : 'var(--pnl-neg)',
+                                            }}
+                                          >
+                                            {fmtPctPoints(chip.returnPct, 2, true)}
+                                          </span>
+                                        ) : null}
+                                      </button>
+                                    ))}
+                                  </div>
+                                ) : null}
+                              </>
+                            );
+                          })()
+                        ) : (
+                          (() => {
+                            const changePct = asFiniteNumber(item.anomaly.data?.change_pct);
+                            const winSec = asFiniteNumber(item.anomaly.data?.window_seconds);
+                            const label = anomalyTypeLabel(item.anomaly.event_type, t);
+                            const isInPlay =
+                              item.anomaly.event_type === 'in_play_breakout' ||
+                              item.anomaly.event_type === 'in_play_watch';
+                            const inPlayMeta = isInPlay
+                              ? extractInPlayTags(item.anomaly.data, t)
+                              : null;
+                            return (
+                              <>
+                                <div className="flex items-center justify-between gap-1">
+                                  <span
+                                    className="flex items-center gap-1 font-mono text-xs font-medium tabular-nums"
+                                    style={{ color: 'var(--text-primary)' }}
+                                  >
+                                    <span>{cleanSymbol(item.anomaly.symbol, marketAllLabel)}</span>
+                                    {inPlayMeta?.dir ? (
+                                      <span
+                                        className="rounded px-1 py-0.5 text-[9px] font-semibold"
+                                        style={{
+                                          backgroundColor:
+                                            inPlayMeta.dir === 'short'
+                                              ? 'var(--candle-bear-soft)'
+                                              : 'var(--candle-bull-soft)',
+                                          color:
+                                            inPlayMeta.dir === 'short'
+                                              ? 'var(--pnl-neg)'
+                                              : 'var(--pnl-pos)',
+                                        }}
+                                      >
+                                        {inPlayMeta.dir === 'short'
+                                          ? t('watch.dir.short')
+                                          : t('watch.dir.long')}
+                                      </span>
+                                    ) : null}
+                                  </span>
+                                  {changePct != null ? (
                                     <span
+                                      className="font-mono text-[11px] font-medium tabular-nums"
                                       style={{
-                                        color:
-                                          chip.returnPct >= 0
-                                            ? 'var(--pnl-pos)'
-                                            : 'var(--pnl-neg)',
+                                        color: changePct >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
                                       }}
                                     >
-                                      {fmtPctPoints(chip.returnPct, 2, true)}
+                                      {fmtPctPoints(changePct, 2, true)}
                                     </span>
-                                  ) : null}
-                                </button>
-                              ))}
-                            </div>
-                          ) : null}
-                        </>
-                      );
-                    })()
-                  ) : (
-                    (() => {
-                      const changePct = asFiniteNumber(item.anomaly.data?.change_pct);
-                      const winSec = asFiniteNumber(item.anomaly.data?.window_seconds);
-                      const label = anomalyTypeLabel(item.anomaly.event_type, t);
-                      const isInPlay =
-                        item.anomaly.event_type === 'in_play_breakout' ||
-                        item.anomaly.event_type === 'in_play_watch';
-                      const inPlayMeta = isInPlay
-                        ? extractInPlayTags(item.anomaly.data, t)
-                        : null;
-                      return (
-                        <>
-                          <div className="flex items-center justify-between gap-1">
-                            <span
-                              className="flex items-center gap-1 font-mono text-xs font-medium tabular-nums"
-                              style={{ color: 'var(--text-primary)' }}
-                            >
-                              <span>{cleanSymbol(item.anomaly.symbol, marketAllLabel)}</span>
-                              {inPlayMeta?.dir ? (
-                                <span
-                                  className="rounded px-1 py-0.5 text-[9px] font-semibold"
-                                  style={{
-                                    backgroundColor:
-                                      inPlayMeta.dir === 'short'
-                                        ? 'var(--candle-bear-soft)'
-                                        : 'var(--candle-bull-soft)',
-                                    color:
-                                      inPlayMeta.dir === 'short'
-                                        ? 'var(--pnl-neg)'
-                                        : 'var(--pnl-pos)',
-                                  }}
+                                  ) : (
+                                    <span
+                                      className="font-mono text-[10px]"
+                                      style={{
+                                        color:
+                                          item.anomaly.severity === 'HIGH'
+                                            ? 'var(--pnl-neg)'
+                                            : item.anomaly.severity === 'MEDIUM'
+                                              ? 'var(--state-warn)'
+                                              : 'var(--text-muted)',
+                                      }}
+                                    >
+                                      {item.anomaly.severity}
+                                    </span>
+                                  )}
+                                </div>
+                                {inPlayMeta && inPlayMeta.tags.length > 0 ? (
+                                  <div className="mt-1 flex flex-wrap gap-1 font-mono text-[9.5px] tabular-nums">
+                                    {inPlayMeta.tags.map((tag) => (
+                                      <span
+                                        key={tag}
+                                        className="rounded border px-1 py-0.5"
+                                        style={{
+                                          backgroundColor: 'var(--bg-surface)',
+                                          borderColor: 'var(--border-hairline)',
+                                          color: 'var(--text-secondary)',
+                                        }}
+                                      >
+                                        {tag}
+                                      </span>
+                                    ))}
+                                  </div>
+                                ) : null}
+                                <div
+                                  className="mt-0.5 flex items-center justify-between font-mono text-[10px] tabular-nums"
+                                  style={{ color: 'var(--text-muted)' }}
                                 >
-                                  {inPlayMeta.dir === 'short'
-                                    ? t('watch.dir.short')
-                                    : t('watch.dir.long')}
-                                </span>
-                              ) : null}
-                            </span>
-                            {changePct != null ? (
-                              <span
-                                className="font-mono text-[11px] font-medium tabular-nums"
-                                style={{
-                                  color: changePct >= 0 ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
-                                }}
-                              >
-                                {fmtPctPoints(changePct, 2, true)}
-                              </span>
-                            ) : (
-                              <span
-                                className="font-mono text-[10px]"
-                                style={{
-                                  color:
-                                    item.anomaly.severity === 'HIGH'
-                                      ? 'var(--pnl-neg)'
-                                      : item.anomaly.severity === 'MEDIUM'
-                                        ? 'var(--state-warn)'
-                                        : 'var(--text-muted)',
-                                }}
-                              >
-                                {item.anomaly.severity}
-                              </span>
-                            )}
-                          </div>
-                          {inPlayMeta && inPlayMeta.tags.length > 0 ? (
-                            <div className="mt-1 flex flex-wrap gap-1 font-mono text-[9.5px] tabular-nums">
-                              {inPlayMeta.tags.map((tag) => (
-                                <span
-                                  key={tag}
-                                  className="rounded border px-1 py-0.5"
-                                  style={{
-                                    backgroundColor: 'var(--bg-surface)',
-                                    borderColor: 'var(--border-hairline)',
-                                    color: 'var(--text-secondary)',
-                                  }}
-                                >
-                                  {tag}
-                                </span>
-                              ))}
-                            </div>
-                          ) : null}
-                          <div
-                            className="mt-0.5 flex items-center justify-between font-mono text-[10px] tabular-nums"
-                            style={{ color: 'var(--text-muted)' }}
-                          >
-                            <span>{winSec != null ? `${label} · ${Math.round(winSec)}s` : label}</span>
-                            <span>{fmtDateTimeSec(item.anomaly.timestamp)}</span>
-                          </div>
-                        </>
-                      );
-                    })()
-                  )}
-                </div>
-              );
-            })
-          )}
-        </ModalShell>
-        );
-      })() : null}
+                                  <span>
+                                    {winSec != null ? `${label} · ${Math.round(winSec)}s` : label}
+                                  </span>
+                                  <span>{fmtDateTimeSec(item.anomaly.timestamp)}</span>
+                                </div>
+                              </>
+                            );
+                          })()
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </ModalShell>
+            );
+          })()
+        : null}
 
       {/* Main 100% Full-Bleed Chart Stage */}
       <section className="relative flex min-w-0 flex-1 flex-col">
@@ -3732,7 +3804,10 @@ export function WatchWorkspace({
                           : 'var(--accent-info)',
                 }}
               />
-              <span className="shrink-0 font-mono text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+              <span
+                className="shrink-0 font-mono text-[10px] tabular-nums"
+                style={{ color: 'var(--text-muted)' }}
+              >
                 {fmtDateTimeSec(watchActiveContextEvent.time)}
               </span>
               <span className="shrink-0 font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -3902,8 +3977,7 @@ export function WatchWorkspace({
             >
               {multiTfs.map((tf, slotIdx) => {
                 const slice = multiSlices[tf] ?? EMPTY_SLICE;
-                const slotError =
-                  slice.error ?? (slice.errorKey ? t(slice.errorKey) : null);
+                const slotError = slice.error ?? (slice.errorKey ? t(slice.errorKey) : null);
                 return (
                   <div
                     key={`multi-slot-${slotIdx}`}
@@ -4015,12 +4089,8 @@ export function WatchWorkspace({
               }}
               className="group relative flex h-[7px] shrink-0 cursor-row-resize items-center justify-center border-y transition-colors"
               style={{
-                backgroundColor: draggingSplit
-                  ? 'var(--accent-brand-soft)'
-                  : 'var(--bg-surface)',
-                borderColor: draggingSplit
-                  ? 'var(--accent-brand)'
-                  : 'var(--border-hairline)',
+                backgroundColor: draggingSplit ? 'var(--accent-brand-soft)' : 'var(--bg-surface)',
+                borderColor: draggingSplit ? 'var(--accent-brand)' : 'var(--border-hairline)',
               }}
             >
               <GripHorizontal
@@ -4168,10 +4238,7 @@ function CompareSymbolPicker({
     const top = openUp
       ? Math.max(margin, rect.top - available - 6)
       : Math.min(window.innerHeight - margin - available, rect.bottom + 6);
-    const left = Math.max(
-      margin,
-      Math.min(window.innerWidth - width - margin, rect.left),
-    );
+    const left = Math.max(margin, Math.min(window.innerWidth - width - margin, rect.left));
     setPopupPos({ top, left, maxListHeight });
   }, []);
 
@@ -4349,7 +4416,9 @@ function CompareSymbolPicker({
                           ) : null}
                         </span>
                         {active ? (
-                          <span className="shrink-0 text-[10px]">{t('watch.comparePicker.current')}</span>
+                          <span className="shrink-0 text-[10px]">
+                            {t('watch.comparePicker.current')}
+                          </span>
                         ) : meta?.symbol_type && meta.symbol_type !== 'crypto' ? (
                           <span
                             className="shrink-0 rounded px-1 py-0.5 font-sans text-[9px]"

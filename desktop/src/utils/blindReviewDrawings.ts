@@ -1,9 +1,6 @@
 import type { ChartDrawingItem } from '../types/kairos';
 
-export type BlindReviewDrawingCandidate = Pick<
-  ChartDrawingItem,
-  'id' | 'points' | 'created_at'
->;
+export type BlindReviewDrawingCandidate = Pick<ChartDrawingItem, 'id' | 'points' | 'created_at'>;
 
 /**
  * Determines whether a chart drawing should be visible in Blind Review

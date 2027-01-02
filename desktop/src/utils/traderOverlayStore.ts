@@ -1,10 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DeskClient } from '../services/deskClient';
-import type {
-  TraderProfile,
-  TraderRecordsResponse,
-  TraderSource,
-} from '../types/kairos';
+import type { TraderProfile, TraderRecordsResponse, TraderSource } from '../types/kairos';
 
 export interface SelectedTraderEntry {
   id: string;
@@ -109,7 +105,10 @@ function saveTraderOverlayState(state: TraderOverlayPersisted): void {
 
 function pickNextTraderColor(existing: readonly SelectedTraderEntry[]): string {
   const used = new Set(existing.map((e) => e.colorVar));
-  return TRADER_COLOR_PALETTE.find((c) => !used.has(c)) ?? TRADER_COLOR_PALETTE[existing.length % TRADER_COLOR_PALETTE.length];
+  return (
+    TRADER_COLOR_PALETTE.find((c) => !used.has(c)) ??
+    TRADER_COLOR_PALETTE[existing.length % TRADER_COLOR_PALETTE.length]
+  );
 }
 
 export function useTraderOverlay(client: DeskClient) {
@@ -272,7 +271,13 @@ export function useTraderOverlay(client: DeskClient) {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [client, commitState, overlayState.enabled, overlayState.seeded, overlayState.selected.length]);
+  }, [
+    client,
+    commitState,
+    overlayState.enabled,
+    overlayState.seeded,
+    overlayState.selected.length,
+  ]);
 
   const addCustomTrader = useCallback(
     (source: TraderSource, externalId: string, nickname?: string) => {
@@ -337,11 +342,12 @@ export function useTraderOverlay(client: DeskClient) {
     if (overlayState.selected.length === 0) {
       setRecordsByTrader({});
     }
-    const timer = overlayState.enabled && overlayState.selected.length > 0
-      ? window.setTimeout(() => {
-          if (!recordsRequestRef.current) void refreshSelectedRecords(false);
-        }, 0)
-      : undefined;
+    const timer =
+      overlayState.enabled && overlayState.selected.length > 0
+        ? window.setTimeout(() => {
+            if (!recordsRequestRef.current) void refreshSelectedRecords(false);
+          }, 0)
+        : undefined;
     return () => {
       if (timer !== undefined) window.clearTimeout(timer);
       recordsRequestRef.current?.abort();

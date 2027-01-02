@@ -1,8 +1,7 @@
 export const chartZh = {
   // KairosChart - OHLC legend & loading
   'chart.noBars': '暂无 K 线数据',
-  'chart.ohlcLegend':
-    '开 {open}  高 {high}  低 {low}  收 {close}  {sign}{chg}%  振幅 {amp}%',
+  'chart.ohlcLegend': '开 {open}  高 {high}  低 {low}  收 {close}  {sign}{chg}%  振幅 {amp}%',
   'chart.loading': '加载中…',
   'chart.loadingMore': '加载历史…',
 
@@ -58,8 +57,7 @@ export const chartZh = {
 export const chartEn: Record<keyof typeof chartZh, string> = {
   // KairosChart - OHLC legend & loading
   'chart.noBars': 'No candlestick data',
-  'chart.ohlcLegend':
-    'O {open}  H {high}  L {low}  C {close}  {sign}{chg}%  Range {amp}%',
+  'chart.ohlcLegend': 'O {open}  H {high}  L {low}  C {close}  {sign}{chg}%  Range {amp}%',
   'chart.loading': 'Loading…',
   'chart.loadingMore': 'Loading history…',
 
@@ -100,7 +98,8 @@ export const chartEn: Record<keyof typeof chartZh, string> = {
 
   // EquityCurve
   'equity.title': 'Equity Curve',
-  'equity.emptyHint': 'Not enough settled trades to plot the equity and wallet reconciliation curve.',
+  'equity.emptyHint':
+    'Not enough settled trades to plot the equity and wallet reconciliation curve.',
   'equity.legendBankroll': 'Trading Bankroll',
   'equity.legendWallet': 'Read-Only Wallet',
   'equity.modeEquity': 'Equity',

@@ -77,17 +77,13 @@ function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T>
   if (!signal) return promise;
   if (signal.aborted) {
     return Promise.reject(
-      signal.reason instanceof Error
-        ? signal.reason
-        : new DOMException('Aborted', 'AbortError'),
+      signal.reason instanceof Error ? signal.reason : new DOMException('Aborted', 'AbortError'),
     );
   }
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => {
       reject(
-        signal.reason instanceof Error
-          ? signal.reason
-          : new DOMException('Aborted', 'AbortError'),
+        signal.reason instanceof Error ? signal.reason : new DOMException('Aborted', 'AbortError'),
       );
     };
     signal.addEventListener('abort', onAbort, { once: true });
@@ -229,13 +225,7 @@ export class DeskClient {
       timeoutMs?: number;
     } = {},
   ): Promise<T> {
-    const {
-      params,
-      skipAuth,
-      timeoutMs = 20_000,
-      headers: initHeaders,
-      ...rest
-    } = init;
+    const { params, skipAuth, timeoutMs = 20_000, headers: initHeaders, ...rest } = init;
     const headers = new Headers(initHeaders);
     if (!skipAuth && this.token) {
       headers.set('Authorization', `Bearer ${this.token}`);
@@ -316,8 +306,7 @@ export class DeskClient {
         gate_health: {
           locked_24h_symbols: data.status?.gate_health?.locked_24h_symbols ?? [],
           active_cooldowns: data.status?.gate_health?.active_cooldowns ?? [],
-          consecutive_stops_24h:
-            data.status?.gate_health?.consecutive_stops_24h ?? 0,
+          consecutive_stops_24h: data.status?.gate_health?.consecutive_stops_24h ?? 0,
         },
       },
       tickets: (data.tickets ?? []).map((b) => ({
@@ -548,9 +537,7 @@ export class DeskClient {
     };
   }
 
-  async importTraderDeliveries(
-    payload: ImportTraderRequest,
-  ): Promise<ImportTraderResponse> {
+  async importTraderDeliveries(payload: ImportTraderRequest): Promise<ImportTraderResponse> {
     const res = await this.request<ImportTraderResponse>('/api/v1/traders/import', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -595,8 +582,7 @@ export class DeskClient {
 
   async getDrawings(symbol: string, signal?: AbortSignal): Promise<ChartDrawingItem[]> {
     const res = await this.request<
-      | ChartDrawingItem[]
-      | { drawings?: ChartDrawingItem[]; data?: ChartDrawingItem[] }
+      ChartDrawingItem[] | { drawings?: ChartDrawingItem[]; data?: ChartDrawingItem[] }
     >('/api/v1/drawings', { params: { symbol }, signal });
     if (Array.isArray(res)) return res;
     if (Array.isArray(res.drawings)) return res.drawings;
@@ -701,9 +687,7 @@ export class DeskClient {
     };
   }
 
-  async updateSettings(
-    req: UpdateSettingsRequest,
-  ): Promise<{ ok: boolean }> {
+  async updateSettings(req: UpdateSettingsRequest): Promise<{ ok: boolean }> {
     const res = await this.request<{ ok: boolean }>('/api/v1/settings', {
       method: 'PUT',
       body: JSON.stringify(req),
@@ -730,7 +714,10 @@ export class DeskClient {
     return Array.isArray(res) ? res : [];
   }
 
-  async bootstrapTrainPack(req?: { pack_id?: string; source?: string }): Promise<TrainPackManifest> {
+  async bootstrapTrainPack(req?: {
+    pack_id?: string;
+    source?: string;
+  }): Promise<TrainPackManifest> {
     return this.request<TrainPackManifest>('/api/v1/train/packs/bootstrap', {
       method: 'POST',
       body: JSON.stringify(req ?? {}),
@@ -746,7 +733,9 @@ export class DeskClient {
   }
 
   async getTrainSession(sessionId: string): Promise<TrainSessionSummary> {
-    return this.request<TrainSessionSummary>(`/api/v1/train/session/${encodeURIComponent(sessionId)}`);
+    return this.request<TrainSessionSummary>(
+      `/api/v1/train/session/${encodeURIComponent(sessionId)}`,
+    );
   }
 
   async nextTrainDrill(sessionId: string): Promise<TrainDrillPayload> {
@@ -756,14 +745,20 @@ export class DeskClient {
     });
   }
 
-  async submitTrainStage1(attemptId: string, stage1: TrainStage1Submission): Promise<TrainDrillPayload> {
+  async submitTrainStage1(
+    attemptId: string,
+    stage1: TrainStage1Submission,
+  ): Promise<TrainDrillPayload> {
     return this.request<TrainDrillPayload>('/api/v1/train/stage', {
       method: 'POST',
       body: JSON.stringify({ attempt_id: attemptId, stage: 'context', stage1 }),
     });
   }
 
-  async submitTrainStage2(attemptId: string, stage2: TrainStage2Submission): Promise<TrainDrillPayload> {
+  async submitTrainStage2(
+    attemptId: string,
+    stage2: TrainStage2Submission,
+  ): Promise<TrainDrillPayload> {
     return this.request<TrainDrillPayload>('/api/v1/train/stage', {
       method: 'POST',
       body: JSON.stringify({ attempt_id: attemptId, stage: 'setup', stage2 }),
@@ -814,7 +809,8 @@ export class DeskClient {
     this.closedByCaller = false;
     if (
       this.wsConnecting ||
-      (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING))
+      (this.ws &&
+        (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING))
     ) {
       return;
     }

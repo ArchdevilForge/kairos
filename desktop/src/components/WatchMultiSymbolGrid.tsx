@@ -4,12 +4,7 @@ import { ChevronDown, Maximize2, Search } from 'lucide-react';
 import KairosChart from '../chart/KairosChart';
 import { useI18n } from '../i18n';
 import type { DeskClient } from '../services/deskClient';
-import {
-  TIMEFRAMES,
-  type Bar,
-  type SymbolCatalogItem,
-  type Timeframe,
-} from '../types/kairos';
+import { TIMEFRAMES, type Bar, type SymbolCatalogItem, type Timeframe } from '../types/kairos';
 import { normalizeSymbolKey, sameSymbol } from '../utils/doctrine';
 import type { SymbolLeaderBadge } from './WatchSymbolTabs';
 import { TIMEFRAME_SECONDS } from '../utils/format';
@@ -109,7 +104,8 @@ function SlotSymbolPicker({
       if (!sym || sym.toUpperCase() === 'MARKET') continue;
       if (q) {
         const meta = catalogByUpper.get(sym.toUpperCase());
-        const hay = `${sym} ${meta?.full_name ?? ''} ${meta?.underlying_ticker ?? ''} ${meta?.symbol_type ?? ''}`.toLowerCase();
+        const hay =
+          `${sym} ${meta?.full_name ?? ''} ${meta?.underlying_ticker ?? ''} ${meta?.symbol_type ?? ''}`.toLowerCase();
         if (!hay.includes(q)) continue;
       }
       out.push(sym);

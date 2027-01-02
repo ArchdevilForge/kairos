@@ -157,9 +157,31 @@ const TF_ONLY_ARRAY: Record<ReplayTf, readonly Timeframe[]> = {
   '5m': ['5m'],
 };
 const DEEP_CRYPTO_BASES = new Set([
-  'BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'DOGE', 'ADA', 'AVAX', 'LINK', 'LTC',
-  'DOT', 'UNI', 'AAVE', 'NEAR', 'APT', 'ARB', 'OP', 'SUI', 'TON', 'TRX',
-  'ATOM', 'ETC', 'BCH', 'FIL', 'INJ',
+  'BTC',
+  'ETH',
+  'SOL',
+  'BNB',
+  'XRP',
+  'DOGE',
+  'ADA',
+  'AVAX',
+  'LINK',
+  'LTC',
+  'DOT',
+  'UNI',
+  'AAVE',
+  'NEAR',
+  'APT',
+  'ARB',
+  'OP',
+  'SUI',
+  'TON',
+  'TRX',
+  'ATOM',
+  'ETC',
+  'BCH',
+  'FIL',
+  'INJ',
 ]);
 const SPEED_MS: Record<1 | 2 | 5, number> = {
   1: 650,
@@ -320,10 +342,12 @@ function evalBarExit(
   if (pos.side === 'long') {
     if (bar.low <= liqPrice) return { price: liqPrice, reason: 'liq' };
     if (pos.sl > 0 && bar.low <= pos.sl) return { price: Math.min(bar.open, pos.sl), reason: 'sl' };
-    if (pos.tp > 0 && bar.high >= pos.tp) return { price: Math.max(bar.open, pos.tp), reason: 'tp' };
+    if (pos.tp > 0 && bar.high >= pos.tp)
+      return { price: Math.max(bar.open, pos.tp), reason: 'tp' };
   } else {
     if (bar.high >= liqPrice) return { price: liqPrice, reason: 'liq' };
-    if (pos.sl > 0 && bar.high >= pos.sl) return { price: Math.max(bar.open, pos.sl), reason: 'sl' };
+    if (pos.sl > 0 && bar.high >= pos.sl)
+      return { price: Math.max(bar.open, pos.sl), reason: 'sl' };
     if (pos.tp > 0 && bar.low <= pos.tp) return { price: Math.min(bar.open, pos.tp), reason: 'tp' };
   }
   return null;
@@ -670,10 +694,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
   const initialAccount = useMemo(() => loadPersistedPaperAccount(), []);
 
   const initialSymbol = useMemo(() => {
-    if (
-      initialAccount.selectedSymbol &&
-      symbolOptions.includes(initialAccount.selectedSymbol)
-    ) {
+    if (initialAccount.selectedSymbol && symbolOptions.includes(initialAccount.selectedSymbol)) {
       return initialAccount.selectedSymbol;
     }
     return symbolOptions.includes('BTC/USDT:USDT') ? 'BTC/USDT:USDT' : symbolOptions[0];
@@ -682,9 +703,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
   // Replay session state
   const [selectedSymbol, setSelectedSymbol] = useState<string>(initialSymbol);
   const [timeInput, setTimeInput] = useState<string>(() =>
-    toDateTimeLocalValue(
-      initialAccount.cursorTs ?? Math.floor(Date.now() / 1000) - 7 * 86400,
-    ),
+    toDateTimeLocalValue(initialAccount.cursorTs ?? Math.floor(Date.now() / 1000) - 7 * 86400),
   );
   const [dataset, setDataset] = useState<ReplayDataset | null>(null);
   const [cursorTs, setCursorTs] = useState<number>(() => initialAccount.cursorTs ?? 0);
@@ -839,9 +858,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
   const [drawingsBySymbol, setDrawingsBySymbol] = useState<Record<string, ChartDrawingItem[]>>(
     () => initialAccount.drawingsBySymbol ?? {},
   );
-  const drawingIdRef = useRef<number>(
-    getNextDrawingId(initialAccount.drawingsBySymbol ?? {}),
-  );
+  const drawingIdRef = useRef<number>(getNextDrawingId(initialAccount.drawingsBySymbol ?? {}));
 
   useEffect(() => {
     if (selectedTranches === null) return;
@@ -983,14 +1000,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     [resyncCharts],
   );
 
-  const barsForTfOf = useCallback(
-    (ds: ReplayDataset, tf: ReplayTf): Bar[] => {
-      if (tf === '1h') return ds.bars1h;
-      if (tf === '15m') return ds.bars15m;
-      return ds.bars5m;
-    },
-    [],
-  );
+  const barsForTfOf = useCallback((ds: ReplayDataset, tf: ReplayTf): Bar[] => {
+    if (tf === '1h') return ds.bars1h;
+    if (tf === '15m') return ds.bars15m;
+    return ds.bars5m;
+  }, []);
 
   // Pull exactly one newer page for a single timeframe and merge it into the dataset.
   // Deduped per TF so parallel callers (playback tick + user click) share one request.
@@ -1030,14 +1044,16 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
           forwardRetryAtRef.current.delete(tf);
 
           let merged = mergeBarsSorted(bars, newer);
-          if (merged.length > MAX_BARS_PER_TF) merged = merged.slice(merged.length - MAX_BARS_PER_TF);
+          if (merged.length > MAX_BARS_PER_TF)
+            merged = merged.slice(merged.length - MAX_BARS_PER_TF);
 
           setDataset((prev) => {
             if (!prev || prev.sessionKey !== capturedSession) return prev;
             const cap = (arr: Bar[]) =>
               arr.length > MAX_BARS_PER_TF ? arr.slice(arr.length - MAX_BARS_PER_TF) : arr;
             if (tf === '5m') return { ...prev, bars5m: cap(mergeBarsSorted(prev.bars5m, newer)) };
-            if (tf === '15m') return { ...prev, bars15m: cap(mergeBarsSorted(prev.bars15m, newer)) };
+            if (tf === '15m')
+              return { ...prev, bars15m: cap(mergeBarsSorted(prev.bars15m, newer)) };
             return { ...prev, bars1h: cap(mergeBarsSorted(prev.bars1h, newer)) };
           });
           return merged;
@@ -1111,7 +1127,12 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
   );
 
   const settleActivePosition = useCallback(
-    (exitPrice: number, exitTime: number, reason: 'manual' | 'sl' | 'tp' | 'liq', activePos?: PaperPosition | null) => {
+    (
+      exitPrice: number,
+      exitTime: number,
+      reason: 'manual' | 'sl' | 'tp' | 'liq',
+      activePos?: PaperPosition | null,
+    ) => {
       const targetPos = activePos ?? position;
       if (!targetPos || exitPrice <= 0) return;
       const { grossPnl, feeUsd, netPnl, roePct } = calcPositionPnl(targetPos, exitPrice);
@@ -1263,9 +1284,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
       // Settle any unclosed simulated position on the old chart cleanly before switching,
       // unless we are hydrating a persisted session on boot for the same symbol.
       const keepOpenPosition = Boolean(
-        opts?.preservePosition &&
-          positionRef.current &&
-          positionRef.current.symbol === symbol,
+        opts?.preservePosition && positionRef.current && positionRef.current.symbol === symbol,
       );
       if (!keepOpenPosition) {
         if (position && markPrice > 0 && cursorTs > 0) {
@@ -1278,7 +1297,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
       }
 
       const nowSec = Math.floor(Date.now() / 1000);
-      const targetTs = Math.min(nowSec - 300, Math.max(1546300800, Math.floor(rawTargetTs / 300) * 300));
+      const targetTs = Math.min(
+        nowSec - 300,
+        Math.max(1546300800, Math.floor(rawTargetTs / 300) * 300),
+      );
       const fetchBefore5m = Math.min(nowSec, targetTs + 150 * 300);
       const speculativeHigher = Boolean(opts?.exact || targetTs >= nowSec - 180 * 86400);
       const isHistorical5m = fetchBefore5m < nowSec - 600;
@@ -1373,7 +1395,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
           }
         }
 
-        const bars5m = mergeBarsSorted(res5m.bars.filter((b) => b.time + 300 <= nowSec), []);
+        const bars5m = mergeBarsSorted(
+          res5m.bars.filter((b) => b.time + 300 <= nowSec),
+          [],
+        );
         if (bars5m.length === 0) {
           setErrorMsg(`${t('train.loadError')}: ${stripQuoteSuffix(symbol)}`);
           setLoading(false);
@@ -1575,7 +1600,9 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
 
   const handleSymbolChange = useCallback(
     (nextSym: string) => {
-      const targetTs = fromDateTimeLocalValue(timeInput) ?? (cursorTs || Math.floor(Date.now() / 1000) - 7 * 86400);
+      const targetTs =
+        fromDateTimeLocalValue(timeInput) ??
+        (cursorTs || Math.floor(Date.now() / 1000) - 7 * 86400);
       void loadReplayAt(nextSym, targetTs, { exact: true, mode: 'symbol' });
     },
     [cursorTs, loadReplayAt, timeInput],
@@ -1668,7 +1695,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
         if (futureBars.length < requiredBars && !atLiveEdge) {
           const merged5m = await fetchForwardTf(base, '5m');
           if (loadReqIdRef.current !== reqId) return;
-          if (playbackRevision !== undefined && playbackRevisionRef.current !== playbackRevision) return;
+          if (playbackRevision !== undefined && playbackRevisionRef.current !== playbackRevision)
+            return;
           if (merged5m.length > 0) bars5m = merged5m;
           futureBars = bars5m.filter((b) => b.time + 300 > cursorTs);
         }
@@ -1928,7 +1956,20 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
       setTradeErr(null);
       setAddMarginText('');
     },
-    [balance, dataset, feeRatePct, leverage, marginInput, markPrice, position, selectedTranches, slInput, t, tpInput, visible5mBars],
+    [
+      balance,
+      dataset,
+      feeRatePct,
+      leverage,
+      marginInput,
+      markPrice,
+      position,
+      selectedTranches,
+      slInput,
+      t,
+      tpInput,
+      visible5mBars,
+    ],
   );
 
   const addToPaperPosition = useCallback(
@@ -2334,7 +2375,13 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
       }
     }
     return out;
-  }, [activeSym, cursorTs, traderOverlay.enabled, traderOverlay.recordsByTrader, traderOverlay.selected]);
+  }, [
+    activeSym,
+    cursorTs,
+    traderOverlay.enabled,
+    traderOverlay.recordsByTrader,
+    traderOverlay.selected,
+  ]);
 
   const handleJumpTraderDelivery = useCallback(
     (sym: string, openTimeSec: number) => {
@@ -2393,9 +2440,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
 
   const visibleFills5m = useMemo<TradeFillItem[]>(() => {
     if (!dataset) return [];
-    return fills.filter(
-      (f) => f.symbol === dataset.symbol && f.time_ms <= cursorTs * 1000,
-    );
+    return fills.filter((f) => f.symbol === dataset.symbol && f.time_ms <= cursorTs * 1000);
   }, [cursorTs, dataset, fills]);
 
   const activeUnrealized = useMemo(() => {
@@ -2442,7 +2487,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     [balance, position, trancheUsage.freeMargin],
   );
   const addAllMargin = useMemo(
-    () => (position ? calcAddOnMarginForUnits(balance, trancheUsage.freeMargin, DEFAULT_TOTAL_TRANCHES) : 0),
+    () =>
+      position
+        ? calcAddOnMarginForUnits(balance, trancheUsage.freeMargin, DEFAULT_TOTAL_TRANCHES)
+        : 0,
     [balance, position, trancheUsage.freeMargin],
   );
   const parsedCustomAddMargin = parsePositiveFloat(addMarginText);
@@ -2455,9 +2503,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     const slVal = parsePositiveFloat(slInput);
     if (!Number.isFinite(slVal) || markPrice <= 0) return false;
     if (position) {
-      return position.side === 'long'
-        ? slVal <= activePosLiqPrice
-        : slVal >= activePosLiqPrice;
+      return position.side === 'long' ? slVal <= activePosLiqPrice : slVal >= activePosLiqPrice;
     }
     const longLiq = calcLiqPrice(markPrice, 'long', leverage);
     const shortLiq = calcLiqPrice(markPrice, 'short', leverage);
@@ -2577,8 +2623,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
   const hasFutureBars = lastOpen !== undefined && lastOpen + 300 > cursorTs;
   const nextCloseMs = lastOpen === undefined ? 0 : (lastOpen + NEXT_5M_CLOSE_SEC) * 1000;
   const [reachedCloseMs, setReachedCloseMs] = useState(0);
-  const canExtendForward = cursorTs > 0 && nextCloseMs > 0 &&
-    nextCloseMs <= Math.max(reachedCloseMs, Date.now());
+  const canExtendForward =
+    cursorTs > 0 && nextCloseMs > 0 && nextCloseMs <= Math.max(reachedCloseMs, Date.now());
   useEffect(() => {
     if (hasFutureBars || nextCloseMs === 0 || canExtendForward) return;
     const timer = window.setTimeout(() => setReachedCloseMs(nextCloseMs), nextCloseMs - Date.now());
@@ -2647,7 +2693,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             ))}
           </select>
 
-          <span aria-hidden="true" className="mx-0.5 h-3.5 w-[1px]" style={{ backgroundColor: 'var(--border-hairline)' }} />
+          <span
+            aria-hidden="true"
+            className="mx-0.5 h-3.5 w-[1px]"
+            style={{ backgroundColor: 'var(--border-hairline)' }}
+          />
 
           <input
             aria-label={t('train.timeLabel')}
@@ -2667,7 +2717,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             {t('train.jumpTime')}
           </button>
 
-          <span aria-hidden="true" className="mx-0.5 h-3.5 w-[1px]" style={{ backgroundColor: 'var(--border-hairline)' }} />
+          <span
+            aria-hidden="true"
+            className="mx-0.5 h-3.5 w-[1px]"
+            style={{ backgroundColor: 'var(--border-hairline)' }}
+          />
 
           <button
             type="button"
@@ -2695,10 +2749,16 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             className="cursor-pointer rounded-[5px] bg-transparent px-1.5 py-1 text-[11px] outline-none transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-secondary)' }}
           >
-            <option value="current" style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>
+            <option
+              value="current"
+              style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
+            >
               {t('train.randomScopeCurrent')}
             </option>
-            <option value="all" style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>
+            <option
+              value="all"
+              style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
+            >
               {t('train.randomScopeAll')}
             </option>
           </select>
@@ -2707,20 +2767,53 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             aria-label="Random Range"
             value={randomDays}
             onChange={(e) =>
-              setRandomDays(
-                Number(e.target.value) as 30 | 180 | 365 | 730 | 1095 | 1825 | 2555,
-              )
+              setRandomDays(Number(e.target.value) as 30 | 180 | 365 | 730 | 1095 | 1825 | 2555)
             }
             className="cursor-pointer rounded-[5px] bg-transparent px-1.5 py-1 font-mono text-[11px] tabular-nums outline-none transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-secondary)' }}
           >
-            <option value={30} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>{t('train.range30d')}</option>
-            <option value={180} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>{t('train.range180d')}</option>
-            <option value={365} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>{t('train.range365d')}</option>
-            <option value={730} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>{t('train.range730d')}</option>
-            <option value={1095} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>{t('train.range1095d')}</option>
-            <option value={1825} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>{t('train.range1825d')}</option>
-            <option value={2555} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>{t('train.range2555d')}</option>
+            <option
+              value={30}
+              style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
+            >
+              {t('train.range30d')}
+            </option>
+            <option
+              value={180}
+              style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
+            >
+              {t('train.range180d')}
+            </option>
+            <option
+              value={365}
+              style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
+            >
+              {t('train.range365d')}
+            </option>
+            <option
+              value={730}
+              style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
+            >
+              {t('train.range730d')}
+            </option>
+            <option
+              value={1095}
+              style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
+            >
+              {t('train.range1095d')}
+            </option>
+            <option
+              value={1825}
+              style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
+            >
+              {t('train.range1825d')}
+            </option>
+            <option
+              value={2555}
+              style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
+            >
+              {t('train.range2555d')}
+            </option>
           </select>
         </div>
 
@@ -2757,7 +2850,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             })}
           </div>
 
-          <span aria-hidden="true" className="mx-0.5 h-3.5 w-[1px]" style={{ backgroundColor: 'var(--border-hairline)' }} />
+          <span
+            aria-hidden="true"
+            className="mx-0.5 h-3.5 w-[1px]"
+            style={{ backgroundColor: 'var(--border-hairline)' }}
+          />
 
           <button
             type="button"
@@ -2772,12 +2869,18 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
           >
             <Bookmark
               className="h-3.5 w-3.5"
-              style={{ color: eventsPanelOpen || showEventContext ? 'var(--accent-brand)' : undefined }}
+              style={{
+                color: eventsPanelOpen || showEventContext ? 'var(--accent-brand)' : undefined,
+              }}
             />
             <span>{t('train.eventsBtn')}</span>
           </button>
 
-          <span aria-hidden="true" className="mx-0.5 h-3.5 w-[1px]" style={{ backgroundColor: 'var(--border-hairline)' }} />
+          <span
+            aria-hidden="true"
+            className="mx-0.5 h-3.5 w-[1px]"
+            style={{ backgroundColor: 'var(--border-hairline)' }}
+          />
 
           <ToolbarDropdown
             label={locale === 'zh' ? '视图' : 'View'}
@@ -2812,7 +2915,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             ]}
           />
 
-          <span aria-hidden="true" className="mx-0.5 h-3.5 w-[1px]" style={{ backgroundColor: 'var(--border-hairline)' }} />
+          <span
+            aria-hidden="true"
+            className="mx-0.5 h-3.5 w-[1px]"
+            style={{ backgroundColor: 'var(--border-hairline)' }}
+          />
 
           <button
             type="button"
@@ -2827,9 +2934,15 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
               color: blotterOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
             }}
           >
-            <Wallet className="h-3.5 w-3.5" style={{ color: blotterOpen ? 'var(--accent-brand)' : undefined }} />
+            <Wallet
+              className="h-3.5 w-3.5"
+              style={{ color: blotterOpen ? 'var(--accent-brand)' : undefined }}
+            />
             <span>{t('train.panelBtn')}</span>
-            <span className="font-mono text-[11px] tabular-nums" style={{ color: 'var(--text-primary)' }}>
+            <span
+              className="font-mono text-[11px] tabular-nums"
+              style={{ color: 'var(--text-primary)' }}
+            >
               {fmtUsd(equity)}
             </span>
             {position ? (
@@ -3043,11 +3156,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             onCloseHalf={() => closePartialPosition(0.5)}
             onAddOneTranche={() => {
               if (!position) return;
-              const addUsd = calcAddOnMarginForUnits(
-                balance,
-                trancheUsage.freeMargin,
-                1,
-              );
+              const addUsd = calcAddOnMarginForUnits(balance, trancheUsage.freeMargin, 1);
               if (addUsd > 0) addToPaperPosition(addUsd);
             }}
             onFastForward={() => {
@@ -3092,1057 +3201,1171 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             bodyClassName="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-[1.08fr_1fr]"
             bodyStyle={{ backgroundColor: 'var(--bg-canvas)' }}
           >
-          {/* Left Column: Account KPI + Order / Position Ticket */}
-          <div
-            className="flex min-h-0 flex-col space-y-2 overflow-hidden px-5 py-2.5 md:border-r"
-            style={{ borderColor: 'var(--border-hairline)' }}
-          >
-          {/* Account & 3-Tranche Position Management HUD */}
-          <div
-            className="space-y-2 border-b pb-2.5"
-            style={{ borderColor: 'var(--border-hairline)' }}
-          >
-            <div className="flex items-center justify-between text-[10.5px]">
-              <span className="font-medium tracking-[0.02em]" style={{ color: 'var(--text-secondary)' }}>
-                {t('train.equity')}
-              </span>
-              <button
-                type="button"
-                onClick={handleResetAccount}
-                className="kairos-btn flex items-center gap-1 rounded-[4px] border border-transparent px-1.5 py-0.5 text-[10px]"
-                style={{ color: 'var(--text-muted)' }}
-                title={t('train.resetAccount')}
-              >
-                <RotateCcw className="h-2.5 w-2.5" />
-                <span>{t('train.resetAccount')}</span>
-              </button>
-            </div>
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="editorial-figure text-[24px] leading-tight font-normal">
-                {fmtUsd(equity)}
-              </span>
-              <span
-                className="font-mono text-[11px] font-medium tabular-nums whitespace-nowrap"
-                style={{
-                  color:
-                    totalPnl > 0
-                      ? 'var(--pnl-pos)'
-                      : totalPnl < 0
-                        ? 'var(--pnl-neg)'
-                        : 'var(--text-secondary)',
-                }}
-              >
-                {fmtUsd(totalPnl, true)} ({fmtPctPoints(totalRoePct, 1)})
-              </span>
-            </div>
-
-            {/* 3-Tranche Sizing Summary (unboxed hairline ledger) */}
+            {/* Left Column: Account KPI + Order / Position Ticket */}
             <div
-              className="space-y-2 border-t pt-2.5"
+              className="flex min-h-0 flex-col space-y-2 overflow-hidden px-5 py-2.5 md:border-r"
               style={{ borderColor: 'var(--border-hairline)' }}
             >
-              <div className="flex items-center justify-between gap-1 text-[10px]">
-                <span className="shrink-0 whitespace-nowrap font-medium" style={{ color: 'var(--accent-brand-text)' }}>
-                  {t('train.trancheRuleTitle')}
-                </span>
-                <span className="shrink-0 whitespace-nowrap font-mono tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                  {t('train.trancheStatus', {
-                    used: formatTrancheCount(trancheUsage.usedTranches),
-                    rem: formatTrancheCount(trancheUsage.remainingTranches),
-                  })}
-                </span>
-              </div>
-
-              {/* 3-Slot Editorial Capsule Meter */}
-              <div className="grid grid-cols-3 gap-1.5" aria-hidden="true">
-                {Array.from({ length: DEFAULT_TOTAL_TRANCHES }, (_, idx) => {
-                  const slot = idx + 1;
-                  const usedFill = Math.max(0, Math.min(1, trancheUsage.usedTranches - idx));
-                  const isFullSlot = usedFill >= 0.99;
-                  const isPartialSlot = usedFill > 0 && !isFullSlot;
-                  const pendingSelected = !position && plannedTranches >= slot - 0.03;
-                  return (
-                    <div
-                      key={slot}
-                      className="relative flex h-5 items-center justify-center overflow-hidden rounded-full border font-mono text-[9.5px] font-medium whitespace-nowrap tabular-nums transition-[background-color,border-color,color] duration-150"
-                      style={{
-                        backgroundColor: isFullSlot
-                          ? 'var(--accent-brand)'
-                          : pendingSelected
-                            ? 'var(--accent-brand-soft)'
-                            : isPartialSlot
-                              ? 'transparent'
-                              : 'var(--bg-elevated)',
-                        borderColor:
-                          isFullSlot || isPartialSlot || pendingSelected
-                            ? 'var(--accent-brand)'
-                            : 'var(--border-hairline)',
-                        color: isFullSlot
-                          ? 'var(--bg-canvas)'
-                          : isPartialSlot || pendingSelected
-                            ? 'var(--accent-brand-text)'
-                            : 'var(--text-muted)',
-                      }}
-                    >
-                      {isPartialSlot ? (
-                        <div
-                          className="absolute bottom-0 left-0 h-[3px] rounded-full transition-[width] duration-200"
-                          style={{
-                            width: `${Math.round(usedFill * 100)}%`,
-                            backgroundColor: 'var(--accent-brand)',
-                          }}
-                        />
-                      ) : null}
-                      <span className="relative z-[1] whitespace-nowrap">{slot}/3</span>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="grid grid-cols-3 gap-2 pt-0.5 font-mono text-[10px] tabular-nums">
-                <div>
-                  <div className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
-                    {t('train.totalCapital')}
-                  </div>
-                  <div className="mt-0.5 font-medium" style={{ color: 'var(--text-primary)' }}>
-                    {fmtUsd(tranchePlan.totalCapital)}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
-                    {t('train.unitMargin')}
-                  </div>
-                  <div className="mt-0.5 font-medium" style={{ color: 'var(--text-primary)' }}>
-                    {fmtUsd(tranchePlan.unitMargin)}
-                  </div>
-                </div>
-                <div className="text-right">
-                  <div className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
-                    {t('train.unitNotional5x')}
-                  </div>
-                  <div className="mt-0.5 font-medium" style={{ color: 'var(--accent-brand-text)' }}>
-                    {fmtUsd(tranchePlan.unitNotional5x)}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-1 pt-0.5 font-mono text-[10px] tabular-nums">
+              {/* Account & 3-Tranche Position Management HUD */}
               <div
-                className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                <span>
-                  {t('train.balance')}: {fmtUsd(trancheUsage.freeMargin)}
-                </span>
-                <span>
-                  {t('train.winRate')}: {winRatePct != null ? `${winRatePct.toFixed(0)}% (${winCount}/${trades.length})` : '--'}
-                </span>
-              </div>
-              <div
-                className="flex items-center justify-between"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                <span>{t('train.totalFees')}</span>
-                <span style={{ color: totalFeesPaid > 0 ? 'var(--pnl-neg)' : 'var(--text-muted)' }}>
-                  {totalFeesPaid > 0 ? fmtUsd(-totalFeesPaid, true) : '$0.00'}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {tradeErr ? (
-            <div
-              className="rounded-[4px] border px-2.5 py-1.5 text-[10.5px]"
-              style={{
-                backgroundColor: 'var(--candle-bear-soft)',
-                borderColor: 'var(--candle-bear)',
-                color: 'var(--pnl-neg)',
-              }}
-            >
-              {tradeErr}
-            </div>
-          ) : null}
-
-          {/* Current Mark Price */}
-          <div
-            className="flex items-baseline justify-between border-b pb-1.5 text-[11px]"
-            style={{ borderColor: 'var(--border-hairline)' }}
-          >
-            <span className="font-medium tracking-[0.02em]" style={{ color: 'var(--text-secondary)' }}>
-              {t('train.markPrice')}
-            </span>
-            <span className="font-mono text-[13px] font-medium tabular-nums" style={{ color: 'var(--accent-info)' }}>
-              {markPrice > 0 ? fmtPrice(markPrice) : '--'}
-            </span>
-          </div>
-
-          {/* Open Position Blotter OR Flat 3-Tranche Ticket */}
-          {position ? (
-            <div
-              className="space-y-3 border-b pb-4"
-              style={{ borderColor: 'var(--border-hairline)' }}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span
-                  className="inline-flex items-center gap-1.5 rounded-[4px] px-2 py-0.5 font-mono text-[10.5px] font-semibold whitespace-nowrap tabular-nums"
-                  style={{
-                    backgroundColor:
-                      position.side === 'long'
-                        ? 'var(--candle-bull-soft)'
-                        : 'var(--candle-bear-soft)',
-                    color: position.side === 'long' ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
-                  }}
-                >
-                  <span>
-                    {position.side === 'long' ? t('train.dirLong') : t('train.dirShort')}{' '}
-                    {position.leverage}x
-                  </span>
-                  <span className="font-medium opacity-80">
-                    {t('train.trancheBadge', { count: formatTrancheCount(position.tranches) })}
-                  </span>
-                </span>
-                <span className="font-mono text-[10.5px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                  {fmtUsd(position.margin * position.leverage)}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 font-mono text-[10.5px] tabular-nums">
-                <div>
-                  <div className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
-                    {t('train.entryPrice')}
-                  </div>
-                  <div className="mt-0.5 font-medium" style={{ color: 'var(--text-primary)' }}>
-                    {fmtPrice(position.entryPrice)}
-                  </div>
-                </div>
-                <div className="text-right">
-                  <div className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
-                    {t('train.unrealizedPnl')}
-                  </div>
-                  <div
-                    className="mt-0.5 font-semibold"
-                    style={{
-                      color:
-                        activeUnrealized.netPnl > 0
-                          ? 'var(--pnl-pos)'
-                          : activeUnrealized.netPnl < 0
-                            ? 'var(--pnl-neg)'
-                            : 'var(--text-primary)',
-                    }}
-                  >
-                    {fmtUsd(activeUnrealized.netPnl, true)} ({fmtPctPoints(activeUnrealized.roePct, 1)})
-                  </div>
-                </div>
-                <div>
-                  <div className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
-                    {t('train.usedMargin')}
-                  </div>
-                  <div className="mt-0.5" style={{ color: 'var(--text-primary)' }}>
-                    {fmtUsd(position.margin)}
-                  </div>
-                </div>
-                <div className="text-right">
-                  <div className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
-                    {t('train.liqEst')}
-                  </div>
-                  <div className="mt-0.5" style={{ color: 'var(--state-warn)' }}>
-                    {fmtPrice(activePosLiqPrice)}
-                  </div>
-                </div>
-              </div>
-              <div
-                className="flex items-center justify-between font-mono text-[10px] tabular-nums"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                <span>
-                  {t('train.feePaid')} ({(position.feeRate * 100).toFixed(3).replace(/0+$/, '').replace(/\.$/, '')}%)
-                </span>
-                <span style={{ color: 'var(--pnl-neg)' }}>
-                  {fmtUsd(-activeUnrealized.feeUsd, true)}
-                </span>
-              </div>
-
-              {/* Same-Direction Scale-In Controls */}
-              <div
-                className="space-y-2 border-t pt-3"
+                className="space-y-2 border-b pb-2.5"
                 style={{ borderColor: 'var(--border-hairline)' }}
               >
-                <div className="flex items-center justify-between gap-1 text-[10px]">
-                  <span className="shrink-0 whitespace-nowrap font-medium" style={{ color: 'var(--text-primary)' }}>
-                    {t('train.addOnTitle')}
-                  </span>
+                <div className="flex items-center justify-between text-[10.5px]">
                   <span
-                    className="shrink-0 whitespace-nowrap font-mono tabular-nums"
-                    style={{ color: isPositionFull ? 'var(--text-muted)' : 'var(--accent-brand-text)' }}
-                  >
-                    {isPositionFull
-                      ? t('train.addOnFull')
-                      : t('train.addOnRemain', {
-                          rem: formatTrancheCount(trancheUsage.remainingTranches),
-                          free: fmtUsd(trancheUsage.freeMargin),
-                        })}
-                  </span>
-                </div>
-
-                {isPositionFull ? (
-                  <div className="space-y-1">
-                    <button
-                      type="button"
-                      disabled
-                      className="w-full rounded-[5px] border py-1.5 font-mono text-[10px] font-medium disabled:cursor-not-allowed disabled:opacity-45"
-                      style={{
-                        backgroundColor: 'transparent',
-                        borderColor: 'var(--border-hairline)',
-                        color: 'var(--text-muted)',
-                      }}
-                    >
-                      {t('train.addOnOne')}
-                    </button>
-                    <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                      {trancheUsage.freeMargin <= 0.005 && position.tranches < DEFAULT_TOTAL_TRANCHES - 0.005
-                        ? t('train.addOnBlockedBalance')
-                        : t('train.addOnBlockedFull')}
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    <div
-                      className={`grid gap-1.5 ${
-                        trancheUsage.remainingTranches >= 1.97 ? 'grid-cols-2' : 'grid-cols-1'
-                      }`}
-                    >
-                      {trancheUsage.remainingTranches >= 0.97 ? (
-                        <button
-                          type="button"
-                          disabled={loading || markPrice <= 0 || addOneMargin <= 0}
-                          onClick={() => addToPaperPosition(addOneMargin)}
-                          className="kairos-press flex flex-col items-center rounded-[5px] border px-2 py-2 font-mono tabular-nums disabled:cursor-not-allowed disabled:opacity-45"
-                          style={{
-                            backgroundColor:
-                              position.side === 'long'
-                                ? 'var(--candle-bull-soft)'
-                                : 'var(--candle-bear-soft)',
-                            borderColor:
-                              position.side === 'long'
-                                ? 'var(--candle-bull)'
-                                : 'var(--candle-bear)',
-                            color: position.side === 'long' ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
-                          }}
-                        >
-                          <span className="text-[10px] font-semibold whitespace-nowrap">
-                            {trancheUsage.remainingTranches < 1.97
-                              ? t('train.addOnOneFull')
-                              : t('train.addOnOne')}
-                          </span>
-                          <span className="mt-0.5 text-[9.5px] opacity-85">
-                            +{fmtUsd(addOneMargin * position.leverage)}
-                          </span>
-                        </button>
-                      ) : null}
-
-                      {trancheUsage.remainingTranches >= 1.97 ||
-                      trancheUsage.remainingTranches < 0.97 ? (
-                        <button
-                          type="button"
-                          disabled={loading || markPrice <= 0 || addAllMargin <= 0}
-                          onClick={() => addToPaperPosition(addAllMargin)}
-                          className="kairos-press flex flex-col items-center rounded-[5px] border px-2 py-2 font-mono tabular-nums disabled:cursor-not-allowed disabled:opacity-45"
-                          style={{
-                            backgroundColor: 'transparent',
-                            borderColor: 'var(--border-hover)',
-                            color: 'var(--text-primary)',
-                          }}
-                        >
-                          <span className="text-[10px] font-semibold whitespace-nowrap">
-                            {t('train.addOnFillAll', {
-                              rem: formatTrancheCount(trancheUsage.remainingTranches),
-                            })}
-                          </span>
-                          <span className="mt-0.5 text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
-                            +{fmtUsd(addAllMargin * position.leverage)}
-                          </span>
-                        </button>
-                      ) : null}
-                    </div>
-
-                    {/* Manual Fine-Tune Scale-In Input */}
-                    <div className="flex items-center gap-1.5">
-                      <input
-                        type="number"
-                        aria-label={t('train.addOnCustomPlaceholder')}
-                        min={0}
-                        step="50"
-                        value={addMarginText}
-                        onChange={(e) => {
-                          setAddMarginText(e.target.value);
-                          setTradeErr(null);
-                        }}
-                        placeholder={t('train.addOnCustomPlaceholder')}
-                        className="min-w-0 flex-1 rounded-[4px] border px-2 py-1 font-mono text-[10.5px] tabular-nums outline-none focus:border-[var(--accent-brand)]"
-                        style={{
-                          backgroundColor: 'var(--bg-surface)',
-                          borderColor:
-                            addMarginText.trim() !== '' && !customAddValid
-                              ? 'var(--candle-bear)'
-                              : 'var(--border-hairline)',
-                          color: 'var(--text-primary)',
-                        }}
-                      />
-                      <button
-                        type="button"
-                        disabled={loading || markPrice <= 0 || !customAddValid}
-                        onClick={() => addToPaperPosition(parsedCustomAddMargin)}
-                        className="kairos-press shrink-0 rounded-[4px] border px-2.5 py-1 text-[10px] font-medium whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-45"
-                        style={{
-                          backgroundColor: 'var(--accent-brand-soft)',
-                          borderColor: 'var(--accent-brand)',
-                          color: 'var(--accent-brand-text)',
-                        }}
-                      >
-                        {t('train.addOnBtn')}
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-
-              <div
-                className="grid grid-cols-2 gap-2 border-t pt-3"
-                style={{ borderColor: 'var(--border-hairline)' }}
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[10px]">
-                    <span style={{ color: 'var(--pnl-neg)' }}>{t('train.stopLoss')}</span>
-                    <button
-                      type="button"
-                      aria-pressed={isSlPickActive}
-                      onClick={() => togglePickMode('sl')}
-                      className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
-                      style={{
-                        backgroundColor:
-                          isSlPickActive ? 'var(--candle-bear-soft)' : 'transparent',
-                        color: isSlPickActive ? 'var(--pnl-neg)' : 'var(--text-muted)',
-                      }}
-                    >
-                      <Crosshair className="h-2.5 w-2.5" />
-                      <span>{t('train.pickOnChart')}</span>
-                    </button>
-                  </div>
-                  <input
-                    type="text"
-                    value={slInput}
-                    onChange={(e) => updateOpenSl(e.target.value)}
-                    placeholder={isSlPickActive ? t('train.pickingPrice') : '--'}
-                    className="w-full rounded-[4px] border px-2 py-1 font-mono text-[11px] tabular-nums"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor:
-                        isSlPickActive ? 'var(--candle-bear)' : 'var(--border-hairline)',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                  {slTpDistance.slDistPct != null ? (
-                    <div
-                      className="flex flex-wrap items-center gap-x-1 font-mono text-[10px] tabular-nums"
-                      style={{ color: slTpDistance.slIsWide ? 'var(--state-warn)' : 'var(--text-muted)' }}
-                      title={
-                        slTpDistance.slEntryDistPct != null
-                          ? t('train.distFromEntry', { pct: fmtPctPoints(slTpDistance.slEntryDistPct) })
-                          : undefined
-                      }
-                    >
-                      <span>{t('train.distFromMark', { pct: fmtPctPoints(slTpDistance.slDistPct) })}</span>
-                      {slTpDistance.slEstPnlUsd != null ? (
-                        <span>· {t('train.slEstLoss', { pnl: fmtUsd(slTpDistance.slEstPnlUsd, true) })}</span>
-                      ) : null}
-                      {slTpDistance.slIsWide ? (
-                        <span className="font-sans font-medium">{t('train.slWideHint')}</span>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[10px]">
-                    <span style={{ color: 'var(--pnl-pos)' }}>{t('train.takeProfit')}</span>
-                    <button
-                      type="button"
-                      aria-pressed={isTpPickActive}
-                      onClick={() => togglePickMode('tp')}
-                      className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
-                      style={{
-                        backgroundColor:
-                          isTpPickActive ? 'var(--candle-bull-soft)' : 'transparent',
-                        color: isTpPickActive ? 'var(--pnl-pos)' : 'var(--text-muted)',
-                      }}
-                    >
-                      <Crosshair className="h-2.5 w-2.5" />
-                      <span>{t('train.pickOnChart')}</span>
-                    </button>
-                  </div>
-                  <input
-                    type="text"
-                    value={tpInput}
-                    onChange={(e) => updateOpenTp(e.target.value)}
-                    placeholder={isTpPickActive ? t('train.pickingPrice') : '--'}
-                    className="w-full rounded-[4px] border px-2 py-1 font-mono text-[11px] tabular-nums"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor:
-                        isTpPickActive ? 'var(--candle-bull)' : 'var(--border-hairline)',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                  {slTpDistance.tpDistPct != null ? (
-                    <div
-                      className="flex flex-wrap items-center gap-x-1 font-mono text-[10px] tabular-nums"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      <span>{t('train.distFromMark', { pct: fmtPctPoints(slTpDistance.tpDistPct) })}</span>
-                      {slTpDistance.tpRMultiple != null ? (
-                        <span style={{ color: 'var(--pnl-pos)' }}>
-                          · {t('train.tpRMultiple', { r: slTpDistance.tpRMultiple.toFixed(2) })}
-                        </span>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-
-              {slBeyondLiqWarn ? (
-                <div
-                  className="rounded-[4px] border px-2 py-1 text-[10px]"
-                  style={{
-                    backgroundColor: 'var(--state-warn-soft)',
-                    borderColor: 'var(--state-warn)',
-                    color: 'var(--state-warn)',
-                  }}
-                >
-                  {t('train.slBeyondLiq')}
-                </div>
-              ) : null}
-
-              <div className="grid grid-cols-2 gap-2 pt-0.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const barTime = visible5mBars[visible5mBars.length - 1]?.time ?? cursorTs - 300;
-                    settleActivePosition(markPrice, barTime, 'manual', position);
-                  }}
-                  className="kairos-press rounded-[5px] py-2 text-[11px] font-semibold"
-                  style={{
-                    backgroundColor: 'var(--accent-brand)',
-                    color: 'var(--bg-canvas)',
-                  }}
-                >
-                  {t('train.closePos')}
-                </button>
-                <button
-                  type="button"
-                  disabled={!canStep}
-                  onClick={() => {
-                    if (position.sl <= 0 && position.tp <= 0) {
-                      setTradeErr(t('train.needSlTp'));
-                      return;
-                    }
-                    void stepForward(0, true);
-                  }}
-                  className="kairos-press flex items-center justify-center gap-1 rounded-[5px] border py-2 text-[10.5px] font-medium"
-                  style={{
-                    backgroundColor: 'transparent',
-                    borderColor: 'var(--border-hairline)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  <FastForward className="h-3 w-3" />
-                  <span>{t('train.fastForward')}</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div
-              className="space-y-3 border-b pb-4"
-              style={{ borderColor: 'var(--border-hairline)' }}
-            >
-              {/* Fixed 1/2/3 Tranche Quick Sizing */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2 text-[10px]">
-                  <span className="whitespace-nowrap font-medium tracking-[0.02em]" style={{ color: 'var(--text-secondary)' }}>
-                    {t('train.quickSizeLabel')}
-                  </span>
-                  <span
-                    className="whitespace-nowrap font-mono font-medium tabular-nums"
-                    style={{ color: 'var(--accent-brand-text)' }}
-                  >
-                    {selectedTranches !== null
-                      ? `${t('train.tranchePreset', { count: selectedTranches })} ${leverage}x`
-                      : t('train.trancheCustom', { count: formatTrancheCount(plannedTranches) })}
-                  </span>
-                </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {TRANCHE_PRESETS.map((units) => {
-                    const active = selectedTranches === units;
-                    const presetMargin = calcTrancheMargin(balance, units);
-                    const presetNotional = presetMargin * leverage;
-                    return (
-                      <button
-                        key={units}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => handleSelectTranche(units)}
-                        className="kairos-press flex flex-col items-center justify-center rounded-[5px] border px-1.5 py-2 text-center font-mono tabular-nums transition-[background-color,border-color,color,transform] duration-150"
-                        style={{
-                          backgroundColor: active ? 'var(--accent-brand-soft)' : 'transparent',
-                          borderColor: active ? 'var(--accent-brand)' : 'var(--border-hairline)',
-                          color: active ? 'var(--accent-brand-text)' : 'var(--text-primary)',
-                        }}
-                      >
-                        <span className="whitespace-nowrap text-[11px] font-semibold leading-tight">
-                          {t('train.tranchePreset', { count: units })}
-                        </span>
-                        <span
-                          className="mt-0.5 whitespace-nowrap text-[10px] leading-tight"
-                          style={{ color: active ? 'var(--accent-brand-text)' : 'var(--text-muted)' }}
-                        >
-                          {fmtUsd(presetNotional)}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Manual Margin Fine-Tune + Live Notional */}
-              <div
-                className="space-y-1.5 border-t pt-3"
-                style={{ borderColor: 'var(--border-hairline)' }}
-              >
-                <div className="flex items-center justify-between gap-2 text-[10px]">
-                  <label
-                    htmlFor="train-margin-input"
-                    className="whitespace-nowrap"
+                    className="font-medium tracking-[0.02em]"
                     style={{ color: 'var(--text-secondary)' }}
                   >
-                    {t('train.manualFineTune')}
-                  </label>
-                  <span
-                    className="whitespace-nowrap font-mono tabular-nums"
-                    style={{ color: 'var(--text-primary)' }}
+                    {t('train.equity')}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleResetAccount}
+                    className="kairos-btn flex items-center gap-1 rounded-[4px] border border-transparent px-1.5 py-0.5 text-[10px]"
+                    style={{ color: 'var(--text-muted)' }}
+                    title={t('train.resetAccount')}
                   >
-                    {t('train.notional')} {fmtUsd(orderValidation.notional)}
-                  </span>
+                    <RotateCcw className="h-2.5 w-2.5" />
+                    <span>{t('train.resetAccount')}</span>
+                  </button>
                 </div>
-                <input
-                  id="train-margin-input"
-                  type="number"
-                  min={0}
-                  step="50"
-                  value={marginText}
-                  onChange={(e) => handleManualMarginChange(e.target.value)}
-                  className="w-full rounded-[4px] border px-2.5 py-1.5 font-mono text-[11px] tabular-nums transition-colors duration-150 focus-visible:border-[var(--accent-brand)]"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor:
-                      orderValidation.errorKey === 'train.err.badMargin'
-                        ? 'var(--candle-bear)'
-                        : 'var(--border-hairline)',
-                    color: 'var(--text-primary)',
-                  }}
-                />
-                {orderValidation.errorKey === 'train.err.badMargin' ? (
-                  <div className="text-[10px]" style={{ color: 'var(--pnl-neg)' }}>
-                    {t('train.err.badMargin')}
-                  </div>
-                ) : null}
-              </div>
-
-              {/* Leverage Presets (Default 5x) + Manual Fine-Tune */}
-              <div className="space-y-1 text-[10px]">
-                <div className="flex items-center justify-between gap-1.5">
-                  <span className="whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
-                    {t('train.leverage')}
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="editorial-figure text-[24px] leading-tight font-normal">
+                    {fmtUsd(equity)}
                   </span>
-                  <div className="flex items-center gap-1">
-                    {LEVERAGE_PRESETS.map((lv) => (
-                      <button
-                        key={lv}
-                        type="button"
-                        aria-pressed={leverage === lv}
-                        onClick={() => {
-                          setLeverage(lv);
-                          setTradeErr(null);
-                        }}
-                        className="rounded-[4px] border px-1.5 py-0.5 font-mono tabular-nums transition-colors duration-150"
-                        style={{
-                          backgroundColor:
-                            leverage === lv ? 'var(--accent-brand-soft)' : 'transparent',
-                          borderColor:
-                            leverage === lv ? 'var(--accent-brand)' : 'var(--border-hairline)',
-                          color:
-                            leverage === lv ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
-                        }}
-                      >
-                        {lv}x
-                      </button>
-                    ))}
-                    <input
-                      type="number"
-                      aria-label={t('train.leverage')}
-                      min={1}
-                      max={MAX_PAPER_LEVERAGE}
-                      step={1}
-                      value={leverage}
-                      onChange={(e) => handleManualLeverageChange(e.target.value)}
-                      className="w-11 rounded-[4px] border px-1 py-0.5 text-center font-mono text-[10px] tabular-nums transition-colors duration-150 focus-visible:border-[var(--accent-brand)]"
-                      style={{
-                        backgroundColor: 'var(--bg-surface)',
-                        borderColor: 'var(--border-hairline)',
-                        color: 'var(--text-primary)',
-                      }}
-                    />
-                  </div>
-                </div>
-                {orderValidation.exceedsRecommendedLev ? (
-                  <div className="text-right text-[10px]" style={{ color: 'var(--state-warn)' }}>
-                    {t('train.levWarn', { max: orderValidation.recommendedMaxLev })}
-                  </div>
-                ) : null}
-              </div>
-
-              {/* Per-Side Fee Rate & Estimated Round-Trip Cost */}
-              <div className="space-y-1 text-[10px]">
-                <div className="flex items-center justify-between gap-1.5">
-                  <span className="whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
-                    {t('train.feeRate')}
-                  </span>
-                  <div className="flex gap-1">
-                    {FEE_RATE_OPTIONS.map((rate) => (
-                      <button
-                        key={rate}
-                        type="button"
-                        aria-pressed={feeRatePct === rate}
-                        onClick={() => setFeeRatePct(rate)}
-                        className="rounded-[4px] border px-1.5 py-0.5 font-mono tabular-nums transition-colors duration-150"
-                        style={{
-                          backgroundColor:
-                            feeRatePct === rate ? 'var(--accent-brand-soft)' : 'transparent',
-                          borderColor:
-                            feeRatePct === rate ? 'var(--accent-brand)' : 'var(--border-hairline)',
-                          color:
-                            feeRatePct === rate ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
-                        }}
-                      >
-                        {rate}%
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div
-                  className="flex items-center justify-between font-mono tabular-nums"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  <span>{t('train.estFee')}</span>
-                  <span style={{ color: 'var(--pnl-neg)' }}>
-                    {fmtUsd(-(orderValidation.notional * (feeRatePct / 100) * 2), true)}
-                  </span>
-                </div>
-              </div>
-
-              {/* Optional SL & TP (Opt-in chart pick) */}
-              <div
-                className="grid grid-cols-2 gap-2 border-t pt-3"
-                style={{ borderColor: 'var(--border-hairline)' }}
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[10px]">
-                    <span style={{ color: 'var(--pnl-neg)' }}>{t('train.stopLoss')}</span>
-                    <button
-                      type="button"
-                      aria-pressed={isSlPickActive}
-                      onClick={() => togglePickMode('sl')}
-                      className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
-                      style={{
-                        backgroundColor:
-                          isSlPickActive ? 'var(--candle-bear-soft)' : 'transparent',
-                        color: isSlPickActive ? 'var(--pnl-neg)' : 'var(--text-muted)',
-                      }}
-                    >
-                      <Crosshair className="h-2.5 w-2.5" />
-                      <span>{t('train.pickOnChart')}</span>
-                    </button>
-                  </div>
-                  <input
-                    type="text"
-                    aria-label={t('train.stopLoss')}
-                    value={slInput}
-                    onChange={(e) => setSlInput(e.target.value)}
-                    placeholder={isSlPickActive ? t('train.pickingPrice') : '--'}
-                    className="w-full rounded-[4px] border px-2 py-1 font-mono text-[11px] tabular-nums"
+                  <span
+                    className="font-mono text-[11px] font-medium tabular-nums whitespace-nowrap"
                     style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor:
-                        isSlPickActive ? 'var(--candle-bear)' : 'var(--border-hairline)',
-                      color: 'var(--text-primary)',
+                      color:
+                        totalPnl > 0
+                          ? 'var(--pnl-pos)'
+                          : totalPnl < 0
+                            ? 'var(--pnl-neg)'
+                            : 'var(--text-secondary)',
                     }}
-                  />
-                  {slTpDistance.slDistPct != null ? (
-                    <div
-                      className="flex flex-wrap items-center gap-x-1 font-mono text-[10px] tabular-nums"
-                      style={{ color: slTpDistance.slIsWide ? 'var(--state-warn)' : 'var(--text-muted)' }}
-                    >
-                      <span>{t('train.distFromMark', { pct: fmtPctPoints(slTpDistance.slDistPct) })}</span>
-                      {slTpDistance.slEstPnlUsd != null ? (
-                        <span>· {t('train.slEstLoss', { pnl: fmtUsd(slTpDistance.slEstPnlUsd, true) })}</span>
-                      ) : null}
-                      {slTpDistance.slIsWide ? (
-                        <span className="font-sans font-medium">{t('train.slWideHint')}</span>
-                      ) : null}
-                    </div>
-                  ) : null}
+                  >
+                    {fmtUsd(totalPnl, true)} ({fmtPctPoints(totalRoePct, 1)})
+                  </span>
                 </div>
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between text-[10px]">
-                    <span style={{ color: 'var(--pnl-pos)' }}>{t('train.takeProfit')}</span>
-                    <button
-                      type="button"
-                      aria-pressed={isTpPickActive}
-                      onClick={() => togglePickMode('tp')}
-                      className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
-                      style={{
-                        backgroundColor:
-                          isTpPickActive ? 'var(--candle-bull-soft)' : 'transparent',
-                        color: isTpPickActive ? 'var(--pnl-pos)' : 'var(--text-muted)',
-                      }}
-                    >
-                      <Crosshair className="h-2.5 w-2.5" />
-                      <span>{t('train.pickOnChart')}</span>
-                    </button>
-                  </div>
-                  <input
-                    type="text"
-                    aria-label={t('train.takeProfit')}
-                    value={tpInput}
-                    onChange={(e) => setTpInput(e.target.value)}
-                    placeholder={isTpPickActive ? t('train.pickingPrice') : '--'}
-                    className="w-full rounded-[4px] border px-2 py-1 font-mono text-[11px] tabular-nums"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor:
-                        isTpPickActive ? 'var(--candle-bull)' : 'var(--border-hairline)',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                  {slTpDistance.tpDistPct != null ? (
-                    <div
-                      className="flex flex-wrap items-center gap-x-1 font-mono text-[10px] tabular-nums"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      <span>{t('train.distFromMark', { pct: fmtPctPoints(slTpDistance.tpDistPct) })}</span>
-                      {slTpDistance.tpRMultiple != null ? (
-                        <span style={{ color: 'var(--pnl-pos)' }}>
-                          · {t('train.tpRMultiple', { r: slTpDistance.tpRMultiple.toFixed(2) })}
-                        </span>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-              </div>
 
-              {slBeyondLiqWarn ? (
+                {/* 3-Tranche Sizing Summary (unboxed hairline ledger) */}
                 <div
-                  className="rounded-[4px] border px-2 py-1 text-[10px]"
-                  style={{
-                    backgroundColor: 'var(--state-warn-soft)',
-                    borderColor: 'var(--state-warn)',
-                    color: 'var(--state-warn)',
-                  }}
+                  className="space-y-2 border-t pt-2.5"
+                  style={{ borderColor: 'var(--border-hairline)' }}
                 >
-                  {t('train.slBeyondLiq')}
-                </div>
-              ) : null}
+                  <div className="flex items-center justify-between gap-1 text-[10px]">
+                    <span
+                      className="shrink-0 whitespace-nowrap font-medium"
+                      style={{ color: 'var(--accent-brand-text)' }}
+                    >
+                      {t('train.trancheRuleTitle')}
+                    </span>
+                    <span
+                      className="shrink-0 whitespace-nowrap font-mono tabular-nums"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {t('train.trancheStatus', {
+                        used: formatTrancheCount(trancheUsage.usedTranches),
+                        rem: formatTrancheCount(trancheUsage.remainingTranches),
+                      })}
+                    </span>
+                  </div>
 
-              <div className="text-[10px] leading-snug" style={{ color: 'var(--text-muted)' }}>
-                {t('train.chartClickHint')}
+                  {/* 3-Slot Editorial Capsule Meter */}
+                  <div className="grid grid-cols-3 gap-1.5" aria-hidden="true">
+                    {Array.from({ length: DEFAULT_TOTAL_TRANCHES }, (_, idx) => {
+                      const slot = idx + 1;
+                      const usedFill = Math.max(0, Math.min(1, trancheUsage.usedTranches - idx));
+                      const isFullSlot = usedFill >= 0.99;
+                      const isPartialSlot = usedFill > 0 && !isFullSlot;
+                      const pendingSelected = !position && plannedTranches >= slot - 0.03;
+                      return (
+                        <div
+                          key={slot}
+                          className="relative flex h-5 items-center justify-center overflow-hidden rounded-full border font-mono text-[9.5px] font-medium whitespace-nowrap tabular-nums transition-[background-color,border-color,color] duration-150"
+                          style={{
+                            backgroundColor: isFullSlot
+                              ? 'var(--accent-brand)'
+                              : pendingSelected
+                                ? 'var(--accent-brand-soft)'
+                                : isPartialSlot
+                                  ? 'transparent'
+                                  : 'var(--bg-elevated)',
+                            borderColor:
+                              isFullSlot || isPartialSlot || pendingSelected
+                                ? 'var(--accent-brand)'
+                                : 'var(--border-hairline)',
+                            color: isFullSlot
+                              ? 'var(--bg-canvas)'
+                              : isPartialSlot || pendingSelected
+                                ? 'var(--accent-brand-text)'
+                                : 'var(--text-muted)',
+                          }}
+                        >
+                          {isPartialSlot ? (
+                            <div
+                              className="absolute bottom-0 left-0 h-[3px] rounded-full transition-[width] duration-200"
+                              style={{
+                                width: `${Math.round(usedFill * 100)}%`,
+                                backgroundColor: 'var(--accent-brand)',
+                              }}
+                            />
+                          ) : null}
+                          <span className="relative z-[1] whitespace-nowrap">{slot}/3</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 pt-0.5 font-mono text-[10px] tabular-nums">
+                    <div>
+                      <div className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                        {t('train.totalCapital')}
+                      </div>
+                      <div className="mt-0.5 font-medium" style={{ color: 'var(--text-primary)' }}>
+                        {fmtUsd(tranchePlan.totalCapital)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                        {t('train.unitMargin')}
+                      </div>
+                      <div className="mt-0.5 font-medium" style={{ color: 'var(--text-primary)' }}>
+                        {fmtUsd(tranchePlan.unitMargin)}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                        {t('train.unitNotional5x')}
+                      </div>
+                      <div
+                        className="mt-0.5 font-medium"
+                        style={{ color: 'var(--accent-brand-text)' }}
+                      >
+                        {fmtUsd(tranchePlan.unitNotional5x)}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-1 pt-0.5 font-mono text-[10px] tabular-nums">
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
+                    <span>
+                      {t('train.balance')}: {fmtUsd(trancheUsage.freeMargin)}
+                    </span>
+                    <span>
+                      {t('train.winRate')}:{' '}
+                      {winRatePct != null
+                        ? `${winRatePct.toFixed(0)}% (${winCount}/${trades.length})`
+                        : '--'}
+                    </span>
+                  </div>
+                  <div
+                    className="flex items-center justify-between"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    <span>{t('train.totalFees')}</span>
+                    <span
+                      style={{ color: totalFeesPaid > 0 ? 'var(--pnl-neg)' : 'var(--text-muted)' }}
+                    >
+                      {totalFeesPaid > 0 ? fmtUsd(-totalFeesPaid, true) : '$0.00'}
+                    </span>
+                  </div>
+                </div>
               </div>
 
-              {/* Long & Short Entry CTAs */}
-              <div className="grid grid-cols-2 gap-2 pt-0.5">
-                <button
-                  type="button"
-                  disabled={loading || markPrice <= 0 || !orderValidation.ok}
-                  onClick={() => openPaperPosition('long')}
-                  className="kairos-press flex items-center justify-center gap-1 rounded-[5px] border py-2 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
-                  style={{
-                    backgroundColor: 'var(--candle-bull-soft)',
-                    borderColor: 'var(--candle-bull)',
-                    color: 'var(--pnl-pos)',
-                  }}
-                >
-                  <TrendingUp className="h-3.5 w-3.5" />
-                  <span>{t('train.openLong')}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={loading || markPrice <= 0 || !orderValidation.ok}
-                  onClick={() => openPaperPosition('short')}
-                  className="kairos-press flex items-center justify-center gap-1 rounded-[5px] border py-2 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
+              {tradeErr ? (
+                <div
+                  className="rounded-[4px] border px-2.5 py-1.5 text-[10.5px]"
                   style={{
                     backgroundColor: 'var(--candle-bear-soft)',
                     borderColor: 'var(--candle-bear)',
                     color: 'var(--pnl-neg)',
                   }}
                 >
-                  <TrendingDown className="h-3.5 w-3.5" />
-                  <span>{t('train.openShort')}</span>
-                </button>
-              </div>
-            </div>
-          )}
-
-          </div>
-
-          {/* Right Column: Paginated Trade History Ledger */}
-          <div className="flex min-h-0 flex-col overflow-hidden">
-            <div
-              className="flex shrink-0 items-center justify-between border-b px-5 py-3 text-[11px]"
-              style={{ borderColor: 'var(--border-hairline)' }}
-            >
-              <span className="font-medium tracking-[0.02em]" style={{ color: 'var(--text-secondary)' }}>
-                {t('train.tradeLog')} ({trades.length})
-              </span>
-              {trades.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTrades([]);
-                    setFills([]);
-                    setTradeLogPage(1);
-                  }}
-                  className="kairos-btn rounded-[4px] border border-transparent px-1.5 py-0.5 text-[10px]"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  {t('train.clearLog')}
-                </button>
+                  {tradeErr}
+                </div>
               ) : null}
-            </div>
 
-            {trades.length === 0 ? (
+              {/* Current Mark Price */}
               <div
-                className="flex flex-1 items-center justify-center px-6 py-10 text-center text-[11px] leading-relaxed"
-                style={{ color: 'var(--text-muted)' }}
+                className="flex items-baseline justify-between border-b pb-1.5 text-[11px]"
+                style={{ borderColor: 'var(--border-hairline)' }}
               >
-                {t('train.noTrades')}
+                <span
+                  className="font-medium tracking-[0.02em]"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {t('train.markPrice')}
+                </span>
+                <span
+                  className="font-mono text-[13px] font-medium tabular-nums"
+                  style={{ color: 'var(--accent-info)' }}
+                >
+                  {markPrice > 0 ? fmtPrice(markPrice) : '--'}
+                </span>
               </div>
-            ) : (
-              (() => {
-                const pageSize = 7;
-                const totalPages = Math.max(1, Math.ceil(trades.length / pageSize));
-                const safePage = Math.min(Math.max(1, tradeLogPage), totalPages);
-                const visibleTrades = trades.slice((safePage - 1) * pageSize, safePage * pageSize);
-                return (
-                  <>
-                    <div className="min-h-0 flex-1 overflow-hidden">
-                      {visibleTrades.map((tr) => {
-                        const trUnits =
-                          tr.tranches && tr.tranches > 0
-                            ? tr.tranches
-                            : calcEquivalentTranches(INITIAL_BALANCE_USD, tr.margin);
-                        return (
-                          <div
-                            key={tr.id}
-                            role={onDrillDownReview ? 'button' : undefined}
-                            tabIndex={onDrillDownReview ? 0 : undefined}
-                            onClick={
-                              onDrillDownReview
-                                ? () => {
-                                    setBlotterOpen(false);
-                                    onDrillDownReview(tr.symbol, tr.exitTime);
-                                  }
-                                : undefined
-                            }
-                            onKeyDown={
-                              onDrillDownReview
-                                ? (e) => {
-                                    if (e.key === 'Enter' || e.key === ' ') {
-                                      e.preventDefault();
-                                      setBlotterOpen(false);
-                                      onDrillDownReview(tr.symbol, tr.exitTime);
-                                    }
-                                  }
-                                : undefined
-                            }
-                            className={`kairos-list-item border-b px-5 py-2.5 font-mono text-[10.5px] tabular-nums last:border-b-0 ${
-                              onDrillDownReview ? 'cursor-pointer transition-colors hover:bg-[var(--bg-hover)]' : ''
-                            }`}
-                            style={{ borderColor: 'var(--border-hairline)' }}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="inline-flex items-center gap-1.5">
-                                <strong
-                                  style={{
-                                    color: tr.side === 'long' ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
-                                  }}
-                                >
-                                  {tr.side === 'long' ? 'L' : 'S'} {tr.leverage}x
-                                </strong>
-                                {trUnits != null ? (
-                                  <span style={{ color: 'var(--accent-brand-text)' }}>
-                                    {t('train.trancheBadge', { count: formatTrancheCount(trUnits) })}
-                                  </span>
-                                ) : null}
-                                <span style={{ color: 'var(--text-secondary)' }}>
-                                  {stripQuoteSuffix(tr.symbol)}
-                                </span>
+
+              {/* Open Position Blotter OR Flat 3-Tranche Ticket */}
+              {position ? (
+                <div
+                  className="space-y-3 border-b pb-4"
+                  style={{ borderColor: 'var(--border-hairline)' }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="inline-flex items-center gap-1.5 rounded-[4px] px-2 py-0.5 font-mono text-[10.5px] font-semibold whitespace-nowrap tabular-nums"
+                      style={{
+                        backgroundColor:
+                          position.side === 'long'
+                            ? 'var(--candle-bull-soft)'
+                            : 'var(--candle-bear-soft)',
+                        color: position.side === 'long' ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                      }}
+                    >
+                      <span>
+                        {position.side === 'long' ? t('train.dirLong') : t('train.dirShort')}{' '}
+                        {position.leverage}x
+                      </span>
+                      <span className="font-medium opacity-80">
+                        {t('train.trancheBadge', { count: formatTrancheCount(position.tranches) })}
+                      </span>
+                    </span>
+                    <span
+                      className="font-mono text-[10.5px] tabular-nums"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {fmtUsd(position.margin * position.leverage)}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 font-mono text-[10.5px] tabular-nums">
+                    <div>
+                      <div className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                        {t('train.entryPrice')}
+                      </div>
+                      <div className="mt-0.5 font-medium" style={{ color: 'var(--text-primary)' }}>
+                        {fmtPrice(position.entryPrice)}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                        {t('train.unrealizedPnl')}
+                      </div>
+                      <div
+                        className="mt-0.5 font-semibold"
+                        style={{
+                          color:
+                            activeUnrealized.netPnl > 0
+                              ? 'var(--pnl-pos)'
+                              : activeUnrealized.netPnl < 0
+                                ? 'var(--pnl-neg)'
+                                : 'var(--text-primary)',
+                        }}
+                      >
+                        {fmtUsd(activeUnrealized.netPnl, true)} (
+                        {fmtPctPoints(activeUnrealized.roePct, 1)})
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                        {t('train.usedMargin')}
+                      </div>
+                      <div className="mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                        {fmtUsd(position.margin)}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                        {t('train.liqEst')}
+                      </div>
+                      <div className="mt-0.5" style={{ color: 'var(--state-warn)' }}>
+                        {fmtPrice(activePosLiqPrice)}
+                      </div>
+                    </div>
+                  </div>
+                  <div
+                    className="flex items-center justify-between font-mono text-[10px] tabular-nums"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    <span>
+                      {t('train.feePaid')} (
+                      {(position.feeRate * 100).toFixed(3).replace(/0+$/, '').replace(/\.$/, '')}%)
+                    </span>
+                    <span style={{ color: 'var(--pnl-neg)' }}>
+                      {fmtUsd(-activeUnrealized.feeUsd, true)}
+                    </span>
+                  </div>
+
+                  {/* Same-Direction Scale-In Controls */}
+                  <div
+                    className="space-y-2 border-t pt-3"
+                    style={{ borderColor: 'var(--border-hairline)' }}
+                  >
+                    <div className="flex items-center justify-between gap-1 text-[10px]">
+                      <span
+                        className="shrink-0 whitespace-nowrap font-medium"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {t('train.addOnTitle')}
+                      </span>
+                      <span
+                        className="shrink-0 whitespace-nowrap font-mono tabular-nums"
+                        style={{
+                          color: isPositionFull ? 'var(--text-muted)' : 'var(--accent-brand-text)',
+                        }}
+                      >
+                        {isPositionFull
+                          ? t('train.addOnFull')
+                          : t('train.addOnRemain', {
+                              rem: formatTrancheCount(trancheUsage.remainingTranches),
+                              free: fmtUsd(trancheUsage.freeMargin),
+                            })}
+                      </span>
+                    </div>
+
+                    {isPositionFull ? (
+                      <div className="space-y-1">
+                        <button
+                          type="button"
+                          disabled
+                          className="w-full rounded-[5px] border py-1.5 font-mono text-[10px] font-medium disabled:cursor-not-allowed disabled:opacity-45"
+                          style={{
+                            backgroundColor: 'transparent',
+                            borderColor: 'var(--border-hairline)',
+                            color: 'var(--text-muted)',
+                          }}
+                        >
+                          {t('train.addOnOne')}
+                        </button>
+                        <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                          {trancheUsage.freeMargin <= 0.005 &&
+                          position.tranches < DEFAULT_TOTAL_TRANCHES - 0.005
+                            ? t('train.addOnBlockedBalance')
+                            : t('train.addOnBlockedFull')}
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        <div
+                          className={`grid gap-1.5 ${
+                            trancheUsage.remainingTranches >= 1.97 ? 'grid-cols-2' : 'grid-cols-1'
+                          }`}
+                        >
+                          {trancheUsage.remainingTranches >= 0.97 ? (
+                            <button
+                              type="button"
+                              disabled={loading || markPrice <= 0 || addOneMargin <= 0}
+                              onClick={() => addToPaperPosition(addOneMargin)}
+                              className="kairos-press flex flex-col items-center rounded-[5px] border px-2 py-2 font-mono tabular-nums disabled:cursor-not-allowed disabled:opacity-45"
+                              style={{
+                                backgroundColor:
+                                  position.side === 'long'
+                                    ? 'var(--candle-bull-soft)'
+                                    : 'var(--candle-bear-soft)',
+                                borderColor:
+                                  position.side === 'long'
+                                    ? 'var(--candle-bull)'
+                                    : 'var(--candle-bear)',
+                                color:
+                                  position.side === 'long' ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                              }}
+                            >
+                              <span className="text-[10px] font-semibold whitespace-nowrap">
+                                {trancheUsage.remainingTranches < 1.97
+                                  ? t('train.addOnOneFull')
+                                  : t('train.addOnOne')}
+                              </span>
+                              <span className="mt-0.5 text-[9.5px] opacity-85">
+                                +{fmtUsd(addOneMargin * position.leverage)}
+                              </span>
+                            </button>
+                          ) : null}
+
+                          {trancheUsage.remainingTranches >= 1.97 ||
+                          trancheUsage.remainingTranches < 0.97 ? (
+                            <button
+                              type="button"
+                              disabled={loading || markPrice <= 0 || addAllMargin <= 0}
+                              onClick={() => addToPaperPosition(addAllMargin)}
+                              className="kairos-press flex flex-col items-center rounded-[5px] border px-2 py-2 font-mono tabular-nums disabled:cursor-not-allowed disabled:opacity-45"
+                              style={{
+                                backgroundColor: 'transparent',
+                                borderColor: 'var(--border-hover)',
+                                color: 'var(--text-primary)',
+                              }}
+                            >
+                              <span className="text-[10px] font-semibold whitespace-nowrap">
+                                {t('train.addOnFillAll', {
+                                  rem: formatTrancheCount(trancheUsage.remainingTranches),
+                                })}
                               </span>
                               <span
-                                className="font-semibold whitespace-nowrap"
-                                style={{
-                                  color:
-                                    tr.netPnl > 0
-                                      ? 'var(--pnl-pos)'
-                                      : tr.netPnl < 0
-                                        ? 'var(--pnl-neg)'
-                                        : 'var(--text-secondary)',
-                                }}
+                                className="mt-0.5 text-[9.5px]"
+                                style={{ color: 'var(--text-muted)' }}
                               >
-                                {fmtUsd(tr.netPnl, true)} ({fmtPctPoints(tr.roePct, 1)})
+                                +{fmtUsd(addAllMargin * position.leverage)}
                               </span>
-                            </div>
-                            <div className="mt-0.5 flex items-center justify-between gap-2 text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                              <span className="whitespace-nowrap">
-                                {fmtPrice(tr.entryPrice)} → {fmtPrice(tr.exitPrice)}
-                              </span>
-                              <span className="inline-flex items-center gap-2 whitespace-nowrap">
-                                <span>
-                                  {t('train.feePaid')} {fmtUsd(-tr.feeUsd, true)}
-                                </span>
-                                <span>{t(`train.reason.${tr.reason}` as Parameters<typeof t>[0])}</span>
-                                {onDrillDownReview ? (
-                                  <span
-                                    className="inline-flex items-center gap-0.5 font-sans font-medium"
-                                    style={{ color: 'var(--accent-info)' }}
-                                  >
-                                    <span>{t('train.reviewTrade')}</span>
-                                    <ExternalLink className="h-2.5 w-2.5" />
-                                  </span>
-                                ) : null}
-                              </span>
-                            </div>
-                          </div>
+                            </button>
+                          ) : null}
+                        </div>
+
+                        {/* Manual Fine-Tune Scale-In Input */}
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            aria-label={t('train.addOnCustomPlaceholder')}
+                            min={0}
+                            step="50"
+                            value={addMarginText}
+                            onChange={(e) => {
+                              setAddMarginText(e.target.value);
+                              setTradeErr(null);
+                            }}
+                            placeholder={t('train.addOnCustomPlaceholder')}
+                            className="min-w-0 flex-1 rounded-[4px] border px-2 py-1 font-mono text-[10.5px] tabular-nums outline-none focus:border-[var(--accent-brand)]"
+                            style={{
+                              backgroundColor: 'var(--bg-surface)',
+                              borderColor:
+                                addMarginText.trim() !== '' && !customAddValid
+                                  ? 'var(--candle-bear)'
+                                  : 'var(--border-hairline)',
+                              color: 'var(--text-primary)',
+                            }}
+                          />
+                          <button
+                            type="button"
+                            disabled={loading || markPrice <= 0 || !customAddValid}
+                            onClick={() => addToPaperPosition(parsedCustomAddMargin)}
+                            className="kairos-press shrink-0 rounded-[4px] border px-2.5 py-1 text-[10px] font-medium whitespace-nowrap disabled:cursor-not-allowed disabled:opacity-45"
+                            style={{
+                              backgroundColor: 'var(--accent-brand-soft)',
+                              borderColor: 'var(--accent-brand)',
+                              color: 'var(--accent-brand-text)',
+                            }}
+                          >
+                            {t('train.addOnBtn')}
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  <div
+                    className="grid grid-cols-2 gap-2 border-t pt-3"
+                    style={{ borderColor: 'var(--border-hairline)' }}
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span style={{ color: 'var(--pnl-neg)' }}>{t('train.stopLoss')}</span>
+                        <button
+                          type="button"
+                          aria-pressed={isSlPickActive}
+                          onClick={() => togglePickMode('sl')}
+                          className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
+                          style={{
+                            backgroundColor: isSlPickActive
+                              ? 'var(--candle-bear-soft)'
+                              : 'transparent',
+                            color: isSlPickActive ? 'var(--pnl-neg)' : 'var(--text-muted)',
+                          }}
+                        >
+                          <Crosshair className="h-2.5 w-2.5" />
+                          <span>{t('train.pickOnChart')}</span>
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        value={slInput}
+                        onChange={(e) => updateOpenSl(e.target.value)}
+                        placeholder={isSlPickActive ? t('train.pickingPrice') : '--'}
+                        className="w-full rounded-[4px] border px-2 py-1 font-mono text-[11px] tabular-nums"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: isSlPickActive
+                            ? 'var(--candle-bear)'
+                            : 'var(--border-hairline)',
+                          color: 'var(--text-primary)',
+                        }}
+                      />
+                      {slTpDistance.slDistPct != null ? (
+                        <div
+                          className="flex flex-wrap items-center gap-x-1 font-mono text-[10px] tabular-nums"
+                          style={{
+                            color: slTpDistance.slIsWide
+                              ? 'var(--state-warn)'
+                              : 'var(--text-muted)',
+                          }}
+                          title={
+                            slTpDistance.slEntryDistPct != null
+                              ? t('train.distFromEntry', {
+                                  pct: fmtPctPoints(slTpDistance.slEntryDistPct),
+                                })
+                              : undefined
+                          }
+                        >
+                          <span>
+                            {t('train.distFromMark', { pct: fmtPctPoints(slTpDistance.slDistPct) })}
+                          </span>
+                          {slTpDistance.slEstPnlUsd != null ? (
+                            <span>
+                              ·{' '}
+                              {t('train.slEstLoss', {
+                                pnl: fmtUsd(slTpDistance.slEstPnlUsd, true),
+                              })}
+                            </span>
+                          ) : null}
+                          {slTpDistance.slIsWide ? (
+                            <span className="font-sans font-medium">{t('train.slWideHint')}</span>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span style={{ color: 'var(--pnl-pos)' }}>{t('train.takeProfit')}</span>
+                        <button
+                          type="button"
+                          aria-pressed={isTpPickActive}
+                          onClick={() => togglePickMode('tp')}
+                          className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
+                          style={{
+                            backgroundColor: isTpPickActive
+                              ? 'var(--candle-bull-soft)'
+                              : 'transparent',
+                            color: isTpPickActive ? 'var(--pnl-pos)' : 'var(--text-muted)',
+                          }}
+                        >
+                          <Crosshair className="h-2.5 w-2.5" />
+                          <span>{t('train.pickOnChart')}</span>
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        value={tpInput}
+                        onChange={(e) => updateOpenTp(e.target.value)}
+                        placeholder={isTpPickActive ? t('train.pickingPrice') : '--'}
+                        className="w-full rounded-[4px] border px-2 py-1 font-mono text-[11px] tabular-nums"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: isTpPickActive
+                            ? 'var(--candle-bull)'
+                            : 'var(--border-hairline)',
+                          color: 'var(--text-primary)',
+                        }}
+                      />
+                      {slTpDistance.tpDistPct != null ? (
+                        <div
+                          className="flex flex-wrap items-center gap-x-1 font-mono text-[10px] tabular-nums"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          <span>
+                            {t('train.distFromMark', { pct: fmtPctPoints(slTpDistance.tpDistPct) })}
+                          </span>
+                          {slTpDistance.tpRMultiple != null ? (
+                            <span style={{ color: 'var(--pnl-pos)' }}>
+                              · {t('train.tpRMultiple', { r: slTpDistance.tpRMultiple.toFixed(2) })}
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {slBeyondLiqWarn ? (
+                    <div
+                      className="rounded-[4px] border px-2 py-1 text-[10px]"
+                      style={{
+                        backgroundColor: 'var(--state-warn-soft)',
+                        borderColor: 'var(--state-warn)',
+                        color: 'var(--state-warn)',
+                      }}
+                    >
+                      {t('train.slBeyondLiq')}
+                    </div>
+                  ) : null}
+
+                  <div className="grid grid-cols-2 gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const barTime =
+                          visible5mBars[visible5mBars.length - 1]?.time ?? cursorTs - 300;
+                        settleActivePosition(markPrice, barTime, 'manual', position);
+                      }}
+                      className="kairos-press rounded-[5px] py-2 text-[11px] font-semibold"
+                      style={{
+                        backgroundColor: 'var(--accent-brand)',
+                        color: 'var(--bg-canvas)',
+                      }}
+                    >
+                      {t('train.closePos')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!canStep}
+                      onClick={() => {
+                        if (position.sl <= 0 && position.tp <= 0) {
+                          setTradeErr(t('train.needSlTp'));
+                          return;
+                        }
+                        void stepForward(0, true);
+                      }}
+                      className="kairos-press flex items-center justify-center gap-1 rounded-[5px] border py-2 text-[10.5px] font-medium"
+                      style={{
+                        backgroundColor: 'transparent',
+                        borderColor: 'var(--border-hairline)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <FastForward className="h-3 w-3" />
+                      <span>{t('train.fastForward')}</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  className="space-y-3 border-b pb-4"
+                  style={{ borderColor: 'var(--border-hairline)' }}
+                >
+                  {/* Fixed 1/2/3 Tranche Quick Sizing */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[10px]">
+                      <span
+                        className="whitespace-nowrap font-medium tracking-[0.02em]"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {t('train.quickSizeLabel')}
+                      </span>
+                      <span
+                        className="whitespace-nowrap font-mono font-medium tabular-nums"
+                        style={{ color: 'var(--accent-brand-text)' }}
+                      >
+                        {selectedTranches !== null
+                          ? `${t('train.tranchePreset', { count: selectedTranches })} ${leverage}x`
+                          : t('train.trancheCustom', {
+                              count: formatTrancheCount(plannedTranches),
+                            })}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {TRANCHE_PRESETS.map((units) => {
+                        const active = selectedTranches === units;
+                        const presetMargin = calcTrancheMargin(balance, units);
+                        const presetNotional = presetMargin * leverage;
+                        return (
+                          <button
+                            key={units}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => handleSelectTranche(units)}
+                            className="kairos-press flex flex-col items-center justify-center rounded-[5px] border px-1.5 py-2 text-center font-mono tabular-nums transition-[background-color,border-color,color,transform] duration-150"
+                            style={{
+                              backgroundColor: active ? 'var(--accent-brand-soft)' : 'transparent',
+                              borderColor: active
+                                ? 'var(--accent-brand)'
+                                : 'var(--border-hairline)',
+                              color: active ? 'var(--accent-brand-text)' : 'var(--text-primary)',
+                            }}
+                          >
+                            <span className="whitespace-nowrap text-[11px] font-semibold leading-tight">
+                              {t('train.tranchePreset', { count: units })}
+                            </span>
+                            <span
+                              className="mt-0.5 whitespace-nowrap text-[10px] leading-tight"
+                              style={{
+                                color: active ? 'var(--accent-brand-text)' : 'var(--text-muted)',
+                              }}
+                            >
+                              {fmtUsd(presetNotional)}
+                            </span>
+                          </button>
                         );
                       })}
                     </div>
-                    <PaginationBar
-                      page={safePage}
-                      pageSize={pageSize}
-                      totalItems={trades.length}
-                      onChangePage={setTradeLogPage}
+                  </div>
+
+                  {/* Manual Margin Fine-Tune + Live Notional */}
+                  <div
+                    className="space-y-1.5 border-t pt-3"
+                    style={{ borderColor: 'var(--border-hairline)' }}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[10px]">
+                      <label
+                        htmlFor="train-margin-input"
+                        className="whitespace-nowrap"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {t('train.manualFineTune')}
+                      </label>
+                      <span
+                        className="whitespace-nowrap font-mono tabular-nums"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {t('train.notional')} {fmtUsd(orderValidation.notional)}
+                      </span>
+                    </div>
+                    <input
+                      id="train-margin-input"
+                      type="number"
+                      min={0}
+                      step="50"
+                      value={marginText}
+                      onChange={(e) => handleManualMarginChange(e.target.value)}
+                      className="w-full rounded-[4px] border px-2.5 py-1.5 font-mono text-[11px] tabular-nums transition-colors duration-150 focus-visible:border-[var(--accent-brand)]"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor:
+                          orderValidation.errorKey === 'train.err.badMargin'
+                            ? 'var(--candle-bear)'
+                            : 'var(--border-hairline)',
+                        color: 'var(--text-primary)',
+                      }}
                     />
-                  </>
-                );
-              })()
-            )}
-          </div>
+                    {orderValidation.errorKey === 'train.err.badMargin' ? (
+                      <div className="text-[10px]" style={{ color: 'var(--pnl-neg)' }}>
+                        {t('train.err.badMargin')}
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {/* Leverage Presets (Default 5x) + Manual Fine-Tune */}
+                  <div className="space-y-1 text-[10px]">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span
+                        className="whitespace-nowrap"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {t('train.leverage')}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        {LEVERAGE_PRESETS.map((lv) => (
+                          <button
+                            key={lv}
+                            type="button"
+                            aria-pressed={leverage === lv}
+                            onClick={() => {
+                              setLeverage(lv);
+                              setTradeErr(null);
+                            }}
+                            className="rounded-[4px] border px-1.5 py-0.5 font-mono tabular-nums transition-colors duration-150"
+                            style={{
+                              backgroundColor:
+                                leverage === lv ? 'var(--accent-brand-soft)' : 'transparent',
+                              borderColor:
+                                leverage === lv ? 'var(--accent-brand)' : 'var(--border-hairline)',
+                              color:
+                                leverage === lv
+                                  ? 'var(--accent-brand-text)'
+                                  : 'var(--text-secondary)',
+                            }}
+                          >
+                            {lv}x
+                          </button>
+                        ))}
+                        <input
+                          type="number"
+                          aria-label={t('train.leverage')}
+                          min={1}
+                          max={MAX_PAPER_LEVERAGE}
+                          step={1}
+                          value={leverage}
+                          onChange={(e) => handleManualLeverageChange(e.target.value)}
+                          className="w-11 rounded-[4px] border px-1 py-0.5 text-center font-mono text-[10px] tabular-nums transition-colors duration-150 focus-visible:border-[var(--accent-brand)]"
+                          style={{
+                            backgroundColor: 'var(--bg-surface)',
+                            borderColor: 'var(--border-hairline)',
+                            color: 'var(--text-primary)',
+                          }}
+                        />
+                      </div>
+                    </div>
+                    {orderValidation.exceedsRecommendedLev ? (
+                      <div
+                        className="text-right text-[10px]"
+                        style={{ color: 'var(--state-warn)' }}
+                      >
+                        {t('train.levWarn', { max: orderValidation.recommendedMaxLev })}
+                      </div>
+                    ) : null}
+                  </div>
+
+                  {/* Per-Side Fee Rate & Estimated Round-Trip Cost */}
+                  <div className="space-y-1 text-[10px]">
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span
+                        className="whitespace-nowrap"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {t('train.feeRate')}
+                      </span>
+                      <div className="flex gap-1">
+                        {FEE_RATE_OPTIONS.map((rate) => (
+                          <button
+                            key={rate}
+                            type="button"
+                            aria-pressed={feeRatePct === rate}
+                            onClick={() => setFeeRatePct(rate)}
+                            className="rounded-[4px] border px-1.5 py-0.5 font-mono tabular-nums transition-colors duration-150"
+                            style={{
+                              backgroundColor:
+                                feeRatePct === rate ? 'var(--accent-brand-soft)' : 'transparent',
+                              borderColor:
+                                feeRatePct === rate
+                                  ? 'var(--accent-brand)'
+                                  : 'var(--border-hairline)',
+                              color:
+                                feeRatePct === rate
+                                  ? 'var(--accent-brand-text)'
+                                  : 'var(--text-secondary)',
+                            }}
+                          >
+                            {rate}%
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div
+                      className="flex items-center justify-between font-mono tabular-nums"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      <span>{t('train.estFee')}</span>
+                      <span style={{ color: 'var(--pnl-neg)' }}>
+                        {fmtUsd(-(orderValidation.notional * (feeRatePct / 100) * 2), true)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Optional SL & TP (Opt-in chart pick) */}
+                  <div
+                    className="grid grid-cols-2 gap-2 border-t pt-3"
+                    style={{ borderColor: 'var(--border-hairline)' }}
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span style={{ color: 'var(--pnl-neg)' }}>{t('train.stopLoss')}</span>
+                        <button
+                          type="button"
+                          aria-pressed={isSlPickActive}
+                          onClick={() => togglePickMode('sl')}
+                          className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
+                          style={{
+                            backgroundColor: isSlPickActive
+                              ? 'var(--candle-bear-soft)'
+                              : 'transparent',
+                            color: isSlPickActive ? 'var(--pnl-neg)' : 'var(--text-muted)',
+                          }}
+                        >
+                          <Crosshair className="h-2.5 w-2.5" />
+                          <span>{t('train.pickOnChart')}</span>
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        aria-label={t('train.stopLoss')}
+                        value={slInput}
+                        onChange={(e) => setSlInput(e.target.value)}
+                        placeholder={isSlPickActive ? t('train.pickingPrice') : '--'}
+                        className="w-full rounded-[4px] border px-2 py-1 font-mono text-[11px] tabular-nums"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: isSlPickActive
+                            ? 'var(--candle-bear)'
+                            : 'var(--border-hairline)',
+                          color: 'var(--text-primary)',
+                        }}
+                      />
+                      {slTpDistance.slDistPct != null ? (
+                        <div
+                          className="flex flex-wrap items-center gap-x-1 font-mono text-[10px] tabular-nums"
+                          style={{
+                            color: slTpDistance.slIsWide
+                              ? 'var(--state-warn)'
+                              : 'var(--text-muted)',
+                          }}
+                        >
+                          <span>
+                            {t('train.distFromMark', { pct: fmtPctPoints(slTpDistance.slDistPct) })}
+                          </span>
+                          {slTpDistance.slEstPnlUsd != null ? (
+                            <span>
+                              ·{' '}
+                              {t('train.slEstLoss', {
+                                pnl: fmtUsd(slTpDistance.slEstPnlUsd, true),
+                              })}
+                            </span>
+                          ) : null}
+                          {slTpDistance.slIsWide ? (
+                            <span className="font-sans font-medium">{t('train.slWideHint')}</span>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span style={{ color: 'var(--pnl-pos)' }}>{t('train.takeProfit')}</span>
+                        <button
+                          type="button"
+                          aria-pressed={isTpPickActive}
+                          onClick={() => togglePickMode('tp')}
+                          className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
+                          style={{
+                            backgroundColor: isTpPickActive
+                              ? 'var(--candle-bull-soft)'
+                              : 'transparent',
+                            color: isTpPickActive ? 'var(--pnl-pos)' : 'var(--text-muted)',
+                          }}
+                        >
+                          <Crosshair className="h-2.5 w-2.5" />
+                          <span>{t('train.pickOnChart')}</span>
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        aria-label={t('train.takeProfit')}
+                        value={tpInput}
+                        onChange={(e) => setTpInput(e.target.value)}
+                        placeholder={isTpPickActive ? t('train.pickingPrice') : '--'}
+                        className="w-full rounded-[4px] border px-2 py-1 font-mono text-[11px] tabular-nums"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: isTpPickActive
+                            ? 'var(--candle-bull)'
+                            : 'var(--border-hairline)',
+                          color: 'var(--text-primary)',
+                        }}
+                      />
+                      {slTpDistance.tpDistPct != null ? (
+                        <div
+                          className="flex flex-wrap items-center gap-x-1 font-mono text-[10px] tabular-nums"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          <span>
+                            {t('train.distFromMark', { pct: fmtPctPoints(slTpDistance.tpDistPct) })}
+                          </span>
+                          {slTpDistance.tpRMultiple != null ? (
+                            <span style={{ color: 'var(--pnl-pos)' }}>
+                              · {t('train.tpRMultiple', { r: slTpDistance.tpRMultiple.toFixed(2) })}
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  {slBeyondLiqWarn ? (
+                    <div
+                      className="rounded-[4px] border px-2 py-1 text-[10px]"
+                      style={{
+                        backgroundColor: 'var(--state-warn-soft)',
+                        borderColor: 'var(--state-warn)',
+                        color: 'var(--state-warn)',
+                      }}
+                    >
+                      {t('train.slBeyondLiq')}
+                    </div>
+                  ) : null}
+
+                  <div className="text-[10px] leading-snug" style={{ color: 'var(--text-muted)' }}>
+                    {t('train.chartClickHint')}
+                  </div>
+
+                  {/* Long & Short Entry CTAs */}
+                  <div className="grid grid-cols-2 gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      disabled={loading || markPrice <= 0 || !orderValidation.ok}
+                      onClick={() => openPaperPosition('long')}
+                      className="kairos-press flex items-center justify-center gap-1 rounded-[5px] border py-2 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
+                      style={{
+                        backgroundColor: 'var(--candle-bull-soft)',
+                        borderColor: 'var(--candle-bull)',
+                        color: 'var(--pnl-pos)',
+                      }}
+                    >
+                      <TrendingUp className="h-3.5 w-3.5" />
+                      <span>{t('train.openLong')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={loading || markPrice <= 0 || !orderValidation.ok}
+                      onClick={() => openPaperPosition('short')}
+                      className="kairos-press flex items-center justify-center gap-1 rounded-[5px] border py-2 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
+                      style={{
+                        backgroundColor: 'var(--candle-bear-soft)',
+                        borderColor: 'var(--candle-bear)',
+                        color: 'var(--pnl-neg)',
+                      }}
+                    >
+                      <TrendingDown className="h-3.5 w-3.5" />
+                      <span>{t('train.openShort')}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Right Column: Paginated Trade History Ledger */}
+            <div className="flex min-h-0 flex-col overflow-hidden">
+              <div
+                className="flex shrink-0 items-center justify-between border-b px-5 py-3 text-[11px]"
+                style={{ borderColor: 'var(--border-hairline)' }}
+              >
+                <span
+                  className="font-medium tracking-[0.02em]"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  {t('train.tradeLog')} ({trades.length})
+                </span>
+                {trades.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTrades([]);
+                      setFills([]);
+                      setTradeLogPage(1);
+                    }}
+                    className="kairos-btn rounded-[4px] border border-transparent px-1.5 py-0.5 text-[10px]"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    {t('train.clearLog')}
+                  </button>
+                ) : null}
+              </div>
+
+              {trades.length === 0 ? (
+                <div
+                  className="flex flex-1 items-center justify-center px-6 py-10 text-center text-[11px] leading-relaxed"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  {t('train.noTrades')}
+                </div>
+              ) : (
+                (() => {
+                  const pageSize = 7;
+                  const totalPages = Math.max(1, Math.ceil(trades.length / pageSize));
+                  const safePage = Math.min(Math.max(1, tradeLogPage), totalPages);
+                  const visibleTrades = trades.slice(
+                    (safePage - 1) * pageSize,
+                    safePage * pageSize,
+                  );
+                  return (
+                    <>
+                      <div className="min-h-0 flex-1 overflow-hidden">
+                        {visibleTrades.map((tr) => {
+                          const trUnits =
+                            tr.tranches && tr.tranches > 0
+                              ? tr.tranches
+                              : calcEquivalentTranches(INITIAL_BALANCE_USD, tr.margin);
+                          return (
+                            <div
+                              key={tr.id}
+                              role={onDrillDownReview ? 'button' : undefined}
+                              tabIndex={onDrillDownReview ? 0 : undefined}
+                              onClick={
+                                onDrillDownReview
+                                  ? () => {
+                                      setBlotterOpen(false);
+                                      onDrillDownReview(tr.symbol, tr.exitTime);
+                                    }
+                                  : undefined
+                              }
+                              onKeyDown={
+                                onDrillDownReview
+                                  ? (e) => {
+                                      if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        setBlotterOpen(false);
+                                        onDrillDownReview(tr.symbol, tr.exitTime);
+                                      }
+                                    }
+                                  : undefined
+                              }
+                              className={`kairos-list-item border-b px-5 py-2.5 font-mono text-[10.5px] tabular-nums last:border-b-0 ${
+                                onDrillDownReview
+                                  ? 'cursor-pointer transition-colors hover:bg-[var(--bg-hover)]'
+                                  : ''
+                              }`}
+                              style={{ borderColor: 'var(--border-hairline)' }}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1.5">
+                                  <strong
+                                    style={{
+                                      color:
+                                        tr.side === 'long' ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                                    }}
+                                  >
+                                    {tr.side === 'long' ? 'L' : 'S'} {tr.leverage}x
+                                  </strong>
+                                  {trUnits != null ? (
+                                    <span style={{ color: 'var(--accent-brand-text)' }}>
+                                      {t('train.trancheBadge', {
+                                        count: formatTrancheCount(trUnits),
+                                      })}
+                                    </span>
+                                  ) : null}
+                                  <span style={{ color: 'var(--text-secondary)' }}>
+                                    {stripQuoteSuffix(tr.symbol)}
+                                  </span>
+                                </span>
+                                <span
+                                  className="font-semibold whitespace-nowrap"
+                                  style={{
+                                    color:
+                                      tr.netPnl > 0
+                                        ? 'var(--pnl-pos)'
+                                        : tr.netPnl < 0
+                                          ? 'var(--pnl-neg)'
+                                          : 'var(--text-secondary)',
+                                  }}
+                                >
+                                  {fmtUsd(tr.netPnl, true)} ({fmtPctPoints(tr.roePct, 1)})
+                                </span>
+                              </div>
+                              <div
+                                className="mt-0.5 flex items-center justify-between gap-2 text-[10px]"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                <span className="whitespace-nowrap">
+                                  {fmtPrice(tr.entryPrice)} → {fmtPrice(tr.exitPrice)}
+                                </span>
+                                <span className="inline-flex items-center gap-2 whitespace-nowrap">
+                                  <span>
+                                    {t('train.feePaid')} {fmtUsd(-tr.feeUsd, true)}
+                                  </span>
+                                  <span>
+                                    {t(`train.reason.${tr.reason}` as Parameters<typeof t>[0])}
+                                  </span>
+                                  {onDrillDownReview ? (
+                                    <span
+                                      className="inline-flex items-center gap-0.5 font-sans font-medium"
+                                      style={{ color: 'var(--accent-info)' }}
+                                    >
+                                      <span>{t('train.reviewTrade')}</span>
+                                      <ExternalLink className="h-2.5 w-2.5" />
+                                    </span>
+                                  ) : null}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                      <PaginationBar
+                        page={safePage}
+                        pageSize={pageSize}
+                        totalItems={trades.length}
+                        onChangePage={setTradeLogPage}
+                      />
+                    </>
+                  );
+                })()
+              )}
+            </div>
           </ModalShell>
         ) : null}
       </div>
@@ -4170,7 +4393,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             <span>{playing ? t('train.pause') : t('train.play')}</span>
           </button>
 
-          <span aria-hidden="true" className="mx-1 h-3.5 w-[1px]" style={{ backgroundColor: 'var(--border-hairline)' }} />
+          <span
+            aria-hidden="true"
+            className="mx-1 h-3.5 w-[1px]"
+            style={{ backgroundColor: 'var(--border-hairline)' }}
+          />
 
           <button
             type="button"
@@ -4207,7 +4434,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             <span>{t('train.stepBack1')}</span>
           </button>
 
-          <span aria-hidden="true" className="mx-0.5 h-3.5 w-[1px]" style={{ backgroundColor: 'var(--border-hairline)' }} />
+          <span
+            aria-hidden="true"
+            className="mx-0.5 h-3.5 w-[1px]"
+            style={{ backgroundColor: 'var(--border-hairline)' }}
+          />
 
           <button
             type="button"
@@ -4244,7 +4475,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             {t('train.step12')}
           </button>
 
-          <span aria-hidden="true" className="mx-1 h-3.5 w-[1px]" style={{ backgroundColor: 'var(--border-hairline)' }} />
+          <span
+            aria-hidden="true"
+            className="mx-1 h-3.5 w-[1px]"
+            style={{ backgroundColor: 'var(--border-hairline)' }}
+          />
 
           <select
             aria-label={t('chart.stepSizeAria')}
@@ -4254,7 +4489,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             style={{ color: 'var(--text-secondary)' }}
           >
             {STEP_BAR_OPTIONS.map((n) => (
-              <option key={n} value={n} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>
+              <option
+                key={n}
+                value={n}
+                style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
+              >
                 {t('chart.stepBarsOption', { count: n })}
               </option>
             ))}
@@ -4267,9 +4506,24 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             className="cursor-pointer rounded-[5px] bg-transparent px-1.5 py-0.5 font-mono text-[11px] tabular-nums outline-none transition-colors hover:bg-[var(--bg-hover)]"
             style={{ color: 'var(--text-secondary)' }}
           >
-            <option value={1} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>1x</option>
-            <option value={2} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>2x</option>
-            <option value={5} style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}>5x</option>
+            <option
+              value={1}
+              style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
+            >
+              1x
+            </option>
+            <option
+              value={2}
+              style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
+            >
+              2x
+            </option>
+            <option
+              value={5}
+              style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
+            >
+              5x
+            </option>
           </select>
         </div>
 

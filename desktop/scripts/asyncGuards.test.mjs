@@ -2,9 +2,15 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createCoalescedRunner, createLatestRequestGuard } from '../src/utils/asyncGuards.ts';
 
+/**
+ * @template [T=void]
+ * @returns {{ promise: Promise<T>; resolve: (value: T | PromiseLike<T>) => void; reject: (reason?: unknown) => void }}
+ */
 function deferred() {
-  let resolve;
-  let reject;
+  /** @type {(value: T | PromiseLike<T>) => void} */
+  let resolve = () => {};
+  /** @type {(reason?: unknown) => void} */
+  let reject = () => {};
   const promise = new Promise((res, rej) => {
     resolve = res;
     reject = rej;
@@ -17,12 +23,15 @@ test('createCoalescedRunner runs a follow-up fetch when triggered during an in-f
   const gates = [deferred(), deferred()];
   const applied = [];
 
-  const runner = createCoalescedRunner(async (label) => {
-    const idx = calls.length;
-    calls.push(idx);
-    await gates[idx].promise;
-    applied.push(`${idx}:${label}`);
-  });
+  const runner = createCoalescedRunner(
+    /** @param {string} label */
+    async (label) => {
+      const idx = calls.length;
+      calls.push(idx);
+      await gates[idx].promise;
+      applied.push(`${idx}:${label}`);
+    },
+  );
 
   // First bootstrap starts (pre-sync snapshot).
   const first = runner.run('pre-sync');
@@ -46,10 +55,13 @@ test('createCoalescedRunner runs a follow-up fetch when triggered during an in-f
 
 test('createCoalescedRunner executes subsequent sequential runs after prior run settles', async () => {
   const seen = [];
-  const runner = createCoalescedRunner(async (label) => {
-    await Promise.resolve();
-    seen.push(label);
-  });
+  const runner = createCoalescedRunner(
+    /** @param {string} label */
+    async (label) => {
+      await Promise.resolve();
+      seen.push(label);
+    },
+  );
 
   await runner.run('initial');
   await runner.run('after-sync');
@@ -60,12 +72,15 @@ test('createCoalescedRunner executes subsequent sequential runs after prior run 
 
 test('createCoalescedRunner recovers cleanly after a failing run', async () => {
   let attempts = 0;
-  const runner = createCoalescedRunner(async (label) => {
-    attempts += 1;
-    if (attempts === 1) {
-      throw new Error(`boom:${label}`);
-    }
-  });
+  const runner = createCoalescedRunner(
+    /** @param {string} label */
+    async (label) => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw new Error(`boom:${label}`);
+      }
+    },
+  );
 
   await assert.rejects(() => runner.run('fail'), /boom:fail/);
   await runner.run('recover');
@@ -74,7 +89,9 @@ test('createCoalescedRunner recovers cleanly after a failing run', async () => {
 
 test('createLatestRequestGuard prevents stale out-of-order response from overwriting newer stats', async () => {
   const guard = createLatestRequestGuard();
+  /** @type {ReturnType<typeof deferred<{ version: number }>>} */
   const req1 = deferred();
+  /** @type {ReturnType<typeof deferred<{ version: number }>>} */
   const req2 = deferred();
 
   let committed = null;
