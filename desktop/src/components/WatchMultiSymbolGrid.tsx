@@ -13,6 +13,7 @@ import {
 import { normalizeSymbolKey, sameSymbol } from '../utils/doctrine';
 import type { SymbolLeaderBadge } from './WatchSymbolTabs';
 import { TIMEFRAME_SECONDS } from '../utils/format';
+import { shortTicker } from '../utils/symbols';
 
 export interface WatchMultiSymbolGridProps {
   client: DeskClient;
@@ -36,10 +37,6 @@ const EMPTY_SLOT: SlotState = { bars: [], loading: true, error: null };
 const EMPTY_ANOMALIES: never[] = [];
 const EMPTY_NOTICES: never[] = [];
 const EMPTY_DRAWINGS: never[] = [];
-
-function shortTicker(sym: string): string {
-  return sym.replace(/\/USDT(:USDT)?$/i, '').replace(/:USDT$/i, '');
-}
 
 function upsertBar(bars: Bar[], incoming: Bar, tfSec: number): Bar[] {
   if (!incoming || !Number.isFinite(incoming.time) || incoming.close <= 0) return bars;

@@ -13,6 +13,7 @@ import (
 	"github.com/ArchdevilForge/kairos/internal/exchange"
 	"github.com/ArchdevilForge/kairos/internal/storage"
 	"github.com/ArchdevilForge/kairos/internal/types"
+	"github.com/ArchdevilForge/kairos/internal/utils"
 )
 
 func (s *Server) handleMarketBars(w http.ResponseWriter, r *http.Request) {
@@ -55,7 +56,7 @@ func (s *Server) handleMarketBars(w http.ResponseWriter, r *http.Request) {
 	}
 	sym = resolvedSym
 
-	tfSec := tfDurationSec(tf)
+	tfSec := utils.TimeframeDurationSec(tf)
 	if cursorTS > 0 && cursorTS < tfSec {
 		writeJSON(w, http.StatusOK, MarketBarsResponse{
 			Symbol:   sym,
@@ -231,7 +232,7 @@ func (s *Server) handleReplayState(w http.ResponseWriter, r *http.Request) {
 	// Determine earliest 1m boundary needed to synthesize in-progress bars (or fallback closed bars).
 	var maxTFSec int64 = 60
 	for _, tf := range tfs {
-		if sec := tfDurationSec(tf); sec > maxTFSec {
+		if sec := utils.TimeframeDurationSec(tf); sec > maxTFSec {
 			maxTFSec = sec
 		}
 	}
@@ -420,7 +421,7 @@ func (s *Server) replayCandlesForTF(ctx context.Context, sym, tf string, cursorT
 		return filtered
 	}
 
-	tfSec := tfDurationSec(tf)
+	tfSec := utils.TimeframeDurationSec(tf)
 	floorTS := (cursorTS / tfSec) * tfSec
 	maxClosedOpen := cursorTS - tfSec
 
@@ -854,7 +855,7 @@ func (s *Server) loadBarsWithFallbackFor(ctx context.Context, source, sym, tf st
 	if source == "" {
 		source = s.activeExchange()
 	}
-	tfSec := maxInt64(60, tfDurationSec(tf))
+	tfSec := maxInt64(60, utils.TimeframeDurationSec(tf))
 
 	if beforeTS > 0 {
 		bars, ok := s.loadHistWindowForSource(ctx, source, sym, tf, limit, beforeTS, tfSec, histPrimaryPageTimeout)
@@ -984,7 +985,7 @@ func (s *Server) loadBarsWithFallbackFor(ctx context.Context, source, sym, tf st
 
 // loadClosedCandles returns strictly closed bars with close_time <= asOfUnix.
 func (s *Server) loadClosedCandles(ctx context.Context, sym, tf string, limit int, asOfUnix int64, strictCacheOnly bool) ([]types.Candle, error) {
-	tfSec := tfDurationSec(tf)
+	tfSec := utils.TimeframeDurationSec(tf)
 	maxOpen := asOfUnix - tfSec
 	if maxOpen < 0 {
 		return nil, nil
@@ -1049,25 +1050,6 @@ func normalizeTF(raw string) string {
 		return "1d"
 	default:
 		return "5m"
-	}
-}
-
-func tfDurationSec(tf string) int64 {
-	switch tf {
-	case "1m":
-		return 60
-	case "5m":
-		return 300
-	case "15m":
-		return 900
-	case "1h":
-		return 3600
-	case "4h":
-		return 14400
-	case "1d":
-		return 86400
-	default:
-		return 300
 	}
 }
 

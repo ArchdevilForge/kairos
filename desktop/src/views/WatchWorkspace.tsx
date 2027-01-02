@@ -54,7 +54,9 @@ import {
 import { useI18n } from '../i18n';
 import { createLatestRequestGuard } from '../utils/asyncGuards';
 import { normalizeSymbolKey, PHASE_LABEL, sameSymbol } from '../utils/doctrine';
+import { isEditableTarget } from '../utils/dom';
 import { TIMEFRAME_SECONDS, fmtDateTimeSec, fmtIsoUtc8, fmtPctPoints } from '../utils/format';
+import { cleanSymbol, shortTicker } from '../utils/symbols';
 import {
   BUILTIN_TRAIN_EVENTS,
   KEY_EVENTS_CHANGED_EVENT,
@@ -332,22 +334,6 @@ interface HistoryLoadGuard {
   key: string;
   inFlight: boolean;
   exhausted: boolean;
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-}
-
-function cleanSymbol(sym: string, marketLabel: string): string {
-  if (sym.trim().toUpperCase() === 'MARKET') return marketLabel;
-  return sym.replace(/:USDT$/, '');
-}
-
-function shortTicker(sym: string): string {
-  return sym.replace(/\/USDT(:USDT)?$/i, '').replace(/:USDT$/i, '');
 }
 
 function asFiniteNumber(v: unknown): number | null {

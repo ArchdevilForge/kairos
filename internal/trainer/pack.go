@@ -28,6 +28,7 @@ import (
 	"github.com/ArchdevilForge/kairos/internal/cycle"
 	"github.com/ArchdevilForge/kairos/internal/evaluation"
 	"github.com/ArchdevilForge/kairos/internal/types"
+	"github.com/ArchdevilForge/kairos/internal/utils"
 )
 
 const (
@@ -950,26 +951,10 @@ func toBinanceVisionSymbol(sym string) string {
 
 func canonicalizePackSymbol(sym string) string {
 	s := toBinanceVisionSymbol(sym)
-	return strings.TrimSuffix(s, "USDT") + "/USDT:USDT"
-}
-
-func tfDurationSec(tf string) int64 {
-	switch tf {
-	case "1m":
-		return 60
-	case "5m":
-		return 300
-	case "15m":
-		return 900
-	case "1h":
-		return 3600
-	case "4h":
-		return 14400
-	case "1d":
-		return 86400
-	default:
-		return 300
+	if norm, err := utils.NormalizeSymbol(s); err == nil {
+		return norm
 	}
+	return strings.TrimSuffix(s, "USDT") + "/USDT:USDT"
 }
 
 func maxInt(a, b int) int {
@@ -988,7 +973,7 @@ func BuildCycleMapWarmed(symbol string, cursorTS int64, legacy types.MarketPhase
 		var series []cycle.Series
 		for _, tf := range tfs {
 			raw := barsByTF[tf]
-			tfSec := tfDurationSec(tf)
+			tfSec := utils.TimeframeDurationSec(tf)
 			var closed []types.Candle
 			for _, c := range raw {
 				if c.Timestamp+tfSec <= cutoff {
@@ -1011,7 +996,7 @@ func BuildCycleMapWarmed(symbol string, cursorTS int64, legacy types.MarketPhase
 			openTS := closed[len(closed)-1].Timestamp
 			series = append(series, cycle.Series{
 				Timeframe:        tf,
-				Role:             roleForTF(tf),
+				Role:             utils.RoleForTimeframe(tf),
 				LastBarUnix:      openTS,
 				LastBarCloseUnix: openTS + tfSec,
 				Closes:           closes,
@@ -1035,15 +1020,4 @@ func BuildCycleMapWarmed(symbol string, cursorTS int64, legacy types.MarketPhase
 		return types.CycleMap{SchemaVersion: types.CycleMapSchemaVersion, AsOfUnix: cursorTS, Alignment: types.AlignmentNoTrade, Nodes: map[string]types.CycleNode{}}
 	}
 	return svc.Map(symbol, cursorTS, legacy, finalSeries)
-}
-
-func roleForTF(tf string) types.TimeframeRole {
-	switch tf {
-	case "1d", "4h":
-		return types.TimeframeRoleContext
-	case "1h", "15m":
-		return types.TimeframeRoleSetup
-	default:
-		return types.TimeframeRoleTrigger
-	}
 }

@@ -1,6 +1,7 @@
 import type { Time } from 'lightweight-charts';
 import { t } from '../i18n';
 import type { ChartDrawingItem, ChartDrawingPoint } from '../types/kairos';
+import { drawRoundedRectPath } from './canvas';
 import type { ChartTheme } from './chartTheme';
 import { withAlpha } from './chartTheme';
 import { fmtDateTimeWithSec, fmtDurationSec, fmtPrice } from './format';
@@ -648,28 +649,6 @@ export interface TimeAnnotationRenderSpec {
   x: number;
   title: string;
   tone: 'info' | 'warn' | 'bear' | 'bull';
-}
-
-function drawRoundedRectPath(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-): void {
-  const rad = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + rad, y);
-  ctx.lineTo(x + w - rad, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
-  ctx.lineTo(x + w, y + h - rad);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
-  ctx.lineTo(x + rad, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
-  ctx.lineTo(x, y + rad);
-  ctx.quadraticCurveTo(x, y, x + rad, y);
-  ctx.closePath();
 }
 
 /** Draw historical key-event vertical markers and compact non-overlapping pills near top of plot. */

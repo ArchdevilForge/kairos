@@ -7,16 +7,11 @@
 package main
 
 import (
-	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
-	"path/filepath"
-	"strings"
-	"time"
 
-	"github.com/ArchdevilForge/kairos/internal/config"
-	"github.com/ArchdevilForge/kairos/internal/decision"
+	"github.com/ArchdevilForge/kairos/internal/cliutil"
 	"github.com/ArchdevilForge/kairos/internal/evaluation"
 	"github.com/ArchdevilForge/kairos/internal/storage"
 	"github.com/ArchdevilForge/kairos/internal/types"
@@ -44,7 +39,7 @@ func run(args []string) error {
 		cmd = rest[0]
 	}
 
-	j, err := openJournal(*cfgPath, *journalPath)
+	j, err := cliutil.OpenJournal(*cfgPath, *journalPath)
 	if err != nil {
 		return err
 	}
@@ -64,7 +59,7 @@ func run(args []string) error {
 	switch cmd {
 	case "summary":
 		if *asJSON {
-			return encode(rep)
+			return cliutil.PrintJSON(rep)
 		}
 		fmt.Printf("tickets=%d with_outcome=%d complete=%d\n", rep.TicketsTotal, rep.WithOutcome, rep.Complete)
 		fmt.Printf("accepted:   n=%d complete=%d mean_net_r=%.4f win=%.2f\n", rep.Accepted.N, rep.Accepted.NComplete, rep.Accepted.MeanNetR, rep.Accepted.WinRate)
@@ -78,7 +73,7 @@ func run(args []string) error {
 
 	case "decisions":
 		if *asJSON {
-			return encode(rows)
+			return cliutil.PrintJSON(rows)
 		}
 		for _, r := range rows {
 			netR := 0.0
@@ -97,7 +92,7 @@ func run(args []string) error {
 		}
 		g := rep.ByPlaybook[id]
 		if *asJSON {
-			return encode(map[string]any{"playbook": id, "stats": g})
+			return cliutil.PrintJSON(map[string]any{"playbook": id, "stats": g})
 		}
 		fmt.Printf("playbook %s  n=%d complete=%d mean_net_r=%.4f win=%.2f\n", id, g.N, g.NComplete, g.MeanNetR, g.WinRate)
 		return nil
@@ -108,7 +103,7 @@ func run(args []string) error {
 			return err
 		}
 		if *asJSON {
-			return encode(outs)
+			return cliutil.PrintJSON(outs)
 		}
 		for _, o := range outs {
 			r5 := 0.0
@@ -144,7 +139,7 @@ func run(args []string) error {
 		}
 		sub := evaluation.Summarize(filtered)
 		if *asJSON {
-			return encode(sub)
+			return cliutil.PrintJSON(sub)
 		}
 		fmt.Printf("%s  n=%d mean_net_r=%.4f selection_alpha=%.4f\n", cmd, sub.TicketsTotal, sub.AllQualified.MeanNetR, sub.SelectionAlpha)
 		return nil
@@ -169,136 +164,36 @@ func gateReport(j *storage.Journal, asJSON bool) error {
 		return err
 	}
 
-	byCode := map[string]int{}
-	overrides := 0
-	for _, a := range anns {
-		for _, c := range a.Codes {
-			byCode[c]++
-		}
-		if a.Override {
-			overrides++
-		}
-	}
-
-	type exitAuditEntry struct {
-		TicketID   string  `json:"ticket_id"`
-		Symbol     string  `json:"symbol"`
-		HoldSecs   int64   `json:"hold_secs"`
-		NetR       float64 `json:"net_r"`
-		ExitReason string  `json:"exit_reason,omitempty"`
-		Category   string  `json:"category"`
-		Score      float64 `json:"score"`
-	}
-	var scalps []exitAuditEntry
-	var protectiveExemptions []exitAuditEntry
-	var earlyProfitNotes []exitAuditEntry
-
-	for _, r := range rows {
-		if r.Decision != types.DecisionAccepted || !r.HasOut {
-			continue
-		}
-		open, end := r.Ticket.EntryTriggeredAt, r.Outcome.PathEndUnix
-		if open == 0 || end == 0 {
-			continue
-		}
-		exitReason := r.Outcome.ExitReason
-		if exitReason == "" {
-			exitReason = r.Ticket.ExitReason
-		}
-		touchedStop := r.Outcome.TouchedPresetStop || r.Outcome.StopHitFirst
-		if !touchedStop && r.Ticket.RiskPlan.StopPrice > 0 && r.Outcome.ExitPrice > 0 {
-			if r.Ticket.Direction == types.CycleDirectionDown && r.Outcome.ExitPrice >= r.Ticket.RiskPlan.StopPrice {
-				touchedStop = true
-			} else if r.Ticket.Direction != types.CycleDirectionDown && r.Outcome.ExitPrice <= r.Ticket.RiskPlan.StopPrice {
-				touchedStop = true
-			}
-		}
-		res := decision.AuditExit(decision.ExitAuditInput{
-			TicketID:           r.Ticket.ID,
-			HasValidTicket:     r.Ticket.ID != "",
-			Symbol:             r.Ticket.Symbol,
-			Direction:          r.Ticket.Direction,
-			OpenedAt:           time.Unix(open, 0),
-			ClosedAt:           time.Unix(end, 0),
-			ExitReason:         exitReason,
-			RealizedR:          r.Outcome.NetR,
-			PresetStopPrice:    r.Ticket.RiskPlan.StopPrice,
-			ExitPrice:          r.Outcome.ExitPrice,
-			TouchedPresetStop:  touchedStop,
-			FakeoutConfirmed:   r.Outcome.FakeoutConfirmed,
-			MarketStressActive: r.Outcome.MarketStressActive,
-			StructureIntact:    r.Outcome.StructureIntact,
-		})
-		entry := exitAuditEntry{
-			TicketID:   r.Ticket.ID,
-			Symbol:     r.Ticket.Symbol,
-			HoldSecs:   end - open,
-			NetR:       r.Outcome.NetR,
-			ExitReason: string(exitReason),
-			Category:   string(res.Verdict),
-			Score:      res.ScoreDelta,
-		}
-		switch {
-		case res.IsViolation:
-			scalps = append(scalps, entry)
-		case res.Verdict == decision.VerdictProtectiveStopExempt:
-			protectiveExemptions = append(protectiveExemptions, entry)
-		case res.Verdict == decision.VerdictEarlyProfitNote:
-			earlyProfitNotes = append(earlyProfitNotes, entry)
-		}
-	}
+	audit := evaluation.AuditGateCompliance(anns, rows)
 
 	if asJSON {
-		return encode(map[string]any{
-			"annotations":                anns,
-			"rejections_by_code":         byCode,
-			"overrides":                  overrides,
-			"scalp_violations":           scalps,
-			"protective_stop_exemptions": protectiveExemptions,
-			"early_profit_notes":         earlyProfitNotes,
+		return cliutil.PrintJSON(map[string]any{
+			"annotations":                audit.Annotations,
+			"rejections_by_code":         audit.RejectionsByCode,
+			"overrides":                  audit.Overrides,
+			"scalp_violations":           audit.ScalpViolations,
+			"protective_stop_exemptions": audit.ProtectiveStopExemptions,
+			"early_profit_notes":         audit.EarlyProfitNotes,
 		})
 	}
-	fmt.Printf("gate annotations=%d overrides=%d\n", len(anns), overrides)
-	for code, n := range byCode {
+	fmt.Printf("gate annotations=%d overrides=%d\n", audit.TotalAnnotations, audit.Overrides)
+	for code, n := range audit.RejectionsByCode {
 		fmt.Printf("  %-22s %d\n", code, n)
 	}
-	fmt.Printf("protective (<5m) stop exemptions=%d (score=+1.0 compliant)\n", len(protectiveExemptions))
-	for _, p := range protectiveExemptions {
+	fmt.Printf("protective (<5m) stop exemptions=%d (score=+1.0 compliant)\n", len(audit.ProtectiveStopExemptions))
+	for _, p := range audit.ProtectiveStopExemptions {
 		fmt.Printf("  %s  %s  hold=%ds netR=%.2f reason=%s\n", p.TicketID, p.Symbol, p.HoldSecs, p.NetR, p.ExitReason)
 	}
-	fmt.Printf("early profit (<5m, 0~+0.5R) notes=%d\n", len(earlyProfitNotes))
-	for _, n := range earlyProfitNotes {
+	fmt.Printf("early profit (<5m, 0~+0.5R) notes=%d\n", len(audit.EarlyProfitNotes))
+	for _, n := range audit.EarlyProfitNotes {
 		fmt.Printf("  %s  %s  hold=%ds netR=%.2f\n", n.TicketID, n.Symbol, n.HoldSecs, n.NetR)
 	}
-	fmt.Printf("scalp (<5m) violations=%d\n", len(scalps))
-	for _, s := range scalps {
+	fmt.Printf("scalp (<5m) violations=%d\n", len(audit.ScalpViolations))
+	for _, s := range audit.ScalpViolations {
 		fmt.Printf("  %s  %s  hold=%ds netR=%.2f\n", s.TicketID, s.Symbol, s.HoldSecs, s.NetR)
 	}
-	if len(anns) == 0 && len(scalps) == 0 && len(protectiveExemptions) == 0 && len(earlyProfitNotes) == 0 {
+	if audit.TotalAnnotations == 0 && len(audit.ScalpViolations) == 0 && len(audit.ProtectiveStopExemptions) == 0 && len(audit.EarlyProfitNotes) == 0 {
 		fmt.Println("(no gate activity)")
 	}
 	return nil
-}
-
-func openJournal(cfgPath, override string) (*storage.Journal, error) {
-	if override != "" {
-		dbPath := override
-		if strings.HasSuffix(override, ".jsonl") {
-			dbPath = filepath.Join(filepath.Dir(override), "kairos.db")
-		} else if fi, err := os.Stat(override); err == nil && fi.IsDir() {
-			dbPath = filepath.Join(override, "kairos.db")
-		}
-		return storage.NewJournal(types.StorageConfig{DatabasePath: dbPath})
-	}
-	cfg, err := config.Load(cfgPath)
-	if err != nil {
-		return storage.NewJournal(types.StorageConfig{DatabasePath: "data/kairos.db"})
-	}
-	return storage.NewJournal(cfg.Storage)
-}
-
-func encode(v any) error {
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(v)
 }

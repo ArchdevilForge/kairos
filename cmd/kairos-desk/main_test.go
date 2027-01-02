@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ArchdevilForge/kairos/internal/cliutil"
 	"github.com/ArchdevilForge/kairos/internal/opportunity"
 	"github.com/ArchdevilForge/kairos/internal/storage"
 	"github.com/ArchdevilForge/kairos/internal/types"
@@ -62,7 +63,7 @@ func TestOpenJournalAndRejectFlow(t *testing.T) {
 	}
 
 	// openJournal with dir override
-	j2, err := openJournal("missing.yaml", dir)
+	j2, err := cliutil.OpenJournal("missing.yaml", dir)
 	if err != nil {
 		t.Fatal(err)
 	}

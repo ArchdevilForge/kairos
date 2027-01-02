@@ -11,7 +11,6 @@ import (
 	"github.com/ArchdevilForge/kairos/internal/decision"
 	"github.com/ArchdevilForge/kairos/internal/evaluation"
 	"github.com/ArchdevilForge/kairos/internal/storage"
-	"github.com/ArchdevilForge/kairos/internal/types"
 )
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
@@ -516,61 +515,22 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 func computeGateCompliance(j interface {
 	ListAnnotations() ([]storage.GateAnnotation, error)
 }, rows []evaluation.TicketRow, unplannedCount int) GateComplianceReport {
-	rep := GateComplianceReport{
-		RejectionsByCode:    map[string]int{},
-		UnplannedTradeCount: unplannedCount,
-		ComplianceScore:     100,
-	}
+	var anns []storage.GateAnnotation
 	if j != nil {
-		if anns, err := j.ListAnnotations(); err == nil {
-			rep.TotalAnnotations = len(anns)
-			for _, a := range anns {
-				for _, c := range a.Codes {
-					rep.RejectionsByCode[c]++
-				}
-				if a.Override {
-					rep.Overrides++
-				}
-			}
+		if list, err := j.ListAnnotations(); err == nil {
+			anns = list
 		}
 	}
-	for _, r := range rows {
-		if r.Decision != types.DecisionAccepted || !r.HasOut {
-			continue
-		}
-		openTS, endTS := r.Ticket.EntryTriggeredAt, r.Outcome.PathEndUnix
-		if openTS == 0 || endTS == 0 {
-			continue
-		}
-		exitReason := r.Outcome.ExitReason
-		if exitReason == "" {
-			exitReason = r.Ticket.ExitReason
-		}
-		touchedStop := r.Outcome.TouchedPresetStop || r.Outcome.StopHitFirst
-		res := decision.AuditExit(decision.ExitAuditInput{
-			TicketID:           r.Ticket.ID,
-			HasValidTicket:     r.Ticket.ID != "",
-			Symbol:             r.Ticket.Symbol,
-			Direction:          r.Ticket.Direction,
-			OpenedAt:           time.Unix(openTS, 0),
-			ClosedAt:           time.Unix(endTS, 0),
-			ExitReason:         exitReason,
-			RealizedR:          r.Outcome.NetR,
-			PresetStopPrice:    r.Ticket.RiskPlan.StopPrice,
-			ExitPrice:          r.Outcome.ExitPrice,
-			TouchedPresetStop:  touchedStop,
-			FakeoutConfirmed:   r.Outcome.FakeoutConfirmed,
-			MarketStressActive: r.Outcome.MarketStressActive,
-			StructureIntact:    r.Outcome.StructureIntact,
-		})
-		switch {
-		case res.IsViolation:
-			rep.ScalpViolations++
-		case res.Verdict == decision.VerdictProtectiveStopExempt:
-			rep.ProtectiveStopExemptions++
-		case res.Verdict == decision.VerdictEarlyProfitNote:
-			rep.EarlyProfitNotes++
-		}
+	audit := evaluation.AuditGateCompliance(anns, rows)
+	rep := GateComplianceReport{
+		TotalAnnotations:         audit.TotalAnnotations,
+		Overrides:                audit.Overrides,
+		RejectionsByCode:         audit.RejectionsByCode,
+		ScalpViolations:          len(audit.ScalpViolations),
+		ProtectiveStopExemptions: len(audit.ProtectiveStopExemptions),
+		EarlyProfitNotes:         len(audit.EarlyProfitNotes),
+		UnplannedTradeCount:      unplannedCount,
+		ComplianceScore:          100,
 	}
 	penalty := float64(rep.Overrides*10 + rep.ScalpViolations*15 + rep.UnplannedTradeCount*15)
 	bonus := float64(rep.ProtectiveStopExemptions * 2)

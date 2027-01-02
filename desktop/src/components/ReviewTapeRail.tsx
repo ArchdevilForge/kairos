@@ -26,8 +26,10 @@ import type {
 } from '../types/kairos';
 import {
   TIMEFRAME_SECONDS,
+  fmtCompactQty,
   fmtCompactUsd,
   fmtDateTimeSec,
+  fmtLev,
   fmtPctPoints,
   fmtPrice,
   fmtR,
@@ -36,6 +38,7 @@ import {
 } from '../utils/format';
 import { computeDeliveryPositionSize } from '../utils/deliveryStudy';
 import { isShortPosition } from '../utils/positionDirection';
+import { baseCoin, cleanSymbol } from '../utils/symbols';
 
 export type ReviewSourceMode = 'mine' | 'traders';
 export type ReviewSelectorTab = 'all' | 'positions' | 'closed' | 'tickets';
@@ -120,27 +123,6 @@ export function buildDeliveryWindowParams(
     includeCycle: false,
     exchange,
   };
-}
-
-function cleanSymbol(sym: string): string {
-  return sym.replace(/:USDT$/i, '');
-}
-
-function baseCoin(sym: string): string {
-  return sym.replace(/\/USDT(:USDT)?$/i, '').replace(/USDT$/i, '');
-}
-
-function fmtCompactQty(v: number | null | undefined): string {
-  if (v == null || !Number.isFinite(v)) return '—';
-  const abs = Math.abs(v);
-  if (abs === 0) return '0';
-  const decimals = abs >= 1000 ? 1 : abs >= 10 ? 2 : abs >= 1 ? 3 : 4;
-  return Number(abs.toFixed(decimals)).toString();
-}
-
-function fmtLev(lev: number | null | undefined): string {
-  if (lev == null || !Number.isFinite(lev) || lev <= 0) return '1x';
-  return `${Number(lev.toFixed(1))}x`;
 }
 
 function fmtShortStamp(epochSec: number): string {

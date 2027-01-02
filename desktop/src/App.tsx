@@ -16,6 +16,7 @@ import type {
   WsEvent,
 } from './types/kairos';
 import { formatExchangeLabel, resolveAccountExchange } from './utils/doctrine';
+import { isEditableTarget } from './utils/dom';
 import { createCoalescedRunner, type CoalescedRunner } from './utils/asyncGuards';
 import {
   applyDisplayPrefs,
@@ -54,13 +55,6 @@ const THEME_STORAGE_KEY = 'kairos.desk.theme';
 const CHIME_STORAGE_KEY = 'kairos.desk.chime';
 const SYMBOL_STORAGE_KEY = 'kairos.desk.symbol';
 const MULTI_TF_MODE_STORAGE_KEY = 'kairos.desk.watch.multiTfMode';
-
-function isEditableElement(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-}
 
 function sanitizeSymbol(
   raw: string | null | undefined,
@@ -702,7 +696,7 @@ function AppShell() {
       }
 
       if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        if (isEditableElement(e.target) || m.paletteOpen || m.settingsOpen) {
+        if (isEditableTarget(e.target) || m.paletteOpen || m.settingsOpen) {
           return;
         }
         e.preventDefault();
@@ -724,7 +718,7 @@ function AppShell() {
           ['s', 'm', 'j', 'k', 'a', 'n', 'e', 'x', 'r'].includes(key.toLowerCase())
         ) {
           const target = e.target;
-          if (!isEditableElement(target)) {
+          if (!isEditableTarget(target)) {
             // Allow Enter/Tab/Arrows inside modal buttons/lists; block workspace-only hotkeys
             if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== ' ') {
               e.stopImmediatePropagation();

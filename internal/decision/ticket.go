@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ArchdevilForge/kairos/internal/types"
+	"github.com/ArchdevilForge/kairos/internal/utils"
 )
 
 const (
@@ -21,17 +22,7 @@ const (
 
 // IsMajorAsset reports whether symbol is BTC or ETH (perps or spot notation).
 func IsMajorAsset(symbol string) bool {
-	s := strings.ToUpper(strings.TrimSpace(symbol))
-	for _, sep := range []string{"/", "-", ":", "_"} {
-		if idx := strings.Index(s, sep); idx > 0 {
-			s = s[:idx]
-			break
-		}
-	}
-	s = strings.TrimSuffix(s, "USDT")
-	s = strings.TrimSuffix(s, "USDC")
-	s = strings.TrimSuffix(s, "USD")
-	s = strings.TrimSuffix(s, "PERP")
+	s := utils.NormalizeCoinSymbol(symbol)
 	return s == "BTC" || s == "ETH"
 }
 

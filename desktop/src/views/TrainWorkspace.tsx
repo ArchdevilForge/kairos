@@ -43,7 +43,9 @@ import type {
   TrainWorkspaceProps,
 } from '../types/kairos';
 import { sameSymbol } from '../utils/doctrine';
+import { isEditableTarget } from '../utils/dom';
 import { fmtPctPoints, fmtPrice, fmtUsd } from '../utils/format';
+import { stripQuote } from '../utils/symbols';
 import {
   BUILTIN_TRAIN_EVENTS,
   KEY_EVENTS_CHANGED_EVENT,
@@ -189,10 +191,6 @@ function lowerBoundTime(bars: readonly Bar[], minTime: number): number {
   return lo;
 }
 
-function stripQuoteSuffix(sym: string): string {
-  return sym.replace(/:USDT$/i, '');
-}
-
 function parsePositiveFloat(raw: string): number {
   const trimmed = raw.trim();
   if (!trimmed) return NaN;
@@ -226,12 +224,6 @@ function fmtCursorClock(epochSec: number): string {
   const d = new Date(epochSec * 1000);
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
 }
 
 function mergeBarsSorted(a: readonly Bar[], b: readonly Bar[]): Bar[] {
@@ -1375,7 +1367,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
 
         const bars5m = mergeBarsSorted(res5m.bars.filter((b) => b.time + 300 <= nowSec), []);
         if (bars5m.length === 0) {
-          setErrorMsg(`${t('train.loadError')}: ${stripQuoteSuffix(symbol)}`);
+          setErrorMsg(`${t('train.loadError')}: ${stripQuote(symbol)}`);
           setLoading(false);
           return;
         }
@@ -1849,6 +1841,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
         availableMargin,
         totalCapital: balance,
         symbol: dataset.symbol,
+        maxMajorLeverage: bootstrap.status.risk_config?.max_major_leverage,
+        maxAltLeverage: bootstrap.status.risk_config?.max_alt_leverage,
       });
       if (!sizingCheck.ok && sizingCheck.errorKey) {
         setTradeErr(t(sizingCheck.errorKey));
@@ -1928,7 +1922,22 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
       setTradeErr(null);
       setAddMarginText('');
     },
-    [balance, dataset, feeRatePct, leverage, marginInput, markPrice, position, selectedTranches, slInput, t, tpInput, visible5mBars],
+    [
+      balance,
+      bootstrap.status.risk_config?.max_alt_leverage,
+      bootstrap.status.risk_config?.max_major_leverage,
+      dataset,
+      feeRatePct,
+      leverage,
+      marginInput,
+      markPrice,
+      position,
+      selectedTranches,
+      slInput,
+      t,
+      tpInput,
+      visible5mBars,
+    ],
   );
 
   const addToPaperPosition = useCallback(
@@ -2422,8 +2431,18 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
         availableMargin: trancheUsage.freeMargin,
         totalCapital: balance,
         symbol: activeSym,
+        maxMajorLeverage: bootstrap.status.risk_config?.max_major_leverage,
+        maxAltLeverage: bootstrap.status.risk_config?.max_alt_leverage,
       }),
-    [activeSym, balance, leverage, marginInput, trancheUsage.freeMargin],
+    [
+      activeSym,
+      balance,
+      bootstrap.status.risk_config?.max_alt_leverage,
+      bootstrap.status.risk_config?.max_major_leverage,
+      leverage,
+      marginInput,
+      trancheUsage.freeMargin,
+    ],
   );
   const plannedTranches =
     selectedTranches !== null
@@ -2552,7 +2571,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
 
   const loadSubline = useMemo(() => {
     if (!loadingMeta) return undefined;
-    const symLabel = stripQuoteSuffix(loadingMeta.symbol);
+    const symLabel = stripQuote(loadingMeta.symbol);
     if (loadingMeta.targetTs) {
       return `${symLabel} · ${fmtCursorClock(loadingMeta.targetTs)}`;
     }
@@ -2642,7 +2661,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                 value={sym}
                 style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
               >
-                {stripQuoteSuffix(sym)}
+                {stripQuote(sym)}
               </option>
             ))}
           </select>
@@ -4091,7 +4110,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                                   </span>
                                 ) : null}
                                 <span style={{ color: 'var(--text-secondary)' }}>
-                                  {stripQuoteSuffix(tr.symbol)}
+                                  {stripQuote(tr.symbol)}
                                 </span>
                               </span>
                               <span
@@ -4313,7 +4332,11 @@ function areTrainPropsEqual(prev: TrainWorkspaceProps, next: TrainWorkspaceProps
     prev.onDrillDownReview === next.onDrillDownReview &&
     prev.bootstrap.status.available_symbols === next.bootstrap.status.available_symbols &&
     prev.bootstrap.status.symbols === next.bootstrap.status.symbols &&
-    prev.bootstrap.status.symbol_catalog === next.bootstrap.status.symbol_catalog
+    prev.bootstrap.status.symbol_catalog === next.bootstrap.status.symbol_catalog &&
+    prev.bootstrap.status.risk_config?.max_major_leverage ===
+      next.bootstrap.status.risk_config?.max_major_leverage &&
+    prev.bootstrap.status.risk_config?.max_alt_leverage ===
+      next.bootstrap.status.risk_config?.max_alt_leverage
   );
 }
 

@@ -23,6 +23,7 @@ import (
 	"github.com/ArchdevilForge/kairos/internal/storage"
 	"github.com/ArchdevilForge/kairos/internal/trainer"
 	"github.com/ArchdevilForge/kairos/internal/types"
+	"github.com/ArchdevilForge/kairos/internal/utils"
 )
 
 const (
@@ -351,7 +352,7 @@ func (c *klineMemCache) upsertOne(source, sym, tf string, candle types.Candle) b
 		return true
 	}
 	if candle.Timestamp > lastTS {
-		tfSec := maxInt64(60, tfDurationSec(tf))
+		tfSec := maxInt64(60, utils.TimeframeDurationSec(tf))
 		if candle.Timestamp-lastTS > tfSec+tfSec/2 {
 			return false
 		}
@@ -1760,13 +1761,13 @@ func (s *Server) computeCycleMap(ctx context.Context, symbol string, asOfUnix in
 			closes[i], highs[i], lows[i], vols[i] = c.Close, c.High, c.Low, c.Volume
 		}
 		openTS := candles[len(candles)-1].Timestamp
-		closeTS := openTS + tfDurationSec(tf)
+		closeTS := openTS + utils.TimeframeDurationSec(tf)
 		if closeTS > maxClose {
 			maxClose = closeTS
 		}
 		series = append(series, cycle.Series{
 			Timeframe:        tf,
-			Role:             roleForTimeframe(tf),
+			Role:             utils.RoleForTimeframe(tf),
 			LastBarUnix:      openTS,
 			LastBarCloseUnix: closeTS,
 			Closes:           closes,
@@ -1782,19 +1783,6 @@ func (s *Server) computeCycleMap(ctx context.Context, symbol string, asOfUnix in
 		maxClose = asOfUnix
 	}
 	return cycle.MapStateless(symbol, maxClose, "", series), true
-}
-
-func roleForTimeframe(tf string) types.TimeframeRole {
-	switch tf {
-	case "1d", "4h":
-		return types.TimeframeRoleContext
-	case "1h", "15m":
-		return types.TimeframeRoleSetup
-	case "5m", "1m":
-		return types.TimeframeRoleTrigger
-	default:
-		return types.TimeframeRoleSetup
-	}
 }
 
 func reverseNoticesLimit(list []types.Notice, limit int, p *engine.Pipeline) []types.Notice {
@@ -1824,20 +1812,14 @@ func canonicalSymbol(raw string) string {
 	if s == "" {
 		return ""
 	}
-	if strings.Contains(s, "/USDT:USDT") {
-		return s
+	if norm, err := utils.NormalizeSymbol(s); err == nil {
+		return norm
 	}
 	if strings.HasSuffix(s, "-USDT-SWAP") {
 		return strings.TrimSuffix(s, "-USDT-SWAP") + "/USDT:USDT"
 	}
 	if strings.HasSuffix(s, "-USDT") {
 		return strings.TrimSuffix(s, "-USDT") + "/USDT:USDT"
-	}
-	if strings.HasSuffix(s, "/USDT") {
-		return s + ":USDT"
-	}
-	if !strings.ContainsAny(s, "/-:") && strings.HasSuffix(s, "USDT") && len(s) > 4 {
-		return strings.TrimSuffix(s, "USDT") + "/USDT:USDT"
 	}
 	return s
 }

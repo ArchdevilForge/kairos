@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ArchdevilForge/kairos/internal/cache"
+	"github.com/ArchdevilForge/kairos/internal/utils"
 )
 
 // Service orchestrates double-blind training packs, sessions, stage-gated drills,
@@ -597,7 +598,7 @@ func (s *Service) buildDrillPayload(sess cache.TrainerSessionRow, att cache.Trai
 
 	barsByTF := make(map[string][]BlindBar, len(unlocked))
 	for _, tf := range unlocked {
-		barsByTF[tf] = TransformBars(sc.BarsByTF[tf], tfDurationSec(tf), sc.CursorTS, profile)
+		barsByTF[tf] = TransformBars(sc.BarsByTF[tf], utils.TimeframeDurationSec(tf), sc.CursorTS, profile)
 	}
 
 	var bench *AnonymousBenchmarkStrip

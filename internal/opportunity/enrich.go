@@ -8,6 +8,7 @@ import (
 	"github.com/ArchdevilForge/kairos/internal/cycle"
 	"github.com/ArchdevilForge/kairos/internal/ranker"
 	"github.com/ArchdevilForge/kairos/internal/types"
+	"github.com/ArchdevilForge/kairos/internal/utils"
 )
 
 // OHLCVFetcher is the exchange surface needed for cycle enrichment.
@@ -311,7 +312,7 @@ func (s *Service) buildSymbolCycle(ctx context.Context, fetch OHLCVFetcher, symb
 		}
 		series = append(series, cycle.Series{
 			Timeframe:        tf,
-			Role:             roleForTimeframe(tf),
+			Role:             utils.RoleForTimeframe(tf),
 			LastBarUnix:      openTS,
 			LastBarCloseUnix: closeTS,
 			Closes:           closes,
@@ -333,33 +334,5 @@ func barCloseUnix(openUnix int64, tf string) int64 {
 	if openUnix <= 0 {
 		return 0
 	}
-	sec := int64(300) // default 5m
-	switch tf {
-	case "1m", "1M":
-		sec = 60
-	case "5m", "5M":
-		sec = 300
-	case "15m", "15M":
-		sec = 900
-	case "1h", "1H":
-		sec = 3600
-	case "4h", "4H":
-		sec = 14400
-	case "1d", "1D":
-		sec = 86400
-	}
-	return openUnix + sec
-}
-
-func roleForTimeframe(tf string) types.TimeframeRole {
-	switch tf {
-	case "1d", "1D", "4h", "4H":
-		return types.TimeframeRoleContext
-	case "1h", "1H", "15m", "15M":
-		return types.TimeframeRoleSetup
-	case "5m", "5M":
-		return types.TimeframeRoleTrigger
-	default:
-		return types.TimeframeRoleSetup
-	}
+	return openUnix + utils.TimeframeDurationSec(tf)
 }

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ArchdevilForge/kairos/internal/cliutil"
 	"github.com/ArchdevilForge/kairos/internal/config"
 	"github.com/ArchdevilForge/kairos/internal/notice"
 	"github.com/ArchdevilForge/kairos/internal/storage"
@@ -62,7 +63,7 @@ func runNotices(nj *storage.NoticeJournal, cmdArgs []string, asJSON bool) error 
 		}
 		fb, _ := nj.GetFeedback(noticeID)
 		if asJSON {
-			return encode(map[string]any{
+			return cliutil.PrintJSON(map[string]any{
 				"notice":   ntc,
 				"feedback": fb,
 			})
@@ -93,7 +94,7 @@ func runNotices(nj *storage.NoticeJournal, cmdArgs []string, asJSON bool) error 
 	}
 
 	if asJSON {
-		return encode(map[string]any{
+		return cliutil.PrintJSON(map[string]any{
 			"notices":          filtered,
 			"feedbacks":        fbs,
 			"suppressed_total": suppressedCount,
@@ -182,7 +183,7 @@ func runNoticeFeedback(nj *storage.NoticeJournal, cmdArgs []string, asJSON bool)
 		return err
 	}
 	if asJSON {
-		return encode(fb)
+		return cliutil.PrintJSON(fb)
 	}
 	fmt.Printf("ok %s feedback=%s (%s)\n", noticeID, act, types.NoticeFeedbackLabelZH(act))
 	return nil

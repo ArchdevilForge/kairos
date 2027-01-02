@@ -1,6 +1,6 @@
 package detector
 
-import "strings"
+import "github.com/ArchdevilForge/kairos/internal/utils"
 
 var symbolSectorTable = map[string]string{
 	// Major
@@ -40,12 +40,5 @@ var symbolSectorTable = map[string]string{
 
 // SymbolSector returns the static sector label for a USDT perpetual symbol, or "" if unmapped.
 func SymbolSector(symbol string) string {
-	base := strings.ToUpper(strings.TrimSpace(symbol))
-	if idx := strings.IndexByte(base, '/'); idx > 0 {
-		base = base[:idx]
-	} else if idx := strings.IndexByte(base, ':'); idx > 0 {
-		base = base[:idx]
-	}
-	base = strings.TrimSuffix(base, "USDT")
-	return symbolSectorTable[base]
+	return symbolSectorTable[utils.NormalizeCoinSymbol(symbol)]
 }

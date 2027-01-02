@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	"github.com/ArchdevilForge/kairos/internal/types"
+	"github.com/ArchdevilForge/kairos/internal/utils"
 )
 
 // Classifier builds CycleNodes / CycleMaps. Shadow-safe: no scanner side effects.
@@ -139,7 +140,7 @@ func classifyRaw(s Series) types.CycleNode {
 	conf := clamp01(0.5*dirConf + 0.5*phaseConf)
 	role := s.Role
 	if role == "" {
-		role = roleForTF(s.Timeframe)
+		role = utils.RoleForTimeframe(s.Timeframe)
 	}
 
 	return types.CycleNode{
@@ -157,18 +158,5 @@ func classifyRaw(s Series) types.CycleNode {
 		RoomDownPct:      roomDown,
 		Confidence:       conf,
 		Evidence:         ev,
-	}
-}
-
-func roleForTF(tf string) types.TimeframeRole {
-	switch tf {
-	case "1d", "1D", "4h", "4H":
-		return types.TimeframeRoleContext
-	case "1h", "1H", "15m", "15M":
-		return types.TimeframeRoleSetup
-	case "5m", "5M":
-		return types.TimeframeRoleTrigger
-	default:
-		return types.TimeframeRoleSetup
 	}
 }
