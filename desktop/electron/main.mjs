@@ -652,21 +652,30 @@ ipcMain.on('kairos:set-zoom', (event, rawFactor) => {
     mainWindow.webContents.setZoomFactor(clamped);
   }
 });
-ipcMain.handle('kairos:copy-image', async (_evt, dataUrl) =>
-  handleCopyImageToClipboard(dataUrl, { clipboard, nativeImage }),
-);
-ipcMain.handle('kairos:save-file', async (_evt, options) =>
-  handleSaveFile(options, {
+ipcMain.handle('kairos:copy-image', async (event, dataUrl) => {
+  if (!isTrustedIpcSender(event)) {
+    throw new Error('Untrusted IPC sender');
+  }
+  return handleCopyImageToClipboard(dataUrl, { clipboard, nativeImage });
+});
+ipcMain.handle('kairos:save-file', async (event, options) => {
+  if (!isTrustedIpcSender(event)) {
+    throw new Error('Untrusted IPC sender');
+  }
+  return handleSaveFile(options, {
     dialog,
     browserWindow: mainWindow && !mainWindow.isDestroyed() ? mainWindow : null,
-  }),
-);
-ipcMain.handle('kairos:open-json-file', async (_evt, options) =>
-  handleOpenJsonFile(options, {
+  });
+});
+ipcMain.handle('kairos:open-json-file', async (event, options) => {
+  if (!isTrustedIpcSender(event)) {
+    throw new Error('Untrusted IPC sender');
+  }
+  return handleOpenJsonFile(options, {
     dialog,
     browserWindow: mainWindow && !mainWindow.isDestroyed() ? mainWindow : null,
-  }),
-);
+  });
+});
 
 app.on('web-contents-created', (_event, contents) => {
   attachNavigationGuards(contents, (url) => isTrustedUiUrl(url, trustedUiTarget));
