@@ -3,10 +3,10 @@ package deskapi
 import (
 	"container/list"
 	"context"
-	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strconv"
@@ -49,6 +49,13 @@ type Server struct {
 	acctClients     map[string]exchange.AccountClient
 	restFallback    exchange.Exchange
 	token           string
+
+	securityMu     sync.RWMutex
+	boundPort      int
+	allowedOrigins map[string]struct{}
+
+	wsTicketsMu sync.Mutex
+	wsTickets   map[string]time.Time
 
 	wsHub *wsHub
 
@@ -456,7 +463,9 @@ func NewServer(pipeline *engine.Pipeline, cacheStore *cache.Store, token string)
 			"okx":     exchange.NewAccountClient("okx"),
 		},
 		restFallback:         fb,
-		token:                token,
+		token:                strings.TrimSpace(token),
+		allowedOrigins:       map[string]struct{}{DefaultAppOrigin: {}},
+		wsTickets:            make(map[string]time.Time),
 		bgCtx:                bgCtx,
 		bgCancel:             bgCancel,
 		autoSyncInterval:     defaultAutoSyncInterval,
@@ -681,43 +690,59 @@ func (s *Server) appendAccountSymbols(
 			appendSym(pos.Symbol)
 		}
 	}
-	if syncedTrades, err := s.cache.ListSyncedTradesForExchange(ctx, exName, ""); err == nil {
-		for _, st := range syncedTrades {
-			appendSym(st.Symbol)
+	if tradeSyms, err := s.cache.ListSyncedTradeSymbolsForExchange(ctx, exName); err == nil {
+		for _, sym := range tradeSyms {
+			appendSym(sym)
 		}
 	}
 	return availableSymbols, catalog
 }
 
 func restoreNonSecretSettings(ctx context.Context, cs *cache.Store, p *engine.Pipeline) (string, string) {
-	meta, err := cs.GetAllAccountMeta(ctx)
-	if err != nil || len(meta) == 0 {
-		return "", ""
+	var marketEx, accountEx string
+	if meta, err := cs.GetAllAccountMeta(ctx); err == nil && len(meta) > 0 {
+		var bankrollPtr, maxLossPtr *float64
+		var tzPtr *string
+		if v, ok := meta["setting_bankroll_usd"]; ok {
+			if f, err := strconv.ParseFloat(v, 64); err == nil && f > 0 {
+				bankrollPtr = &f
+			}
+		}
+		if v, ok := meta["setting_max_loss_usd"]; ok {
+			if f, err := strconv.ParseFloat(v, 64); err == nil && f > 0 {
+				maxLossPtr = &f
+			}
+		}
+		if v, ok := meta["setting_timezone"]; ok && strings.TrimSpace(v) != "" {
+			tz := strings.TrimSpace(v)
+			tzPtr = &tz
+		}
+		if p != nil && (bankrollPtr != nil || maxLossPtr != nil || tzPtr != nil) {
+			p.UpdateRiskGateConfig(bankrollPtr, maxLossPtr, tzPtr)
+		}
+		if v, ok := meta["setting_proxy_url"]; ok {
+			migrated := true
+			trimmed := strings.TrimSpace(v)
+			if trimmed != "" && exchange.LoadSavedProxyURL() == "" {
+				if err := exchange.SaveProxyURL(trimmed); err != nil {
+					slog.Error("deskapi: migrate setting_proxy_url to secrets.env failed", "err", err)
+					migrated = false
+				}
+			}
+			if migrated {
+				if err := cs.DeleteAccountMeta(ctx, "setting_proxy_url"); err != nil {
+					slog.Error("deskapi: clear migrated setting_proxy_url from cache failed", "err", err)
+				}
+			}
+		}
+		marketEx, _ = normalizeDeskExchange(meta["setting_market_exchange"])
+		accountEx, _ = normalizeDeskExchange(meta["setting_account_exchange"])
 	}
-	var bankrollPtr, maxLossPtr *float64
-	var tzPtr *string
-	if v, ok := meta["setting_bankroll_usd"]; ok {
-		if f, err := strconv.ParseFloat(v, 64); err == nil && f > 0 {
-			bankrollPtr = &f
+	if savedProxy := exchange.LoadSavedProxyURL(); savedProxy != "" {
+		if err := exchange.SetProxyURL(savedProxy); err != nil {
+			slog.Warn("deskapi: restore saved proxy URL failed", "err", err)
 		}
 	}
-	if v, ok := meta["setting_max_loss_usd"]; ok {
-		if f, err := strconv.ParseFloat(v, 64); err == nil && f > 0 {
-			maxLossPtr = &f
-		}
-	}
-	if v, ok := meta["setting_timezone"]; ok && strings.TrimSpace(v) != "" {
-		tz := strings.TrimSpace(v)
-		tzPtr = &tz
-	}
-	if p != nil && (bankrollPtr != nil || maxLossPtr != nil || tzPtr != nil) {
-		p.UpdateRiskGateConfig(bankrollPtr, maxLossPtr, tzPtr)
-	}
-	if v, ok := meta["setting_proxy_url"]; ok {
-		_ = exchange.SetProxyURL(v)
-	}
-	marketEx, _ := normalizeDeskExchange(meta["setting_market_exchange"])
-	accountEx, _ := normalizeDeskExchange(meta["setting_account_exchange"])
 	return marketEx, accountEx
 }
 
@@ -748,7 +773,8 @@ func (s *Server) Close() {
 	s.exchangeMu.Unlock()
 }
 
-// Handler returns the HTTP handler with CORS and Bearer/query token enforcement.
+// Handler returns the HTTP handler with Host validation, strict Origin allowlisting,
+// and fail-closed Bearer / WebSocket ticket authentication.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
@@ -772,44 +798,47 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/stats", s.handleStats)
 	mux.HandleFunc("PUT /api/v1/settings", s.handleUpdateSettings)
 	mux.HandleFunc("POST /api/v1/system/wake", s.handleSystemWake)
+	mux.HandleFunc("POST /api/v1/ws/ticket", s.handleWSTicket)
 	mux.HandleFunc("GET /api/v1/ws", s.handleWS)
 	s.registerTrainRoutes(mux)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		if !s.isAllowedHost(r) {
+			writeError(w, http.StatusForbidden, "forbidden host", "FORBIDDEN_HOST")
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" {
+			allowedOrigin, ok := s.isAllowedOrigin(origin)
+			if !ok {
+				writeError(w, http.StatusForbidden, "forbidden origin", "FORBIDDEN_ORIGIN")
+				return
+			}
+			w.Header().Set("Access-Control-Allow-Origin", allowedOrigin)
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if r.URL.Path != "/api/v1/health" && strings.HasPrefix(r.URL.Path, "/api/v1/") {
-			if !s.isAuthorized(r) {
+		if strings.HasPrefix(r.URL.Path, "/api/v1/") {
+			if r.URL.Query().Has("token") {
+				writeError(w, http.StatusUnauthorized, "unauthorized", "UNAUTHORIZED")
+				return
+			}
+			if r.URL.Path == "/api/v1/ws" && r.Method == http.MethodGet {
+				if !s.isAuthorizedWS(r) {
+					writeError(w, http.StatusUnauthorized, "unauthorized", "UNAUTHORIZED")
+					return
+				}
+			} else if !s.isAuthorizedBearer(r) {
 				writeError(w, http.StatusUnauthorized, "unauthorized", "UNAUTHORIZED")
 				return
 			}
 		}
 		mux.ServeHTTP(w, r)
 	})
-}
-
-func (s *Server) isAuthorized(r *http.Request) bool {
-	if s.token == "" {
-		return true
-	}
-	got := ""
-	if auth := strings.TrimSpace(r.Header.Get("Authorization")); auth != "" {
-		if len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
-			got = strings.TrimSpace(auth[7:])
-		}
-	}
-	if got == "" {
-		got = r.URL.Query().Get("token")
-	}
-	if len(got) != len(s.token) {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1
 }
 
 // -----------------------------------------------------------------------------
@@ -823,12 +852,67 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
+const (
+	defaultBootstrapTradesLimit = 200
+	maxBootstrapTradesLimit     = 2000
+	defaultBootstrapFillsLimit  = 500
+	maxBootstrapFillsLimit      = 5000
+)
+
+func parseHistoryCursor(raw string) (int64, string) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, ""
+	}
+	left, right, _ := strings.Cut(raw, ":")
+	ts, err := strconv.ParseInt(strings.TrimSpace(left), 10, 64)
+	if err != nil || ts <= 0 {
+		return 0, ""
+	}
+	return ts, strings.TrimSpace(right)
+}
+
+func formatHistoryCursor(timeMs int64, id string) string {
+	if timeMs <= 0 {
+		return ""
+	}
+	if id == "" {
+		return strconv.FormatInt(timeMs, 10)
+	}
+	return strconv.FormatInt(timeMs, 10) + ":" + id
+}
+
+func parsePositiveInt64(raw string) int64 {
+	v, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	if err != nil || v <= 0 {
+		return 0
+	}
+	return v
+}
+
 func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	now := time.Now()
 	cfg := s.activeConfig()
 	gcfg := decision.BehaviorGateConfigFrom(cfg.RiskGate)
 	loc := decision.ResolveLocation(gcfg.Timezone)
+
+	q := r.URL.Query()
+	tradesLimitRaw := q.Get("trades_limit")
+	if tradesLimitRaw == "" {
+		tradesLimitRaw = q.Get("limit")
+	}
+	tradesLimit := parseLimit(tradesLimitRaw, defaultBootstrapTradesLimit, maxBootstrapTradesLimit)
+	fillsLimit := parseLimit(q.Get("fills_limit"), defaultBootstrapFillsLimit, maxBootstrapFillsLimit)
+
+	tradesCursorRaw := q.Get("trades_cursor")
+	if tradesCursorRaw == "" {
+		tradesCursorRaw = q.Get("cursor")
+	}
+	tradeBeforeMs, tradeBeforeID := parseHistoryCursor(tradesCursorRaw)
+	fillBeforeMs, fillBeforeID := parseHistoryCursor(q.Get("fills_cursor"))
+	sinceMs := parsePositiveInt64(q.Get("since_ms"))
+	untilMs := parsePositiveInt64(q.Get("until_ms"))
 
 	symbols := s.trackedSymbols(ctx)
 	exName := s.activeExchange()
@@ -895,24 +979,140 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	syncedTrades := []cache.SyncedTrade{}
 	openPositions := []cache.OpenPosition{}
 	allFills := []cache.TradeFill{}
+	var tradesPage, fillsPage *HistoryPageMeta
 	acctEx := s.activeAccountExchange()
 	if s.cache != nil {
-		if st, err := s.cache.ListSyncedTradesForExchange(ctx, acctEx, ""); err == nil {
+		if st, err := s.cache.ListSyncedTradesForExchange(ctx, acctEx, "", cache.SyncedTradeQuery{
+			MinEntryTimeMs: sinceMs,
+			MaxEntryTimeMs: untilMs,
+			BeforeTimeMs:   tradeBeforeMs,
+			BeforeID:       tradeBeforeID,
+			Limit:          tradesLimit + 1,
+		}); err == nil {
+			hasMore := len(st) > tradesLimit
+			if hasMore {
+				st = st[:tradesLimit]
+			}
 			syncedTrades = st
+			nextCur := ""
+			if hasMore && len(syncedTrades) > 0 {
+				last := syncedTrades[len(syncedTrades)-1]
+				nextCur = formatHistoryCursor(last.EntryTimeMs, last.ID)
+			}
+			tradesPage = &HistoryPageMeta{
+				Limit:      tradesLimit,
+				Returned:   len(syncedTrades),
+				HasMore:    hasMore,
+				NextCursor: nextCur,
+			}
 		}
 		if op, err := s.cache.ListOpenPositionsForExchange(ctx, acctEx); err == nil {
 			openPositions = op
 		}
-		if fl, err := s.cache.ListTradeFillsForExchange(ctx, acctEx, "", 0); err == nil {
+		if fl, err := s.cache.ListTradeFillsForExchange(ctx, acctEx, "", untilMs, cache.TradeFillQuery{
+			MinTimeMs:    sinceMs,
+			MaxTimeMs:    untilMs,
+			BeforeTimeMs: fillBeforeMs,
+			BeforeFillID: fillBeforeID,
+			Limit:        fillsLimit + 1,
+			NewestFirst:  true,
+		}); err == nil {
+			hasMore := len(fl) > fillsLimit
+			if hasMore {
+				fl = fl[len(fl)-fillsLimit:]
+			}
 			allFills = fl
+			nextCur := ""
+			if hasMore && len(allFills) > 0 {
+				oldest := allFills[0]
+				nextCur = formatHistoryCursor(oldest.TimeMs, oldest.FillID)
+			}
+			fillsPage = &HistoryPageMeta{
+				Limit:      fillsLimit,
+				Returned:   len(allFills),
+				HasMore:    hasMore,
+				NextCursor: nextCur,
+			}
 		}
 	}
 
-	bundles, gateHealth := s.buildTicketBundlesAndGateHealth(now, gcfg, syncedTrades, allFills)
+	// Ensure open positions and linked journal tickets remain enriched even when
+	// closed trade/fill history is paginated.
+	enrichTrades := syncedTrades
+	enrichFills := allFills
+	if s.cache != nil {
+		seenTradeID := make(map[string]struct{}, len(syncedTrades))
+		seenLinkedTicket := make(map[string]struct{}, len(syncedTrades))
+		for _, st := range syncedTrades {
+			seenTradeID[st.ID] = struct{}{}
+			if st.LinkedTicketID != "" {
+				seenLinkedTicket[st.LinkedTicketID] = struct{}{}
+			}
+		}
+		var extraTrades []cache.SyncedTrade
+		if len(openPositions) > 0 {
+			if openTrades, err := s.cache.ListOpenSyncedTradesForExchange(ctx, acctEx); err == nil {
+				for _, st := range openTrades {
+					if _, ok := seenTradeID[st.ID]; !ok {
+						seenTradeID[st.ID] = struct{}{}
+						if st.LinkedTicketID != "" {
+							seenLinkedTicket[st.LinkedTicketID] = struct{}{}
+						}
+						extraTrades = append(extraTrades, st)
+					}
+				}
+			}
+		}
+		if j := s.journal(); j != nil {
+			if tickets, err := j.ListTickets(""); err == nil && len(tickets) > 0 {
+				missingTicketIDs := make([]string, 0)
+				for _, t := range tickets {
+					if _, ok := seenLinkedTicket[t.ID]; !ok {
+						missingTicketIDs = append(missingTicketIDs, t.ID)
+					}
+				}
+				if len(missingTicketIDs) > 0 {
+					if linked, err := s.cache.ListSyncedTradesByLinkedTicketsForExchange(ctx, acctEx, missingTicketIDs); err == nil {
+						for _, st := range linked {
+							if _, ok := seenTradeID[st.ID]; !ok {
+								seenTradeID[st.ID] = struct{}{}
+								extraTrades = append(extraTrades, st)
+							}
+						}
+					}
+				}
+			}
+		}
+		if len(extraTrades) > 0 {
+			enrichTrades = make([]cache.SyncedTrade, 0, len(syncedTrades)+len(extraTrades))
+			enrichTrades = append(enrichTrades, syncedTrades...)
+			enrichTrades = append(enrichTrades, extraTrades...)
 
-	// Unplanned trades = synced trades with no linked_ticket_id.
+			extraTradeIDs := make([]string, 0, len(extraTrades))
+			for _, st := range extraTrades {
+				extraTradeIDs = append(extraTradeIDs, st.ID)
+			}
+			if extraFills, err := s.cache.ListTradeFillsByTradeIDsForExchange(ctx, acctEx, extraTradeIDs); err == nil && len(extraFills) > 0 {
+				seenFillID := make(map[string]struct{}, len(allFills))
+				for _, f := range allFills {
+					seenFillID[f.FillID] = struct{}{}
+				}
+				enrichFills = append([]cache.TradeFill(nil), allFills...)
+				for _, f := range extraFills {
+					if _, ok := seenFillID[f.FillID]; !ok {
+						seenFillID[f.FillID] = struct{}{}
+						enrichFills = append(enrichFills, f)
+					}
+				}
+			}
+		}
+	}
+
+	bundles, gateHealth := s.buildTicketBundlesAndGateHealth(now, gcfg, enrichTrades, enrichFills)
+
+	// Unplanned trades = bounded synced trades page with no linked_ticket_id.
 	unplanned := make([]cache.SyncedTrade, 0)
-	fillsByTrade := groupFillsByTrade(allFills)
+	fillsByTrade := groupFillsByTrade(enrichFills)
 	for _, st := range syncedTrades {
 		if st.LinkedTicketID != "" {
 			continue
@@ -922,9 +1122,9 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		unplanned = append(unplanned, stCopy)
 	}
 
-	// Enrich open positions with linked ticket.
+	// Enrich open positions with linked ticket (from recent + open synced trades).
 	openTradeTicketByKey := make(map[string]string)
-	for _, st := range syncedTrades {
+	for _, st := range enrichTrades {
 		if st.Status == "open" && st.LinkedTicketID != "" {
 			openTradeTicketByKey[st.Symbol+"|"+st.PositionSide] = st.LinkedTicketID
 		}
@@ -952,7 +1152,14 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	for _, pos := range openPositions {
 		appendAccountSym(pos.Symbol)
 	}
-	for _, st := range syncedTrades {
+	if s.cache != nil {
+		if tradeSyms, err := s.cache.ListSyncedTradeSymbolsForExchange(ctx, acctEx); err == nil {
+			for _, sym := range tradeSyms {
+				appendAccountSym(sym)
+			}
+		}
+	}
+	for _, st := range enrichTrades {
 		appendAccountSym(st.Symbol)
 	}
 
@@ -1010,13 +1217,15 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 				"binance": s.accountStatusFor(ctx, "binance"),
 				"okx":     s.accountStatusFor(ctx, "okx"),
 			},
-			ProxyURL: exchange.GetProxyURL(),
+			ProxyURL: exchange.GetRedactedProxyURL(),
 		},
 		Tickets:         bundles,
 		UnplannedTrades: unplanned,
 		OpenPositions:   openPositions,
 		Notices:         notices,
 		Anomalies:       anomalies,
+		TradesPage:      tradesPage,
+		FillsPage:       fillsPage,
 	}
 	writeJSON(w, http.StatusOK, payload)
 }
@@ -1033,7 +1242,8 @@ func (s *Server) handleListDrawings(w http.ResponseWriter, r *http.Request) {
 	sym := canonicalSymbol(r.URL.Query().Get("symbol"))
 	list, err := s.cache.ListDrawings(r.Context(), sym, 0)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error(), "CACHE_ERROR")
+		slog.Error("deskapi: list drawings failed", "symbol", sym, "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to load chart drawings", "CACHE_ERROR")
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
@@ -1046,7 +1256,7 @@ func (s *Server) handleCreateDrawing(w http.ResponseWriter, r *http.Request) {
 	}
 	var req CreateDrawingRequest
 	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error(), "INVALID_JSON")
+		writeError(w, http.StatusBadRequest, "invalid request payload", "INVALID_JSON")
 		return
 	}
 	req.Symbol = canonicalSymbol(req.Symbol)
@@ -1067,7 +1277,8 @@ func (s *Server) handleCreateDrawing(w http.ResponseWriter, r *http.Request) {
 		Label:  req.Label,
 	})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error(), "CACHE_ERROR")
+		slog.Error("deskapi: create drawing failed", "symbol", req.Symbol, "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to save chart drawing", "CACHE_ERROR")
 		return
 	}
 	writeJSON(w, http.StatusCreated, item)
@@ -1086,7 +1297,7 @@ func (s *Server) handleUpdateDrawing(w http.ResponseWriter, r *http.Request) {
 	}
 	var req UpdateDrawingRequest
 	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error(), "INVALID_JSON")
+		writeError(w, http.StatusBadRequest, "invalid request payload", "INVALID_JSON")
 		return
 	}
 	item, err := s.cache.UpdateDrawing(r.Context(), id, req.Points, req.Label)
@@ -1095,7 +1306,8 @@ func (s *Server) handleUpdateDrawing(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "drawing not found", "NOT_FOUND")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, err.Error(), "CACHE_ERROR")
+		slog.Error("deskapi: update drawing failed", "id", id, "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to update chart drawing", "CACHE_ERROR")
 		return
 	}
 	writeJSON(w, http.StatusOK, item)
@@ -1113,7 +1325,8 @@ func (s *Server) handleDeleteDrawing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.cache.DeleteDrawing(r.Context(), id); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error(), "CACHE_ERROR")
+		slog.Error("deskapi: delete drawing failed", "id", id, "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to delete chart drawing", "CACHE_ERROR")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -1130,7 +1343,8 @@ func (s *Server) handleDeleteDrawingsForSymbol(w http.ResponseWriter, r *http.Re
 		return
 	}
 	if err := s.cache.DeleteDrawingsForSymbol(r.Context(), sym); err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error(), "CACHE_ERROR")
+		slog.Error("deskapi: delete drawings for symbol failed", "symbol", sym, "err", err)
+		writeError(w, http.StatusInternalServerError, "failed to delete chart drawings", "CACHE_ERROR")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -1299,20 +1513,36 @@ func (s *Server) isAccountRecentlySynced(exName string, persistedLastSyncSec int
 func (s *Server) handleUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var req UpdateSettingsRequest
 	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error(), "INVALID_JSON")
+		writeError(w, http.StatusBadRequest, "invalid request payload", "INVALID_JSON")
 		return
 	}
 	proxyChanged := false
 	if req.ProxyURL != nil {
-		prevProxy := exchange.GetProxyURL()
-		if err := exchange.SetProxyURL(*req.ProxyURL); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error(), "INVALID_PROXY_URL")
-			return
-		}
-		nextProxy := exchange.GetProxyURL()
-		proxyChanged = nextProxy != prevProxy
-		if s.cache != nil {
-			_ = s.cache.SetAccountMeta(r.Context(), "setting_proxy_url", nextProxy)
+		submitted := strings.TrimSpace(*req.ProxyURL)
+		currentRedacted := exchange.GetRedactedProxyURL()
+		if currentRedacted == "" || submitted != currentRedacted {
+			prevProxy := exchange.GetProxyURL()
+			if err := exchange.SetProxyURL(*req.ProxyURL); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error(), "INVALID_PROXY_URL")
+				return
+			}
+			nextProxy := exchange.GetProxyURL()
+			if err := exchange.SaveProxyURL(nextProxy); err != nil {
+				_ = exchange.SetProxyURL(prevProxy)
+				if errors.Is(err, exchange.ErrInvalidCredential) {
+					writeError(w, http.StatusBadRequest, "invalid proxy URL", "INVALID_PROXY_URL")
+					return
+				}
+				slog.Error("deskapi: save proxy URL to secrets.env failed", "err", err)
+				writeError(w, http.StatusInternalServerError, "failed to save proxy settings", "SECRETS_SAVE_FAILED")
+				return
+			}
+			proxyChanged = nextProxy != prevProxy
+			if s.cache != nil {
+				if err := s.cache.DeleteAccountMeta(r.Context(), "setting_proxy_url"); err != nil {
+					slog.Error("deskapi: delete legacy setting_proxy_url failed", "err", err)
+				}
+			}
 		}
 	}
 
@@ -1439,12 +1669,21 @@ func (s *Server) applyReadonlyKeySettings(ctx context.Context, req UpdateSetting
 	for i := range specs {
 		sp := &specs[i]
 		if sp.rawKey != nil {
+			if err := exchange.ValidateCredential(*sp.rawKey); err != nil {
+				return false, http.StatusBadRequest, "INVALID_CREDENTIAL", "API credentials must not contain control characters or newlines"
+			}
 			sp.key = strings.TrimSpace(*sp.rawKey)
 		}
 		if sp.rawSecret != nil {
+			if err := exchange.ValidateCredential(*sp.rawSecret); err != nil {
+				return false, http.StatusBadRequest, "INVALID_CREDENTIAL", "API credentials must not contain control characters or newlines"
+			}
 			sp.sec = strings.TrimSpace(*sp.rawSecret)
 		}
 		if sp.rawPassphrase != nil {
+			if err := exchange.ValidateCredential(*sp.rawPassphrase); err != nil {
+				return false, http.StatusBadRequest, "INVALID_CREDENTIAL", "API credentials must not contain control characters or newlines"
+			}
 			sp.passphrase = strings.TrimSpace(*sp.rawPassphrase)
 		}
 		if !sp.needsPass && sp.key != "" && sp.sec == "" {
@@ -1481,7 +1720,11 @@ func (s *Server) applyReadonlyKeySettings(ctx context.Context, req UpdateSetting
 			err = exchange.SaveOKXReadonlyKeys(sp.key, sp.sec, sp.passphrase)
 		}
 		if err != nil {
-			return false, http.StatusInternalServerError, "SECRETS_SAVE_FAILED", err.Error()
+			if errors.Is(err, exchange.ErrInvalidCredential) {
+				return false, http.StatusBadRequest, "INVALID_CREDENTIAL", "API credentials must not contain control characters or newlines"
+			}
+			slog.Error("deskapi: save readonly API keys failed", "exchange", sp.exName, "err", err)
+			return false, http.StatusInternalServerError, "SECRETS_SAVE_FAILED", "failed to save API credentials"
 		}
 		if pc, ok := sp.client.(exchange.PassphraseAccountClient); ok && sp.needsPass {
 			pc.SetKeysWithPassphrase(sp.key, sp.sec, sp.passphrase)
