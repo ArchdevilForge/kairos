@@ -43,14 +43,111 @@ func cloneBaseTransport() *http.Transport {
 	return &http.Transport{}
 }
 
-var sharedExchangeTransport = func() *http.Transport {
+var (
+	pooledTransportsMu sync.Mutex
+	pooledTransports   []*http.Transport
+)
+
+func newPooledTransport() *http.Transport {
 	tr := cloneBaseTransport()
 	tr.Proxy = proxyFromConfigOrEnv
 	tr.MaxIdleConns = 64
 	tr.MaxIdleConnsPerHost = 16
 	tr.IdleConnTimeout = 90 * time.Second
+
+	pooledTransportsMu.Lock()
+	pooledTransports = append(pooledTransports, tr)
+	pooledTransportsMu.Unlock()
 	return tr
-}()
+}
+
+func closeAllPooledIdleConnections() {
+	pooledTransportsMu.Lock()
+	list := append([]*http.Transport(nil), pooledTransports...)
+	pooledTransportsMu.Unlock()
+	for _, tr := range list {
+		tr.CloseIdleConnections()
+	}
+}
+
+// exchangeTransportHooks manages a pooled HTTP transport and optional test overrides
+// for an exchange adapter's REST transport and WebSocket/REST endpoints.
+type exchangeTransportHooks struct {
+	base     *http.Transport
+	mu       sync.RWMutex
+	override http.RoundTripper
+	wsURL    string
+	restURL  string
+}
+
+func newExchangeTransportHooks(defaultWS, defaultREST string) *exchangeTransportHooks {
+	return &exchangeTransportHooks{
+		base:    newPooledTransport(),
+		wsURL:   defaultWS,
+		restURL: defaultREST,
+	}
+}
+
+func (h *exchangeTransportHooks) transport() http.RoundTripper {
+	h.mu.RLock()
+	rt := h.override
+	h.mu.RUnlock()
+	if rt != nil {
+		return rt
+	}
+	return h.base
+}
+
+func (h *exchangeTransportHooks) httpClient(timeout time.Duration) *http.Client {
+	if timeout <= 0 {
+		timeout = 15 * time.Second
+	}
+	return &http.Client{
+		Transport:     h.transport(),
+		Timeout:       timeout,
+		CheckRedirect: noRedirect,
+	}
+}
+
+func (h *exchangeTransportHooks) wsEndpoint() string {
+	h.mu.RLock()
+	ep := h.wsURL
+	h.mu.RUnlock()
+	return ep
+}
+
+func (h *exchangeTransportHooks) restEndpoint() string {
+	h.mu.RLock()
+	ep := h.restURL
+	h.mu.RUnlock()
+	return ep
+}
+
+func (h *exchangeTransportHooks) setTestHooks(rt http.RoundTripper, wsEndpoint string, resetCaches func()) func() {
+	h.mu.Lock()
+	prevRT := h.override
+	prevWS := h.wsURL
+	h.override = rt
+	if wsEndpoint != "" {
+		h.wsURL = wsEndpoint
+	}
+	h.mu.Unlock()
+	if resetCaches != nil {
+		resetCaches()
+	}
+
+	return func() {
+		h.mu.Lock()
+		h.override = prevRT
+		h.wsURL = prevWS
+		h.mu.Unlock()
+		if resetCaches != nil {
+			resetCaches()
+		}
+	}
+}
+
+var sharedExchangeTransport = newPooledTransport()
 
 var sharedWSTransport = func() *http.Transport {
 	tr := cloneBaseTransport()
@@ -94,10 +191,8 @@ func SetProxyURL(raw string) error {
 	configuredProxyRaw = trimmed
 	proxyMu.Unlock()
 
-	sharedExchangeTransport.CloseIdleConnections()
+	closeAllPooledIdleConnections()
 	sharedWSTransport.CloseIdleConnections()
-	sharedBinanceTransport.CloseIdleConnections()
-	sharedBybitTransport.CloseIdleConnections()
 	resetKlineMuxes()
 	ResetTradableCaches()
 	return nil

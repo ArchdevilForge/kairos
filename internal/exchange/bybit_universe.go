@@ -41,13 +41,6 @@ type bybitPerpMeta struct {
 	marketRegion     string
 }
 
-type tradableFetchCall struct {
-	done    chan struct{}
-	catalog []TradableInstrument
-	allow   map[string]bool
-	err     error
-}
-
 var bybitCryptoCache = struct {
 	mu        sync.Mutex
 	fetchedAt time.Time
@@ -55,14 +48,16 @@ var bybitCryptoCache = struct {
 	sorted    []string
 }{}
 
-var bybitTradableCache = struct {
-	mu        sync.Mutex
-	gen       uint64
-	fetchedAt time.Time
-	allow     map[string]bool
-	catalog   []TradableInstrument
-	inFlight  *tradableFetchCall
-}{}
+var bybitTradableCache = tradableCatalogCache{
+	fetchTimeout: bybitExchangeInfoTimeout,
+	prepareFetch: func() func(ctx context.Context) ([]TradableInstrument, map[string]bool, error) {
+		cli := newBybitPooledHTTPClient(bybitExchangeInfoTimeout)
+		restBase := strings.TrimRight(currentBybitRESTEndpoint(), "/")
+		return func(ctx context.Context) ([]TradableInstrument, map[string]bool, error) {
+			return fetchBybitTradableCatalogUpstream(ctx, cli, restBase)
+		}
+	},
+}
 
 var bybitUniverseInfoCache = struct {
 	mu        sync.Mutex
@@ -79,13 +74,7 @@ var bybitSpotCache = struct {
 // ResetTradableCaches clears cached exchange instrument catalogs so subsequent
 // discovery calls re-fetch fresh metadata (e.g. after updating proxy settings).
 func ResetTradableCaches() {
-	bybitTradableCache.mu.Lock()
-	bybitTradableCache.gen++
-	bybitTradableCache.fetchedAt = time.Time{}
-	bybitTradableCache.allow = nil
-	bybitTradableCache.catalog = nil
-	bybitTradableCache.inFlight = nil
-	bybitTradableCache.mu.Unlock()
+	bybitTradableCache.reset()
 	binanceCryptoCache.mu.Lock()
 	binanceCryptoCache.fetchedAt = time.Time{}
 	binanceCryptoCache.allow = nil
@@ -134,14 +123,6 @@ func FetchTradablePerpCatalog(ctx context.Context, exchangeName string) ([]Trada
 	}
 }
 
-func cloneTradableCatalogResult(catalog []TradableInstrument, allow map[string]bool) ([]TradableInstrument, map[string]bool) {
-	allowCopy := make(map[string]bool, len(allow))
-	for k, v := range allow {
-		allowCopy[k] = v
-	}
-	return append([]TradableInstrument(nil), catalog...), allowCopy
-}
-
 // TryGetTradablePerpCatalog returns cached catalog metadata immediately without blocking on network I/O.
 func TryGetTradablePerpCatalog(exchangeName string) ([]TradableInstrument, map[string]bool, bool) {
 	switch strings.ToLower(strings.TrimSpace(exchangeName)) {
@@ -183,90 +164,15 @@ func ResolveTradableSymbolCached(ctx context.Context, exchangeName, sym string) 
 }
 
 func tryGetBybitTradableCatalog() ([]TradableInstrument, map[string]bool, bool) {
-	bybitTradableCache.mu.Lock()
-	if len(bybitTradableCache.allow) == 0 {
-		bybitTradableCache.mu.Unlock()
-		return nil, nil, false
-	}
-	catalogCopy, allowCopy := cloneTradableCatalogResult(bybitTradableCache.catalog, bybitTradableCache.allow)
-	if time.Since(bybitTradableCache.fetchedAt) >= cryptoCacheTTL {
-		_ = startBybitCatalogFetchLocked()
-	}
-	bybitTradableCache.mu.Unlock()
-	return catalogCopy, allowCopy, true
+	return bybitTradableCache.tryGet()
 }
 
 func resolveBybitSymbolNonBlocking(sym string) (string, bool, bool) {
-	bybitTradableCache.mu.Lock()
-	if len(bybitTradableCache.allow) == 0 {
-		bybitTradableCache.mu.Unlock()
-		return sym, false, false
-	}
-	allowed := bybitTradableCache.allow[sym]
-	resolved := sym
-	if !allowed {
-		if r, ok := ResolveTradableSymbol(bybitTradableCache.catalog, sym); ok && bybitTradableCache.allow[r] {
-			resolved = r
-			allowed = true
-		}
-	}
-	if time.Since(bybitTradableCache.fetchedAt) >= cryptoCacheTTL {
-		_ = startBybitCatalogFetchLocked()
-	}
-	bybitTradableCache.mu.Unlock()
-	return resolved, true, allowed
+	return bybitTradableCache.resolveNonBlocking(sym)
 }
 
 func resolveBybitSymbolCached(ctx context.Context, sym string) (string, bool, bool) {
-	if resolved, allowKnown, allowed := resolveBybitSymbolNonBlocking(sym); allowKnown {
-		return resolved, true, allowed
-	}
-
-	catalog, allow, err := FetchBybitTradablePerpCatalog(ctx)
-	if err != nil || len(allow) == 0 {
-		return sym, false, false
-	}
-	if allow[sym] {
-		return sym, true, true
-	}
-	if resolved, ok := ResolveTradableSymbol(catalog, sym); ok && allow[resolved] {
-		return resolved, true, true
-	}
-	return sym, true, false
-}
-
-func startBybitCatalogFetchLocked() *tradableFetchCall {
-	call := bybitTradableCache.inFlight
-	if call != nil {
-		return call
-	}
-	gen := bybitTradableCache.gen
-	call = &tradableFetchCall{done: make(chan struct{})}
-	bybitTradableCache.inFlight = call
-	cli := newBybitPooledHTTPClient(bybitExchangeInfoTimeout)
-	restBase := strings.TrimRight(currentBybitRESTEndpoint(), "/")
-	go func() {
-		fetchCtx, cancel := context.WithTimeout(context.Background(), bybitExchangeInfoTimeout)
-		defer cancel()
-
-		catalog, allow, err := fetchBybitTradableCatalogUpstream(fetchCtx, cli, restBase)
-
-		bybitTradableCache.mu.Lock()
-		if err == nil && bybitTradableCache.gen == gen {
-			bybitTradableCache.allow = allow
-			bybitTradableCache.catalog = catalog
-			bybitTradableCache.fetchedAt = time.Now()
-		}
-		if bybitTradableCache.inFlight == call {
-			bybitTradableCache.inFlight = nil
-		}
-		call.catalog = catalog
-		call.allow = allow
-		call.err = err
-		close(call.done)
-		bybitTradableCache.mu.Unlock()
-	}()
-	return call
+	return bybitTradableCache.resolveCached(ctx, sym)
 }
 
 // FetchBybitTradablePerpCatalog returns all active Bybit USDT linear perpetual
@@ -274,32 +180,7 @@ func startBybitCatalogFetchLocked() *tradableFetchCall {
 // Concurrent callers share a single in-flight fetch; stale cached entries return
 // immediately while refreshing in the background.
 func FetchBybitTradablePerpCatalog(ctx context.Context) ([]TradableInstrument, map[string]bool, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
-	bybitTradableCache.mu.Lock()
-	if len(bybitTradableCache.allow) > 0 {
-		catalogCopy, allowCopy := cloneTradableCatalogResult(bybitTradableCache.catalog, bybitTradableCache.allow)
-		if time.Since(bybitTradableCache.fetchedAt) >= cryptoCacheTTL {
-			_ = startBybitCatalogFetchLocked()
-		}
-		bybitTradableCache.mu.Unlock()
-		return catalogCopy, allowCopy, nil
-	}
-	call := startBybitCatalogFetchLocked()
-	bybitTradableCache.mu.Unlock()
-
-	select {
-	case <-call.done:
-		if call.err != nil {
-			return nil, nil, call.err
-		}
-		catalogCopy, allowCopy := cloneTradableCatalogResult(call.catalog, call.allow)
-		return catalogCopy, allowCopy, nil
-	case <-ctx.Done():
-		return nil, nil, ctx.Err()
-	}
+	return bybitTradableCache.fetchCatalog(ctx)
 }
 
 func fetchBybitTradableCatalogUpstream(
@@ -514,138 +395,29 @@ func FilterBybitTop100Universe(
 	topN int,
 	cfg UniverseFilterConfig,
 ) ([]string, bool) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	cfg = normalizeUniverseFilterConfig(cfg)
-	if topN <= 0 || len(tickers) == 0 || len(mcapEntries) == 0 {
-		return nil, false
-	}
-
 	cli := newBybitPooledHTTPClient(bybitExchangeInfoTimeout)
-	perpMeta, ok := loadBybitPerpMeta(ctx, cli)
-	if !ok {
-		return nil, false
-	}
-	populateBybitCryptoSortedFromTickers(perpMeta, tickers)
-
-	var spotBases map[string]bool
-	var spotLoaded bool
-	if cfg.RequireSpotPair {
-		spotBases, spotLoaded = loadBybitSpotBases(ctx, cli)
-	}
-
-	incumbentSet := make(map[string]bool, len(incumbents))
-	for _, sym := range incumbents {
-		incumbentSet[sym] = true
-	}
-
-	nowMs := time.Now().UnixMilli()
-	minAgeMs := int64(cfg.MinListingDays) * 24 * int64(time.Hour/time.Millisecond)
-
-	var hasBTC, hasETH bool
-	passing := make([]universeCandidate, 0, len(tickers))
-
-	for sym, t := range tickers {
-		if t == nil {
-			continue
-		}
-		meta, listed := perpMeta[sym]
-		if !listed {
-			continue
-		}
-		if sym == "BTC/USDT:USDT" {
-			hasBTC = true
-			continue
-		}
-		if sym == "ETH/USDT:USDT" {
-			hasETH = true
-			continue
-		}
-
-		base := data.CanonicalMarketCapBase(sym)
-		capEntry, hasCap := mcapEntries[base]
-		if !hasCap || capEntry.Rank <= 0 || capEntry.Rank > cfg.MaxMarketCapRank || capEntry.CapUSD <= 0 {
-			continue
-		}
-		if meta.launchTimeMs <= 0 || nowMs-meta.launchTimeMs < minAgeMs {
-			continue
-		}
-		if cfg.RequireSpotPair && spotLoaded && !spotBases[base] {
-			continue
-		}
-
-		quoteVol := tickerQuoteVolume(t)
-		effMinVol := cfg.MinQuoteVol24h
-		if incumbentSet[sym] {
-			effMinVol *= 0.75
-		}
-		if quoteVol < effMinVol {
-			continue
-		}
-
-		lastPrice := tickerLastPrice(t)
-		oiUSD := bybitTickerOIUSD(t, lastPrice)
-		if oiUSD > 0 {
-			effMinOI := cfg.MinOIUSD
-			if incumbentSet[sym] {
-				effMinOI *= 0.75
+	return filterTop100Universe(ctx, tickers, mcapEntries, incumbents, topN, cfg, top100UniverseHooks{
+		loadListingMs: func(ctx context.Context, tickers map[string]*types.Ticker) (map[string]int64, bool) {
+			perpMeta, ok := loadBybitPerpMeta(ctx, cli)
+			if !ok {
+				return nil, false
 			}
-			if oiUSD < effMinOI {
-				continue
+			populateBybitCryptoSortedFromTickers(perpMeta, tickers)
+			out := make(map[string]int64, len(perpMeta))
+			for sym, m := range perpMeta {
+				out[sym] = m.launchTimeMs
 			}
-			if capEntry.CapUSD <= 0 || oiUSD/capEntry.CapUSD > cfg.MaxOIToMCapRatio {
-				continue
+			return out, true
+		},
+		loadSpotBases: func(ctx context.Context) (map[string]bool, bool) {
+			return loadBybitSpotBases(ctx, cli)
+		},
+		populateOI: func(_ context.Context, tickers map[string]*types.Ticker, candidates []universeCandidate) {
+			for i := range candidates {
+				candidates[i].oiUSD = bybitTickerOIUSD(tickers[candidates[i].symbol], candidates[i].lastPrice)
 			}
-			maxVolOI := cfg.MaxVolToOIRatio
-			if capEntry.Rank <= 20 && maxVolOI < 35.0 {
-				maxVolOI = 35.0
-			}
-			if quoteVol/oiUSD > maxVolOI {
-				continue
-			}
-		}
-
-		passing = append(passing, universeCandidate{
-			symbol:      sym,
-			quoteVol:    quoteVol,
-			lastPrice:   lastPrice,
-			oiUSD:       oiUSD,
-			cap:         capEntry,
-			isIncumbent: incumbentSet[sym],
-			preOI:       t.OpenInterest,
-		})
-	}
-
-	sort.Slice(passing, func(i, j int) bool {
-		si := universeCandidateScore(passing[i].oiUSD, passing[i].quoteVol)
-		sj := universeCandidateScore(passing[j].oiUSD, passing[j].quoteVol)
-		if si != sj {
-			return si > sj
-		}
-		if passing[i].quoteVol != passing[j].quoteVol {
-			return passing[i].quoteVol > passing[j].quoteVol
-		}
-		return passing[i].symbol < passing[j].symbol
+		},
 	})
-
-	out := make([]string, 0, topN)
-	if hasBTC && len(out) < topN {
-		out = append(out, "BTC/USDT:USDT")
-	}
-	if hasETH && len(out) < topN {
-		out = append(out, "ETH/USDT:USDT")
-	}
-	for _, c := range passing {
-		if len(out) >= topN {
-			break
-		}
-		out = append(out, c.symbol)
-	}
-	if len(out) < minFilteredUniverseSize {
-		return nil, false
-	}
-	return out, true
 }
 
 func bybitTickerOIUSD(t *types.Ticker, lastPrice float64) float64 {

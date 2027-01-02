@@ -21,86 +21,24 @@ const (
 	bybitMaxSubscribeArgsChars  = 21000
 )
 
-var (
-	bybitWSEndpoint = DefaultBybitWSEndpoint
-	bybitRESTBase   = bybitRESTEndpoint
-
-	bybitTestMu            sync.RWMutex
-	bybitTransportOverride http.RoundTripper
-)
-
-var sharedBybitTransport = func() *http.Transport {
-	if base, ok := http.DefaultTransport.(*http.Transport); ok {
-		cloned := base.Clone()
-		cloned.Proxy = proxyFromConfigOrEnv
-		cloned.MaxIdleConns = 64
-		cloned.MaxIdleConnsPerHost = 16
-		cloned.IdleConnTimeout = 90 * time.Second
-		return cloned
-	}
-	return &http.Transport{
-		Proxy:               proxyFromConfigOrEnv,
-		MaxIdleConns:        64,
-		MaxIdleConnsPerHost: 16,
-		IdleConnTimeout:     90 * time.Second,
-	}
-}()
-
-func pooledBybitClientTransport() http.RoundTripper {
-	bybitTestMu.RLock()
-	rt := bybitTransportOverride
-	bybitTestMu.RUnlock()
-	if rt != nil {
-		return rt
-	}
-	return sharedBybitTransport
-}
+var bybitTransport = newExchangeTransportHooks(DefaultBybitWSEndpoint, bybitRESTEndpoint)
 
 func newBybitPooledHTTPClient(timeout time.Duration) *http.Client {
-	if timeout <= 0 {
-		timeout = 15 * time.Second
-	}
-	return &http.Client{
-		Transport:     pooledBybitClientTransport(),
-		Timeout:       timeout,
-		CheckRedirect: noRedirect,
-	}
+	return bybitTransport.httpClient(timeout)
 }
 
 func currentBybitWSEndpoint() string {
-	bybitTestMu.RLock()
-	ep := bybitWSEndpoint
-	bybitTestMu.RUnlock()
-	return ep
+	return bybitTransport.wsEndpoint()
 }
 
 func currentBybitRESTEndpoint() string {
-	bybitTestMu.RLock()
-	ep := bybitRESTBase
-	bybitTestMu.RUnlock()
-	return ep
+	return bybitTransport.restEndpoint()
 }
 
 // SetBybitTestHooks overrides the pooled Bybit HTTP transport and WebSocket endpoint
 // and resets in-memory Bybit discovery/universe caches for deterministic offline tests.
 func SetBybitTestHooks(rt http.RoundTripper, wsEndpoint string) func() {
-	bybitTestMu.Lock()
-	prevRT := bybitTransportOverride
-	prevWS := bybitWSEndpoint
-	bybitTransportOverride = rt
-	if wsEndpoint != "" {
-		bybitWSEndpoint = wsEndpoint
-	}
-	bybitTestMu.Unlock()
-	resetBybitTestCaches()
-
-	return func() {
-		bybitTestMu.Lock()
-		bybitTransportOverride = prevRT
-		bybitWSEndpoint = prevWS
-		bybitTestMu.Unlock()
-		resetBybitTestCaches()
-	}
+	return bybitTransport.setTestHooks(rt, wsEndpoint, resetBybitTestCaches)
 }
 
 func resetBybitTestCaches() {
@@ -186,24 +124,7 @@ func (b *bybitExchange) Name() string { return "bybit" }
 // FeedStats reports ticker-feed liveness for the silent-feed watchdog.
 func (b *bybitExchange) FeedStats() FeedStats { return b.feed.stats() }
 
-type bybitWSConn struct {
-	conn    *websocket.Conn
-	writeMu sync.Mutex
-}
-
-func (c *bybitWSConn) writeText(ctx context.Context, payload []byte) error {
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
-	return c.conn.Write(ctx, websocket.MessageText, payload)
-}
-
-func (c *bybitWSConn) writeJSON(ctx context.Context, v any) error {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return err
-	}
-	return c.writeText(ctx, raw)
-}
+type bybitWSConn = wsTextConn
 
 func startBybitPingLoop(ctx context.Context, wconn *bybitWSConn, interval time.Duration) func() {
 	if interval <= 0 {

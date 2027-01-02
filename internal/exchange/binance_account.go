@@ -76,12 +76,9 @@ type BinanceIncomeRow struct {
 // BinanceAccountClient is a strictly read-only Binance USDT-M account client.
 // It exposes ONLY GET endpoints and never serializes or logs credentials.
 type BinanceAccountClient struct {
-	mu           sync.RWMutex
-	apiKey       string `json:"-"`
-	apiSecret    string `json:"-"`
-	baseURL      string
-	httpCli      *http.Client
-	timeOffsetMs int64
+	readonlyCredStore
+	baseURL string
+	httpCli *http.Client
 
 	bnbMu    sync.Mutex
 	bnbPrice float64
@@ -93,68 +90,14 @@ type BinanceAccountClient struct {
 func NewBinanceAccountClient() *BinanceAccountClient {
 	k, s := LoadBinanceReadonlyKeys()
 	return &BinanceAccountClient{
-		apiKey:    k,
-		apiSecret: s,
-		baseURL:   binanceRESTEndpoint,
-		httpCli:   newPooledHTTPClient(15 * time.Second),
+		readonlyCredStore: newReadonlyCredStore(k, s, LoadBinanceReadonlyKeys),
+		baseURL:           binanceRESTEndpoint,
+		httpCli:           newPooledHTTPClient(15 * time.Second),
 	}
 }
 
 // Exchange identifies this client as "binance".
 func (c *BinanceAccountClient) Exchange() string { return "binance" }
-
-// HasKeys reports whether both API key and secret are configured.
-func (c *BinanceAccountClient) HasKeys() bool {
-	if c == nil {
-		return false
-	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.apiKey != "" && c.apiSecret != ""
-}
-
-// APIKeyMasked returns the masked API key for UI display.
-func (c *BinanceAccountClient) APIKeyMasked() string {
-	if c == nil {
-		return ""
-	}
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return MaskAPIKey(c.apiKey)
-}
-
-// SetKeys updates credentials in memory (never logged or serialized).
-func (c *BinanceAccountClient) SetKeys(apiKey, apiSecret string) {
-	if c == nil {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if k := cleanCredential(apiKey); k != "" {
-		c.apiKey = k
-	}
-	if s := cleanCredential(apiSecret); s != "" {
-		c.apiSecret = s
-	}
-}
-
-// ReloadKeys refreshes credentials from env / ~/.config/kairos/secrets.env.
-func (c *BinanceAccountClient) ReloadKeys() {
-	if c == nil {
-		return
-	}
-	k, s := LoadBinanceReadonlyKeys()
-	c.mu.Lock()
-	c.apiKey = k
-	c.apiSecret = s
-	c.mu.Unlock()
-}
-
-func (c *BinanceAccountClient) credentials() (string, string, int64) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.apiKey, c.apiSecret, c.timeOffsetMs
-}
 
 func (c *BinanceAccountClient) syncServerTime(ctx context.Context) {
 	u := strings.TrimRight(c.baseURL, "/") + "/fapi/v1/time"
@@ -167,9 +110,7 @@ func (c *BinanceAccountClient) syncServerTime(ctx context.Context) {
 	}
 	if json.Unmarshal(body, &resp) == nil && resp.ServerTime > 0 {
 		offset := resp.ServerTime - time.Now().UnixMilli()
-		c.mu.Lock()
-		c.timeOffsetMs = offset
-		c.mu.Unlock()
+		c.setTimeOffsetMs(offset)
 	}
 }
 

@@ -104,32 +104,28 @@ func TestExchangeHelpersReject3xxResponses(t *testing.T) {
 	}
 
 	okxCli := &OKXAccountClient{
-		apiKey:     "okx-key",
-		apiSecret:  "okx-sec",
-		passphrase: "okx-pass-secret",
-		baseURL:    origin.URL,
-		httpCli:    newHTTPClient(),
+		baseURL: origin.URL,
+		httpCli: newHTTPClient(),
 	}
+	okxCli.SetKeysWithPassphrase("okx-key", "okx-sec", "okx-pass-secret")
 	if err := okxCli.signedGet(ctx, "/api/v5/account/balance", &dst); err == nil {
 		t.Fatal("OKXAccountClient.signedGet expected error on 302 redirect, got nil")
 	}
 
 	bybitCli := &BybitAccountClient{
-		apiKey:    "bybit-key",
-		apiSecret: "bybit-sec",
-		baseURL:   origin.URL,
-		httpCli:   newBybitPooledHTTPClient(5 * time.Second),
+		baseURL: origin.URL,
+		httpCli: newBybitPooledHTTPClient(5 * time.Second),
 	}
+	bybitCli.SetKeys("bybit-key", "bybit-sec")
 	if _, err := bybitCli.signedGet(ctx, "/v5/account/info", nil); err == nil {
 		t.Fatal("BybitAccountClient.signedGet expected error on 302 redirect, got nil")
 	}
 
 	binanceCli := &BinanceAccountClient{
-		apiKey:    "binance-key",
-		apiSecret: "binance-sec",
-		baseURL:   origin.URL,
-		httpCli:   newPooledHTTPClient(5 * time.Second),
+		baseURL: origin.URL,
+		httpCli: newPooledHTTPClient(5 * time.Second),
 	}
+	binanceCli.SetKeys("binance-key", "binance-sec")
 	if _, err := binanceCli.signedGet(ctx, "/fapi/v2/account", nil); err == nil {
 		t.Fatal("BinanceAccountClient.signedGet expected error on 302 redirect, got nil")
 	}
@@ -230,12 +226,10 @@ func TestAccountClientsTruncateOversizedErrorInSQLiteSyncError(t *testing.T) {
 			defer func() { _ = store.Close() }()
 
 			cli := &OKXAccountClient{
-				apiKey:     "OKX_SENSITIVE_KEY",
-				apiSecret:  "OKX_SENSITIVE_SECRET",
-				passphrase: "OKX_SENSITIVE_PASSPHRASE",
-				baseURL:    srv.URL,
-				httpCli:    newHTTPClient(),
+				baseURL: srv.URL,
+				httpCli: newHTTPClient(),
 			}
+			cli.SetKeysWithPassphrase("OKX_SENSITIVE_KEY", "OKX_SENSITIVE_SECRET", "OKX_SENSITIVE_PASSPHRASE")
 			if _, err := cli.SyncToCache(context.Background(), store, nil, nil); err == nil {
 				t.Fatal("expected OKX SyncToCache error")
 			}
@@ -266,11 +260,10 @@ func TestAccountClientsTruncateOversizedErrorInSQLiteSyncError(t *testing.T) {
 			defer func() { _ = store.Close() }()
 
 			cli := &BybitAccountClient{
-				apiKey:    "BYBIT_SENSITIVE_KEY",
-				apiSecret: "BYBIT_SENSITIVE_SECRET",
-				baseURL:   srv.URL,
-				httpCli:   newBybitPooledHTTPClient(5 * time.Second),
+				baseURL: srv.URL,
+				httpCli: newBybitPooledHTTPClient(5 * time.Second),
 			}
+			cli.SetKeys("BYBIT_SENSITIVE_KEY", "BYBIT_SENSITIVE_SECRET")
 			if _, err := cli.SyncToCache(context.Background(), store, nil, nil); err == nil {
 				t.Fatal("expected Bybit SyncToCache error")
 			}
@@ -296,11 +289,10 @@ func TestAccountClientsTruncateOversizedErrorInSQLiteSyncError(t *testing.T) {
 			defer func() { _ = store.Close() }()
 
 			cli := &BinanceAccountClient{
-				apiKey:    "BINANCE_SENSITIVE_KEY",
-				apiSecret: "BINANCE_SENSITIVE_SECRET",
-				baseURL:   srv.URL,
-				httpCli:   newPooledHTTPClient(5 * time.Second),
+				baseURL: srv.URL,
+				httpCli: newPooledHTTPClient(5 * time.Second),
 			}
+			cli.SetKeys("BINANCE_SENSITIVE_KEY", "BINANCE_SENSITIVE_SECRET")
 			if _, err := cli.SyncToCache(context.Background(), store, nil, nil); err == nil {
 				t.Fatal("expected Binance SyncToCache error")
 			}
