@@ -77,7 +77,7 @@ func SetProxyURL(raw string) error {
 			return fmt.Errorf("unsupported proxy scheme %q (use http, https, or socks5)", u.Scheme)
 		}
 		if u.Host == "" {
-			return fmt.Errorf("invalid proxy URL %q: missing host", raw)
+			return fmt.Errorf("invalid proxy URL: missing host")
 		}
 		u.Scheme = scheme
 		parsed = u
@@ -105,6 +105,17 @@ func GetProxyURL() string {
 	return configuredProxyRaw
 }
 
+// GetRedactedProxyURL returns the configured explicit proxy URL with any embedded
+// password redacted via url.URL.Redacted(), or "" if using env/direct.
+func GetRedactedProxyURL() string {
+	proxyMu.RLock()
+	defer proxyMu.RUnlock()
+	if configuredProxyURL == nil {
+		return ""
+	}
+	return configuredProxyURL.Redacted()
+}
+
 func isLoopbackHost(host string) bool {
 	if host == "" {
 		return false
@@ -124,12 +135,6 @@ func proxyFromConfigOrEnv(req *http.Request) (*url.URL, error) {
 	if req != nil && req.URL != nil && isLoopbackHost(req.URL.Host) {
 		return nil, nil
 	}
-	proxyMu.RLock()
-	u := configuredProxyURL
-	proxyMu.RUnlock()
-	if u != nil {
-		return u, nil
-	}
 	if envProxy := strings.TrimSpace(os.Getenv("KAIROS_PROXY")); envProxy != "" {
 		if !strings.Contains(envProxy, "://") {
 			envProxy = "http://" + envProxy
@@ -137,6 +142,12 @@ func proxyFromConfigOrEnv(req *http.Request) (*url.URL, error) {
 		if parsed, err := url.Parse(envProxy); err == nil && parsed.Host != "" {
 			return parsed, nil
 		}
+	}
+	proxyMu.RLock()
+	u := configuredProxyURL
+	proxyMu.RUnlock()
+	if u != nil {
+		return u, nil
 	}
 	return http.ProxyFromEnvironment(req)
 }
