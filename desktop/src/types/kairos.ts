@@ -626,6 +626,7 @@ export interface UpdateSettingsRequest {
   proxy_url?: string;
   market_exchange?: string;
   account_exchange?: string;
+  clear_account_exchange?: string;
   bybit_readonly_api_key?: string;
   bybit_readonly_api_secret?: string;
   binance_readonly_api_key?: string;
@@ -633,6 +634,22 @@ export interface UpdateSettingsRequest {
   okx_readonly_api_key?: string;
   okx_readonly_api_secret?: string;
   okx_readonly_passphrase?: string;
+}
+
+export interface TestConnectionRequest {
+  exchange?: string;
+  proxy_url?: string;
+  api_key?: string;
+  api_secret?: string;
+  passphrase?: string;
+}
+
+export interface TestConnectionResponse {
+  ok: boolean;
+  exchange: string;
+  wallet_balance_usd?: number;
+  latency_ms: number;
+  error?: string;
 }
 
 export interface AccountSyncResponse {
@@ -902,6 +919,7 @@ export interface StatsWorkspaceProps {
   ) => void;
   syncingAccount?: boolean;
   onSyncAccount?: () => Promise<AccountSyncResponse | undefined>;
+  onOpenSettings?: () => void;
 }
 
 // -----------------------------------------------------------------------------

@@ -8,10 +8,12 @@ import {
   Lock,
   Maximize2,
   Palette,
+  PlugZap,
   RefreshCw,
   RotateCcw,
   Save,
   SlidersHorizontal,
+  Trash2,
 } from 'lucide-react';
 import { ModalShell } from './ModalShell';
 import {
@@ -26,6 +28,8 @@ import { useI18n, type Locale } from '../i18n';
 import type {
   AccountSyncResponse,
   DeskStatus,
+  TestConnectionRequest,
+  TestConnectionResponse,
   UpdateSettingsRequest,
 } from '../types/kairos';
 import {
@@ -37,8 +41,17 @@ import {
 import { THEME_OPTIONS, type ThemeId } from '../utils/themes';
 import { SegmentedControl, type SegmentedOption } from './SegmentedControl';
 
+export type SettingsSectionId =
+  | 'display'
+  | 'market'
+  | 'account'
+  | 'prefs'
+  | 'appearance'
+  | 'network';
+
 export interface SettingsModalProps {
   open: boolean;
+  initialSection?: SettingsSectionId;
   onClose: () => void;
   status: DeskStatus;
   chimeEnabled: boolean;
@@ -51,10 +64,12 @@ export interface SettingsModalProps {
     req: UpdateSettingsRequest,
     syncAfter: boolean,
   ) => Promise<AccountSyncResponse | undefined>;
+  onTestConnection?: (req: TestConnectionRequest) => Promise<TestConnectionResponse>;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
+  initialSection = 'display',
   onClose,
   status,
   chimeEnabled,
@@ -64,6 +79,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   syncingAccount,
   onSyncAccount,
   onSaveSettings,
+  onTestConnection,
 }) => {
   const { locale, setLocale, t } = useI18n();
   const displayPrefs = useDisplayPrefs();
@@ -78,8 +94,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [apiSecret, setApiSecret] = useState('');
   const [apiPassphrase, setApiPassphrase] = useState('');
   const [showSecret, setShowSecret] = useState(false);
-  const [section, setSection] = useState<'display' | 'market' | 'account' | 'prefs' | 'appearance' | 'network'>('display');
+  const [section, setSection] = useState<SettingsSectionId>(initialSection);
   const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -119,6 +138,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
+    setSection(initialSection);
+  }, [open, initialSection]);
+
+  useEffect(() => {
+    if (!open) return;
     setMarketExchange(initialMarketExchange);
     setAccountExchange(initialAccountExchange);
     setTimezone(status.timezone || 'Asia/Shanghai');
@@ -127,6 +151,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setApiSecret('');
     setApiPassphrase('');
     setShowSecret(false);
+    setConfirmClear(false);
     setErrorMsg(null);
     setSuccessMsg(null);
   }, [
@@ -167,6 +192,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setApiSecret('');
     setApiPassphrase('');
     setShowSecret(false);
+    setConfirmClear(false);
     setErrorMsg(null);
     setSuccessMsg(null);
   };
@@ -229,7 +255,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const needsSave =
       Boolean(apiKey.trim() || apiSecret.trim() || apiPassphrase.trim()) ||
       accountExchange !== initialAccountExchange ||
-      marketExchange !== initialMarketExchange;
+      marketExchange !== initialMarketExchange ||
+      proxyUrl.trim() !== (status.proxy_url ?? '').trim() ||
+      timezone.trim() !== (status.timezone || 'Asia/Shanghai').trim();
 
     if (needsSave) {
       const req = buildSettingsRequest();
@@ -274,6 +302,73 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : t('settings.err.syncFailed'));
+    }
+  };
+
+  const handleTestConnection = async () => {
+    if (!onTestConnection) return;
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    const trimmedKey = apiKey.trim();
+    const trimmedSecret = apiSecret.trim();
+    const trimmedPass = apiPassphrase.trim();
+    const hasKey = Boolean(trimmedKey);
+    const hasSecret = Boolean(trimmedSecret);
+    const hasPass = Boolean(trimmedPass);
+
+    if (accountExchange === 'okx') {
+      if (!acctConfigured && !(hasKey && hasSecret && hasPass)) {
+        setErrorMsg(t('settings.err.okxCredsRequired'));
+        return;
+      }
+    } else if (!acctConfigured && (!hasKey || !hasSecret)) {
+      setErrorMsg(t('settings.err.keySecretRequired'));
+      return;
+    }
+
+    setTesting(true);
+    try {
+      const res = await onTestConnection({
+        exchange: accountExchange,
+        proxy_url: proxyUrl.trim(),
+        api_key: hasKey ? trimmedKey : undefined,
+        api_secret: hasSecret ? trimmedSecret : undefined,
+        passphrase: accountExchange === 'okx' && hasPass ? trimmedPass : undefined,
+      });
+      if (res.ok) {
+        setSuccessMsg(
+          t('settings.testSuccessDetail', {
+            exchange: exchangeLabel,
+            balance: (res.wallet_balance_usd ?? 0).toFixed(2),
+            latency: res.latency_ms,
+          }),
+        );
+      } else {
+        setErrorMsg(res.error || t('settings.err.testFailed'));
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : t('settings.err.testFailed'));
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleClearCredentials = async () => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    setClearing(true);
+    try {
+      await onSaveSettings({ clear_account_exchange: accountExchange }, false);
+      setApiKey('');
+      setApiSecret('');
+      setApiPassphrase('');
+      setConfirmClear(false);
+      setSuccessMsg(t('settings.clearSuccess', { exchange: exchangeLabel }));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : t('settings.err.clearFailed'));
+    } finally {
+      setClearing(false);
     }
   };
 
@@ -748,20 +843,90 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <code>~/.config/kairos/secrets.env</code>
               {t('settings.secretsSuffix')}
             </p>
-            <button
-              type="button"
-              disabled={syncingAccount || saving}
-              onClick={() => void handleImmediateSync()}
-              className="kairos-btn flex shrink-0 items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-[12px] font-medium disabled:opacity-60"
-              style={{
-                backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-hairline)',
-                color: acctSyncError ? 'var(--pnl-neg)' : 'var(--text-primary)',
-              }}
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${syncingAccount || saving ? 'animate-spin' : ''}`} />
-              <span>{t('settings.syncNow')}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {acctConfigured ? (
+                confirmClear ? (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={clearing || saving || testing}
+                      onClick={() => void handleClearCredentials()}
+                      className="kairos-press flex shrink-0 items-center gap-1.5 rounded-[6px] border px-2.5 py-1.5 text-[12px] font-medium disabled:opacity-60"
+                      style={{
+                        backgroundColor: 'var(--candle-bear-soft)',
+                        borderColor: 'var(--pnl-neg)',
+                        color: 'var(--pnl-neg)',
+                      }}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>{t('settings.confirmClear')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={clearing}
+                      onClick={() => setConfirmClear(false)}
+                      className="kairos-btn rounded-[6px] px-2 py-1.5 text-[12px] font-medium hover:bg-[var(--bg-hover)]"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      {t('settings.cancel')}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={clearing || saving || testing || syncingAccount}
+                    onClick={() => {
+                      setErrorMsg(null);
+                      setSuccessMsg(null);
+                      setConfirmClear(true);
+                    }}
+                    className="kairos-btn flex shrink-0 items-center gap-1.5 rounded-[6px] border px-2.5 py-1.5 text-[12px] font-medium disabled:opacity-60"
+                    style={{
+                      backgroundColor: 'var(--bg-canvas)',
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--pnl-neg)',
+                    }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>{t('settings.clearCredentials')}</span>
+                  </button>
+                )
+              ) : null}
+
+              {onTestConnection ? (
+                <button
+                  type="button"
+                  disabled={testing || saving || clearing || syncingAccount}
+                  onClick={() => void handleTestConnection()}
+                  className="kairos-btn flex shrink-0 items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-[12px] font-medium disabled:opacity-60"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <PlugZap className={`h-3.5 w-3.5 ${testing ? 'animate-pulse' : ''}`} />
+                  <span>
+                    {testing ? t('settings.testingConnection') : t('settings.testConnection')}
+                  </span>
+                </button>
+              ) : null}
+
+              <button
+                type="button"
+                disabled={syncingAccount || saving || testing || clearing}
+                onClick={() => void handleImmediateSync()}
+                className="kairos-btn flex shrink-0 items-center gap-1.5 rounded-[6px] border px-3 py-1.5 text-[12px] font-medium disabled:opacity-60"
+                style={{
+                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-hairline)',
+                  color: acctSyncError ? 'var(--pnl-neg)' : 'var(--text-primary)',
+                }}
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${syncingAccount || saving ? 'animate-spin' : ''}`} />
+                <span>{t('settings.syncNow')}</span>
+              </button>
+            </div>
           </div>
         </div>
       ) : null}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowUpRight, RefreshCw } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, KeyRound, RefreshCw } from 'lucide-react';
 import EquityCurve from '../chart/EquityCurve';
 import { PaginationBar } from '../components/PaginationBar';
 import { StatsSkeleton } from '../components/Skeleton';
@@ -80,10 +80,12 @@ export function StatsWorkspace({
   onDrillDownReview,
   syncingAccount = false,
   onSyncAccount,
+  onOpenSettings,
 }: StatsWorkspaceProps) {
   const { t, locale } = useI18n();
   const activeExchange = resolveAccountExchange(bootstrap.status);
   const exchangeLabel = formatExchangeLabel(activeExchange, locale);
+  const accountConfigured = Boolean(bootstrap.status.account.configured);
   const [stats, setStats] = useState<StatsPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorState, setErrorState] = useState<{ raw: string | null } | null>(null);
@@ -827,10 +829,24 @@ export function StatsWorkspace({
 
             {bySymbol.length === 0 ? (
               <div
-                className="py-12 text-center text-xs"
+                className="flex flex-col items-center gap-3 py-12 text-center text-xs"
                 style={{ color: 'var(--text-muted)' }}
               >
-                {t('stats.bySymbol.empty')}
+                <span>{t('stats.bySymbol.empty')}</span>
+                {!accountConfigured && onOpenSettings ? (
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="kairos-press inline-flex items-center gap-1.5 rounded-[6px] px-3 py-1.5 text-[12px] font-medium hover:brightness-105"
+                    style={{
+                      backgroundColor: 'var(--accent-brand-solid)',
+                      color: 'var(--bg-canvas)',
+                    }}
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    <span>{t('stats.connectApi')}</span>
+                  </button>
+                ) : null}
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -948,10 +964,24 @@ export function StatsWorkspace({
 
             {recentRecords.length === 0 ? (
               <div
-                className="py-12 text-center text-xs"
+                className="flex flex-col items-center gap-3 py-12 text-center text-xs"
                 style={{ color: 'var(--text-muted)' }}
               >
-                {t('stats.recent.empty')}
+                <span>{t('stats.recent.empty')}</span>
+                {!accountConfigured && onOpenSettings ? (
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="kairos-press inline-flex items-center gap-1.5 rounded-[6px] px-3 py-1.5 text-[12px] font-medium hover:brightness-105"
+                    style={{
+                      backgroundColor: 'var(--accent-brand-solid)',
+                      color: 'var(--bg-canvas)',
+                    }}
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    <span>{t('stats.connectApi')}</span>
+                  </button>
+                ) : null}
               </div>
             ) : (
               <div className="divide-y divide-[var(--border-hairline)]">

@@ -65,6 +65,9 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
   const marketLabel = formatExchangeLabel(marketExchange, locale);
   const activeExchange = resolveAccountExchange(status);
   const exchangeLabel = formatExchangeLabel(activeExchange, locale);
+  const accountConfigured = Boolean(
+    status.accounts?.[activeExchange]?.configured ?? status.account?.configured,
+  );
   const pulse = status.pulse;
   const lockedList = status.gate_health?.locked_24h_symbols ?? [];
   const cooldownList = status.gate_health?.active_cooldowns ?? [];
@@ -459,12 +462,27 @@ export const TopStatusBar: React.FC<TopStatusBarProps> = ({
         <button
           type="button"
           onClick={onOpenSettings}
-          className="kairos-btn flex h-7 w-7 items-center justify-center rounded-[6px] border border-transparent"
-          style={{ color: 'var(--text-secondary)' }}
-          title={t('top.settingsTitle', { exchange: exchangeLabel })}
+          data-account-configured={accountConfigured ? 'true' : 'false'}
+          className="kairos-btn relative flex h-7 w-7 items-center justify-center rounded-[6px] border border-transparent"
+          style={{
+            color: accountConfigured ? 'var(--text-secondary)' : 'var(--state-warn)',
+            backgroundColor: accountConfigured ? 'transparent' : 'var(--state-warn-soft)',
+          }}
+          title={
+            accountConfigured
+              ? t('top.settingsTitle', { exchange: exchangeLabel })
+              : t('top.settingsUnconfiguredTitle', { exchange: exchangeLabel })
+          }
           aria-label={t('top.settingsAria')}
         >
           <Settings className="h-3.5 w-3.5" />
+          {!accountConfigured ? (
+            <span
+              aria-hidden="true"
+              className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full"
+              style={{ backgroundColor: 'var(--state-warn)' }}
+            />
+          ) : null}
         </button>
       </div>
     </header>

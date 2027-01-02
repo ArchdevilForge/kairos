@@ -117,6 +117,58 @@ func (c *OKXAccountClient) ReloadKeys() {
 	c.mu.Unlock()
 }
 
+// ClearKeys wipes in-memory credentials without touching disk or env.
+func (c *OKXAccountClient) ClearKeys() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.apiKey = ""
+	c.apiSecret = ""
+	c.passphrase = ""
+	c.mu.Unlock()
+}
+
+// TestConnection validates candidate or stored OKX read-only credentials using
+// an isolated ephemeral HTTP client without mutating this client's state.
+func (c *OKXAccountClient) TestConnection(ctx context.Context, httpCli *http.Client, apiKey, apiSecret, passphrase string) (float64, error) {
+	c.mu.RLock()
+	resolvedKey := c.apiKey
+	resolvedSecret := c.apiSecret
+	resolvedPass := c.passphrase
+	baseURL := c.baseURL
+	c.mu.RUnlock()
+
+	if k := cleanCredential(apiKey); k != "" {
+		resolvedKey = k
+	}
+	if s := cleanCredential(apiSecret); s != "" {
+		resolvedSecret = s
+	}
+	if pw := cleanCredential(passphrase); pw != "" {
+		resolvedPass = pw
+	}
+	if resolvedKey == "" || resolvedSecret == "" || resolvedPass == "" {
+		return 0, fmt.Errorf("%w: okx API key, secret, and passphrase are required", ErrIncompleteCredentials)
+	}
+	if httpCli == nil {
+		httpCli = newHTTPClient()
+	}
+	tmp := &OKXAccountClient{
+		apiKey:     resolvedKey,
+		apiSecret:  resolvedSecret,
+		passphrase: resolvedPass,
+		baseURL:    baseURL,
+		httpCli:    httpCli,
+	}
+	var balResp okxBalanceResp
+	if err := tmp.signedGet(ctx, "/api/v5/account/balance?ccy=USDT", &balResp); err != nil {
+		return 0, err
+	}
+	walletBal, _, _, _, _ := extractOKXBalance(balResp)
+	return walletBal, nil
+}
+
 func (c *OKXAccountClient) signedGet(ctx context.Context, requestPath string, dst any) error {
 	c.mu.RLock()
 	key, sec, pass := c.apiKey, c.apiSecret, c.passphrase
@@ -149,6 +201,9 @@ func (c *OKXAccountClient) signedGet(ctx context.Context, requestPath string, ds
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return fmt.Errorf("okx read: %w", err)
+	}
+	if isGeoRestrictedError(resp.StatusCode, string(body)) {
+		return formatGeoRestrictedError("okx", requestPath, resp.StatusCode)
 	}
 	if resp.StatusCode >= 400 {
 		return fmt.Errorf("okx http %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))

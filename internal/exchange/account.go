@@ -2,8 +2,10 @@ package exchange
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -42,6 +44,20 @@ type AccountClient interface {
 type PassphraseAccountClient interface {
 	SetKeysWithPassphrase(apiKey, apiSecret, passphrase string)
 	HasPassphrase() bool
+}
+
+// ClearableAccountClient is implemented by account clients that support clearing in-memory credentials.
+type ClearableAccountClient interface {
+	ClearKeys()
+}
+
+// ErrIncompleteCredentials is returned when a connection test lacks required API credentials.
+var ErrIncompleteCredentials = errors.New("incomplete read-only api credentials")
+
+// ConnectionTestableAccountClient is implemented by account clients that can validate
+// candidate or stored credentials over an isolated ephemeral http.Client without mutating state.
+type ConnectionTestableAccountClient interface {
+	TestConnection(ctx context.Context, httpCli *http.Client, apiKey, apiSecret, passphrase string) (float64, error)
 }
 
 // NewAccountClient constructs a strictly read-only account client for exchangeName.
@@ -140,6 +156,61 @@ func SaveReadonlyKeys(keyEnv, secretEnv, apiKey, apiSecret string) error {
 	}
 	_ = os.Chmod(p, 0o600)
 	return nil
+}
+
+// ClearReadonlyKeys removes only the specified envKeys from ~/.config/kairos/secrets.env,
+// preserving all other entries and maintaining 0600 file permissions.
+func ClearReadonlyKeys(envKeys ...string) error {
+	p, err := SecretsFilePath()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(p); err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("stat secrets.env: %w", err)
+	}
+	existing := parseEnvFile(p)
+	for _, k := range envKeys {
+		delete(existing, k)
+	}
+
+	keys := make([]string, 0, len(existing))
+	for k := range existing {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	var b strings.Builder
+	b.WriteString("# Kairos read-only secrets (0600, never commit)\n")
+	for _, k := range keys {
+		b.WriteString(k)
+		b.WriteByte('=')
+		b.WriteString(existing[k])
+		b.WriteByte('\n')
+	}
+
+	if err := os.WriteFile(p, []byte(b.String()), 0o600); err != nil {
+		return fmt.Errorf("write secrets.env: %w", err)
+	}
+	_ = os.Chmod(p, 0o600)
+	return nil
+}
+
+// ClearBybitReadonlyKeys removes only Bybit read-only credentials from secrets.env.
+func ClearBybitReadonlyKeys() error {
+	return ClearReadonlyKeys(envBybitReadonlyKey, envBybitReadonlySecret)
+}
+
+// ClearBinanceReadonlyKeys removes only Binance read-only credentials from secrets.env.
+func ClearBinanceReadonlyKeys() error {
+	return ClearReadonlyKeys(envBinanceReadonlyKey, envBinanceReadonlySecret)
+}
+
+// ClearOKXReadonlyKeys removes only OKX read-only credentials from secrets.env.
+func ClearOKXReadonlyKeys() error {
+	return ClearReadonlyKeys(envOKXReadonlyKey, envOKXReadonlySecret, envOKXReadonlyPassphrase)
 }
 
 // LoadBybitReadonlyKeys loads BYBIT_READONLY_API_KEY and BYBIT_READONLY_API_SECRET

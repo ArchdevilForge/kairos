@@ -151,6 +151,51 @@ func (c *BinanceAccountClient) ReloadKeys() {
 	c.mu.Unlock()
 }
 
+// ClearKeys wipes in-memory credentials without touching disk or env.
+func (c *BinanceAccountClient) ClearKeys() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.apiKey = ""
+	c.apiSecret = ""
+	c.mu.Unlock()
+}
+
+// TestConnection validates candidate or stored Binance read-only credentials using
+// an isolated ephemeral HTTP client without mutating this client's state.
+func (c *BinanceAccountClient) TestConnection(ctx context.Context, httpCli *http.Client, apiKey, apiSecret, _ string) (float64, error) {
+	c.mu.RLock()
+	resolvedKey := c.apiKey
+	resolvedSecret := c.apiSecret
+	baseURL := c.baseURL
+	c.mu.RUnlock()
+
+	if k := cleanCredential(apiKey); k != "" {
+		resolvedKey = k
+	}
+	if s := cleanCredential(apiSecret); s != "" {
+		resolvedSecret = s
+	}
+	if resolvedKey == "" || resolvedSecret == "" {
+		return 0, fmt.Errorf("%w: binance API key and secret are required", ErrIncompleteCredentials)
+	}
+	if httpCli == nil {
+		httpCli = newPooledHTTPClient(10 * time.Second)
+	}
+	tmp := &BinanceAccountClient{
+		apiKey:    resolvedKey,
+		apiSecret: resolvedSecret,
+		baseURL:   baseURL,
+		httpCli:   httpCli,
+	}
+	sum, err := tmp.GetAccount(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return sum.WalletBalanceUSD, nil
+}
+
 func (c *BinanceAccountClient) credentials() (string, string, int64) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -212,6 +257,9 @@ func (c *BinanceAccountClient) signedGet(ctx context.Context, path string, param
 		}
 		if resp.StatusCode == http.StatusOK {
 			return body, nil
+		}
+		if isGeoRestrictedError(resp.StatusCode, string(body)) {
+			return nil, formatGeoRestrictedError("binance", path, resp.StatusCode)
 		}
 
 		var apiErr struct {

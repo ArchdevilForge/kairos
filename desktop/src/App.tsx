@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
+import type { SettingsSectionId } from './components/SettingsModal';
 import { AppShellSkeleton, WorkspaceFallback } from './components/Skeleton';
 import { ToastProvider, useToast } from './components/ToastViewport';
 import { TopStatusBar, type WorkspaceTab } from './components/TopStatusBar';
@@ -11,6 +12,8 @@ import type {
   BootstrapPayload,
   MarketState,
   ReviewSubjectType,
+  TestConnectionRequest,
+  TestConnectionResponse,
   Timeframe,
   UpdateSettingsRequest,
   WsEvent,
@@ -168,6 +171,7 @@ function AppShell() {
   const [bootstrap, setBootstrap] = useState<BootstrapPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [connError, setConnError] = useState<string | null>(null);
+  const [accountSyncError, setAccountSyncError] = useState<string | null>(null);
   const [wsConnected, setWsConnected] = useState(false);
 
   const [activeView, setActiveView] = useState<WorkspaceTab>('watch');
@@ -201,6 +205,8 @@ function AppShell() {
   const [chimeEnabled, setChimeEnabled] = useState<boolean>(readInitialChime);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialSection, setSettingsInitialSection] =
+    useState<SettingsSectionId>('display');
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [syncingAccount, setSyncingAccount] = useState(false);
   const [manualToken, setManualToken] = useState('');
@@ -539,6 +545,7 @@ function AppShell() {
       if (!client || syncInFlightRef.current) return undefined;
       syncInFlightRef.current = true;
       setSyncingAccount(true);
+      setAccountSyncError(null);
       try {
         const res = await client.syncAccount();
         await refreshBootstrap(client);
@@ -565,7 +572,7 @@ function AppShell() {
           throw err;
         }
         const message = err instanceof Error ? err.message : t('app.err.syncFailed');
-        setConnError(message);
+        setAccountSyncError(message);
         pushToast({
           tone: 'error',
           title: t('toast.syncFailedTitle'),
@@ -768,6 +775,9 @@ function AppShell() {
       if (syncAfter) {
         syncRes = await client.syncAccount();
       }
+      if (syncAfter || req.clear_account_exchange) {
+        setAccountSyncError(null);
+      }
       await refreshBootstrap(client);
       pushToast({
         tone: 'success',
@@ -776,6 +786,16 @@ function AppShell() {
       return syncRes;
     },
     [client, pushToast, refreshBootstrap, t],
+  );
+
+  const handleTestConnection = useCallback(
+    async (req: TestConnectionRequest): Promise<TestConnectionResponse> => {
+      if (!client) {
+        throw new Error(t('app.err.unreachable'));
+      }
+      return client.testConnection(req);
+    },
+    [client, t],
   );
 
   const handleToggleTheme = useCallback(() => {
@@ -806,11 +826,21 @@ function AppShell() {
     setPaletteOpen(false);
   }, []);
 
-  const handleOpenSettings = useCallback(() => {
-    setPaletteOpen(false);
-    setShortcutsOpen(false);
-    setSettingsOpen(true);
-  }, []);
+  const handleOpenSettings = useCallback(
+    (section?: SettingsSectionId) => {
+      setPaletteOpen(false);
+      setShortcutsOpen(false);
+      setSettingsInitialSection(
+        section ?? (!bootstrap?.status?.account?.configured ? 'account' : 'display'),
+      );
+      setSettingsOpen(true);
+    },
+    [bootstrap?.status?.account?.configured],
+  );
+
+  const handleOpenAccountSettings = useCallback(() => {
+    handleOpenSettings('account');
+  }, [handleOpenSettings]);
 
   const handleCloseSettings = useCallback(() => {
     setSettingsOpen(false);
@@ -952,21 +982,55 @@ function AppShell() {
 
         {connError ? (
           <div
-            className="kairos-animate-view flex shrink-0 items-center justify-between border-b px-3 py-1.5 text-[11px]"
+            data-banner="daemon-warning"
+            className="kairos-animate-view flex shrink-0 items-center justify-between gap-3 border-b px-3 py-1.5 text-[11px]"
             style={{
               backgroundColor: 'var(--state-warn-soft)',
               borderColor: 'var(--border-hairline)',
               color: 'var(--state-warn)',
             }}
           >
-            <span>{t('app.daemonWarning', { message: connError })}</span>
+            <span className="min-w-0 truncate">{t('app.daemonWarning', { message: connError })}</span>
             <button
               type="button"
               onClick={() => void refreshBootstrap()}
-              className="kairos-press font-medium underline"
+              className="kairos-press shrink-0 font-medium underline"
             >
               {t('app.retry')}
             </button>
+          </div>
+        ) : null}
+
+        {accountSyncError ? (
+          <div
+            data-banner="account-sync-warning"
+            className="kairos-animate-view flex shrink-0 items-center justify-between gap-3 border-b px-3 py-1.5 text-[11px]"
+            style={{
+              backgroundColor: 'var(--candle-bear-soft)',
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--pnl-neg)',
+            }}
+          >
+            <span className="min-w-0 truncate">
+              {t('app.accountSyncWarning', { message: accountSyncError })}
+            </span>
+            <div className="flex shrink-0 items-center gap-3">
+              <button
+                type="button"
+                disabled={syncingAccount}
+                onClick={() => void handleSyncAccount()}
+                className="kairos-press font-medium underline disabled:opacity-60"
+              >
+                {t('app.retrySync')}
+              </button>
+              <button
+                type="button"
+                onClick={handleOpenAccountSettings}
+                className="kairos-press font-medium underline"
+              >
+                {t('app.openSettings')}
+              </button>
+            </div>
           </div>
         ) : null}
 
@@ -1020,6 +1084,7 @@ function AppShell() {
                   onDrillDownReview={handleOpenInReview}
                   syncingAccount={syncingAccount}
                   onSyncAccount={handleSyncAccount}
+                  onOpenSettings={handleOpenAccountSettings}
                 />
               </Suspense>
             </div>
@@ -1058,6 +1123,7 @@ function AppShell() {
         <Suspense fallback={null}>
           <SettingsModal
             open={settingsOpen}
+            initialSection={settingsInitialSection}
             onClose={handleCloseSettings}
             status={bootstrap.status}
             chimeEnabled={chimeEnabled}
@@ -1067,6 +1133,7 @@ function AppShell() {
             syncingAccount={syncingAccount}
             onSyncAccount={handleSyncAccount}
             onSaveSettings={handleSaveSettings}
+            onTestConnection={handleTestConnection}
           />
         </Suspense>
       ) : null}
