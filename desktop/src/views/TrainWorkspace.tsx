@@ -2805,8 +2805,9 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                 meta: traderOverlay.selected.length > 0 ? traderOverlay.selected.length : undefined,
                 title: t('train.tradersTitle'),
                 onSelect: () => {
-                  traderOverlay.setEnabled(!traderOverlay.enabled);
-                  setTraderPanelOpen(true);
+                  const next = !traderOverlay.enabled;
+                  traderOverlay.setEnabled(next);
+                  setTraderPanelOpen(next);
                 },
               },
             ]}

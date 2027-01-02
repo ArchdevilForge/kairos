@@ -10,10 +10,12 @@ import type {
   BootstrapPayload,
   ChartDrawingItem,
   CreateDrawingRequest,
+  CreatePriceAlertRequest,
   CycleMap,
   ImportTraderRequest,
   ImportTraderResponse,
   MarketBarsResponse,
+  PriceAlertItem,
   ReplayStateResponse,
   ScreenerResponse,
   StatsPayload,
@@ -33,6 +35,7 @@ import type {
   TrainStage1Submission,
   TrainStage2Submission,
   UpdateDrawingRequest,
+  UpdatePriceAlertRequest,
   UpdateSettingsRequest,
   WatchlistItem,
   WatchlistUpsertRequest,
@@ -650,6 +653,39 @@ export class DeskClient {
     return this.request<{ ok: boolean }>('/api/v1/watchlist', {
       method: 'DELETE',
       params: { symbol },
+    });
+  }
+
+  async listPriceAlerts(symbol?: string, signal?: AbortSignal): Promise<PriceAlertItem[]> {
+    const res = await this.request<PriceAlertItem[] | { items?: PriceAlertItem[] }>(
+      '/api/v1/alerts',
+      {
+        params: symbol ? { symbol } : undefined,
+        signal,
+      },
+    );
+    if (Array.isArray(res)) return res;
+    if (Array.isArray(res?.items)) return res.items;
+    return [];
+  }
+
+  async createPriceAlert(req: CreatePriceAlertRequest): Promise<PriceAlertItem> {
+    return this.request<PriceAlertItem>('/api/v1/alerts', {
+      method: 'POST',
+      body: JSON.stringify(req),
+    });
+  }
+
+  async updatePriceAlert(id: number, req: UpdatePriceAlertRequest): Promise<PriceAlertItem> {
+    return this.request<PriceAlertItem>(`/api/v1/alerts/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(req),
+    });
+  }
+
+  async deletePriceAlert(id: number): Promise<void> {
+    await this.request<void>(`/api/v1/alerts/${id}`, {
+      method: 'DELETE',
     });
   }
 

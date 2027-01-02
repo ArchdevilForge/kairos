@@ -11,6 +11,7 @@ import {
   History,
   Keyboard,
   Languages,
+  LayoutGrid,
   RefreshCw,
   Search,
   Settings,
@@ -30,6 +31,8 @@ export interface CommandPaletteProps {
   onChangeView: (view: WorkspaceTab) => void;
   onOpenTicketInReview: (symbol: string, cursorTs?: number, ticketId?: string) => void;
   onToggleSplit: () => void;
+  onToggleMultiTf?: () => void;
+  multiTfMode?: boolean;
   onToggleTheme: () => void;
   onSyncAccount: () => void;
   onOpenSettings: () => void;
@@ -108,6 +111,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onChangeView,
   onOpenTicketInReview,
   onToggleSplit,
+  onToggleMultiTf,
+  multiTfMode = false,
   onToggleTheme,
   onSyncAccount,
   onOpenSettings,
@@ -182,6 +187,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         group: viewsGroup,
         label: t('palette.action.trainLabel'),
         hint: t('palette.action.trainHint'),
+        searchText: 'train drill replay paper naked-k 训练 裸k',
         icon: <Crosshair className="h-3.5 w-3.5" />,
         run: () => {
           onChangeView('train');
@@ -200,6 +206,25 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           onClose();
         },
       },
+      ...(onToggleMultiTf
+        ? [
+            {
+              id: 'action:multi-tf',
+              group: actionsGroup,
+              label: t('palette.action.multiTfLabel'),
+              hint: multiTfMode
+                ? `${t('palette.action.multiTfHint')} (ON)`
+                : t('palette.action.multiTfHint'),
+              searchText: 'multi tf 4-pane four pane grid 多周期 四屏',
+              icon: <LayoutGrid className="h-3.5 w-3.5" />,
+              run: () => {
+                onChangeView('watch');
+                onToggleMultiTf();
+                onClose();
+              },
+            },
+          ]
+        : []),
       {
         id: 'action:theme',
         group: actionsGroup,

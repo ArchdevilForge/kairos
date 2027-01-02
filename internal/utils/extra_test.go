@@ -224,15 +224,22 @@ func TestCacheStore_Comprehensive(t *testing.T) {
 		t.Fatalf("CreateDrawing d2: %+v err=%v", d2, err)
 	}
 	newLbl := "key-level"
-	upd, err := store.UpdateDrawing(ctx, d1.ID, []cache.ChartDrawingPoint{{Time: 1000, Price: 64100}}, &newLbl)
+	pts1 := []cache.ChartDrawingPoint{{Time: 1000, Price: 64100}}
+	upd, err := store.UpdateDrawing(ctx, d1.ID, cache.ChartDrawingUpdate{
+		Points: &pts1,
+		Label:  &newLbl,
+	})
 	if err != nil || upd.Label != "key-level" {
 		t.Fatalf("UpdateDrawing with label: %+v err=%v", upd, err)
 	}
-	updNoLbl, err := store.UpdateDrawing(ctx, d1.ID, []cache.ChartDrawingPoint{{Time: 1000, Price: 64200}}, nil)
+	pts2 := []cache.ChartDrawingPoint{{Time: 1000, Price: 64200}}
+	updNoLbl, err := store.UpdateDrawing(ctx, d1.ID, cache.ChartDrawingUpdate{
+		Points: &pts2,
+	})
 	if err != nil || updNoLbl.Label != "key-level" {
 		t.Fatalf("UpdateDrawing without label: %+v err=%v", updNoLbl, err)
 	}
-	if _, err := store.UpdateDrawing(ctx, 99999, nil, nil); err != sql.ErrNoRows {
+	if _, err := store.UpdateDrawing(ctx, 99999, cache.ChartDrawingUpdate{}); err != sql.ErrNoRows {
 		t.Fatalf("expected sql.ErrNoRows, got %v", err)
 	}
 	dlFiltered, err := store.ListDrawings(ctx, "BTC/USDT:USDT", 2000)
@@ -707,8 +714,9 @@ func TestDeskAPIServer_HTTP_And_WS_Integration(t *testing.T) {
 	}
 
 	updLbl := "moved"
+	updPts := []cache.ChartDrawingPoint{{Time: now - 3000, Price: 64600}}
 	updD := doReq(t, http.MethodPut, httpSrv.URL+"/api/v1/drawings/"+strconvInt64(createdH.ID), token, deskapi.UpdateDrawingRequest{
-		Points: []cache.ChartDrawingPoint{{Time: now - 3000, Price: 64600}},
+		Points: &updPts,
 		Label:  &updLbl,
 	})
 	_ = updD.Body.Close()

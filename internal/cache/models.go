@@ -75,15 +75,35 @@ type ChartDrawingPoint struct {
 	Price float64 `json:"price"`
 }
 
-// ChartDrawing is a persistent user chart drawing (hline, trend, region, fib).
+// ChartDrawingStyle holds optional visual customization for a chart drawing.
+type ChartDrawingStyle struct {
+	Color     string  `json:"color,omitempty"`
+	LineWidth float64 `json:"line_width,omitempty"`
+	LineStyle string  `json:"line_style,omitempty"` // solid | dashed | dotted
+	FillAlpha float64 `json:"fill_alpha,omitempty"`
+}
+
+// ChartDrawing is a persistent user chart drawing (hline, ruler, trend, ray, region, fib, long_rr, short_rr).
 type ChartDrawing struct {
 	ID        int64               `json:"id"`
 	Symbol    string              `json:"symbol"`
 	Kind      string              `json:"kind"`
 	Points    []ChartDrawingPoint `json:"points"`
 	Label     string              `json:"label,omitempty"`
+	Style     *ChartDrawingStyle  `json:"style,omitempty"`
+	Hidden    bool                `json:"hidden,omitempty"`
+	Locked    bool                `json:"locked,omitempty"`
 	CreatedAt int64               `json:"created_at"`
 	UpdatedAt int64               `json:"updated_at"`
+}
+
+// ChartDrawingUpdate specifies optional fields to patch on an existing drawing.
+type ChartDrawingUpdate struct {
+	Points *[]ChartDrawingPoint
+	Label  *string
+	Style  *ChartDrawingStyle
+	Hidden *bool
+	Locked *bool
 }
 
 // IncomeRecord caches raw perpetual futures income ledger entries (e.g. FUNDING_FEE).

@@ -213,6 +213,9 @@ func (s *Store) initSchema(ctx context.Context) error {
 			kind TEXT NOT NULL,
 			points_json TEXT NOT NULL,
 			label TEXT NOT NULL DEFAULT '',
+			style_json TEXT NOT NULL DEFAULT '',
+			hidden INTEGER NOT NULL DEFAULT 0,
+			locked INTEGER NOT NULL DEFAULT 0,
 			created_at INTEGER NOT NULL,
 			updated_at INTEGER NOT NULL
 		);`,
@@ -286,6 +289,20 @@ func (s *Store) initSchema(ctx context.Context) error {
 			note TEXT NOT NULL DEFAULT '',
 			added_at INTEGER NOT NULL
 		);`,
+		`CREATE TABLE IF NOT EXISTS price_alerts (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			symbol TEXT NOT NULL,
+			condition TEXT NOT NULL,
+			target_price REAL NOT NULL,
+			mode TEXT NOT NULL DEFAULT 'one_shot',
+			cooldown_sec INTEGER NOT NULL DEFAULT 300,
+			active INTEGER NOT NULL DEFAULT 1,
+			note TEXT NOT NULL DEFAULT '',
+			last_triggered_at INTEGER NOT NULL DEFAULT 0,
+			trigger_count INTEGER NOT NULL DEFAULT 0,
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL
+		);`,
 	}
 	for _, stmt := range createStmts {
 		if _, err := s.writeDB.ExecContext(ctx, stmt); err != nil {
@@ -314,6 +331,7 @@ func (s *Store) initSchema(ctx context.Context) error {
 		`CREATE INDEX IF NOT EXISTS idx_synced_trades_ex_sym_entry ON synced_trades(exchange, symbol, entry_time_ms);`,
 		`CREATE INDEX IF NOT EXISTS idx_synced_trades_ex_entry_id ON synced_trades(exchange, entry_time_ms DESC, id DESC);`,
 		`CREATE INDEX IF NOT EXISTS idx_chart_drawings_symbol ON chart_drawings(symbol);`,
+		`CREATE INDEX IF NOT EXISTS idx_price_alerts_symbol ON price_alerts(symbol);`,
 		`CREATE INDEX IF NOT EXISTS idx_account_income_sym_time ON account_income(symbol, time_ms);`,
 		`CREATE INDEX IF NOT EXISTS idx_account_income_ex_sym_time ON account_income(exchange, symbol, time_ms);`,
 		`CREATE INDEX IF NOT EXISTS idx_account_income_ex_time_tran ON account_income(exchange, time_ms, tran_id);`,
@@ -420,6 +438,27 @@ func (s *Store) migrateSchema(ctx context.Context) error {
 			)); err != nil {
 				return fmt.Errorf("cache migrate open_positions add %s: %w", col, err)
 			}
+		}
+	}
+
+	// e) chart_drawings: add style_json, hidden, locked non-destructively.
+	cdCols, err := s.tableColumns(ctx, "chart_drawings")
+	if err != nil {
+		return err
+	}
+	if _, ok := cdCols["style_json"]; !ok {
+		if _, err := s.writeDB.ExecContext(ctx, `ALTER TABLE chart_drawings ADD COLUMN style_json TEXT NOT NULL DEFAULT '';`); err != nil {
+			return fmt.Errorf("cache migrate chart_drawings add style_json: %w", err)
+		}
+	}
+	if _, ok := cdCols["hidden"]; !ok {
+		if _, err := s.writeDB.ExecContext(ctx, `ALTER TABLE chart_drawings ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;`); err != nil {
+			return fmt.Errorf("cache migrate chart_drawings add hidden: %w", err)
+		}
+	}
+	if _, ok := cdCols["locked"]; !ok {
+		if _, err := s.writeDB.ExecContext(ctx, `ALTER TABLE chart_drawings ADD COLUMN locked INTEGER NOT NULL DEFAULT 0;`); err != nil {
+			return fmt.Errorf("cache migrate chart_drawings add locked: %w", err)
 		}
 	}
 	return nil
@@ -1779,10 +1818,26 @@ func (s *Store) CreateDrawing(ctx context.Context, d ChartDrawing) (ChartDrawing
 	if err != nil {
 		return d, err
 	}
+	styleJSON := ""
+	if d.Style != nil {
+		b, err := json.Marshal(d.Style)
+		if err != nil {
+			return d, err
+		}
+		styleJSON = string(b)
+	}
+	hiddenInt := 0
+	if d.Hidden {
+		hiddenInt = 1
+	}
+	lockedInt := 0
+	if d.Locked {
+		lockedInt = 1
+	}
 	res, err := s.writeDB.ExecContext(ctx, `
-		INSERT INTO chart_drawings (symbol, kind, points_json, label, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?)
-	`, d.Symbol, d.Kind, string(ptsJSON), d.Label, d.CreatedAt, d.UpdatedAt)
+		INSERT INTO chart_drawings (symbol, kind, points_json, label, style_json, hidden, locked, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, d.Symbol, d.Kind, string(ptsJSON), d.Label, styleJSON, hiddenInt, lockedInt, d.CreatedAt, d.UpdatedAt)
 	if err != nil {
 		return d, err
 	}
@@ -1794,34 +1849,64 @@ func (s *Store) CreateDrawing(ctx context.Context, d ChartDrawing) (ChartDrawing
 	return d, nil
 }
 
-// UpdateDrawing updates the anchor points (and optional label) of a persisted drawing.
-func (s *Store) UpdateDrawing(ctx context.Context, id int64, points []ChartDrawingPoint, label *string) (ChartDrawing, error) {
+// UpdateDrawing updates the anchor points, label, style, hidden, or locked state of a persisted drawing.
+func (s *Store) UpdateDrawing(ctx context.Context, id int64, patch ChartDrawingUpdate) (ChartDrawing, error) {
 	if s == nil {
 		return ChartDrawing{}, fmt.Errorf("cache store is nil")
 	}
-	if points == nil {
-		points = []ChartDrawingPoint{}
-	}
-	ptsJSON, err := json.Marshal(points)
-	if err != nil {
-		return ChartDrawing{}, err
-	}
 	now := time.Now().Unix()
 
-	var res sql.Result
-	if label != nil {
-		res, err = s.writeDB.ExecContext(ctx, `
-			UPDATE chart_drawings
-			SET points_json = ?, label = ?, updated_at = ?
-			WHERE id = ?
-		`, string(ptsJSON), *label, now, id)
-	} else {
-		res, err = s.writeDB.ExecContext(ctx, `
-			UPDATE chart_drawings
-			SET points_json = ?, updated_at = ?
-			WHERE id = ?
-		`, string(ptsJSON), now, id)
+	setClauses := make([]string, 0, 6)
+	args := make([]any, 0, 7)
+
+	if patch.Points != nil {
+		pts := *patch.Points
+		if pts == nil {
+			pts = []ChartDrawingPoint{}
+		}
+		ptsJSON, err := json.Marshal(pts)
+		if err != nil {
+			return ChartDrawing{}, err
+		}
+		setClauses = append(setClauses, "points_json = ?")
+		args = append(args, string(ptsJSON))
 	}
+	if patch.Label != nil {
+		setClauses = append(setClauses, "label = ?")
+		args = append(args, *patch.Label)
+	}
+	if patch.Style != nil {
+		b, err := json.Marshal(patch.Style)
+		if err != nil {
+			return ChartDrawing{}, err
+		}
+		setClauses = append(setClauses, "style_json = ?")
+		args = append(args, string(b))
+	}
+	if patch.Hidden != nil {
+		v := 0
+		if *patch.Hidden {
+			v = 1
+		}
+		setClauses = append(setClauses, "hidden = ?")
+		args = append(args, v)
+	}
+	if patch.Locked != nil {
+		v := 0
+		if *patch.Locked {
+			v = 1
+		}
+		setClauses = append(setClauses, "locked = ?")
+		args = append(args, v)
+	}
+	setClauses = append(setClauses, "updated_at = ?")
+	args = append(args, now, id)
+
+	res, err := s.writeDB.ExecContext(
+		ctx,
+		"UPDATE chart_drawings SET "+strings.Join(setClauses, ", ")+" WHERE id = ?",
+		args...,
+	)
 	if err != nil {
 		return ChartDrawing{}, err
 	}
@@ -1834,14 +1919,17 @@ func (s *Store) UpdateDrawing(ctx context.Context, id int64, points []ChartDrawi
 	}
 
 	var (
-		d          ChartDrawing
-		rawPtsJSON string
+		d            ChartDrawing
+		rawPtsJSON   string
+		rawStyleJSON string
+		hiddenInt    int
+		lockedInt    int
 	)
 	err = s.writeDB.QueryRowContext(ctx, `
-		SELECT id, symbol, kind, points_json, label, created_at, updated_at
+		SELECT id, symbol, kind, points_json, label, style_json, hidden, locked, created_at, updated_at
 		FROM chart_drawings
 		WHERE id = ?
-	`, id).Scan(&d.ID, &d.Symbol, &d.Kind, &rawPtsJSON, &d.Label, &d.CreatedAt, &d.UpdatedAt)
+	`, id).Scan(&d.ID, &d.Symbol, &d.Kind, &rawPtsJSON, &d.Label, &rawStyleJSON, &hiddenInt, &lockedInt, &d.CreatedAt, &d.UpdatedAt)
 	if err != nil {
 		return ChartDrawing{}, err
 	}
@@ -1850,6 +1938,14 @@ func (s *Store) UpdateDrawing(ctx context.Context, id int64, points []ChartDrawi
 	if d.Points == nil {
 		d.Points = []ChartDrawingPoint{}
 	}
+	if strings.TrimSpace(rawStyleJSON) != "" {
+		var st ChartDrawingStyle
+		if err := json.Unmarshal([]byte(rawStyleJSON), &st); err == nil {
+			d.Style = &st
+		}
+	}
+	d.Hidden = hiddenInt != 0
+	d.Locked = lockedInt != 0
 	return d, nil
 }
 
@@ -1865,14 +1961,14 @@ func (s *Store) ListDrawings(ctx context.Context, symbol string, maxTimeSec int6
 	)
 	if symbol != "" {
 		rows, err = s.readDB.QueryContext(ctx, `
-			SELECT id, symbol, kind, points_json, label, created_at, updated_at
+			SELECT id, symbol, kind, points_json, label, style_json, hidden, locked, created_at, updated_at
 			FROM chart_drawings
 			WHERE symbol = ?
 			ORDER BY id ASC
 		`, symbol)
 	} else {
 		rows, err = s.readDB.QueryContext(ctx, `
-			SELECT id, symbol, kind, points_json, label, created_at, updated_at
+			SELECT id, symbol, kind, points_json, label, style_json, hidden, locked, created_at, updated_at
 			FROM chart_drawings
 			ORDER BY id ASC
 		`)
@@ -1885,10 +1981,13 @@ func (s *Store) ListDrawings(ctx context.Context, symbol string, maxTimeSec int6
 	out := make([]ChartDrawing, 0)
 	for rows.Next() {
 		var (
-			d       ChartDrawing
-			ptsJSON string
+			d         ChartDrawing
+			ptsJSON   string
+			styleJSON string
+			hiddenInt int
+			lockedInt int
 		)
-		if err := rows.Scan(&d.ID, &d.Symbol, &d.Kind, &ptsJSON, &d.Label, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		if err := rows.Scan(&d.ID, &d.Symbol, &d.Kind, &ptsJSON, &d.Label, &styleJSON, &hiddenInt, &lockedInt, &d.CreatedAt, &d.UpdatedAt); err != nil {
 			return nil, err
 		}
 		d.Points = []ChartDrawingPoint{}
@@ -1896,6 +1995,14 @@ func (s *Store) ListDrawings(ctx context.Context, symbol string, maxTimeSec int6
 		if d.Points == nil {
 			d.Points = []ChartDrawingPoint{}
 		}
+		if strings.TrimSpace(styleJSON) != "" {
+			var st ChartDrawingStyle
+			if err := json.Unmarshal([]byte(styleJSON), &st); err == nil {
+				d.Style = &st
+			}
+		}
+		d.Hidden = hiddenInt != 0
+		d.Locked = lockedInt != 0
 		if maxTimeSec > 0 && !drawingAllPointsAtOrBefore(d, maxTimeSec) {
 			continue
 		}

@@ -100,6 +100,8 @@ type Server struct {
 	watchlistAt    time.Time
 	optionsWarmMu  sync.Mutex
 	optionsWarming bool
+
+	alertEngine *priceAlertEngine
 }
 
 type cachedCycle struct {
@@ -485,6 +487,7 @@ func NewServer(pipeline *engine.Pipeline, cacheStore *cache.Store, token string)
 		trainer:              trainer.NewService(trainer.NewPackStore(""), cacheStore),
 	}
 	s.screener = s.newScreenerEngine()
+	s.initPriceAlerts()
 	if pipeline != nil {
 		pipeline.SetWatchlistFunc(s.isWatchlisted)
 	}
@@ -794,6 +797,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/v1/watchlist", s.handleListWatchlist)
 	mux.HandleFunc("PUT /api/v1/watchlist", s.handleUpsertWatchlist)
 	mux.HandleFunc("DELETE /api/v1/watchlist", s.handleDeleteWatchlist)
+	mux.HandleFunc("GET /api/v1/alerts", s.handleListAlerts)
+	mux.HandleFunc("POST /api/v1/alerts", s.handleCreateAlert)
+	mux.HandleFunc("PUT /api/v1/alerts/{id}", s.handleUpdateAlert)
+	mux.HandleFunc("DELETE /api/v1/alerts/{id}", s.handleDeleteAlert)
 	mux.HandleFunc("POST /api/v1/account/sync", s.handleAccountSync)
 	mux.HandleFunc("GET /api/v1/stats", s.handleStats)
 	mux.HandleFunc("PUT /api/v1/settings", s.handleUpdateSettings)
@@ -1265,9 +1272,9 @@ func (s *Server) handleCreateDrawing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch req.Kind {
-	case "hline", "ruler", "trend", "ray", "region", "fib":
+	case "hline", "ruler", "trend", "ray", "region", "fib", "long_rr", "short_rr":
 	default:
-		writeError(w, http.StatusBadRequest, "kind must be hline|ruler|trend|ray|region|fib", "INVALID_KIND")
+		writeError(w, http.StatusBadRequest, "kind must be hline|ruler|trend|ray|region|fib|long_rr|short_rr", "INVALID_KIND")
 		return
 	}
 	item, err := s.cache.CreateDrawing(r.Context(), cache.ChartDrawing{
@@ -1275,6 +1282,9 @@ func (s *Server) handleCreateDrawing(w http.ResponseWriter, r *http.Request) {
 		Kind:   req.Kind,
 		Points: req.Points,
 		Label:  req.Label,
+		Style:  req.Style,
+		Hidden: req.Hidden,
+		Locked: req.Locked,
 	})
 	if err != nil {
 		slog.Error("deskapi: create drawing failed", "symbol", req.Symbol, "err", err)
@@ -1300,7 +1310,13 @@ func (s *Server) handleUpdateDrawing(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid request payload", "INVALID_JSON")
 		return
 	}
-	item, err := s.cache.UpdateDrawing(r.Context(), id, req.Points, req.Label)
+	item, err := s.cache.UpdateDrawing(r.Context(), id, cache.ChartDrawingUpdate{
+		Points: req.Points,
+		Label:  req.Label,
+		Style:  req.Style,
+		Hidden: req.Hidden,
+		Locked: req.Locked,
+	})
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, http.StatusNotFound, "drawing not found", "NOT_FOUND")

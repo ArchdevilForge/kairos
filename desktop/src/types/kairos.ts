@@ -37,7 +37,24 @@ export type TicketStatus =
 export type HumanDecision = 'accepted' | 'waiting' | 'rejected' | 'missed';
 export type Severity = 'LOW' | 'MEDIUM' | 'HIGH';
 export type MarginMode = 'isolated' | 'cross' | string;
-export type DrawingKind = 'hline' | 'ruler' | 'trend' | 'ray' | 'region' | 'fib';
+export type DrawingKind =
+  | 'hline'
+  | 'ruler'
+  | 'trend'
+  | 'ray'
+  | 'region'
+  | 'fib'
+  | 'long_rr'
+  | 'short_rr';
+
+export type DrawingLineStyle = 'solid' | 'dashed' | 'dotted';
+
+export interface ChartDrawingStyle {
+  color?: string;
+  line_width?: number;
+  line_style?: DrawingLineStyle;
+  fill_alpha?: number;
+}
 export type ReviewSubjectType = 'ticket' | 'trade' | 'position';
 
 export type ReasonCode =
@@ -589,6 +606,9 @@ export interface ChartDrawingItem {
   kind: DrawingKind;
   points: ChartDrawingPoint[];
   label?: string;
+  style?: ChartDrawingStyle;
+  hidden?: boolean;
+  locked?: boolean;
   created_at: number;
   updated_at: number;
 }
@@ -598,11 +618,66 @@ export interface CreateDrawingRequest {
   kind: DrawingKind;
   points: ChartDrawingPoint[];
   label?: string;
+  style?: ChartDrawingStyle;
+  hidden?: boolean;
+  locked?: boolean;
 }
 
 export interface UpdateDrawingRequest {
-  points: ChartDrawingPoint[];
+  points?: ChartDrawingPoint[];
   label?: string;
+  style?: ChartDrawingStyle;
+  hidden?: boolean;
+  locked?: boolean;
+}
+
+export type PriceAlertCondition = 'cross_above' | 'cross_below';
+export type PriceAlertMode = 'one_shot' | 'cooldown';
+
+export interface PriceAlertItem {
+  id: number;
+  symbol: string;
+  condition: PriceAlertCondition;
+  target_price: number;
+  mode: PriceAlertMode;
+  cooldown_sec: number;
+  active: boolean;
+  note?: string;
+  last_triggered_at: number;
+  trigger_count: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface CreatePriceAlertRequest {
+  symbol: string;
+  condition: PriceAlertCondition;
+  target_price: number;
+  mode?: PriceAlertMode;
+  cooldown_sec?: number;
+  note?: string;
+}
+
+export interface UpdatePriceAlertRequest {
+  condition?: PriceAlertCondition;
+  target_price?: number;
+  mode?: PriceAlertMode;
+  cooldown_sec?: number;
+  active?: boolean;
+  note?: string;
+}
+
+export interface PriceAlertTriggeredEvent {
+  alert_id: number;
+  symbol: string;
+  condition: PriceAlertCondition;
+  target_price: number;
+  trigger_price: number;
+  mode: PriceAlertMode;
+  active: boolean;
+  note?: string;
+  triggered_at: number;
+  trigger_count: number;
 }
 
 export interface ReplayStateResponse {
@@ -834,6 +909,10 @@ export type WsEvent =
   | {
       type: 'notice';
       notice: Notice;
+    }
+  | {
+      type: 'price_alert_triggered';
+      alert: PriceAlertTriggeredEvent;
     }
   | {
       type: 'ticket_updated';

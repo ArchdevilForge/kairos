@@ -170,10 +170,23 @@ export function toUnixSecFromChartTime(time: Time): number | null {
   return null;
 }
 
-function toUtc8Parts(time: Time): Utc8Parts | null {
+function toChartTimeParts(time: Time, tz: 'local' | 'utc' | 'utc+8' = 'utc+8'): Utc8Parts | null {
   const sec = toUnixSecFromChartTime(time);
   if (sec == null) return null;
-  const shifted = new Date((sec + UTC8_OFFSET_SEC) * 1000);
+  if (tz === 'local') {
+    const d = new Date(sec * 1000);
+    if (!Number.isFinite(d.getTime())) return null;
+    return {
+      year: d.getFullYear(),
+      month: d.getMonth() + 1,
+      day: d.getDate(),
+      hour: d.getHours(),
+      minute: d.getMinutes(),
+      second: d.getSeconds(),
+    };
+  }
+  const offsetSec = tz === 'utc+8' ? UTC8_OFFSET_SEC : 0;
+  const shifted = new Date((sec + offsetSec) * 1000);
   if (!Number.isFinite(shifted.getTime())) return null;
   return {
     year: shifted.getUTCFullYear(),
@@ -185,9 +198,13 @@ function toUtc8Parts(time: Time): Utc8Parts | null {
   };
 }
 
-/** Format chart X-axis tick mark strictly in Asia/Shanghai (UTC+8). */
-export function fmtChartTickUtc8(time: Time, tickMarkType: TickMarkType): string {
-  const p = toUtc8Parts(time);
+/** Format chart X-axis tick mark using the selected chart timezone. */
+export function fmtChartTick(
+  time: Time,
+  tickMarkType: TickMarkType,
+  tz: 'local' | 'utc' | 'utc+8' = 'utc+8',
+): string {
+  const p = toChartTimeParts(time, tz);
   if (!p) return '';
   if (tickMarkType === TickMarkType.Year) {
     return String(p.year);
@@ -207,12 +224,25 @@ export function fmtChartTickUtc8(time: Time, tickMarkType: TickMarkType): string
   return `${pad2(p.hour)}:${pad2(p.minute)}`;
 }
 
-/** Format chart crosshair time label strictly in Asia/Shanghai (UTC+8). */
-export function fmtChartCrosshairUtc8(time: Time): string {
-  const p = toUtc8Parts(time);
+/** Format chart crosshair time label using the selected chart timezone. */
+export function fmtChartCrosshair(
+  time: Time,
+  tz: 'local' | 'utc' | 'utc+8' = 'utc+8',
+): string {
+  const p = toChartTimeParts(time, tz);
   if (!p) return '';
   const base = `${p.year}-${pad2(p.month)}-${pad2(p.day)} ${pad2(p.hour)}:${pad2(p.minute)}`;
   return p.second !== 0 ? `${base}:${pad2(p.second)}` : base;
+}
+
+/** Format chart X-axis tick mark strictly in Asia/Shanghai (UTC+8). */
+export function fmtChartTickUtc8(time: Time, tickMarkType: TickMarkType): string {
+  return fmtChartTick(time, tickMarkType, 'utc+8');
+}
+
+/** Format chart crosshair time label strictly in Asia/Shanghai (UTC+8). */
+export function fmtChartCrosshairUtc8(time: Time): string {
+  return fmtChartCrosshair(time, 'utc+8');
 }
 
 /** Format duration in seconds into concise localized text. */

@@ -462,6 +462,24 @@ function AppShell() {
             if (firstNoticeChime && !alreadyChimedTrigger && chimeEnabledRef.current) {
               playSoftChime(audioCtxRef);
             }
+          } else if (evt.type === 'price_alert_triggered') {
+            const a = evt.alert;
+            const cleanSym = a.symbol.replace(/:USDT$/, '');
+            const dirText = a.condition === 'cross_above' ? '>=' : '<=';
+            const detailParts = [
+              `${cleanSym} ${dirText} ${a.target_price} (now ${a.trigger_price})`,
+              a.note ? a.note : '',
+            ].filter(Boolean);
+            pushToastRef.current({
+              id: `price-alert-${a.alert_id}-${a.triggered_at}`,
+              tone: 'warn',
+              title: `${cleanSym} Price Alert`,
+              description: detailParts.join(' · '),
+              durationMs: 6500,
+            });
+            if (chimeEnabledRef.current) {
+              playSoftChime(audioCtxRef);
+            }
           } else if (evt.type === 'ticket_updated') {
             setBootstrap((prev) => {
               if (!prev) return prev;
@@ -1074,6 +1092,8 @@ function AppShell() {
             onChangeView={setActiveView}
             onOpenTicketInReview={handleOpenInReview}
             onToggleSplit={handleToggleSplit}
+            onToggleMultiTf={handleToggleMultiTf}
+            multiTfMode={multiTfMode}
             onToggleTheme={handleToggleTheme}
             onSyncAccount={handleTriggerSync}
             onOpenSettings={handleOpenSettings}

@@ -149,12 +149,18 @@ type CreateDrawingRequest struct {
 	Kind   string                    `json:"kind"`
 	Points []cache.ChartDrawingPoint `json:"points"`
 	Label  string                    `json:"label,omitempty"`
+	Style  *cache.ChartDrawingStyle  `json:"style,omitempty"`
+	Hidden bool                      `json:"hidden,omitempty"`
+	Locked bool                      `json:"locked,omitempty"`
 }
 
 // UpdateDrawingRequest is accepted by PUT /api/v1/drawings/{id}.
 type UpdateDrawingRequest struct {
-	Points []cache.ChartDrawingPoint `json:"points"`
-	Label  *string                   `json:"label,omitempty"`
+	Points *[]cache.ChartDrawingPoint `json:"points,omitempty"`
+	Label  *string                    `json:"label,omitempty"`
+	Style  *cache.ChartDrawingStyle   `json:"style,omitempty"`
+	Hidden *bool                      `json:"hidden,omitempty"`
+	Locked *bool                      `json:"locked,omitempty"`
 }
 
 // ReplayStateResponse is returned by GET /api/v1/replay/state with strict zero-lookahead <= cursor_ts.

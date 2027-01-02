@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 export type UiScale = 0.9 | 1 | 1.1 | 1.15 | 1.25 | 1.35;
 export type ChartFontSize = 11 | 12 | 13 | 14;
 export type ModalScale = 'compact' | 'standard' | 'wide';
+export type ChartTimezone = 'local' | 'utc' | 'utc+8';
 
 export interface DisplayPrefs {
   uiScale: UiScale;
@@ -10,10 +11,12 @@ export interface DisplayPrefs {
   showChartGrid: boolean;
   modalScale: ModalScale;
   reducedMotion: boolean;
+  chartTimezone: ChartTimezone;
 }
 
 export const UI_SCALE_OPTIONS: readonly UiScale[] = [0.9, 1, 1.1, 1.15, 1.25, 1.35];
 export const CHART_FONT_SIZE_OPTIONS: readonly ChartFontSize[] = [11, 12, 13, 14];
+export const CHART_TIMEZONE_OPTIONS: readonly ChartTimezone[] = ['local', 'utc', 'utc+8'];
 
 export const DEFAULT_DISPLAY_PREFS: DisplayPrefs = {
   uiScale: 1.1,
@@ -21,6 +24,7 @@ export const DEFAULT_DISPLAY_PREFS: DisplayPrefs = {
   showChartGrid: true,
   modalScale: 'standard',
   reducedMotion: false,
+  chartTimezone: 'utc+8',
 };
 
 const STORAGE_KEY = 'kairos.desk.displayPrefs';
@@ -45,6 +49,11 @@ function sanitizeModalScale(v: unknown): ModalScale {
   return DEFAULT_DISPLAY_PREFS.modalScale;
 }
 
+function sanitizeChartTimezone(v: unknown): ChartTimezone {
+  if (v === 'local' || v === 'utc' || v === 'utc+8') return v;
+  return DEFAULT_DISPLAY_PREFS.chartTimezone;
+}
+
 export function loadDisplayPrefs(): DisplayPrefs {
   if (typeof window === 'undefined') return DEFAULT_DISPLAY_PREFS;
   try {
@@ -63,6 +72,7 @@ export function loadDisplayPrefs(): DisplayPrefs {
         typeof parsed.reducedMotion === 'boolean'
           ? parsed.reducedMotion
           : DEFAULT_DISPLAY_PREFS.reducedMotion,
+      chartTimezone: sanitizeChartTimezone(parsed.chartTimezone),
     };
   } catch {
     return DEFAULT_DISPLAY_PREFS;
