@@ -140,9 +140,6 @@ type Pipeline struct {
 	// Blacklist
 	blacklist *utils.Blacklist
 
-	// Watch hints for scanner boosting (cross-runtime).
-	hints *storage.HintStore
-
 	// Market pulse event log (JSONL; works in shadow mode).
 	mpStore *storage.MarketPulseStore
 
@@ -177,6 +174,10 @@ type Pipeline struct {
 	seasonFeed *seasonFeed
 	// seasonPollInterval overrides defaultSeasonPollInterval when non-zero (test seam).
 	seasonPollInterval time.Duration
+	// Cached SeasonRegime keyed by seasonFeed version, symbol universe version, and bar staleness.
+	seasonCacheMu        sync.RWMutex
+	seasonCache          seasonRegimeCache
+	seasonRegimeComputes atomic.Int64
 
 	// Delivery gating state. dedupLast is attempt-level per event key
 	// ("symbol__event_type[__direction]") and commits on every attempt so a
@@ -210,9 +211,10 @@ type Pipeline struct {
 	marketCapEntries map[string]data.MarketCapEntry
 	marketCapRefUSD  float64
 
-	// symMu guards symbolsByExchange: refreshLoop writes while WS
+	// symMu guards symbolsByExchange and symVersion: refreshLoop writes while WS
 	// subscription, metrics and CoinGlass pollers read snapshots.
-	symMu sync.RWMutex
+	symMu      sync.RWMutex
+	symVersion uint64
 
 	// refreshInterval overrides cfg.DataManager.RefreshIntervalHours when
 	// non-zero (test seam for fast refresh ticks).
@@ -220,6 +222,15 @@ type Pipeline struct {
 
 	// Lifecycle
 	cancel context.CancelFunc
+}
+
+type seasonRegimeCache struct {
+	valid          bool
+	feedVersion    uint64
+	symVersion     uint64
+	computedAtUnix int64
+	validUntilUnix int64
+	regime         types.SeasonRegime
 }
 
 // exchangeState holds per-exchange state: the exchange handle and the
@@ -314,13 +325,6 @@ func NewPipeline(cfg *types.Config, tg *notify.TelegramClient) *Pipeline {
 	p.minFundingRateChange = policy.MinFundingRateChangeAbs
 	if p.minFundingRateChange <= 0 {
 		p.minFundingRateChange = 0.0003
-	}
-
-	hints, err := storage.NewHintStore(cfg.Storage)
-	if err != nil {
-		log.Warn("hint store disabled", "error", err)
-	} else {
-		p.hints = hints
 	}
 
 	if cfg.MarketPulse.Enabled {
@@ -710,7 +714,39 @@ func (p *Pipeline) allSymbolsSnapshot() map[string][]string {
 func (p *Pipeline) setSymbols(name string, symbols []string) {
 	p.symMu.Lock()
 	p.symbolsByExchange[name] = symbols
+	p.symVersion++
 	p.symMu.Unlock()
+}
+
+func (p *Pipeline) symbolsVersion() uint64 {
+	p.symMu.RLock()
+	v := p.symVersion
+	p.symMu.RUnlock()
+	return v
+}
+
+func (p *Pipeline) seasonUniverseWithVersion() ([]string, uint64) {
+	primary := p.primaryExchange()
+	p.symMu.RLock()
+	ver := p.symVersion
+	syms := p.symbolsByExchange[primary]
+	if len(syms) == 0 && len(p.symbolsByExchange) > 0 {
+		names := make([]string, 0, len(p.symbolsByExchange))
+		for name := range p.symbolsByExchange {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			if s := p.symbolsByExchange[name]; len(s) > 0 {
+				syms = s
+				break
+			}
+		}
+	}
+	cp := make([]string, len(syms))
+	copy(cp, syms)
+	p.symMu.RUnlock()
+	return buildSeasonUniverse(cp), ver
 }
 
 // primaryExchange resolves the primary authority (Normalize guarantees it is
@@ -2024,23 +2060,6 @@ func (p *Pipeline) deliverEvent(ctx context.Context, evt types.AnomalyEvent) {
 		delete(p.symbolInFlight, evt.Symbol)
 	}
 	p.dedupMu.Unlock()
-
-	if sent {
-		p.recordWatchHint(evt.Symbol, evt.EventType, evt.Exchange)
-	}
-}
-
-func (p *Pipeline) recordWatchHint(symbol, eventType, exchange string) {
-	if p.hints == nil || symbol == "" {
-		return
-	}
-	// MARKET is not a tradeable symbol for scanner boost.
-	if symbol == "MARKET" || isMarketPulseEvent(eventType) {
-		return
-	}
-	if err := p.hints.Record(symbol, eventType, exchange); err != nil {
-		p.log.Warn("watch hint record failed", "symbol", symbol, "error", err)
-	}
 }
 
 func isMarketPulseEvent(eventType string) bool {
@@ -2821,19 +2840,52 @@ func (p *Pipeline) UpdateRiskGateConfig(bankrollUSD, maxLossUSD *float64, timezo
 }
 
 // SeasonRegime returns the current causal cross-sectional 4-season market regime (or "").
+// Results are cached by seasonFeed version, tracked symbol universe version, and
+// bar staleness expiry so 5-second desktop pulse updates avoid redundant snapshot
+// copies and causal timeline rebuilds between 2-minute polls.
 func (p *Pipeline) SeasonRegime() types.SeasonRegime {
 	if p == nil || p.seasonFeed == nil {
 		return ""
 	}
-	bars := p.seasonBarsSnapshot()
-	if len(bars) < cycle.DefaultSeasonMinValidSymbols {
-		return ""
+	evalNow := p.seasonFeed.now()
+	evalUnix := evalNow.Unix()
+	feedVer := p.seasonFeed.feedVersion()
+	symVer := p.symbolsVersion()
+
+	p.seasonCacheMu.RLock()
+	c := p.seasonCache
+	p.seasonCacheMu.RUnlock()
+	if c.valid &&
+		c.feedVersion == feedVer &&
+		c.symVersion == symVer &&
+		evalUnix >= c.computedAtUnix &&
+		evalUnix <= c.validUntilUnix {
+		return c.regime
 	}
-	tl := cycle.BuildCausalSeasonTimeline(bars, nil)
-	if obs, ok := cycle.LatestSeasonObservationAtOrBefore(tl, time.Now().Unix()); ok {
-		return types.NormalizeSeasonRegime(obs.SeasonRegime)
+
+	universe, symVer := p.seasonUniverseWithVersion()
+	bars, snapVer, validUntilUnix := p.seasonFeed.snapshotAtWithMeta(evalNow, universe)
+
+	var regime types.SeasonRegime
+	if len(bars) >= cycle.DefaultSeasonMinValidSymbols {
+		tl := cycle.BuildCausalSeasonTimeline(bars, nil)
+		if obs, ok := cycle.LatestSeasonObservationAtOrBefore(tl, evalUnix); ok {
+			regime = types.NormalizeSeasonRegime(obs.SeasonRegime)
+		}
 	}
-	return ""
+
+	p.seasonCacheMu.Lock()
+	p.seasonCache = seasonRegimeCache{
+		valid:          true,
+		feedVersion:    snapVer,
+		symVersion:     symVer,
+		computedAtUnix: evalUnix,
+		validUntilUnix: validUntilUnix,
+		regime:         regime,
+	}
+	p.seasonCacheMu.Unlock()
+	p.seasonRegimeComputes.Add(1)
+	return regime
 }
 
 // MarketPulseView returns a thread-safe snapshot of the MarketPulse state machine.

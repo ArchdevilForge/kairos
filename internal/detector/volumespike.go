@@ -23,7 +23,7 @@ type VolumeSpikeDetector struct {
 	minNotifyInterval time.Duration
 
 	// symbol -> ring of (timestamp_s, cumulative_volume)
-	volumeHistory map[string][]volPoint
+	volumeHistory map[string]*volPointRing
 	volMu         sync.RWMutex
 	// symbol -> last price
 	lastPrice map[string]float64
@@ -38,6 +38,39 @@ type volPoint struct {
 	vol float64
 }
 
+const maxVolumeSamples = 600
+
+type volPointRing struct {
+	buf   [maxVolumeSamples]volPoint
+	head  int
+	count int
+}
+
+func (r *volPointRing) push(p volPoint) {
+	if r.count < len(r.buf) {
+		idx := r.head + r.count
+		if idx >= len(r.buf) {
+			idx -= len(r.buf)
+		}
+		r.buf[idx] = p
+		r.count++
+		return
+	}
+	r.buf[r.head] = p
+	r.head++
+	if r.head == len(r.buf) {
+		r.head = 0
+	}
+}
+
+func (r *volPointRing) at(i int) volPoint {
+	idx := r.head + i
+	if idx >= len(r.buf) {
+		idx -= len(r.buf)
+	}
+	return r.buf[idx]
+}
+
 // NewVolumeSpikeDetector creates a detector from config.
 func NewVolumeSpikeDetector(cfg types.VolumeSpikeConfig) *VolumeSpikeDetector {
 	d := &VolumeSpikeDetector{
@@ -49,7 +82,7 @@ func NewVolumeSpikeDetector(cfg types.VolumeSpikeConfig) *VolumeSpikeDetector {
 		multiplier:        cfg.Multiplier,
 		windowMinutes:     cfg.WindowMinutes,
 		minNotifyInterval: parseDuration(cfg.MinNotifyInterval),
-		volumeHistory:     make(map[string][]volPoint),
+		volumeHistory:     make(map[string]*volPointRing),
 		lastPrice:         make(map[string]float64),
 		lastNotify:        make(map[string]time.Time),
 	}
@@ -82,16 +115,13 @@ func (d *VolumeSpikeDetector) OnTicker(_ context.Context, ticker types.Ticker) {
 
 	if ticker.QuoteVolume != nil {
 		d.volMu.Lock()
-		points := d.volumeHistory[ticker.Symbol]
-		if points == nil {
-			points = make([]volPoint, 0, 600)
+		ring := d.volumeHistory[ticker.Symbol]
+		if ring == nil {
+			ring = &volPointRing{}
+			d.volumeHistory[ticker.Symbol] = ring
 		}
 		// Keep at most 600 samples (same as Python _MAX_SAMPLES).
-		if len(points) >= 600 {
-			points = points[1:]
-		}
-		points = append(points, volPoint{ts: now, vol: *ticker.QuoteVolume})
-		d.volumeHistory[ticker.Symbol] = points
+		ring.push(volPoint{ts: now, vol: *ticker.QuoteVolume})
 		d.volMu.Unlock()
 	}
 
@@ -108,13 +138,13 @@ func (d *VolumeSpikeDetector) Events() <-chan types.AnomalyEvent { return d.even
 
 func (d *VolumeSpikeDetector) checkSpike(symbol string, now float64) {
 	d.volMu.RLock()
-	points := d.volumeHistory[symbol]
-	d.volMu.RUnlock()
-
-	if len(points) < 10 {
+	ring := d.volumeHistory[symbol]
+	if ring == nil || ring.count < 10 {
+		d.volMu.RUnlock()
 		return
 	}
-	if points[len(points)-1].ts-points[0].ts < d.minHistorySeconds {
+	if ring.at(ring.count-1).ts-ring.at(0).ts < d.minHistorySeconds {
+		d.volMu.RUnlock()
 		return
 	}
 
@@ -124,41 +154,38 @@ func (d *VolumeSpikeDetector) checkSpike(symbol string, now float64) {
 	// Sample time-normalized rates (quote volume per second) so the ratio is
 	// independent of WS push frequency: a delta over 2s and a delta over 10s
 	// contribute comparable values.
-	var recentRates, windowRates []float64
-	for i := 1; i < len(points); i++ {
-		tPrev, vPrev := points[i-1].ts, points[i-1].vol
-		tCurr, vCurr := points[i].ts, points[i].vol
-
-		delta := vCurr - vPrev
+	var recentSum, windowSum float64
+	var recentCount, windowCount int
+	prev := ring.at(0)
+	for i := 1; i < ring.count; i++ {
+		curr := ring.at(i)
+		delta := curr.vol - prev.vol
+		dt := curr.ts - prev.ts
+		prev = curr
 		if delta < 0 {
 			continue // volume counter reset (new 24h window)
 		}
-		dt := tCurr - tPrev
 		if dt <= 0 {
 			continue
 		}
 		rate := delta / dt
 
-		if tCurr >= recentCutoff {
-			recentRates = append(recentRates, rate)
-		} else if tCurr >= windowStart {
-			windowRates = append(windowRates, rate)
+		if curr.ts >= recentCutoff {
+			recentSum += rate
+			recentCount++
+		} else if curr.ts >= windowStart {
+			windowSum += rate
+			windowCount++
 		}
 	}
+	d.volMu.RUnlock()
 
-	if len(recentRates) == 0 || len(windowRates) == 0 {
+	if recentCount == 0 || windowCount == 0 {
 		return
 	}
 
-	var recentSum, windowSum float64
-	for _, v := range recentRates {
-		recentSum += v
-	}
-	for _, v := range windowRates {
-		windowSum += v
-	}
-	recentAvg := recentSum / float64(len(recentRates))
-	windowAvg := windowSum / float64(len(windowRates))
+	recentAvg := recentSum / float64(recentCount)
+	windowAvg := windowSum / float64(windowCount)
 
 	if windowAvg <= 0 {
 		return
