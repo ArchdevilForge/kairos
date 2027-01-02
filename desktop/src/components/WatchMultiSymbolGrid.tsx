@@ -466,9 +466,14 @@ export function WatchMultiSymbolGrid({
     coalescerRef.current?.clear();
     const ac = new AbortController();
     for (const pair of uniquePairs) {
+      const tfSec = TIMEFRAME_SECONDS[pair.tf] ?? 300;
+      const cached = client.getCachedBars(pair.symbol, pair.tf);
       setSlots((prev) => {
         const cur = prev[pair.key];
         if (cur && cur.bars.length > 0 && !cur.error) return prev;
+        if (cached && cached.bars.length > 0) {
+          return { ...prev, [pair.key]: { bars: [...cached.bars], loading: false, error: null } };
+        }
         return { ...prev, [pair.key]: { bars: cur?.bars ?? [], loading: true, error: null } };
       });
       void client
@@ -477,15 +482,28 @@ export function WatchMultiSymbolGrid({
           tf: pair.tf,
           limit: 240,
           includeCycle: false,
-          useWindowCache: true,
+          useWindowCache: false,
           signal: ac.signal,
         })
         .then((res) => {
           if (ac.signal.aborted) return;
-          setSlots((prev) => ({
-            ...prev,
-            [pair.key]: { bars: res.bars ?? [], loading: false, error: null },
-          }));
+          const loaded = res.bars ?? [];
+          setSlots((prev) => {
+            const cur = prev[pair.key];
+            const curLast = cur && cur.bars.length > 0 ? cur.bars[cur.bars.length - 1] : undefined;
+            const resLast = loaded.length > 0 ? loaded[loaded.length - 1] : undefined;
+            const nextBars =
+              curLast && resLast && curLast.time >= resLast.time
+                ? mergeBars(loaded, cur.bars)
+                : cur && cur.bars.length > 0
+                  ? mergeBars(cur.bars, loaded)
+                  : loaded;
+            client.mergeCachedBars(pair.symbol, pair.tf, nextBars, tfSec);
+            return {
+              ...prev,
+              [pair.key]: { bars: nextBars, loading: false, error: null },
+            };
+          });
         })
         .catch((err) => {
           if (ac.signal.aborted) return;
@@ -507,7 +525,7 @@ export function WatchMultiSymbolGrid({
 
   useEffect(() => {
     const coalescer = createKlineCoalescer((batch) => {
-      const stateUpdates: Array<{ key: string; bar: Bar; tfSec: number }> = [];
+      const stateUpdates: Array<{ key: string; symbol: string; tf: Timeframe; bar: Bar; tfSec: number }> = [];
 
       for (let bIdx = 0; bIdx < batch.length; bIdx += 1) {
         const item = batch[bIdx];
@@ -523,6 +541,7 @@ export function WatchMultiSymbolGrid({
         }
 
         for (const [key, slotIndices] of matchedKeys) {
+          const slotSymbol = symbolsRef.current[slotIndices[0]];
           const cur = slotsRef.current[key];
           if (!cur || (cur.loading && cur.bars.length === 0)) continue;
           const last = cur.bars.length > 0 ? cur.bars[cur.bars.length - 1] : undefined;
@@ -543,6 +562,7 @@ export function WatchMultiSymbolGrid({
             }
             if (handles.length === slotIndices.length && handles.length > 0) {
               cur.bars[cur.bars.length - 1] = item.bar;
+              client.upsertCachedBar(slotSymbol, item.tf, item.bar, tfSec);
               let allApplied = true;
               for (let j = 0; j < handles.length; j += 1) {
                 if (!handles[j].applyLiveBar(item.bar, tfSec)) {
@@ -554,7 +574,7 @@ export function WatchMultiSymbolGrid({
               }
             }
           }
-          stateUpdates.push({ key, bar: item.bar, tfSec });
+          stateUpdates.push({ key, symbol: slotSymbol, tf: item.tf, bar: item.bar, tfSec });
         }
       }
 
@@ -564,12 +584,13 @@ export function WatchMultiSymbolGrid({
         let changed = false;
         const next = { ...prev };
         for (let i = 0; i < stateUpdates.length; i += 1) {
-          const { key, bar, tfSec } = stateUpdates[i];
+          const { key, symbol, tf, bar, tfSec } = stateUpdates[i];
           const cur = next[key];
           if (!cur || (cur.loading && cur.bars.length === 0)) continue;
           const updated = upsertBar(cur.bars, bar, tfSec);
           if (updated !== cur.bars) {
             next[key] = { ...cur, bars: updated };
+            client.upsertCachedBar(symbol, tf, bar, tfSec);
             changed = true;
           }
         }
@@ -588,19 +609,23 @@ export function WatchMultiSymbolGrid({
           }
         }
       } else if (evt.type === 'bars_updated' && evt.bars?.length) {
+        const tfSec = TIMEFRAME_SECONDS[evt.tf] ?? 300;
         setSlots((prev) => {
           let changed = false;
           const next = { ...prev };
           for (let i = 0; i < 4; i += 1) {
             if (sameSymbol(symbolsRef.current[i], evt.symbol) && tfsRef.current[i] === evt.tf) {
-              const key = `${symbolsRef.current[i]}|${tfsRef.current[i]}`;
+              const slotSymbol = symbolsRef.current[i];
+              const key = `${slotSymbol}|${tfsRef.current[i]}`;
               const cur = next[key];
               if (!cur) continue;
+              const merged = mergeBars(cur.bars, evt.bars);
               next[key] = {
-                bars: mergeBars(cur.bars, evt.bars),
+                bars: merged,
                 loading: false,
                 error: null,
               };
+              client.mergeCachedBars(slotSymbol, evt.tf, merged, tfSec);
               changed = true;
             }
           }

@@ -2149,8 +2149,13 @@ export function WatchWorkspace({
     [client, getCachedSlice, setCachedSlice],
   );
 
+  const prevMultiSymbolModeRef = useRef(multiSymbolMode);
+
   // Subscribe WebSocket to primary (+ optional compare, 4-pane multi-TF, or 4-pair multi-symbol)
   useEffect(() => {
+    const exitedMultiSymbol = prevMultiSymbolModeRef.current && !multiSymbolMode;
+    prevMultiSymbolModeRef.current = multiSymbolMode;
+
     const subs: Array<{ symbol: string; tfs: Timeframe[] }> = multiSymbolMode
       ? (() => {
           const bySym = new Map<string, Timeframe[]>();
@@ -2201,6 +2206,83 @@ export function WatchWorkspace({
       sameSymbol(paneRef.current.activeSymbol, activeSymbol) &&
       paneRef.current.uniqueMultiTfs.includes(tf);
 
+    if (exitedMultiSymbol) {
+      const nowMs = Date.now();
+      const nowSec = Math.floor(nowMs / 1000);
+      const syncSliceFromCacheOrRefresh = (
+        sym: string,
+        tf: Timeframe,
+        tfSec: number,
+        setter: SliceUpdater,
+        setLastTime: (t: number) => void,
+        isCurrent: () => boolean,
+        limit?: number,
+      ) => {
+        const cached = getCachedSlice(sym, tf);
+        if (cached && cached.bars.length > 0) {
+          const nextBars = [...cached.bars];
+          const lastT = nextBars[nextBars.length - 1]?.time ?? 0;
+          if (lastT > 0) setLastTime(lastT);
+          setter((prev) => ({
+            ...prev,
+            bars: nextBars,
+            marketCycle: cached.marketCycle ?? prev.marketCycle,
+            symbolCycle: cached.symbolCycle ?? prev.symbolCycle,
+            loading: false,
+            error: null,
+            errorKey: null,
+          }));
+          const cacheAgeMs = nowMs - cached.updatedAt;
+          if (cacheAgeMs > 5_000 || (lastT > 0 && nowSec - lastT >= tfSec)) {
+            gapFallbackAnchorRef.current.delete(`${sym}|${tf}`);
+            refreshLatestFor(sym, tf, setter, isCurrent, true, limit);
+          }
+        } else {
+          gapFallbackAnchorRef.current.delete(`${sym}|${tf}`);
+          refreshLatestFor(sym, tf, setter, isCurrent, true, limit);
+        }
+      };
+
+      if (multiTfMode) {
+        for (const tf of uniqueMultiTfs) {
+          syncSliceFromCacheOrRefresh(
+            activeSymbol,
+            tf,
+            TIMEFRAME_SECONDS[tf] ?? 300,
+            makeMultiSetter(tf),
+            (t) => {
+              multiLastTimeRef.current[tf] = t;
+            },
+            () => isMultiCurrent(tf),
+            500,
+          );
+        }
+      } else {
+        syncSliceFromCacheOrRefresh(
+          activeSymbol,
+          activeTf,
+          primaryTfSec,
+          updatePrimarySlice,
+          (t) => {
+            primaryLastTimeRef.current = t;
+          },
+          isPrimaryCurrent,
+        );
+        if (splitMode && compareSymbol) {
+          syncSliceFromCacheOrRefresh(
+            compareSymbol,
+            compareTf,
+            compareTfSec,
+            updateCompareSlice,
+            (t) => {
+              compareLastTimeRef.current = t;
+            },
+            isCompareCurrent,
+          );
+        }
+      }
+    }
+
     const getMultiHandlesForTf = (tf: Timeframe): SyncChartHandle[] => {
       const out: SyncChartHandle[] = [];
       const tfs = multiTfsRef.current;
@@ -2243,6 +2325,7 @@ export function WatchWorkspace({
         const handles = getHandles();
         if (handles.length > 0) {
           existingBars[existingBars.length - 1] = bar;
+          client.upsertCachedBar(sym, tf, bar, tfSec);
           let allApplied = true;
           for (let i = 0; i < handles.length; i += 1) {
             if (!handles[i].applyLiveBar(bar, tfSec)) {
