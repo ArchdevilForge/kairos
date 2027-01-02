@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowUpRight, RefreshCw } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, Download, RefreshCw } from 'lucide-react';
 import EquityCurve from '../chart/EquityCurve';
 import { PaginationBar } from '../components/PaginationBar';
 import { StatsSkeleton } from '../components/Skeleton';
+import { ToolbarDropdown } from '../components/ToolbarDropdown';
+import { useToast } from '../components/ToastViewport';
 import { useI18n } from '../i18n';
 import type {
   PositionSnapshot,
@@ -10,8 +12,15 @@ import type {
   StatsPayload,
   StatsWorkspaceProps,
   SymbolStatsRow,
+  SyncedTrade,
 } from '../types/kairos';
 import { createLatestRequestGuard } from '../utils/asyncGuards';
+import {
+  buildClosedTradesCsv,
+  buildCsvFilename,
+  buildSymbolStatsCsv,
+} from '../utils/csvExport';
+import { saveDesktopFile } from '../utils/desktopFileBridge';
 import { formatExchangeLabel, resolveAccountExchange, sameSymbol } from '../utils/doctrine';
 import {
   fmtDateTimeSec,
@@ -82,6 +91,7 @@ export function StatsWorkspace({
   onSyncAccount,
 }: StatsWorkspaceProps) {
   const { t, locale } = useI18n();
+  const { pushToast } = useToast();
   const activeExchange = resolveAccountExchange(bootstrap.status);
   const exchangeLabel = formatExchangeLabel(activeExchange, locale);
   const [stats, setStats] = useState<StatsPayload | null>(null);
@@ -123,6 +133,79 @@ export function StatsWorkspace({
     }
     await fetchStats();
   }, [bootstrap.status.account.configured, onSyncAccount, fetchStats]);
+
+  const allSyncedTrades = useMemo<SyncedTrade[]>(() => {
+    const byId = new Map<string, SyncedTrade>();
+    for (const tr of bootstrap.unplanned_trades ?? []) {
+      byId.set(tr.id, tr);
+    }
+    for (const b of bootstrap.tickets ?? []) {
+      if (b.linked_trade) {
+        byId.set(b.linked_trade.id, b.linked_trade);
+      }
+    }
+    return Array.from(byId.values()).sort((a, b) => b.entry_time_ms - a.entry_time_ms);
+  }, [bootstrap.tickets, bootstrap.unplanned_trades]);
+
+  const handleExportSymbolStatsCsv = useCallback(async () => {
+    const rows = stats?.by_symbol ?? [];
+    const csv = buildSymbolStatsCsv(rows);
+    const defaultName = buildCsvFilename('symbol-stats');
+    const res = await saveDesktopFile({
+      defaultName,
+      content: csv,
+      encoding: 'utf8',
+      mimeType: 'text/csv;charset=utf-8',
+      title: locale === 'zh' ? '导出分币种统计 CSV' : 'Export Symbol Stats CSV',
+      filters: [{ name: 'CSV File', extensions: ['csv'] }],
+    });
+    if (res.saved) {
+      pushToast({
+        tone: 'success',
+        title: locale === 'zh' ? '已导出分币种统计 CSV' : 'Exported symbol stats CSV',
+        description:
+          locale === 'zh'
+            ? `${rows.length} 行 · ${res.filePath || defaultName}`
+            : `${rows.length} rows · ${res.filePath || defaultName}`,
+      });
+    } else if (!res.canceled && res.error) {
+      pushToast({
+        tone: 'error',
+        title: locale === 'zh' ? '导出 CSV 失败' : 'CSV export failed',
+        description: res.error,
+      });
+    }
+  }, [locale, pushToast, stats?.by_symbol]);
+
+  const handleExportClosedTradesCsv = useCallback(async () => {
+    const closed = allSyncedTrades.filter((tr) => tr.status === 'closed');
+    const csv = buildClosedTradesCsv(closed);
+    const defaultName = buildCsvFilename('closed-trades');
+    const res = await saveDesktopFile({
+      defaultName,
+      content: csv,
+      encoding: 'utf8',
+      mimeType: 'text/csv;charset=utf-8',
+      title: locale === 'zh' ? '导出已平仓交易 CSV' : 'Export Closed Trades CSV',
+      filters: [{ name: 'CSV File', extensions: ['csv'] }],
+    });
+    if (res.saved) {
+      pushToast({
+        tone: 'success',
+        title: locale === 'zh' ? '已导出已平仓交易 CSV' : 'Exported closed trades CSV',
+        description:
+          locale === 'zh'
+            ? `${closed.length} 笔交易 · ${res.filePath || defaultName}`
+            : `${closed.length} trades · ${res.filePath || defaultName}`,
+      });
+    } else if (!res.canceled && res.error) {
+      pushToast({
+        tone: 'error',
+        title: locale === 'zh' ? '导出 CSV 失败' : 'CSV export failed',
+        description: res.error,
+      });
+    }
+  }, [allSyncedTrades, locale, pushToast]);
 
   const error = errorState
     ? errorState.raw !== null
@@ -403,22 +486,42 @@ export function StatsWorkspace({
               {t('stats.subtitle', { exchange: exchangeLabel })}
             </p>
           </div>
-          <button
-            type="button"
-            disabled={syncingAccount}
-            onClick={() => void handleSyncAndRefresh()}
-            className="kairos-btn flex items-center gap-1.5 rounded-[5px] border px-3 py-1.5 text-xs font-medium disabled:opacity-65"
-            style={{
-              backgroundColor: 'transparent',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-secondary)',
-            }}
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${loading || syncingAccount ? 'animate-spin' : ''}`}
+          <div className="flex items-center gap-2">
+            <ToolbarDropdown
+              label={locale === 'zh' ? '导出 CSV' : 'Export CSV'}
+              icon={<Download className="h-3.5 w-3.5" />}
+              items={[
+                {
+                  id: 'symbol-stats-csv',
+                  label: locale === 'zh' ? '分币种统计 CSV' : 'Symbol metrics CSV',
+                  icon: <Download className="h-3.5 w-3.5" />,
+                  onSelect: () => void handleExportSymbolStatsCsv(),
+                },
+                {
+                  id: 'closed-trades-csv',
+                  label: locale === 'zh' ? '已平仓交易 CSV' : 'Closed trades CSV',
+                  icon: <Download className="h-3.5 w-3.5" />,
+                  onSelect: () => void handleExportClosedTradesCsv(),
+                },
+              ]}
             />
-            <span>{syncingAccount ? t('stats.syncing') : t('stats.refresh')}</span>
-          </button>
+            <button
+              type="button"
+              disabled={syncingAccount}
+              onClick={() => void handleSyncAndRefresh()}
+              className="kairos-btn flex items-center gap-1.5 rounded-[5px] border px-3 py-1.5 text-xs font-medium disabled:opacity-65"
+              style={{
+                backgroundColor: 'transparent',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${loading || syncingAccount ? 'animate-spin' : ''}`}
+              />
+              <span>{syncingAccount ? t('stats.syncing') : t('stats.refresh')}</span>
+            </button>
+          </div>
         </div>
 
         {/* Open-Air KPI Ledger Band */}

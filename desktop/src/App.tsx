@@ -211,6 +211,7 @@ function AppShell() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [backupRevision, setBackupRevision] = useState(0);
   const [syncingAccount, setSyncingAccount] = useState(false);
   const [manualToken, setManualToken] = useState('');
   const [manualApiUrl, setManualApiUrl] = useState('');
@@ -991,7 +992,7 @@ function AppShell() {
           {activeView === 'watch' ? (
             <div key="view-watch" className="kairos-animate-view h-full w-full">
               <WatchWorkspace
-                key={`watch-${bootstrap.status.exchange}`}
+                key={`watch-${bootstrap.status.exchange}-${backupRevision}`}
                 client={client}
                 bootstrap={bootstrap}
                 activeSymbol={activeSymbol}
@@ -1010,7 +1011,7 @@ function AppShell() {
             <div key="view-review" className="kairos-animate-view h-full w-full">
               <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
                 <ReviewWorkspace
-                  key={`review-${bootstrap.status.exchange}`}
+                  key={`review-${bootstrap.status.exchange}-${backupRevision}`}
                   client={client}
                   bootstrap={bootstrap}
                   initialSymbol={reviewTarget.symbol || activeSymbol}
@@ -1032,6 +1033,7 @@ function AppShell() {
             <div key="view-stats" className="kairos-animate-view h-full w-full">
               <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
                 <StatsWorkspace
+                  key={`stats-${backupRevision}`}
                   client={client}
                   bootstrap={bootstrap}
                   onDrillDownReview={handleOpenInReview}
@@ -1051,7 +1053,7 @@ function AppShell() {
             >
               <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
                 <TrainWorkspace
-                  key={`train-${bootstrap.status.exchange}`}
+                  key={`train-${bootstrap.status.exchange}-${backupRevision}`}
                   client={client}
                   bootstrap={bootstrap}
                   active={activeView === 'train'}
@@ -1087,6 +1089,7 @@ function AppShell() {
           <SettingsModal
             open={settingsOpen}
             onClose={handleCloseSettings}
+            client={client}
             status={bootstrap.status}
             chimeEnabled={chimeEnabled}
             onToggleChime={handleToggleChime}
@@ -1095,6 +1098,12 @@ function AppShell() {
             syncingAccount={syncingAccount}
             onSyncAccount={handleSyncAccount}
             onSaveSettings={handleSaveSettings}
+            onBackupRestored={async () => {
+              if (client) {
+                await refreshBootstrap(client);
+              }
+              setBackupRevision((v) => v + 1);
+            }}
           />
         </Suspense>
       ) : null}

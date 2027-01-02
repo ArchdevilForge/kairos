@@ -5,6 +5,9 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('kairosDesktop', {
   getConfig: () => ipcRenderer.invoke('kairos:get-config'),
   setZoomFactor: (factor) => ipcRenderer.send('kairos:set-zoom', factor),
+  copyImageToClipboard: (dataUrl) => ipcRenderer.invoke('kairos:copy-image', dataUrl),
+  saveFile: (options) => ipcRenderer.invoke('kairos:save-file', options),
+  openJsonFile: (options) => ipcRenderer.invoke('kairos:open-json-file', options),
   onTriggerSync: (cb) => {
     const handler = () => cb();
     ipcRenderer.on('kairos:trigger-sync', handler);

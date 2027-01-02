@@ -6,6 +6,9 @@ import {
 } from '../utils/deskUrl';
 import type {
   AccountSyncResponse,
+  BackupExportResponse,
+  BackupImportRequest,
+  BackupImportResponse,
   Bar,
   BootstrapPayload,
   ChartDrawingItem,
@@ -718,6 +721,21 @@ export class DeskClient {
     return this.request<{ ok: boolean }>('/api/v1/system/wake', {
       method: 'POST',
       timeoutMs: 45_000,
+    });
+  }
+
+  async exportBackup(): Promise<BackupExportResponse> {
+    return this.request<BackupExportResponse>('/api/v1/backup/export', {
+      method: 'GET',
+      timeoutMs: 30_000,
+    });
+  }
+
+  async importBackup(req: BackupImportRequest): Promise<BackupImportResponse> {
+    return this.request<BackupImportResponse>('/api/v1/backup/import', {
+      method: 'POST',
+      body: JSON.stringify(req),
+      timeoutMs: 30_000,
     });
   }
 

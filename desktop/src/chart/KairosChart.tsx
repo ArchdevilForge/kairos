@@ -29,9 +29,12 @@ import {
 } from 'lightweight-charts';
 import {
   ArrowUpRight,
+  Camera,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Copy,
+  Download,
   Loader2,
   Magnet,
   Minus,
@@ -45,6 +48,9 @@ import {
 } from 'lucide-react';
 import { SegmentedControl, type SegmentedOption } from '../components/SegmentedControl';
 import { CandlestickLoader } from '../components/Skeleton';
+import { useToast } from '../components/ToastViewport';
+import { buildSnapshotFilename, composeChartSnapshotCanvas } from '../utils/chartSnapshot';
+import { copyPngDataUrlToClipboard, saveDesktopFile } from '../utils/desktopFileBridge';
 import { useI18n, type Locale, type TranslateFn, type TranslationKey } from '../i18n';
 import {
   TIMEFRAMES,
@@ -738,6 +744,15 @@ const KairosChart = memo(function KairosChart({
   const drawMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
   const drawMenuPopupRef = useRef<HTMLDivElement | null>(null);
   const drawMenuItemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [snapshotMenuOpen, setSnapshotMenuOpen] = useState(false);
+  const [snapshotMenuPos, setSnapshotMenuPos] = useState<{
+    top: number;
+    left: number;
+  } | null>(null);
+  const [snapshotBusy, setSnapshotBusy] = useState(false);
+  const snapshotMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const snapshotMenuPopupRef = useRef<HTMLDivElement | null>(null);
+  const { pushToast } = useToast();
   const lastPointerRef = useRef<{
     clientX: number;
     clientY: number;
@@ -2987,6 +3002,137 @@ const KairosChart = memo(function KairosChart({
     };
   }, [drawMenuOpen, updateDrawMenuPosition, closeDrawMenu]);
 
+  const updateSnapshotMenuPosition = useCallback(() => {
+    const trigger = snapshotMenuTriggerRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const menuWidth = 156;
+    const margin = 8;
+    const top = Math.min(window.innerHeight - 96, rect.bottom + 4);
+    const left = Math.max(
+      margin,
+      Math.min(window.innerWidth - menuWidth - margin, rect.right - menuWidth),
+    );
+    setSnapshotMenuPos({ top, left });
+  }, []);
+
+  useEffect(() => {
+    if (!snapshotMenuOpen) return;
+    updateSnapshotMenuPosition();
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (
+        (snapshotMenuPopupRef.current && target && snapshotMenuPopupRef.current.contains(target)) ||
+        (snapshotMenuTriggerRef.current && target && snapshotMenuTriggerRef.current.contains(target))
+      ) {
+        return;
+      }
+      setSnapshotMenuOpen(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setSnapshotMenuOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown, { capture: true });
+    window.addEventListener('resize', updateSnapshotMenuPosition);
+    window.addEventListener('scroll', updateSnapshotMenuPosition, true);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown, { capture: true });
+      window.removeEventListener('resize', updateSnapshotMenuPosition);
+      window.removeEventListener('scroll', updateSnapshotMenuPosition, true);
+    };
+  }, [snapshotMenuOpen, updateSnapshotMenuPosition]);
+
+  const captureSnapshotDataUrl = useCallback((): string => {
+    const bundle = bundleRef.current;
+    if (!bundle) {
+      throw new Error(locale === 'zh' ? '图表尚未就绪' : 'Chart is not ready yet');
+    }
+    const chartCanvas = bundle.chart.takeScreenshot();
+    const composed = composeChartSnapshotCanvas({
+      chartCanvas,
+      overlayCanvas: overlayCanvasRef.current,
+      symbol,
+      timeframe: timeframeRef.current,
+      capturedAt: new Date(),
+      theme: themeRef.current,
+    });
+    return composed.toDataURL('image/png');
+  }, [locale, symbol]);
+
+  const handleCopyChartSnapshot = useCallback(async () => {
+    if (snapshotBusy) return;
+    setSnapshotMenuOpen(false);
+    setSnapshotBusy(true);
+    try {
+      const dataUrl = captureSnapshotDataUrl();
+      const res = await copyPngDataUrlToClipboard(dataUrl);
+      if (res.ok) {
+        pushToast({
+          tone: 'success',
+          title: locale === 'zh' ? '已复制图表快照到剪贴板' : 'Chart snapshot copied to clipboard',
+        });
+      } else {
+        pushToast({
+          tone: 'error',
+          title: locale === 'zh' ? '复制图表快照失败' : 'Failed to copy chart snapshot',
+          description: res.error,
+        });
+      }
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: locale === 'zh' ? '生成图表快照失败' : 'Failed to capture chart snapshot',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setSnapshotBusy(false);
+    }
+  }, [captureSnapshotDataUrl, locale, pushToast, snapshotBusy]);
+
+  const handleSaveChartSnapshot = useCallback(async () => {
+    if (snapshotBusy) return;
+    setSnapshotMenuOpen(false);
+    setSnapshotBusy(true);
+    try {
+      const dataUrl = captureSnapshotDataUrl();
+      const defaultName = buildSnapshotFilename(symbol, timeframeRef.current);
+      const res = await saveDesktopFile({
+        defaultName,
+        content: dataUrl,
+        encoding: 'base64',
+        mimeType: 'image/png',
+        title: locale === 'zh' ? '保存图表快照 (PNG)' : 'Save Chart Snapshot (PNG)',
+        filters: [{ name: 'PNG Image', extensions: ['png'] }],
+      });
+      if (res.saved) {
+        pushToast({
+          tone: 'success',
+          title: locale === 'zh' ? '已保存图表快照' : 'Chart snapshot saved',
+          description: res.filePath || defaultName,
+        });
+      } else if (!res.canceled && res.error) {
+        pushToast({
+          tone: 'error',
+          title: locale === 'zh' ? '保存图表快照失败' : 'Failed to save chart snapshot',
+          description: res.error,
+        });
+      }
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: locale === 'zh' ? '生成图表快照失败' : 'Failed to capture chart snapshot',
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setSnapshotBusy(false);
+    }
+  }, [captureSnapshotDataUrl, locale, pushToast, snapshotBusy, symbol]);
+
   const timeframeOptions = useMemo<ReadonlyArray<SegmentedOption<Timeframe>>>(
     () =>
       availableTimeframes.map((tf) => ({
@@ -3326,6 +3472,67 @@ const KairosChart = memo(function KairosChart({
               <Trash2 className="h-3.5 w-3.5" />
             </ToolButton>
           ) : null}
+
+          {/* Chart Snapshot (Copy Image / Save PNG) */}
+          <div className="relative">
+            <button
+              ref={snapshotMenuTriggerRef}
+              type="button"
+              disabled={snapshotBusy}
+              title={locale === 'zh' ? '图表快照（复制图片 / 保存 PNG）' : 'Chart snapshot (Copy image / Save PNG)'}
+              aria-label={locale === 'zh' ? '图表快照' : 'Chart snapshot'}
+              aria-expanded={snapshotMenuOpen}
+              aria-haspopup="menu"
+              onClick={() => setSnapshotMenuOpen((v) => !v)}
+              className="kairos-btn flex items-center gap-0.5 rounded-[5px] border px-1 py-1 disabled:opacity-50"
+              style={{
+                backgroundColor: snapshotMenuOpen ? 'var(--accent-brand-soft)' : 'transparent',
+                borderColor: snapshotMenuOpen ? 'var(--accent-brand)' : 'transparent',
+                color: snapshotMenuOpen ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
+              }}
+            >
+              <Camera className="h-3.5 w-3.5" />
+              <ChevronDown className="h-2.5 w-2.5 opacity-75" />
+            </button>
+
+            {snapshotMenuOpen && snapshotMenuPos && typeof document !== 'undefined'
+              ? createPortal(
+                  <div
+                    ref={snapshotMenuPopupRef}
+                    role="menu"
+                    aria-label={locale === 'zh' ? '图表快照' : 'Chart snapshot'}
+                    className="kairos-floating kairos-animate-popover fixed z-[70] w-[156px] rounded-[8px] p-1"
+                    style={{
+                      top: `${snapshotMenuPos.top}px`,
+                      left: `${snapshotMenuPos.left}px`,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => void handleCopyChartSnapshot()}
+                      className="kairos-press flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      <Copy className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
+                      <span>{locale === 'zh' ? '复制图片' : 'Copy image'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => void handleSaveChartSnapshot()}
+                      className="kairos-press flex w-full items-center gap-2 rounded-[5px] px-2 py-1.5 text-left text-[11px] font-medium transition-colors hover:bg-[var(--bg-hover)]"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      <Download className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
+                      <span>{locale === 'zh' ? '保存 PNG' : 'Save PNG'}</span>
+                    </button>
+                  </div>,
+                  document.body,
+                )
+              : null}
+          </div>
+
           {onClosePane ? (
             <ToolButton
               active={false}

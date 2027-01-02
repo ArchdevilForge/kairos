@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Download,
   Eye,
   EyeOff,
   Layers,
@@ -117,6 +118,12 @@ import {
   saveReplayStepBars,
   type StepBarOption,
 } from '../utils/replayPrefs';
+import {
+  buildCsvFilename,
+  buildSyncedTradesCsv,
+  buildTradeFillsCsv,
+} from '../utils/csvExport';
+import { saveDesktopFile } from '../utils/desktopFileBridge';
 
 const REVIEW_TIMEFRAMES: readonly Timeframe[] = ['1m', '5m', '15m', '1h', '4h'];
 const MAX_REVIEW_BAR_CACHE = 24;
@@ -3021,6 +3028,97 @@ export function ReviewWorkspace({
           <span>{t('review.camp.btn')}</span>
         </button>
       ) : null}
+
+      <ToolbarDropdown
+        label={locale === 'zh' ? '导出 CSV' : 'Export CSV'}
+        icon={<Download className="h-3.5 w-3.5" />}
+        items={[
+          {
+            id: 'export-trades-csv',
+            label: locale === 'zh' ? '同步交易记录 CSV' : 'Synced trades CSV',
+            icon: <Download className="h-3.5 w-3.5" />,
+            onSelect: () => {
+              const byId = new Map<string, SyncedTrade>();
+              for (const tr of bootstrap.unplanned_trades ?? []) {
+                byId.set(tr.id, tr);
+              }
+              for (const b of bootstrap.tickets ?? []) {
+                if (b.linked_trade) {
+                  byId.set(b.linked_trade.id, b.linked_trade);
+                }
+              }
+              const trades = Array.from(byId.values()).sort(
+                (a, b) => b.entry_time_ms - a.entry_time_ms,
+              );
+              const csv = buildSyncedTradesCsv(trades);
+              const defaultName = buildCsvFilename('review-trades');
+              void saveDesktopFile({
+                defaultName,
+                content: csv,
+                encoding: 'utf8',
+                mimeType: 'text/csv;charset=utf-8',
+                title: locale === 'zh' ? '导出交易记录 CSV' : 'Export Synced Trades CSV',
+                filters: [{ name: 'CSV File', extensions: ['csv'] }],
+              }).then((res) => {
+                if (res.saved) {
+                  pushToast({
+                    tone: 'success',
+                    title: locale === 'zh' ? '已导出交易记录 CSV' : 'Exported trades CSV',
+                    description:
+                      locale === 'zh'
+                        ? `${trades.length} 笔交易 · ${res.filePath || defaultName}`
+                        : `${trades.length} trades · ${res.filePath || defaultName}`,
+                  });
+                } else if (!res.canceled && res.error) {
+                  pushToast({
+                    tone: 'error',
+                    title: locale === 'zh' ? '导出 CSV 失败' : 'CSV export failed',
+                    description: res.error,
+                  });
+                }
+              });
+            },
+          },
+          {
+            id: 'export-fills-csv',
+            label: locale === 'zh' ? '当前可见成交明细 CSV' : 'Visible fills CSV',
+            icon: <Download className="h-3.5 w-3.5" />,
+            onSelect: () => {
+              const fillsToExport =
+                activeFills.length > 0
+                  ? activeFills
+                  : (bootstrap.unplanned_trades ?? []).flatMap((tr) => tr.fills ?? []);
+              const csv = buildTradeFillsCsv(fillsToExport);
+              const defaultName = buildCsvFilename('review-fills');
+              void saveDesktopFile({
+                defaultName,
+                content: csv,
+                encoding: 'utf8',
+                mimeType: 'text/csv;charset=utf-8',
+                title: locale === 'zh' ? '导出成交明细 CSV' : 'Export Visible Fills CSV',
+                filters: [{ name: 'CSV File', extensions: ['csv'] }],
+              }).then((res) => {
+                if (res.saved) {
+                  pushToast({
+                    tone: 'success',
+                    title: locale === 'zh' ? '已导出成交明细 CSV' : 'Exported fills CSV',
+                    description:
+                      locale === 'zh'
+                        ? `${fillsToExport.length} 笔成交 · ${res.filePath || defaultName}`
+                        : `${fillsToExport.length} fills · ${res.filePath || defaultName}`,
+                  });
+                } else if (!res.canceled && res.error) {
+                  pushToast({
+                    tone: 'error',
+                    title: locale === 'zh' ? '导出 CSV 失败' : 'CSV export failed',
+                    description: res.error,
+                  });
+                }
+              });
+            },
+          },
+        ]}
+      />
 
       <ToolbarDropdown
         label={locale === 'zh' ? '显示' : 'View'}

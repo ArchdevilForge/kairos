@@ -1,6 +1,8 @@
 import {
   app,
   BrowserWindow,
+  clipboard,
+  dialog,
   Menu,
   Notification,
   Tray,
@@ -11,6 +13,11 @@ import {
   protocol,
   session,
 } from 'electron';
+import {
+  handleCopyImageToClipboard,
+  handleOpenJsonFile,
+  handleSaveFile,
+} from './exportHandlers.mjs';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -660,6 +667,30 @@ ipcMain.on('kairos:set-zoom', (event, rawFactor) => {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.setZoomFactor(clamped);
   }
+});
+ipcMain.handle('kairos:copy-image', async (event, dataUrl) => {
+  if (!isTrustedIpcSender(event)) {
+    throw new Error('Untrusted IPC sender');
+  }
+  return handleCopyImageToClipboard(dataUrl, { clipboard, nativeImage });
+});
+ipcMain.handle('kairos:save-file', async (event, options) => {
+  if (!isTrustedIpcSender(event)) {
+    throw new Error('Untrusted IPC sender');
+  }
+  return handleSaveFile(options, {
+    dialog,
+    browserWindow: mainWindow && !mainWindow.isDestroyed() ? mainWindow : null,
+  });
+});
+ipcMain.handle('kairos:open-json-file', async (event, options) => {
+  if (!isTrustedIpcSender(event)) {
+    throw new Error('Untrusted IPC sender');
+  }
+  return handleOpenJsonFile(options, {
+    dialog,
+    browserWindow: mainWindow && !mainWindow.isDestroyed() ? mainWindow : null,
+  });
 });
 
 app.on('web-contents-created', (_event, contents) => {
