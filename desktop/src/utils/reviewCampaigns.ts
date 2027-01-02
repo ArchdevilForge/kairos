@@ -192,9 +192,8 @@ export function filterDeliveriesByPhase(
   });
 }
 
-function isSameBaseSymbol(a: string, b: string): boolean {
-  const norm = (s: string) => s.toUpperCase().replace(/\/USDT(:USDT)?$/i, '').replace(/:USDT$/i, '');
-  return norm(a) === norm(b);
+function normalizeBaseSymbol(sym: string): string {
+  return sym.toUpperCase().replace(/\/USDT(:USDT)?$/i, '').replace(/:USDT$/i, '');
 }
 
 /**
@@ -435,6 +434,511 @@ export function computeGrayZoneStats(
   };
 }
 
+interface IndexedDelivery {
+  delivery: TraderDelivery;
+  baseSym: string;
+  openSec: number;
+  closeSec: number;
+  revealCloseSec: number;
+  notionalUsd: number | null;
+  marginUsd: number | null;
+  byCloseIdx: number;
+}
+
+export interface AccountCursorIndex {
+  safeStart: number;
+  // All valid deliveries (openSec > 0) sorted by (openSec asc, byCloseIdx desc)
+  byOpen: IndexedDelivery[];
+  openSecs: Float64Array;
+  // Static max segment tree over byOpen[i].revealCloseSec for O(log N + K log N) open-trade stabbing
+  treeSize: number;
+  maxRevealTree: Float64Array;
+  // Normal closable deliveries (closeSec > openSec), strictly ordered by revealCloseSec & byCloseIdx
+  normalClosed: IndexedDelivery[];
+  normalCloseSecs: Float64Array;
+  normalCloseByCloseIdxs: Int32Array;
+  normalCloseOrderForEvents: Int32Array; // sorted by (closeSec asc, byCloseIdx desc) -> indices into normalClosed
+  normalPrefixPnl: Float64Array;
+  normalPrefixWins: Int32Array;
+  normalPrefixLosses: Int32Array;
+  normalPrefixLastClosed: Int32Array;
+  // Rare sub-minute / same-minute closed deliveries (0 < closeSec <= openSec)
+  anomalousClosed: IndexedDelivery[];
+}
+
+function upperBoundFloat64(arr: Float64Array, len: number, target: number): number {
+  let lo = 0;
+  let hi = len;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (arr[mid] <= target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function lowerBoundInt32(arr: Int32Array, len: number, target: number): number {
+  let lo = 0;
+  let hi = len;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (arr[mid] < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function upperBoundInt32(arr: Int32Array, len: number, target: number): number {
+  let lo = 0;
+  let hi = len;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (arr[mid] <= target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/**
+ * Pre-indexes a delivery list once per campaign/capital change so cursor ticks
+ * resolve closed metrics via binary search, open positions via segment tree,
+ * and top-K recent events via a two-pointer merge without per-tick sorting.
+ */
+export function buildAccountCursorIndex(
+  deliveries: readonly TraderDelivery[],
+  startCapital: number,
+): AccountCursorIndex {
+  const safeStart = Number.isFinite(startCapital) && startCapital > 0 ? startCapital : 1000;
+
+  // Match reference byClose ordering: sort by (closeSec || openSec) ascending (stable).
+  const raw = deliveries.map((d) => {
+    const openSec = toEpochSec(d.open_time);
+    const closeSec = toEpochSec(d.close_time);
+    return { d, openSec, closeSec, sortKey: closeSec || openSec };
+  });
+  raw.sort((a, b) => a.sortKey - b.sortKey);
+
+  const valid: IndexedDelivery[] = [];
+  const normalClosed: IndexedDelivery[] = [];
+  const anomalousClosed: IndexedDelivery[] = [];
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (item.openSec <= 0) continue;
+    const pos = computeDeliveryPositionSize(item.d);
+    const revealCloseSec =
+      item.closeSec > 0
+        ? item.closeSec > item.openSec
+          ? item.closeSec
+          : item.openSec + 60
+        : Infinity;
+    const entry: IndexedDelivery = {
+      delivery: item.d,
+      baseSym: normalizeBaseSymbol(item.d.symbol),
+      openSec: item.openSec,
+      closeSec: item.closeSec,
+      revealCloseSec,
+      notionalUsd: pos.notionalUsd,
+      marginUsd: pos.marginUsd,
+      byCloseIdx: valid.length,
+    };
+    valid.push(entry);
+    if (item.closeSec > 0) {
+      if (item.closeSec > item.openSec) {
+        normalClosed.push(entry);
+      } else {
+        anomalousClosed.push(entry);
+      }
+    }
+  }
+
+  // Sort by (openSec asc, byCloseIdx desc) so reverse traversal yields (openSec desc, byCloseIdx asc).
+  const byOpen = [...valid].sort((a, b) => a.openSec - b.openSec || b.byCloseIdx - a.byCloseIdx);
+  const openCount = byOpen.length;
+  const openSecs = new Float64Array(openCount);
+  for (let i = 0; i < openCount; i += 1) {
+    openSecs[i] = byOpen[i].openSec;
+  }
+
+  let treeSize = 1;
+  while (treeSize < openCount) treeSize <<= 1;
+  const maxRevealTree = new Float64Array(treeSize * 2);
+  maxRevealTree.fill(-Infinity);
+  for (let i = 0; i < openCount; i += 1) {
+    maxRevealTree[treeSize + i] = byOpen[i].revealCloseSec;
+  }
+  for (let i = treeSize - 1; i >= 1; i -= 1) {
+    const left = maxRevealTree[i << 1];
+    const right = maxRevealTree[(i << 1) | 1];
+    maxRevealTree[i] = left >= right ? left : right;
+  }
+
+  // normalClosed is already in both closeSec asc and byCloseIdx asc order because
+  // raw was sorted by sortKey = closeSec (for closeSec > 0) stably.
+  const ncLen = normalClosed.length;
+  const normalCloseSecs = new Float64Array(ncLen);
+  const normalCloseByCloseIdxs = new Int32Array(ncLen);
+  const normalPrefixPnl = new Float64Array(ncLen + 1);
+  const normalPrefixWins = new Int32Array(ncLen + 1);
+  const normalPrefixLosses = new Int32Array(ncLen + 1);
+  const normalPrefixLastClosed = new Int32Array(ncLen);
+  const normalCloseOrderTmp: number[] = new Array(ncLen);
+
+  let bestCloseSec = -1;
+  let bestCloseIdx = -1;
+  for (let i = 0; i < ncLen; i += 1) {
+    const entry = normalClosed[i];
+    normalCloseSecs[i] = entry.closeSec;
+    normalCloseByCloseIdxs[i] = entry.byCloseIdx;
+    normalPrefixPnl[i + 1] = normalPrefixPnl[i] + entry.delivery.realized_pnl;
+    const isWin = entry.delivery.realized_pnl >= 0 ? 1 : 0;
+    normalPrefixWins[i + 1] = normalPrefixWins[i] + isWin;
+    normalPrefixLosses[i + 1] = normalPrefixLosses[i] + (1 - isWin);
+    if (entry.closeSec >= bestCloseSec) {
+      bestCloseSec = entry.closeSec;
+      bestCloseIdx = i;
+    }
+    normalPrefixLastClosed[i] = bestCloseIdx;
+    normalCloseOrderTmp[i] = i;
+  }
+
+  // Reverse tie groups of equal closeSec so backward walk yields (closeSec desc, byCloseIdx asc).
+  normalCloseOrderTmp.sort((ia, ib) => {
+    const a = normalClosed[ia];
+    const b = normalClosed[ib];
+    return a.closeSec - b.closeSec || b.byCloseIdx - a.byCloseIdx;
+  });
+  const normalCloseOrderForEvents = Int32Array.from(normalCloseOrderTmp);
+
+  return {
+    safeStart,
+    byOpen,
+    openSecs,
+    treeSize,
+    maxRevealTree,
+    normalClosed,
+    normalCloseSecs,
+    normalCloseByCloseIdxs,
+    normalCloseOrderForEvents,
+    normalPrefixPnl,
+    normalPrefixWins,
+    normalPrefixLosses,
+    normalPrefixLastClosed,
+    anomalousClosed,
+  };
+}
+
+function queryOpenDeliveries(
+  index: AccountCursorIndex,
+  openPrefixCount: number,
+  cursorTs: number,
+): IndexedDelivery[] {
+  if (openPrefixCount <= 0) return [];
+  const { treeSize, maxRevealTree, byOpen } = index;
+  if (maxRevealTree[1] <= cursorTs) return [];
+
+  const result: IndexedDelivery[] = [];
+  const stackNode: number[] = [1];
+  const stackL: number[] = [0];
+  const stackR: number[] = [treeSize - 1];
+  const qR = openPrefixCount - 1;
+
+  while (stackNode.length > 0) {
+    const node = stackNode.pop()!;
+    const l = stackL.pop()!;
+    const r = stackR.pop()!;
+    if (l > qR || maxRevealTree[node] <= cursorTs) continue;
+    if (l === r) {
+      if (l < openPrefixCount) {
+        result.push(byOpen[l]);
+      }
+      continue;
+    }
+    const mid = (l + r) >>> 1;
+    // Push right first so left is visited first.
+    if (mid + 1 <= qR && maxRevealTree[(node << 1) | 1] > cursorTs) {
+      stackNode.push((node << 1) | 1);
+      stackL.push(mid + 1);
+      stackR.push(r);
+    }
+    if (maxRevealTree[node << 1] > cursorTs) {
+      stackNode.push(node << 1);
+      stackL.push(l);
+      stackR.push(mid);
+    }
+  }
+  return result;
+}
+
+/**
+ * Resolves strict zero-lookahead account balance, effective leverage, open positions,
+ * and top-K recent execution events at `cursorTs` in O(log N + K) from a pre-built index.
+ */
+export function snapshotAccountFromIndex(
+  index: AccountCursorIndex,
+  cursorTs: number,
+  activeSymbol: string,
+  activeMarkPrice: number,
+  maxRecentEvents = 40,
+): CursorAccountSnapshot {
+  const {
+    safeStart,
+    byOpen,
+    openSecs,
+    normalClosed,
+    normalCloseSecs,
+    normalCloseByCloseIdxs,
+    normalCloseOrderForEvents,
+    normalPrefixPnl,
+    normalPrefixWins,
+    normalPrefixLosses,
+    normalPrefixLastClosed,
+    anomalousClosed,
+  } = index;
+
+  const ncClosedCount = upperBoundFloat64(normalCloseSecs, normalClosed.length, cursorTs);
+  let realizedCum = normalPrefixPnl[ncClosedCount];
+  let closedCount = ncClosedCount;
+  let wins = normalPrefixWins[ncClosedCount];
+  let losses = normalPrefixLosses[ncClosedCount];
+
+  let lastClosedEntry: IndexedDelivery | null =
+    ncClosedCount > 0 ? normalClosed[normalPrefixLastClosed[ncClosedCount - 1]] : null;
+
+  // Handle rare sub-minute/same-minute closed trades (0 < closeSec <= openSec).
+  let closedAnomalous: IndexedDelivery[] | null = null;
+  if (anomalousClosed.length > 0) {
+    for (let i = 0; i < anomalousClosed.length; i += 1) {
+      const entry = anomalousClosed[i];
+      if (entry.revealCloseSec <= cursorTs) {
+        if (!closedAnomalous) closedAnomalous = [];
+        closedAnomalous.push(entry);
+        realizedCum += entry.delivery.realized_pnl;
+        closedCount += 1;
+        if (entry.delivery.realized_pnl >= 0) wins += 1;
+        else losses += 1;
+        if (
+          !lastClosedEntry ||
+          entry.closeSec > lastClosedEntry.closeSec ||
+          (entry.closeSec === lastClosedEntry.closeSec &&
+            entry.byCloseIdx > lastClosedEntry.byCloseIdx)
+        ) {
+          lastClosedEntry = entry;
+        }
+      }
+    }
+  }
+
+  const lastClosed: CursorAccountSnapshot['lastClosed'] = lastClosedEntry
+    ? {
+        symbol: lastClosedEntry.delivery.symbol,
+        side: lastClosedEntry.delivery.side,
+        entryPrice: lastClosedEntry.delivery.entry_price,
+        exitPrice: lastClosedEntry.delivery.exit_price,
+        openSec: lastClosedEntry.openSec,
+        closeSec: lastClosedEntry.closeSec,
+        realizedPnl: lastClosedEntry.delivery.realized_pnl,
+        roiPct: lastClosedEntry.delivery.roi_pct,
+      }
+    : null;
+
+  // Find only currently open deliveries (openSec <= cursorTs < revealCloseSec) in O(log N + K log N).
+  const openPrefixCount = upperBoundFloat64(openSecs, byOpen.length, cursorTs);
+  const openEntries = queryOpenDeliveries(index, openPrefixCount, cursorTs);
+  if (openEntries.length > 1) {
+    openEntries.sort((a, b) => a.byCloseIdx - b.byCloseIdx);
+  }
+
+  const activeBaseSym = normalizeBaseSymbol(activeSymbol);
+  let openNotional = 0;
+  let openMargin = 0;
+  let maxNomLev = 0;
+  let unrealizedPnl = 0;
+  let primaryOpen: CursorAccountSnapshot['primaryOpen'] = null;
+
+  for (let i = 0; i < openEntries.length; i += 1) {
+    const entry = openEntries[i];
+    const d = entry.delivery;
+    const notional = entry.notionalUsd ?? 0;
+    openNotional += notional;
+    openMargin += entry.marginUsd ?? 0;
+    if (d.leverage > maxNomLev) maxNomLev = d.leverage;
+
+    let uPnl = 0;
+    const sameSym = entry.baseSym === activeBaseSym;
+    if (activeMarkPrice > 0 && d.entry_price > 0 && sameSym && notional > 0) {
+      const dir = d.side === 'short' ? -1 : 1;
+      uPnl = ((activeMarkPrice - d.entry_price) / d.entry_price) * notional * dir;
+      unrealizedPnl += uPnl;
+    }
+    if (!primaryOpen || sameSym) {
+      primaryOpen = {
+        symbol: d.symbol,
+        side: d.side,
+        entryPrice: d.entry_price,
+        leverage: d.leverage,
+        notionalUsd: notional,
+        openSec: entry.openSec,
+        pnlUsd: uPnl,
+      };
+    }
+  }
+
+  // Helper to compute exact runningEquity at a delivery's byCloseIdx in O(log N).
+  const runningEquityAt = (byCloseIdx: number, inclusive: boolean): number => {
+    const pos = inclusive
+      ? upperBoundInt32(normalCloseByCloseIdxs, ncClosedCount, byCloseIdx)
+      : lowerBoundInt32(normalCloseByCloseIdxs, ncClosedCount, byCloseIdx);
+    let pnl = normalPrefixPnl[pos];
+    if (closedAnomalous) {
+      for (let i = 0; i < closedAnomalous.length; i += 1) {
+        const a = closedAnomalous[i];
+        if (inclusive ? a.byCloseIdx <= byCloseIdx : a.byCloseIdx < byCloseIdx) {
+          pnl += a.delivery.realized_pnl;
+        }
+      }
+    }
+    return safeStart + pnl;
+  };
+
+  // Two-pointer (or three-pointer with rare anomalous closes) merge for top maxRecentEvents
+  // in exact descending timeSec order with stable (byCloseIdx asc, open before close) tie-breaking.
+  const recentEvents: TimelineEvent[] = [];
+  if (maxRecentEvents > 0) {
+    let oi = openPrefixCount - 1;
+    let ci = ncClosedCount - 1;
+    let anomSorted: IndexedDelivery[] | null = null;
+    let ai = -1;
+    if (closedAnomalous && closedAnomalous.length > 0) {
+      anomSorted = [...closedAnomalous].sort(
+        (a, b) => a.closeSec - b.closeSec || b.byCloseIdx - a.byCloseIdx,
+      );
+      ai = anomSorted.length - 1;
+    }
+
+    const pushOpen = (entry: IndexedDelivery) => {
+      const d = entry.delivery;
+      recentEvents.push({
+        id: `open-${d.id}`,
+        tradeId: d.id,
+        symbol: d.symbol,
+        side: d.side,
+        kind: 'open',
+        timeSec: entry.openSec,
+        price: d.entry_price,
+        leverage: d.leverage,
+        notionalUsd: entry.notionalUsd,
+        marginUsd: entry.marginUsd,
+        realizedPnl: null,
+        roiPct: null,
+        runningEquity: runningEquityAt(entry.byCloseIdx, false),
+      });
+    };
+
+    const pushClose = (entry: IndexedDelivery) => {
+      const d = entry.delivery;
+      const evKind: TimelineEvent['kind'] =
+        d.realized_pnl > 0 ? 'tp' : d.realized_pnl < 0 ? 'sl' : 'close';
+      recentEvents.push({
+        id: `close-${d.id}`,
+        tradeId: d.id,
+        symbol: d.symbol,
+        side: d.side,
+        kind: evKind,
+        timeSec: entry.closeSec,
+        price: d.exit_price,
+        leverage: d.leverage,
+        notionalUsd: entry.notionalUsd,
+        marginUsd: entry.marginUsd,
+        realizedPnl: d.realized_pnl,
+        roiPct: d.roi_pct,
+        runningEquity: runningEquityAt(entry.byCloseIdx, true),
+      });
+    };
+
+    // Compare two candidate events: return true if A should come before B in descending recentEvents.
+    const comesBefore = (
+      tA: number,
+      idxA: number,
+      isCloseA: number,
+      tB: number,
+      idxB: number,
+      isCloseB: number,
+    ): boolean => {
+      if (tA !== tB) return tA > tB;
+      if (idxA !== idxB) return idxA < idxB;
+      return isCloseA < isCloseB;
+    };
+
+    while (recentEvents.length < maxRecentEvents && (oi >= 0 || ci >= 0 || ai >= 0)) {
+      let bestSrc: 0 | 1 | 2 = 0; // 0=open, 1=normalClose, 2=anomClose
+      let bestT = -Infinity;
+      let bestIdx = Infinity;
+      let bestIsClose = 2;
+
+      if (oi >= 0) {
+        const e = byOpen[oi];
+        bestSrc = 0;
+        bestT = e.openSec;
+        bestIdx = e.byCloseIdx;
+        bestIsClose = 0;
+      }
+      if (ci >= 0) {
+        const e = normalClosed[normalCloseOrderForEvents[ci]];
+        if (bestT === -Infinity || comesBefore(e.closeSec, e.byCloseIdx, 1, bestT, bestIdx, bestIsClose)) {
+          bestSrc = 1;
+          bestT = e.closeSec;
+          bestIdx = e.byCloseIdx;
+          bestIsClose = 1;
+        }
+      }
+      if (ai >= 0 && anomSorted) {
+        const e = anomSorted[ai];
+        if (bestT === -Infinity || comesBefore(e.closeSec, e.byCloseIdx, 1, bestT, bestIdx, bestIsClose)) {
+          bestSrc = 2;
+        }
+      }
+
+      if (bestSrc === 0) {
+        pushOpen(byOpen[oi]);
+        oi -= 1;
+      } else if (bestSrc === 1) {
+        pushClose(normalClosed[normalCloseOrderForEvents[ci]]);
+        ci -= 1;
+      } else if (anomSorted) {
+        pushClose(anomSorted[ai]);
+        ai -= 1;
+      }
+    }
+  }
+
+  const equity = safeStart + realizedCum + unrealizedPnl;
+  const effLev = equity > 1 ? openNotional / equity : 0;
+
+  return {
+    equity,
+    realizedCumPnl: realizedCum,
+    unrealizedPnl,
+    multiple: safeStart > 0 ? equity / safeStart : 1,
+    openNotional,
+    openMargin,
+    effectiveLeverage: effLev,
+    maxNominalLeverage: maxNomLev,
+    openCount: openEntries.length,
+    closedCount,
+    wins,
+    losses,
+    primaryOpen,
+    lastClosed,
+    recentEvents,
+  };
+}
+
+const ACCOUNT_INDEX_CACHE = new WeakMap<
+  readonly TraderDelivery[],
+  { safeStart: number; index: AccountCursorIndex }
+>();
+
 /**
  * Computes strict zero-lookahead account balance, effective leverage, open positions,
  * and recent execution ticker at `cursorTs`.
@@ -448,143 +952,42 @@ export function snapshotAccountAtCursor(
   maxRecentEvents = 40,
 ): CursorAccountSnapshot {
   const safeStart = Number.isFinite(startCapital) && startCapital > 0 ? startCapital : 1000;
-  let realizedCum = 0;
-  let closedCount = 0;
-  let wins = 0;
-  let losses = 0;
-  let openNotional = 0;
-  let openMargin = 0;
-  let maxNomLev = 0;
-  let openCount = 0;
-  let unrealizedPnl = 0;
-  let primaryOpen: CursorAccountSnapshot['primaryOpen'] = null;
-  let lastClosed: CursorAccountSnapshot['lastClosed'] = null;
-  let lastCloseSec = -1;
-
-  const events: TimelineEvent[] = [];
-  const byClose = [...deliveries].sort((a, b) => {
-    const ca = toEpochSec(a.close_time) || toEpochSec(a.open_time);
-    const cb = toEpochSec(b.close_time) || toEpochSec(b.open_time);
-    return ca - cb;
-  });
-
-  for (const d of byClose) {
-    const openSec = toEpochSec(d.open_time);
-    const closeSec = toEpochSec(d.close_time);
-    if (openSec <= 0 || openSec > cursorTs) continue;
-    const pos = computeDeliveryPositionSize(d);
-    const isClosed =
-      closeSec > 0 && (closeSec > openSec ? closeSec <= cursorTs : cursorTs >= openSec + 60);
-
-    events.push({
-      id: `open-${d.id}`,
-      tradeId: d.id,
-      symbol: d.symbol,
-      side: d.side,
-      kind: 'open',
-      timeSec: openSec,
-      price: d.entry_price,
-      leverage: d.leverage,
-      notionalUsd: pos.notionalUsd,
-      marginUsd: pos.marginUsd,
-      realizedPnl: null,
-      roiPct: null,
-      runningEquity: safeStart + realizedCum,
-    });
-
-    if (isClosed) {
-      realizedCum += d.realized_pnl;
-      closedCount += 1;
-      if (d.realized_pnl >= 0) wins += 1;
-      else losses += 1;
-
-      const evKind: TimelineEvent['kind'] = d.realized_pnl > 0 ? 'tp' : d.realized_pnl < 0 ? 'sl' : 'close';
-      events.push({
-        id: `close-${d.id}`,
-        tradeId: d.id,
-        symbol: d.symbol,
-        side: d.side,
-        kind: evKind,
-        timeSec: closeSec,
-        price: d.exit_price,
-        leverage: d.leverage,
-        notionalUsd: pos.notionalUsd,
-        marginUsd: pos.marginUsd,
-        realizedPnl: d.realized_pnl,
-        roiPct: d.roi_pct,
-        runningEquity: safeStart + realizedCum,
-      });
-
-      if (closeSec >= lastCloseSec) {
-        lastCloseSec = closeSec;
-        lastClosed = {
-          symbol: d.symbol,
-          side: d.side,
-          entryPrice: d.entry_price,
-          exitPrice: d.exit_price,
-          openSec,
-          closeSec,
-          realizedPnl: d.realized_pnl,
-          roiPct: d.roi_pct,
-        };
-      }
-    } else {
-      openCount += 1;
-      const notional = pos.notionalUsd ?? 0;
-      openNotional += notional;
-      openMargin += pos.marginUsd ?? 0;
-      if (d.leverage > maxNomLev) maxNomLev = d.leverage;
-
-      let uPnl = 0;
-      if (activeMarkPrice > 0 && d.entry_price > 0 && isSameBaseSymbol(d.symbol, activeSymbol) && notional > 0) {
-        const dir = d.side === 'short' ? -1 : 1;
-        uPnl = ((activeMarkPrice - d.entry_price) / d.entry_price) * notional * dir;
-        unrealizedPnl += uPnl;
-      }
-      if (!primaryOpen || isSameBaseSymbol(d.symbol, activeSymbol)) {
-        primaryOpen = {
-          symbol: d.symbol,
-          side: d.side,
-          entryPrice: d.entry_price,
-          leverage: d.leverage,
-          notionalUsd: notional,
-          openSec,
-          pnlUsd: uPnl,
-        };
-      }
-    }
+  let cached = ACCOUNT_INDEX_CACHE.get(deliveries);
+  if (!cached || cached.safeStart !== safeStart) {
+    cached = {
+      safeStart,
+      index: buildAccountCursorIndex(deliveries, safeStart),
+    };
+    ACCOUNT_INDEX_CACHE.set(deliveries, cached);
   }
-
-  events.sort((a, b) => b.timeSec - a.timeSec);
-  const equity = safeStart + realizedCum + unrealizedPnl;
-  const effLev = equity > 1 ? openNotional / equity : 0;
-
-  return {
-    equity,
-    realizedCumPnl: realizedCum,
-    unrealizedPnl,
-    multiple: safeStart > 0 ? equity / safeStart : 1,
-    openNotional,
-    openMargin,
-    effectiveLeverage: effLev,
-    maxNominalLeverage: maxNomLev,
-    openCount,
-    closedCount,
-    wins,
-    losses,
-    primaryOpen,
-    lastClosed,
-    recentEvents: events.slice(0, maxRecentEvents),
-  };
+  return snapshotAccountFromIndex(
+    cached.index,
+    cursorTs,
+    activeSymbol,
+    activeMarkPrice,
+    maxRecentEvents,
+  );
 }
 
 /**
  * Computes daily EMA20 and Wilder RSI14 strictly from closed daily bars <= cursorTs.
  */
 export function computeDailyAnchor(bars1d: readonly Bar[], cursorTs: number): DailyAnchorSnapshot | null {
-  const closed = bars1d.filter((b) => b.time + 86400 <= cursorTs && b.close > 0);
-  if (closed.length < 5) return null;
-  const slice = closed.slice(-45);
+  let lo = 0;
+  let hi = bars1d.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (bars1d[mid].time + 86400 <= cursorTs) lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo < 5) return null;
+
+  const slice: Bar[] = [];
+  for (let i = lo - 1; i >= 0 && slice.length < 45; i -= 1) {
+    if (bars1d[i].close > 0) slice.push(bars1d[i]);
+  }
+  if (slice.length < 5) return null;
+  slice.reverse();
   const closes = slice.map((b) => b.close);
   let highPrice = slice[0].high;
   let lowPrice = slice[0].low;

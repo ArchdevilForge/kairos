@@ -161,6 +161,7 @@ const DEEP_CRYPTO_BASES = new Set([
   'DOT', 'UNI', 'AAVE', 'NEAR', 'APT', 'ARB', 'OP', 'SUI', 'TON', 'TRX',
   'ATOM', 'ETC', 'BCH', 'FIL', 'INJ',
 ]);
+const SYMBOL_LISTING_FLOOR_CACHE = new Map<string, number>();
 const SPEED_MS: Record<1 | 2 | 5, number> = {
   1: 650,
   2: 320,
@@ -901,6 +902,14 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
   const didBootRef = useRef<boolean>(false);
   const syncZoomRef = useRef<boolean>(syncZoom);
   syncZoomRef.current = syncZoom;
+  const cursorTsRef = useRef<number>(cursorTs);
+  cursorTsRef.current = cursorTs;
+  const datasetRef = useRef<ReplayDataset | null>(dataset);
+  datasetRef.current = dataset;
+  const loadingRef = useRef<boolean>(loading);
+  loadingRef.current = loading;
+  const playingRef = useRef<boolean>(playing);
+  playingRef.current = playing;
 
   const resyncCharts = useCallback(() => {
     if (syncDisposeRef.current) {
@@ -1278,9 +1287,22 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
       }
 
       const nowSec = Math.floor(Date.now() / 1000);
-      const targetTs = Math.min(nowSec - 300, Math.max(1546300800, Math.floor(rawTargetTs / 300) * 300));
+      const normSym = stripQuoteSuffix(symbol).toUpperCase();
+      const baseSym = normSym.split('/')[0] ?? '';
+      const knownFloor = SYMBOL_LISTING_FLOOR_CACHE.get(normSym);
+      const rawClampedTs = Math.min(nowSec - 300, Math.max(1546300800, Math.floor(rawTargetTs / 300) * 300));
+      const targetTs =
+        knownFloor !== undefined && rawClampedTs < knownFloor
+          ? Math.min(nowSec - 300, Math.floor(knownFloor / 300) * 300)
+          : rawClampedTs;
       const fetchBefore5m = Math.min(nowSec, targetTs + 150 * 300);
-      const speculativeHigher = Boolean(opts?.exact || targetTs >= nowSec - 180 * 86400);
+      const isDeepHistorySymbol = DEEP_CRYPTO_BASES.has(baseSym);
+      const speculativeHigher = Boolean(
+        opts?.exact ||
+          targetTs >= nowSec - 180 * 86400 ||
+          isDeepHistorySymbol ||
+          (knownFloor !== undefined && targetTs >= knownFloor),
+      );
       const isHistorical5m = fetchBefore5m < nowSec - 600;
       const before15mSpec = targetTs - 900 + 1;
       const before1hSpec = targetTs - 3600 + 1;
@@ -1343,33 +1365,36 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
 
         if (res5m.bars.length === 0 && fetchBefore5m < nowSec - 600) {
           hitListingFallback = true;
-          // Progressively fall back (730d -> 365d -> 180d -> 90d -> now) when date precedes listing.
+          // Probe all applicable fallback anchors (730d, 365d, 180d, 90d, now) in parallel
+          // instead of up to 5 serial round-trips when the target predates symbol listing.
+          const fallbackBeforeTargets: number[] = [];
           for (const fallbackDays of [730, 365, 180, 90]) {
             if (targetTs < nowSec - (fallbackDays + 5) * 86400) {
-              const fallbackBefore = Math.min(nowSec, nowSec - fallbackDays * 86400 + 150 * 300);
-              res5m = await client.getMarketBars({
-                symbol,
-                tf: '5m',
-                limit: 300,
-                beforeTs: fallbackBefore,
-                includeCycle: false,
-                useWindowCache: fallbackBefore < nowSec - 600,
-                signal,
-              });
-              if (loadReqIdRef.current !== reqId) return;
-              if (res5m.bars.length > 0) break;
+              fallbackBeforeTargets.push(
+                Math.min(nowSec, nowSec - fallbackDays * 86400 + 150 * 300),
+              );
             }
           }
-          if (res5m.bars.length === 0) {
-            res5m = await client.getMarketBars({
-              symbol,
-              tf: '5m',
-              limit: 300,
-              beforeTs: nowSec,
-              includeCycle: false,
-              signal,
-            });
-            if (loadReqIdRef.current !== reqId) return;
+          fallbackBeforeTargets.push(nowSec);
+          const probeResults = await Promise.all(
+            fallbackBeforeTargets.map((fallbackBefore) =>
+              client
+                .getMarketBars({
+                  symbol,
+                  tf: '5m',
+                  limit: 300,
+                  beforeTs: fallbackBefore,
+                  includeCycle: false,
+                  useWindowCache: fallbackBefore < nowSec - 600,
+                  signal,
+                })
+                .catch(() => null),
+            ),
+          );
+          if (loadReqIdRef.current !== reqId) return;
+          const firstNonEmpty = probeResults.find((r) => r && r.bars.length > 0);
+          if (firstNonEmpty) {
+            res5m = firstNonEmpty;
           }
         }
 
@@ -1378,6 +1403,13 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
           setErrorMsg(`${t('train.loadError')}: ${stripQuoteSuffix(symbol)}`);
           setLoading(false);
           return;
+        }
+        if (hitListingFallback) {
+          const discoveredFloor = bars5m[0].time;
+          const prevFloor = SYMBOL_LISTING_FLOOR_CACHE.get(normSym);
+          if (prevFloor === undefined || discoveredFloor < prevFloor) {
+            SYMBOL_LISTING_FLOOR_CACHE.set(normSym, discoveredFloor);
+          }
         }
 
         const minIdx = opts?.exact
@@ -1461,6 +1493,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
         setSharedDrawMode('none');
         setSelectedSymbol(symbol);
         setTimeInput(toDateTimeLocalValue(effectiveCursorTs));
+        cursorTsRef.current = effectiveCursorTs;
         setCursorTs(effectiveCursorTs);
         const nextDataset = {
           sessionKey: nextKey,
@@ -1469,6 +1502,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
           bars15m,
           bars1h,
         };
+        datasetRef.current = nextDataset;
         setDataset(nextDataset);
 
         // Immediately warm the forward buffer for every TF so playback never starts at the edge.
@@ -1653,26 +1687,30 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
   const stepForward = useCallback(
     async (barsCount: number, runUntilExit = false, playbackRevision?: number) => {
       const reqId = loadReqIdRef.current;
-      if (loading || steppingRef.current === reqId) return;
-      if (!dataset || dataset.bars5m.length === 0 || cursorTs <= 0) return;
+      const curDataset = datasetRef.current;
+      const curCursorTs = cursorTsRef.current;
+      if (loadingRef.current || steppingRef.current === reqId) return;
+      if (!curDataset || curDataset.bars5m.length === 0 || curCursorTs <= 0) return;
       steppingRef.current = reqId;
       const runPositionId = runUntilExit ? positionRef.current?.id : undefined;
       try {
-        const base = dataset;
+        const base = curDataset;
         let bars5m = base.bars5m;
-        let futureBars = bars5m.filter((b) => b.time + 300 > cursorTs);
+        let futureStart = upperBoundClosedBars(bars5m, curCursorTs, 300);
+        let futureCount = bars5m.length - futureStart;
 
         const lastOpen = bars5m[bars5m.length - 1].time;
         const atLiveEdge = lastOpen + NEXT_5M_CLOSE_SEC > Math.floor(Date.now() / 1000);
         const requiredBars = runUntilExit ? 1 : barsCount;
-        if (futureBars.length < requiredBars && !atLiveEdge) {
+        if (futureCount < requiredBars && !atLiveEdge) {
           const merged5m = await fetchForwardTf(base, '5m');
           if (loadReqIdRef.current !== reqId) return;
           if (playbackRevision !== undefined && playbackRevisionRef.current !== playbackRevision) return;
           if (merged5m.length > 0) bars5m = merged5m;
-          futureBars = bars5m.filter((b) => b.time + 300 > cursorTs);
+          futureStart = upperBoundClosedBars(bars5m, curCursorTs, 300);
+          futureCount = bars5m.length - futureStart;
         }
-        if (futureBars.length === 0) {
+        if (futureCount === 0) {
           setPlaying(false);
           setReplayNotice(t(atLiveEdge ? 'train.noFutureBars' : 'train.forwardUnavailable'));
           return;
@@ -1680,11 +1718,14 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
 
         const activePosition = positionRef.current;
         if (runUntilExit && (!activePosition || activePosition.id !== runPositionId)) return;
-        const slice = runUntilExit ? futureBars : futureBars.slice(0, barsCount);
-        let nextCursorTs = cursorTs;
+        const endIdx = runUntilExit
+          ? bars5m.length
+          : Math.min(bars5m.length, futureStart + barsCount);
+        let nextCursorTs = curCursorTs;
         let hitExit: { price: number; time: number; reason: 'sl' | 'tp' | 'liq' } | null = null;
 
-        for (const bar of slice) {
+        for (let i = futureStart; i < endIdx; i += 1) {
+          const bar = bars5m[i];
           nextCursorTs = bar.time + 300;
           if (activePosition) {
             const hit = evalBarExit(activePosition, bar);
@@ -1695,8 +1736,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
           }
         }
 
+        cursorTsRef.current = nextCursorTs;
         setCursorTs(nextCursorTs);
-        setTimeInput(toDateTimeLocalValue(nextCursorTs));
+        if (!playingRef.current && playbackRevision === undefined) {
+          setTimeInput(toDateTimeLocalValue(nextCursorTs));
+        }
         setReplayNotice(null);
         if (hitExit && activePosition) {
           settleActivePosition(hitExit.price, hitExit.time, hitExit.reason, activePosition);
@@ -1714,8 +1758,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
         if (steppingRef.current === reqId) steppingRef.current = null;
       }
     },
-    [cursorTs, dataset, fetchForwardTf, loading, prefetchForwardBars, settleActivePosition, t],
+    [fetchForwardTf, prefetchForwardBars, settleActivePosition, t],
   );
+
+  const stepForwardRef = useRef(stepForward);
+  stepForwardRef.current = stepForward;
 
   const stepBackward = useCallback(
     async (barsCount: number) => {
@@ -1829,15 +1876,24 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     [stepBackward, stepForward],
   );
 
-  // Playback timer
+  // Sync timeInput once when playback pauses or stops instead of on every tick.
+  const wasPlayingRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (wasPlayingRef.current && !playing && cursorTsRef.current > 0) {
+      setTimeInput(toDateTimeLocalValue(cursorTsRef.current));
+    }
+    wasPlayingRef.current = playing;
+  }, [playing]);
+
+  // Playback timer (depends only on playing & playSpeed to keep one active interval)
   useEffect(() => {
     if (!playing) return;
     const revision = playbackRevisionRef.current;
     const id = window.setInterval(() => {
-      void stepForward(1, false, revision);
+      void stepForwardRef.current(1, false, revision);
     }, SPEED_MS[playSpeed]);
     return () => window.clearInterval(id);
-  }, [playSpeed, playing, stepForward]);
+  }, [playSpeed, playing]);
 
   const openPaperPosition = useCallback(
     (side: 'long' | 'short') => {

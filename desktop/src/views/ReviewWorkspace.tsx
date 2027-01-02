@@ -46,6 +46,7 @@ import { TraderImportModal } from '../components/TraderImportModal';
 import { useToast } from '../components/ToastViewport';
 import { isShortPosition } from '../utils/positionDirection';
 import {
+  buildAccountCursorIndex,
   buildDensityBuckets,
   buildReviewCampaigns,
   classifyBtcMarketCycle,
@@ -53,7 +54,7 @@ import {
   computeGrayZoneStats,
   defaultStartCapital,
   filterDeliveriesByPhase,
-  snapshotAccountAtCursor,
+  snapshotAccountFromIndex,
   type ReviewCampaign,
   type ReviewDensityBucket,
   type ReviewPhaseFilter,
@@ -1289,48 +1290,17 @@ export function ReviewWorkspace({
     (async () => {
       try {
         let fromCache = false;
-        let baseBars: Bar[] | undefined;
+        let finalBars: Bar[] = [];
+        let latestMetrics: MetricsPoint[] = [];
         let resolvedSource: string | undefined;
         let resolvedFallbackFrom: string | undefined;
-        const sharedCached = client.getCachedBars(symbol, activeTf);
-        if (
-          sharedCached &&
-          sharedCached.bars.length > 0 &&
-          Date.now() - sharedCached.updatedAt < REVIEW_LATEST_TTL_MS
-        ) {
-          baseBars = sharedCached.bars;
-          fromCache = true;
-        }
-        let latestMetrics: MetricsPoint[] = [];
-        if (!baseBars || baseBars.length === 0) {
-          const barsRes = await client.getMarketBars({
-            symbol,
-            tf: activeTf,
-            limit: 800,
-            useWindowCache: true,
-            signal: ac.signal,
-          });
-          if (cancelled) return;
-          baseBars = barsRes.bars ?? [];
-          latestMetrics = barsRes.metrics ?? [];
-          resolvedSource = barsRes.source;
-          resolvedFallbackFrom = barsRes.fallback_from;
-          if (baseBars.length > 0) {
-            client.setCachedBars(symbol, activeTf, {
-              bars: baseBars,
-              marketCycle: barsRes.market_cycle ?? null,
-              symbolCycle: barsRes.symbol_cycle ?? null,
-              fullLoaded: true,
-            });
-          }
-        }
 
-        let finalBars = baseBars;
-        if (
+        const nowSec = Math.floor(Date.now() / 1000);
+        const directHistorical =
           selectedBounds.entrySec > 0 &&
-          finalBars.length > 0 &&
-          selectedBounds.entrySec < finalBars[0].time + 10 * tfStepSec
-        ) {
+          selectedBounds.entrySec < nowSec - 750 * tfStepSec;
+
+        if (directHistorical) {
           const targetEnd = Math.max(selectedBounds.exitSec, selectedBounds.entrySec);
           const histParams = {
             symbol,
@@ -1346,13 +1316,95 @@ export function ReviewWorkspace({
             signal: ac.signal,
           });
           if (cancelled) return;
-          if ((histRes.bars?.length ?? 0) > 0) {
-            finalBars = histRes.bars;
-            resolvedSource = histRes.source;
-            resolvedFallbackFrom = histRes.fallback_from;
-          }
+          finalBars = histRes.bars ?? [];
+          resolvedSource = histRes.source;
+          resolvedFallbackFrom = histRes.fallback_from;
           fromCache = histWarm;
           setCacheRev((v) => v + 1);
+        } else {
+          let baseBars: Bar[] | undefined;
+          const baseKey = `${activeDeliveryExchange ?? ''}|${symbol}|${activeTf}|latest`;
+          const baseCached = getReviewCachedBars(
+            reviewBarCacheRef.current,
+            baseKey,
+            REVIEW_LATEST_TTL_MS,
+          );
+          if (baseCached && baseCached.bars.length > 0) {
+            baseBars = baseCached.bars;
+            resolvedSource = baseCached.source;
+            resolvedFallbackFrom = baseCached.fallbackFrom;
+            fromCache = true;
+          } else {
+            const sharedCached = client.getCachedBars(symbol, activeTf);
+            if (
+              sharedCached &&
+              sharedCached.bars.length > 0 &&
+              Date.now() - sharedCached.updatedAt < REVIEW_LATEST_TTL_MS
+            ) {
+              baseBars = sharedCached.bars;
+              fromCache = true;
+            }
+          }
+          if (!baseBars || baseBars.length === 0) {
+            const barsRes = await client.getMarketBars({
+              symbol,
+              tf: activeTf,
+              limit: 800,
+              useWindowCache: true,
+              signal: ac.signal,
+            });
+            if (cancelled) return;
+            baseBars = barsRes.bars ?? [];
+            latestMetrics = barsRes.metrics ?? [];
+            resolvedSource = barsRes.source;
+            resolvedFallbackFrom = barsRes.fallback_from;
+            if (baseBars.length > 0) {
+              client.setCachedBars(symbol, activeTf, {
+                bars: baseBars,
+                marketCycle: barsRes.market_cycle ?? null,
+                symbolCycle: barsRes.symbol_cycle ?? null,
+                fullLoaded: true,
+              });
+              setReviewCachedBars(
+                reviewBarCacheRef.current,
+                baseKey,
+                baseBars,
+                Date.now(),
+                resolvedSource,
+                resolvedFallbackFrom,
+              );
+            }
+          }
+
+          finalBars = baseBars;
+          if (
+            selectedBounds.entrySec > 0 &&
+            finalBars.length > 0 &&
+            selectedBounds.entrySec < finalBars[0].time + 10 * tfStepSec
+          ) {
+            const targetEnd = Math.max(selectedBounds.exitSec, selectedBounds.entrySec);
+            const histParams = {
+              symbol,
+              tf: activeTf,
+              limit: 800,
+              beforeTs: targetEnd + 200 * tfStepSec,
+              includeCycle: false,
+            };
+            const histWarm = client.hasFreshBarWindow(histParams);
+            const histRes = await client.getMarketBars({
+              ...histParams,
+              useWindowCache: true,
+              signal: ac.signal,
+            });
+            if (cancelled) return;
+            if ((histRes.bars?.length ?? 0) > 0) {
+              finalBars = histRes.bars;
+              resolvedSource = histRes.source;
+              resolvedFallbackFrom = histRes.fallback_from;
+            }
+            fromCache = histWarm;
+            setCacheRev((v) => v + 1);
+          }
         }
 
         if (finalBars.length < 2) {
@@ -2851,17 +2903,22 @@ export function ReviewWorkspace({
   const activeMarkPrice =
     chartBars.length > 0 ? chartBars[chartBars.length - 1].close : 0;
 
-  const accountCursorSnapshot = useMemo(
-    () =>
-      snapshotAccountAtCursor(
-        phasedDeliveries,
-        hideFuture ? cursorTs : Number.MAX_SAFE_INTEGER,
-        effectiveStartCapital,
-        symbol,
-        activeMarkPrice,
-      ),
-    [phasedDeliveries, hideFuture, cursorTs, effectiveStartCapital, symbol, activeMarkPrice],
+  const accountPanelOpen = hudOpen || campaignModalOpen;
+
+  const accountCursorIndex = useMemo(
+    () => buildAccountCursorIndex(phasedDeliveries, effectiveStartCapital),
+    [phasedDeliveries, effectiveStartCapital],
   );
+
+  const accountCursorSnapshot = useMemo(() => {
+    if (!accountPanelOpen) return null;
+    return snapshotAccountFromIndex(
+      accountCursorIndex,
+      hideFuture ? cursorTs : Number.MAX_SAFE_INTEGER,
+      symbol,
+      activeMarkPrice,
+    );
+  }, [accountPanelOpen, accountCursorIndex, hideFuture, cursorTs, symbol, activeMarkPrice]);
 
   // Fetch daily bars once per symbol/exchange/anchor month for zero-lookahead EMA20 + RSI14 sparkline.
   const dailyAnchorAnchorTs = useMemo(() => {
