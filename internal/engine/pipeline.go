@@ -97,9 +97,6 @@ type Pipeline struct {
 	// Blacklist
 	blacklist *utils.Blacklist
 
-	// Watch hints for scanner boosting (cross-runtime).
-	hints *storage.HintStore
-
 	// Market pulse event log (JSONL; works in shadow mode).
 	mpStore *storage.MarketPulseStore
 
@@ -263,13 +260,6 @@ func NewPipeline(cfg *types.Config, tg *notify.TelegramClient) *Pipeline {
 	p.minFundingRateChange = policy.MinFundingRateChangeAbs
 	if p.minFundingRateChange <= 0 {
 		p.minFundingRateChange = 0.0003
-	}
-
-	hints, err := storage.NewHintStore(cfg.Storage)
-	if err != nil {
-		log.Warn("hint store disabled", "error", err)
-	} else {
-		p.hints = hints
 	}
 
 	if cfg.MarketPulse.Enabled {
@@ -1787,21 +1777,7 @@ func (p *Pipeline) deliverEvent(ctx context.Context, evt types.AnomalyEvent) {
 				p.cooldownLast[evt.Symbol] = now
 			}
 			p.dedupMu.Unlock()
-			p.recordWatchHint(evt.Symbol, evt.EventType, evt.Exchange)
 		}
-	}
-}
-
-func (p *Pipeline) recordWatchHint(symbol, eventType, exchange string) {
-	if p.hints == nil || symbol == "" {
-		return
-	}
-	// MARKET is not a tradeable symbol for scanner boost.
-	if symbol == "MARKET" || isMarketPulseEvent(eventType) {
-		return
-	}
-	if err := p.hints.Record(symbol, eventType, exchange); err != nil {
-		p.log.Warn("watch hint record failed", "symbol", symbol, "error", err)
 	}
 }
 

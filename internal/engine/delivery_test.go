@@ -48,7 +48,6 @@ func newDeliveryPipeline(t *testing.T, cfg *types.Config) (*Pipeline, *dingTestS
 		t.Fatal(err)
 	}
 	p := NewPipeline(cfg, nil)
-	p.hints = nil // avoid writing watch-hints.jsonl into the repo during tests
 	p.SetDingTalk(client)
 	return p, ding
 }

@@ -422,7 +422,6 @@ func TestDeskAPIServer_HTTP_And_WS_Integration(t *testing.T) {
 	cfg.Exchanges.Primary = "binance"
 	cfg.DataManager.Exchanges = []string{"binance"}
 	cfg.Storage.DatabasePath = filepath.Join(tmp, "kairos.db")
-	cfg.Storage.WatchHintsPath = filepath.Join(tmp, "hints.jsonl")
 	cfg.RiskGate.Enabled = true
 	cfg.RiskGate.TradingBankrollUSD = 50
 	cfg.RiskGate.MaxLossUSD = 5
@@ -949,7 +948,6 @@ func TestDeskAPIServer_HealsKlineGap(t *testing.T) {
 	cfg.Exchanges.Primary = "binance"
 	cfg.DataManager.Exchanges = []string{"binance"}
 	cfg.Storage.DatabasePath = filepath.Join(tmp, "kairos.db")
-	cfg.Storage.WatchHintsPath = filepath.Join(tmp, "hints.jsonl")
 
 	p := engine.NewPipeline(&cfg, nil)
 	if err := p.EnsureDeskStorage(); err != nil {

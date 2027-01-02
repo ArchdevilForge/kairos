@@ -133,12 +133,9 @@ exchanges:
 
 # databasePath anchors the storage directory. Sidecar JSONL next to it:
 #   market-pulse-events.jsonl / market-pulse-outcomes.jsonl /
-#   market-pulse-snapshots.jsonl (60s cross-section for lift_5m baselines) /
-#   watch hints.
+#   market-pulse-snapshots.jsonl (60s cross-section for lift_5m baselines).
 storage:
   databasePath: "~/.local/share/kairos/kairos.db"
-  watchHintRetentionHours: 24
-  watchHintScoreBoost: 0.5
 
 # CoinGlass (optional: market-cap weight at subscribe):
 # Clone https://github.com/ArchdevilForge/coinglass-decrypt as ../coinglass-decrypt
