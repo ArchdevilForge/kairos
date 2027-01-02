@@ -121,6 +121,27 @@ export function fmtQty(v: number | null | undefined): string {
   return v.toFixed(5);
 }
 
+/** Format contract quantity compactly without trailing zeros. */
+export function fmtCompactQty(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return '—';
+  const abs = Math.abs(v);
+  if (abs === 0) return '0';
+  const decimals = abs >= 1000 ? 1 : abs >= 10 ? 2 : abs >= 1 ? 3 : 4;
+  return Number(abs.toFixed(decimals)).toString();
+}
+
+/** Format leverage multiplier (e.g. `5x`, `2.5x`) with optional precision and empty fallback. */
+export function fmtLev(
+  lev: number | null | undefined,
+  opts?: { decimals?: number; fallback?: string },
+): string {
+  if (lev == null || !Number.isFinite(lev) || lev <= 0) {
+    return opts?.fallback ?? '1x';
+  }
+  const decimals = opts?.decimals ?? 1;
+  return `${Number(lev.toFixed(decimals))}x`;
+}
+
 /** Format Unix timestamp (seconds) in strict Asia/Shanghai (UTC+8). */
 export function fmtDateTimeSec(sec: number | null | undefined): string {
   if (sec == null || !Number.isFinite(sec) || sec <= 0) return '—';

@@ -24,6 +24,7 @@ import type {
 } from '../types/kairos';
 import { MAX_SELECTED_TRADERS, type SelectedTraderEntry } from '../utils/traderOverlayStore';
 import { fmtPrice, fmtUsd } from '../utils/format';
+import { stripQuote } from '../utils/symbols';
 
 export interface TraderOverlayPanelProps {
   open: boolean;
@@ -63,10 +64,6 @@ function fmtStampShort(epochSec: number): string {
   const d = new Date(epochSec * 1000);
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-function stripQuote(sym: string): string {
-  return sym.replace(/:USDT$/i, '');
 }
 
 function sourceLabel(src: TraderSource, importedLabel: string, snapshotLabel: string): string {

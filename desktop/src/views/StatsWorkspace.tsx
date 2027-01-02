@@ -14,13 +14,16 @@ import type {
 import { createLatestRequestGuard } from '../utils/asyncGuards';
 import { formatExchangeLabel, resolveAccountExchange, sameSymbol } from '../utils/doctrine';
 import {
+  fmtCompactQty,
   fmtDateTimeSec,
+  fmtLev,
   fmtPctPoints,
   fmtPrice,
   fmtR,
   fmtRatioPct,
   fmtUsd,
 } from '../utils/format';
+import { baseCoin, cleanSymbol } from '../utils/symbols';
 import { isShortPosition } from '../utils/positionDirection';
 import {
   calcEquivalentTranches,
@@ -40,27 +43,6 @@ interface RecentReviewRow {
   badgeTone: 'pos' | 'neg' | 'warn' | 'info';
   metricText: string;
   metricPositive: boolean;
-}
-
-function cleanSymbol(sym: string): string {
-  return sym.replace(/:USDT$/, '');
-}
-
-function baseCoin(sym: string): string {
-  return sym.replace(/\/USDT(:USDT)?$/i, '').replace(/USDT$/i, '');
-}
-
-function fmtCompactQty(v: number | null | undefined): string {
-  if (v == null || !Number.isFinite(v)) return '—';
-  const abs = Math.abs(v);
-  if (abs === 0) return '0';
-  const decimals = abs >= 1000 ? 1 : abs >= 10 ? 2 : abs >= 1 ? 3 : 4;
-  return Number(abs.toFixed(decimals)).toString();
-}
-
-function fmtLev(lev: number | null | undefined): string {
-  if (lev == null || !Number.isFinite(lev) || lev <= 0) return '—';
-  return `${Number(lev.toFixed(1))}x`;
 }
 
 function calcLiqBufferPct(pos: PositionSnapshot): number | null {
@@ -455,7 +437,7 @@ export function StatsWorkspace({
               wins: winCount,
               losses: lossCount,
               closed: closedCount,
-              lev: fmtLev(recon.avg_leverage),
+              lev: fmtLev(recon.avg_leverage, { fallback: '—' }),
             })}
             tone={
               closedCount === 0
@@ -694,7 +676,7 @@ export function StatsWorkspace({
                             color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
                           }}
                         >
-                          {dir} {fmtLev(pos.leverage)}
+                          {dir} {fmtLev(pos.leverage, { fallback: '—' })}
                         </span>
                         <span className="whitespace-nowrap text-[10px]" style={{ color: 'var(--text-muted)' }}>
                           {mmLabel}
@@ -890,7 +872,7 @@ export function StatsWorkspace({
                           {hasClosed ? fmtRatioPct(row.win_rate, 0) : '—'}
                         </span>
                         <span className="whitespace-nowrap text-right" style={{ color: 'var(--text-secondary)' }}>
-                          {fmtLev(row.avg_leverage)}
+                          {fmtLev(row.avg_leverage, { fallback: '—' })}
                         </span>
                         <span className="whitespace-nowrap text-right" style={{ color: 'var(--text-secondary)' }}>
                           {fmtUsd(row.total_notional_usd)}

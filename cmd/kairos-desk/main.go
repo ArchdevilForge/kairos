@@ -3,15 +3,14 @@ package main
 
 import (
 	"bufio"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/ArchdevilForge/kairos/internal/cliutil"
 	"github.com/ArchdevilForge/kairos/internal/config"
 	"github.com/ArchdevilForge/kairos/internal/decision"
 	"github.com/ArchdevilForge/kairos/internal/opportunity"
@@ -65,7 +64,7 @@ func run(args []string) error {
 		return runNoticeFeedback(nj, cmdArgs, *asJSON)
 	}
 
-	journal, err := openJournal(*cfgPath, *journalPath)
+	journal, err := cliutil.OpenJournal(*cfgPath, *journalPath)
 	if err != nil {
 		return err
 	}
@@ -78,7 +77,7 @@ func run(args []string) error {
 			return err
 		}
 		if *asJSON {
-			return encode(list)
+			return cliutil.PrintJSON(list)
 		}
 		for _, s := range list {
 			fmt.Printf("%s  event=%s  pulse=%s/%s  status=%s  created=%d\n",
@@ -101,7 +100,7 @@ func run(args []string) error {
 			return err
 		}
 		if *asJSON {
-			return encode(list)
+			return cliutil.PrintJSON(list)
 		}
 		for _, t := range list {
 			fmt.Printf("%s  %s  %s  grade=%s  class=%s  status=%s  session=%s\n",
@@ -135,7 +134,7 @@ func run(args []string) error {
 			return nil
 		}
 		if *asJSON {
-			return encode(c)
+			return cliutil.PrintJSON(c)
 		}
 		for i, cand := range c.Candidates {
 			fmt.Printf("%d  %s  long=%.2f short=%.2f RS=%.2f RW=%.2f liq=%v spread=%v warn=%v\n",
@@ -156,7 +155,7 @@ func run(args []string) error {
 			return fmt.Errorf("ticket not found: %s", cmdArgs[0])
 		}
 		if *asJSON {
-			return encode(t)
+			return cliutil.PrintJSON(t)
 		}
 		warnings := computeShowWarnings(journal, *cfgPath, t)
 		fmt.Println(decision.FormatTicketWithWarnings(t, warnings))
@@ -330,7 +329,7 @@ func run(args []string) error {
 			return err
 		}
 		if *asJSON {
-			return encode(res)
+			return cliutil.PrintJSON(res)
 		}
 		if t, ok, _ := journal.GetTicket(ticketID); ok {
 			printDeskStopAndTranche(t, *stopBasis, *trancheBase, *leverage)
@@ -643,31 +642,4 @@ func printDeskStopAndTranche(t types.DecisionTicket, stopBasisOverride string, t
 		t.RiskPlan.EntryPrice, t.RiskPlan.StopPrice, t.OneRPriceDistance(), t.OneRPct(), basis)
 	fmt.Printf("tranche: base=$%.2f  max_lev=%.1fx  suggested_notional=$%.2f  max_notional=$%.2f\n",
 		tranche, lev, t.RiskPlan.SuggestedNotional, t.RiskPlan.MaxNotional)
-}
-
-func openJournal(cfgPath, override string) (*storage.Journal, error) {
-	if override != "" {
-		dbPath := override
-		if strings.HasSuffix(override, ".jsonl") {
-			dbPath = filepath.Join(filepath.Dir(override), "kairos.db")
-		} else if fi, err := os.Stat(override); err == nil && fi.IsDir() {
-			dbPath = filepath.Join(override, "kairos.db")
-		}
-		return storage.NewJournal(types.StorageConfig{DatabasePath: dbPath})
-	}
-	cfg, err := config.Load(cfgPath)
-	if err != nil {
-		j, jerr := storage.NewJournal(types.StorageConfig{DatabasePath: "data/kairos.db"})
-		if jerr != nil {
-			return nil, fmt.Errorf("load config: %w (and default journal: %v)", err, jerr)
-		}
-		return j, nil
-	}
-	return storage.NewJournal(cfg.Storage)
-}
-
-func encode(v any) error {
-	enc := json.NewEncoder(os.Stdout)
-	enc.SetIndent("", "  ")
-	return enc.Encode(v)
 }

@@ -16,7 +16,9 @@ import {
 import { useI18n } from '../i18n';
 import type { SymbolCatalogItem } from '../types/kairos';
 import { normalizeSymbolKey, sameSymbol } from '../utils/doctrine';
+import { isEditableTarget } from '../utils/dom';
 import { fmtPrice } from '../utils/format';
+import { shortTicker } from '../utils/symbols';
 
 export interface SymbolLeaderBadge {
   tier: 'true_leader' | 'emerging' | 'follower';
@@ -57,20 +59,10 @@ export interface WatchSymbolTabsProps {
   onCopySymbol?: (symbol: string) => void;
 }
 
-function shortTicker(sym: string): string {
-  return sym.replace(/\/USDT(:USDT)?$/i, '').replace(/:USDT$/i, '');
-}
-
 function fmtChange(pct: number | undefined): string | null {
   if (pct == null || !Number.isFinite(pct)) return null;
   const sign = pct > 0 ? '+' : '';
   return `${sign}${Math.abs(pct) >= 10 ? pct.toFixed(1) : pct.toFixed(1)}%`;
-}
-
-function isEditableElement(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
 }
 
 export function WatchSymbolTabs({
@@ -189,7 +181,7 @@ export function WatchSymbolTabs({
   // Global trader shortcuts for fast Watch tab switching without stealing text inputs.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (isEditableElement(e.target)) return;
+      if (isEditableTarget(e.target)) return;
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 't') {
         if (onReopenClosed && recentlyClosed.length > 0) {
           e.preventDefault();

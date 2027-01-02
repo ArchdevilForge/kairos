@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { DeskStatus, SymbolMove } from '../types/kairos';
 import { useI18n } from '../i18n';
+import { cleanSymbol, shortTicker } from '../utils/symbols';
 import {
   formatExchangeLabel,
   resolveAccountExchange,
@@ -37,14 +38,6 @@ export interface TopStatusBarProps {
   onOpenSettings: () => void;
   onOpenShortcuts?: () => void;
   onSelectSymbol?: (symbol: string) => void;
-}
-
-function cleanSymbol(sym: string): string {
-  return sym.replace(/:USDT$/, '');
-}
-
-function shortTicker(sym: string): string {
-  return sym.replace(/\/USDT(:USDT)?$/i, '').replace(/:USDT$/i, '');
 }
 
 export const TopStatusBar: React.FC<TopStatusBarProps> = ({

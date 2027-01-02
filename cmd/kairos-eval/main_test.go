@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/ArchdevilForge/kairos/internal/cliutil"
 	"github.com/ArchdevilForge/kairos/internal/evaluation"
 	"github.com/ArchdevilForge/kairos/internal/storage"
 	"github.com/ArchdevilForge/kairos/internal/types"
@@ -23,7 +24,7 @@ func TestEvalSummaryFromJournal(t *testing.T) {
 	r5 := 1.2
 	_ = j.SaveOutcome(storage.CounterfactualOutcome{TicketID: "t1", MaxRealizableR: 1.5, Return5m: &r5})
 
-	j2, err := openJournal("nope.yaml", dir)
+	j2, err := cliutil.OpenJournal("nope.yaml", dir)
 	if err != nil {
 		t.Fatal(err)
 	}

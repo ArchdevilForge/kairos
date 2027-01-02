@@ -3128,7 +3128,7 @@ func (p *Pipeline) backfillSymbolTF(ctx context.Context, ex exchange.Exchange, s
 	if err != nil {
 		return
 	}
-	tfSec := tfDurationSec(tf)
+	tfSec := utils.TimeframeDurationSec(tf)
 	limit := 300
 	if latestTS > 0 {
 		gap := int((nowSec-latestTS)/tfSec) + 5
@@ -3157,30 +3157,5 @@ func (p *Pipeline) backfillSymbolTF(ctx context.Context, ex exchange.Exchange, s
 		if latestTS == 0 || candles[0].Timestamp <= latestTS || len(candles) < limit {
 			return
 		}
-	}
-}
-
-func tfDurationSec(tf string) int64 {
-	switch tf {
-	case "1m":
-		return 60
-	case "3m":
-		return 180
-	case "5m":
-		return 300
-	case "15m":
-		return 900
-	case "30m":
-		return 1800
-	case "1h":
-		return 3600
-	case "2h":
-		return 7200
-	case "4h":
-		return 14400
-	case "1d":
-		return 86400
-	default:
-		return 300
 	}
 }

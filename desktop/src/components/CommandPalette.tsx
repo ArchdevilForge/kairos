@@ -19,6 +19,7 @@ import {
 import { useI18n } from '../i18n';
 import type { BootstrapPayload, SymbolCatalogItem } from '../types/kairos';
 import { formatExchangeLabel, resolveAccountExchange } from '../utils/doctrine';
+import { shortTicker } from '../utils/symbols';
 import type { WorkspaceTab } from './TopStatusBar';
 
 export interface CommandPaletteProps {
@@ -305,7 +306,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     for (const sym of symbols) {
       const meta = catalogBySymbol.get(sym.toUpperCase());
       const assetLabel = assetLabelFor(meta?.symbol_type);
-      const baseTicker = sym.replace(/\/USDT(:USDT)?$/i, '').replace(/:USDT$/i, '');
+      const baseTicker = shortTicker(sym);
       const hintParts: string[] = [];
       if (meta?.full_name) hintParts.push(meta.full_name);
       if (assetLabel) hintParts.push(assetLabel);

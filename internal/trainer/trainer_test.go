@@ -17,6 +17,7 @@ import (
 	"github.com/ArchdevilForge/kairos/internal/cache"
 	"github.com/ArchdevilForge/kairos/internal/decision"
 	"github.com/ArchdevilForge/kairos/internal/types"
+	"github.com/ArchdevilForge/kairos/internal/utils"
 )
 
 func synthTrendAndChopSeries(startTS int64, count int, basePrice float64, mode string) []types.Candle {
@@ -688,7 +689,7 @@ func TestSeedFromLocalCacheMergesHTFHistoryZeroLookahead(t *testing.T) {
 			t.Fatalf("%s expected >=80 15m bars, got %d", sc.ID, got)
 		}
 		for tf, bars := range sc.BarsByTF {
-			tfSec := tfDurationSec(tf)
+			tfSec := utils.TimeframeDurationSec(tf)
 			var prevTS int64
 			for _, b := range bars {
 				if b.Timestamp <= prevTS {

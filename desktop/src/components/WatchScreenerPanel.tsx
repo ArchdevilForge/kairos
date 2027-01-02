@@ -13,6 +13,7 @@ import type {
 } from '../types/kairos';
 import { normalizeSymbolKey, sameSymbol } from '../utils/doctrine';
 import { fmtPctPoints, fmtPrice } from '../utils/format';
+import { baseCoin } from '../utils/symbols';
 
 export interface WatchScreenerPanelProps {
   open: boolean;
@@ -52,14 +53,6 @@ function fmtTimeHm(epochSec: number | null | undefined): string {
   if (epochSec == null || !Number.isFinite(epochSec) || epochSec <= 0) return '—';
   const ms = epochSec > 1e12 ? epochSec : epochSec * 1000;
   return dtfHmUtc8.format(ms);
-}
-
-function baseTicker(sym: string): string {
-  const clean = sym.trim().replace(/\/USDT(:USDT)?$/i, '').replace(/:USDT$/i, '');
-  if (clean.length > 4 && /USDT$/i.test(clean)) {
-    return clean.slice(0, -4);
-  }
-  return clean;
 }
 
 function fmtStrike(v: number | null | undefined): string {
@@ -743,7 +736,7 @@ export function WatchScreenerPanel({
                         }
                       }}
                       title={t('watch.screener.switchChartTitle', {
-                        symbol: baseTicker(item.symbol),
+                        symbol: baseCoin(item.symbol),
                       })}
                       className="kairos-row flex min-w-0 cursor-pointer items-center justify-between gap-3 border-b px-5 py-2 transition-colors hover:bg-[var(--bg-hover)]"
                       style={{
@@ -756,7 +749,7 @@ export function WatchScreenerPanel({
                           className="truncate font-mono text-[12.5px] font-semibold"
                           style={{ color: 'var(--text-primary)' }}
                         >
-                          {baseTicker(item.symbol)}
+                          {baseCoin(item.symbol)}
                         </span>
                         {live ? (
                           <span
@@ -783,7 +776,7 @@ export function WatchScreenerPanel({
                           type="button"
                           disabled={busy}
                           aria-label={t('watch.screener.watchlistRemoveAria', {
-                            symbol: baseTicker(item.symbol),
+                            symbol: baseCoin(item.symbol),
                           })}
                           onClick={(e) => {
                             e.stopPropagation();
@@ -888,7 +881,7 @@ export function WatchScreenerPanel({
                   const isActive = sameSymbol(item.symbol, activeSymbol);
                   const busy = pendingSymbols.has(key);
                   const badges = buildRowBadges(item);
-                  const base = baseTicker(item.symbol);
+                  const base = baseCoin(item.symbol);
                   const rank = item.rec_rank && item.rec_rank > 0 ? item.rec_rank : idx + 1;
                   const fitScore = typeof item.fit_score === 'number' && Number.isFinite(item.fit_score) ? item.fit_score : item.seed_score;
                   const tier = item.rec_tier ?? 'watch';

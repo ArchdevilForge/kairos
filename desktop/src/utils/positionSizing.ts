@@ -3,9 +3,12 @@
  * Train paper trading, Review detail bars, and Stats account summaries.
  */
 
+import { baseCoin } from './symbols.ts';
+
 export const DEFAULT_TOTAL_TRANCHES = 3;
 export const DEFAULT_TRANCHE_COUNT = 1 as const;
 export const DEFAULT_LEVERAGE = 5;
+export const DEFAULT_MAJOR_LEVERAGE = 10;
 export const MAX_PAPER_LEVERAGE = 20;
 export const MIN_MEANINGFUL_CAPITAL_USD = 10;
 export const DEFAULT_REVIEW_BANKROLL_USD = 1000;
@@ -102,6 +105,8 @@ export interface SizingValidationInput {
   availableMargin: number;
   totalCapital: number;
   symbol?: string;
+  maxMajorLeverage?: number;
+  maxAltLeverage?: number;
 }
 
 export interface SizingValidationResult {
@@ -207,13 +212,21 @@ export function formatTrancheCount(tranches: number): string {
 
 export function isMajorPerpSymbol(symbol?: string): boolean {
   if (!symbol) return false;
-  const base = symbol.split('/')[0]?.replace(/USDT$/i, '').toUpperCase() ?? '';
+  const base = baseCoin(symbol).toUpperCase();
   return base === 'BTC' || base === 'ETH';
 }
 
 export function validatePaperOrderSizing(input: SizingValidationInput): SizingValidationResult {
-  const { margin, leverage, availableMargin, totalCapital, symbol } = input;
-  const recommendedMaxLev = isMajorPerpSymbol(symbol) ? 10 : DEFAULT_LEVERAGE;
+  const { margin, leverage, availableMargin, totalCapital, symbol, maxMajorLeverage, maxAltLeverage } = input;
+  const majorCap =
+    typeof maxMajorLeverage === 'number' && Number.isFinite(maxMajorLeverage) && maxMajorLeverage > 0
+      ? maxMajorLeverage
+      : DEFAULT_MAJOR_LEVERAGE;
+  const altCap =
+    typeof maxAltLeverage === 'number' && Number.isFinite(maxAltLeverage) && maxAltLeverage > 0
+      ? maxAltLeverage
+      : DEFAULT_LEVERAGE;
+  const recommendedMaxLev = isMajorPerpSymbol(symbol) ? majorCap : altCap;
   const safeMargin = Number.isFinite(margin) ? margin : 0;
   const safeLev = Number.isFinite(leverage) ? leverage : 0;
   const notional = Math.max(0, safeMargin * Math.max(0, safeLev));

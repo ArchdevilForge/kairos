@@ -92,18 +92,22 @@ import {
 } from '../types/kairos';
 import { useI18n } from '../i18n';
 import { sameSymbol } from '../utils/doctrine';
+import { isEditableTarget } from '../utils/dom';
 import {
   TIMEFRAME_SECONDS,
+  fmtCompactQty,
   fmtCompactUsd,
   fmtDateTimeSec,
   fmtDateTimeWithSec,
   fmtDurationSec,
+  fmtLev,
   fmtPctPoints,
   fmtPrice,
   fmtR,
   fmtUsd,
   fmtUsdSizing,
 } from '../utils/format';
+import { baseCoin, cleanSymbol } from '../utils/symbols';
 import {
   calcEquivalentTranches,
   formatTrancheCount,
@@ -238,34 +242,6 @@ interface LoadTimingBadge {
   key: string;
   ms: number;
   fromCache: boolean;
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-}
-
-function cleanSymbol(sym: string): string {
-  return sym.replace(/:USDT$/i, '');
-}
-
-function baseCoin(sym: string): string {
-  return sym.replace(/\/USDT(:USDT)?$/i, '').replace(/USDT$/i, '');
-}
-
-function fmtCompactQty(v: number | null | undefined): string {
-  if (v == null || !Number.isFinite(v)) return '—';
-  const abs = Math.abs(v);
-  if (abs === 0) return '0';
-  const decimals = abs >= 1000 ? 1 : abs >= 10 ? 2 : abs >= 1 ? 3 : 4;
-  return Number(abs.toFixed(decimals)).toString();
-}
-
-function fmtLev(lev: number | null | undefined): string {
-  if (lev == null || !Number.isFinite(lev) || lev <= 0) return '1x';
-  return `${Number(lev.toFixed(2))}x`;
 }
 
 function findMatchingOpenTrade(
@@ -3234,7 +3210,7 @@ export function ReviewWorkspace({
                 color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
               }}
             >
-              {dirLabel} {fmtLev(d.leverage)}
+              {dirLabel} {fmtLev(d.leverage, { decimals: 2 })}
             </span>
             {posSize.notionalUsd != null ? (
               <>
@@ -3327,7 +3303,7 @@ export function ReviewWorkspace({
                 color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
               }}
             >
-              {dirLabel} {fmtLev(pos.leverage)}
+              {dirLabel} {fmtLev(pos.leverage, { decimals: 2 })}
             </span>
             <span style={{ color: 'var(--accent-info)' }}>{t('review.detail.openPosition')}</span>
             <span style={{ color: 'var(--text-secondary)' }}>
@@ -3403,7 +3379,7 @@ export function ReviewWorkspace({
                 color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
               }}
             >
-              {dirLabel} {fmtLev(tr.leverage)}
+              {dirLabel} {fmtLev(tr.leverage, { decimals: 2 })}
             </span>
             <span style={{ color: 'var(--text-secondary)' }}>
               {subjectPreEntryMasked

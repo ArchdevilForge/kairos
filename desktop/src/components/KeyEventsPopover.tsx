@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Bookmark, Plus, Trash2 } from 'lucide-react';
 import { ModalShell } from './ModalShell';
 import { useI18n } from '../i18n';
+import { stripQuote } from '../utils/symbols';
 import type { TrainEventTone, TrainKeyEvent } from '../utils/trainEvents';
 
 export interface KeyEventsPopoverProps {
@@ -16,10 +17,6 @@ export interface KeyEventsPopoverProps {
   onDeleteEvent: (id: string) => void;
   onJumpEvent: (ev: TrainKeyEvent) => void;
   align?: 'left' | 'right';
-}
-
-function stripQuote(sym: string): string {
-  return sym.replace(/:USDT$/i, '');
 }
 
 function toDateTimeLocalValue(epochSec: number): string {

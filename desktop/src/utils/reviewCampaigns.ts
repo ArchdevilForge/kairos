@@ -1,5 +1,6 @@
 import type { Bar, TraderDelivery } from '../types/kairos';
 import { computeDeliveryPositionSize, toEpochSec } from './deliveryStudy';
+import { isSameBaseSymbol } from './symbols';
 
 export type ReviewPhaseFilter = 'all' | 'phase1';
 
@@ -190,11 +191,6 @@ export function filterDeliveriesByPhase(
     const o = toEpochSec(d.open_time);
     return o > 0 && o <= cutoff;
   });
-}
-
-function isSameBaseSymbol(a: string, b: string): boolean {
-  const norm = (s: string) => s.toUpperCase().replace(/\/USDT(:USDT)?$/i, '').replace(/:USDT$/i, '');
-  return norm(a) === norm(b);
 }
 
 /**
