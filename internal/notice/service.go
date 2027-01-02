@@ -27,6 +27,13 @@ type TextSender interface {
 	SendText(ctx context.Context, text string) error
 }
 
+// inFlightNotice reserves dedup/cooldown/daily-cap capacity while SendText runs
+// outside Service.mu so concurrent workers cannot overshoot limits.
+type inFlightNotice struct {
+	id     uint64
+	notice types.Notice
+}
+
 // Service evaluates detector anomalies into independent Notices, applies box-interior
 // and attention-budget suppression, logs to notice-journal.jsonl, and routes to Telegram.
 type Service struct {
@@ -35,6 +42,10 @@ type Service struct {
 	journal *storage.NoticeJournal
 	sender  TextSender
 	nowFunc func() time.Time
+
+	nextInFlightID uint64
+	inFlight       []inFlightNotice
+	onSaved        func(types.Notice)
 
 	// coalesce holds candidates briefly so competing windows of the same
 	// symbol+event type collapse into the most informative one; pending is keyed
@@ -45,6 +56,17 @@ type Service struct {
 	// save is the journal write seam (defaults to journal.SaveNotice) so tests can
 	// inject write failures and prove nothing is dropped silently.
 	save func(types.Notice) error
+}
+
+// SetOnSaved registers an optional callback invoked outside s.mu whenever a
+// notice is durably written to the journal.
+func (s *Service) SetOnSaved(fn func(types.Notice)) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.onSaved = fn
+	s.mu.Unlock()
 }
 
 // NewService constructs a Phase 3c Notice routing service.
@@ -108,9 +130,10 @@ func (s *Service) ProcessAnomaly(ctx context.Context, req ProcessRequest) (*type
 	}
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	nowFn := s.nowFunc
+	s.mu.Unlock()
 
-	now := s.nowFunc().UTC()
+	now := nowFn().UTC()
 	if req.Event.Timestamp > 0 {
 		sec := int64(req.Event.Timestamp)
 		nsec := int64((req.Event.Timestamp - float64(sec)) * 1e9)
@@ -149,13 +172,21 @@ func (s *Service) ProcessAnomaly(ctx context.Context, req ProcessRequest) (*type
 
 	isInPlay := facts.EventType == "in_play_breakout"
 
+	s.mu.Lock()
+
 	// Gate 1: Box-interior suppression (default true, configurable via notice.suppressInsideBox, §3 B3).
 	// in_play_breakout is already evaluated on closed-bar factors/breakouts, so do not double-suppress.
 	if !isInPlay && s.cfg.ShouldSuppressInsideBox() && env.BoxState == types.NoticeBoxInside {
 		ntc.DeliveryStatus = types.NoticeStatusSuppressed
 		ntc.SuppressReason = types.NoticeSuppressInsideBox
 		ntc.SuppressDetail = fmt.Sprintf("4h 箱体内部抑制 (宽度 %.1f%%, 位置 %.2f)", env.BoxWidthPct, env.BoxPos)
-		return s.persistOnly(ntc)
+		saved, err := s.persistOnly(ntc)
+		onSaved := s.onSaved
+		s.mu.Unlock()
+		if err == nil && onSaved != nil && saved != nil {
+			onSaved(*saved)
+		}
+		return saved, err
 	}
 
 	// Gate 2: Same-event coalescing (notice.eventCoalesceSeconds). Several velocity
@@ -163,9 +194,38 @@ func (s *Service) ProcessAnomaly(ctx context.Context, req ProcessRequest) (*type
 	// briefly lets the most informative window represent it instead of whichever
 	// fired first. Displaced windows are journaled as suppressed, never dropped.
 	if !isInPlay && s.journal != nil && s.coalesce > 0 {
-		return s.coalesceCandidate(ntc)
+		res, err := s.coalesceCandidate(ntc)
+		s.mu.Unlock()
+		return res, err
 	}
-	return s.deliverNow(ctx, ntc, now)
+
+	out, needSend, token, sender := s.prepareDeliverLocked(ntc, now)
+	if !needSend {
+		onSaved := s.onSaved
+		s.mu.Unlock()
+		if out.journaled && onSaved != nil {
+			onSaved(out.notice)
+		}
+		if !out.attempted {
+			return nil, out.err
+		}
+		return &out.notice, out.err
+	}
+	s.mu.Unlock()
+
+	sendErr := sender.SendText(ctx, ntc.RenderedTelegram)
+
+	s.mu.Lock()
+	out = s.finalizeDeliverLocked(ntc, token, sendErr)
+	onSaved := s.onSaved
+	s.mu.Unlock()
+	if out.journaled && onSaved != nil {
+		onSaved(out.notice)
+	}
+	if !out.attempted {
+		return nil, out.err
+	}
+	return &out.notice, out.err
 }
 
 // deliverOutcome separates "the record is durable" from "a delivery was attempted".
@@ -178,24 +238,15 @@ type deliverOutcome struct {
 	err       error
 }
 
-// deliverNow is the synchronous entry point: it delivers and maps the outcome back
-// onto the (*Notice, error) contract used by callers.
-func (s *Service) deliverNow(ctx context.Context, ntc types.Notice, now time.Time) (*types.Notice, error) {
-	out := s.deliverLocked(ctx, ntc, now)
-	if !out.attempted {
-		return nil, out.err
-	}
-	return &out.notice, out.err
-}
-
-// deliverLocked applies the same-event dedup, symbol cooldown and daily cap gates
-// to ntc and delivers it. The caller must hold s.mu.
-func (s *Service) deliverLocked(ctx context.Context, ntc types.Notice, now time.Time) deliverOutcome {
+// prepareDeliverLocked evaluates dedup, symbol cooldown, and daily cap gates
+// under s.mu. When network delivery is required, it reserves an in-flight slot
+// and returns needSend=true so SendText runs without holding s.mu.
+func (s *Service) prepareDeliverLocked(ntc types.Notice, now time.Time) (deliverOutcome, bool, uint64, TextSender) {
 	// in_play_breakout enforces its own closed-bar cooldown/budget inside InPlayScanner
 	// and is strictly desktop-only (never sent to Telegram even when configured).
 	if ntc.TriggerFacts.EventType == "in_play_breakout" {
 		ntc.DeliveryStatus = types.NoticeStatusDryRun
-		return s.recordOutcome(ntc)
+		return s.recordOutcome(ntc), false, 0, nil
 	}
 
 	// Gate 3: Same-event dedup — one underlying move reported by several velocity
@@ -206,19 +257,43 @@ func (s *Service) deliverLocked(ctx context.Context, ntc types.Notice, now time.
 		rep, found, err := s.journal.LastAcceptedEvent(ntc.Symbol, ntc.TriggerFacts.EventType, since, now)
 		if err != nil {
 			// Nothing was decided or sent: the caller may safely retry from scratch.
-			return deliverOutcome{err: fmt.Errorf("notice event dedup: %w", err)}
+			return deliverOutcome{err: fmt.Errorf("notice event dedup: %w", err)}, false, 0, nil
+		}
+		for _, inf := range s.inFlight {
+			n := inf.notice
+			if n.Symbol != ntc.Symbol || n.TriggerFacts.EventType != ntc.TriggerFacts.EventType {
+				continue
+			}
+			if n.CreatedAt.Before(since) || (!now.IsZero() && n.CreatedAt.After(now)) {
+				continue
+			}
+			if !found || n.CreatedAt.After(rep.CreatedAt) {
+				rep = n
+				found = true
+			}
 		}
 		if found {
-			return s.recordOutcome(suppressedDuplicate(ntc, rep))
+			return s.recordOutcome(suppressedDuplicate(ntc, rep)), false, 0, nil
 		}
 	}
 
 	// Gate 4 & 5: Per-symbol cooldown (default 4h) & daily cap (default 12) from
-	// notice-journal.jsonl (§3 B4). Both count accepted notices, not deliveries.
+	// notice-journal.jsonl (§3 B4). Both count accepted notices (plus in-flight
+	// reservations), not only completed deliveries.
 	if s.journal != nil {
 		stats, err := s.journal.BudgetStats(ntc.Symbol, now, 24*time.Hour)
 		if err != nil {
-			return deliverOutcome{err: fmt.Errorf("notice budget stats: %w", err)}
+			return deliverOutcome{err: fmt.Errorf("notice budget stats: %w", err)}, false, 0, nil
+		}
+		cutoff := now.Add(-24 * time.Hour)
+		for _, inf := range s.inFlight {
+			n := inf.notice
+			if !n.CreatedAt.After(now) && !n.CreatedAt.Before(cutoff) {
+				stats.AcceptedInDayWindow++
+			}
+			if ntc.Symbol != "" && n.Symbol == ntc.Symbol && !n.CreatedAt.After(now) && n.CreatedAt.After(stats.LastAcceptedSymbolAt) {
+				stats.LastAcceptedSymbolAt = n.CreatedAt
+			}
 		}
 		cooldown := time.Duration(s.cfg.SymbolCooldownMinutes) * time.Minute
 		if cooldown > 0 && !stats.LastAcceptedSymbolAt.IsZero() {
@@ -227,32 +302,55 @@ func (s *Service) deliverLocked(ctx context.Context, ntc types.Notice, now time.
 				ntc.DeliveryStatus = types.NoticeStatusSuppressed
 				ntc.SuppressReason = types.NoticeSuppressSymbolCooldown
 				ntc.SuppressDetail = fmt.Sprintf("同币冷却未满 (%s < %s)", elapsed.Round(time.Minute), cooldown)
-				return s.recordOutcome(ntc)
+				return s.recordOutcome(ntc), false, 0, nil
 			}
 		}
 		if s.cfg.MaxNoticesPerDay > 0 && stats.AcceptedInDayWindow >= s.cfg.MaxNoticesPerDay {
 			ntc.DeliveryStatus = types.NoticeStatusSuppressed
 			ntc.SuppressReason = types.NoticeSuppressDailyCap
 			ntc.SuppressDetail = fmt.Sprintf("24h 通知预算已满 (%d/%d)", stats.AcceptedInDayWindow, s.cfg.MaxNoticesPerDay)
-			return s.recordOutcome(ntc)
+			return s.recordOutcome(ntc), false, 0, nil
 		}
 	}
 
 	if s.sender == nil {
 		ntc.DeliveryStatus = types.NoticeStatusDryRun
-		return s.recordOutcome(ntc)
+		return s.recordOutcome(ntc), false, 0, nil
 	}
 
-	if err := s.sender.SendText(ctx, ntc.RenderedTelegram); err != nil {
+	s.nextInFlightID++
+	token := s.nextInFlightID
+	reserved := ntc
+	reserved.CreatedAt = now
+	s.inFlight = append(s.inFlight, inFlightNotice{id: token, notice: reserved})
+	return deliverOutcome{}, true, token, s.sender
+}
+
+// finalizeDeliverLocked journals the delivery result while keeping the in-flight
+// reservation visible to concurrent callers, then releases the reservation.
+// The caller must hold s.mu.
+func (s *Service) finalizeDeliverLocked(ntc types.Notice, token uint64, sendErr error) deliverOutcome {
+	if sendErr != nil {
 		ntc.DeliveryStatus = types.NoticeStatusFailed
-		ntc.DeliveryError = err.Error()
+		ntc.DeliveryError = sendErr.Error()
 		out := s.recordOutcome(ntc)
-		out.err = errors.Join(fmt.Errorf("send notice telegram: %w", err), out.err)
+		s.removeInFlightLocked(token)
+		out.err = errors.Join(fmt.Errorf("send notice telegram: %w", sendErr), out.err)
 		return out
 	}
-
 	ntc.DeliveryStatus = types.NoticeStatusSent
-	return s.recordOutcome(ntc)
+	out := s.recordOutcome(ntc)
+	s.removeInFlightLocked(token)
+	return out
+}
+
+func (s *Service) removeInFlightLocked(token uint64) {
+	for i := range s.inFlight {
+		if s.inFlight[i].id == token {
+			s.inFlight = append(s.inFlight[:i], s.inFlight[i+1:]...)
+			return
+		}
+	}
 }
 
 // recordOutcome journals ntc and reports whether the write actually landed.
@@ -269,6 +367,10 @@ type pendingNotice struct {
 	best   types.Notice
 	extras []types.Notice // displaced candidates not yet journaled
 	timer  *time.Timer
+
+	// flushing is non-nil (and closed when done) while a flush releases s.mu to
+	// run SendText, preventing a second flush from racing the same bucket.
+	flushing chan struct{}
 
 	// repAttempted/repJournaled track the representative independently of the
 	// displaced records: a retry may write the journal again, but must never
@@ -334,43 +436,97 @@ func (g *pendingNotice) representative() types.Notice {
 // journal write or delivery is never silent.
 func (s *Service) flush(key string, ctx context.Context) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	g, ok := s.pending[key]
-	if !ok {
-		return nil
+	var g *pendingNotice
+	var ok bool
+	for {
+		g, ok = s.pending[key]
+		if !ok {
+			s.mu.Unlock()
+			return nil
+		}
+		if g.flushing == nil {
+			break
+		}
+		ch := g.flushing
+		s.mu.Unlock()
+		<-ch
+		s.mu.Lock()
 	}
 	if g.timer != nil {
 		g.timer.Stop()
 	}
 
 	var errs []error
+	var savedNotices []types.Notice
 
-	// 1. Retry the displaced records; keep the ones that still fail so the next
-	// flush (or Close) can persist them instead of losing the trace.
-	if len(g.extras) > 0 {
+	flushExtras := func() {
+		if len(g.extras) == 0 {
+			return
+		}
+		rep := g.representative()
 		remaining := make([]types.Notice, 0, len(g.extras))
 		for _, loser := range g.extras {
-			if err := s.saveNotice(suppressedDuplicate(loser, g.best)); err != nil {
+			rec := suppressedDuplicate(loser, rep)
+			if err := s.saveNotice(rec); err != nil {
 				errs = append(errs, fmt.Errorf("journal displaced notice %s: %w", loser.NoticeID, err))
 				remaining = append(remaining, loser)
+			} else {
+				savedNotices = append(savedNotices, rec)
 			}
 		}
 		g.extras = remaining
 	}
 
+	// 1. Retry the displaced records; keep the ones that still fail so the next
+	// flush (or Close) can persist them instead of losing the trace.
+	flushExtras()
+
 	// 2. Settle the representative exactly once. Gates are evaluated against the
 	// representative window event time, as the immediate path does.
 	switch {
 	case !g.repAttempted:
-		out := s.deliverLocked(ctx, g.best, g.best.CreatedAt)
-		if out.attempted {
+		out, needSend, token, sender := s.prepareDeliverLocked(g.best, g.best.CreatedAt)
+		if !needSend {
+			if out.attempted {
+				g.repAttempted = true
+				rec := out.notice
+				g.repRecord = &rec
+				g.repJournaled = out.journaled
+				if out.journaled {
+					savedNotices = append(savedNotices, rec)
+				}
+			}
+			if out.err != nil {
+				errs = append(errs, fmt.Errorf("deliver notice %s: %w", g.best.NoticeID, out.err))
+			}
+		} else {
+			// Freeze the representative before dropping s.mu so newcomers arriving
+			// during SendText become displaced duplicates rather than replacing it.
 			g.repAttempted = true
+			cp := g.best
+			g.repRecord = &cp
+			ch := make(chan struct{})
+			g.flushing = ch
+			sendNtc := g.best
+			s.mu.Unlock()
+
+			sendErr := sender.SendText(ctx, sendNtc.RenderedTelegram)
+
+			s.mu.Lock()
+			out = s.finalizeDeliverLocked(sendNtc, token, sendErr)
 			rec := out.notice
 			g.repRecord = &rec
 			g.repJournaled = out.journaled
-		}
-		if out.err != nil {
-			errs = append(errs, fmt.Errorf("deliver notice %s: %w", g.best.NoticeID, out.err))
+			if out.journaled {
+				savedNotices = append(savedNotices, rec)
+			}
+			if out.err != nil {
+				errs = append(errs, fmt.Errorf("deliver notice %s: %w", sendNtc.NoticeID, out.err))
+			}
+			close(ch)
+			g.flushing = nil
+
+			flushExtras()
 		}
 	case !g.repJournaled && g.repRecord != nil:
 		// Delivery already happened; only the journal write is outstanding.
@@ -378,11 +534,20 @@ func (s *Service) flush(key string, ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("journal notice %s: %w", g.best.NoticeID, err))
 		} else {
 			g.repJournaled = true
+			savedNotices = append(savedNotices, *g.repRecord)
 		}
 	}
 
 	if g.repJournaled && len(g.extras) == 0 {
 		delete(s.pending, key)
+	}
+	onSaved := s.onSaved
+	s.mu.Unlock()
+
+	if onSaved != nil {
+		for _, n := range savedNotices {
+			onSaved(n)
+		}
 	}
 	return errors.Join(errs...)
 }

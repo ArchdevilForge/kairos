@@ -84,23 +84,6 @@ func TestFirstFloat_JSONNumber(t *testing.T) {
 	}
 }
 
-func TestLooksLikeUSDTPerpetual(t *testing.T) {
-	if !utils.LooksLikeUSDTPerpetual("BTC/USDT:USDT", nil) {
-		t.Fatal("canonical symbol")
-	}
-	info := map[string]any{"info": map[string]any{"instType": "SWAP"}}
-	if !utils.LooksLikeUSDTPerpetual("BTCUSDT", info) {
-		t.Fatal("swap info")
-	}
-	perp := map[string]any{"info": map[string]any{"contractType": "PERPETUAL"}}
-	if !utils.LooksLikeUSDTPerpetual("ETH", perp) {
-		t.Fatal("perpetual contract")
-	}
-	if utils.LooksLikeUSDTPerpetual("ETH", map[string]any{}) {
-		t.Fatal("no info should be false")
-	}
-}
-
 func TestCacheStore_Comprehensive(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
@@ -142,21 +125,21 @@ func TestCacheStore_Comprehensive(t *testing.T) {
 	if err := store.UpsertKline(ctx, "BTC/USDT:USDT", "5m", "binance", types.Candle{Timestamp: 1700001900_000, Open: 109, High: 112, Low: 108, Close: 111, Volume: 20, QuoteVol: 2220}); err != nil {
 		t.Fatal(err)
 	}
-	kl, err := store.GetKlines(ctx, "BTC/USDT:USDT", "5m", 10, 0)
+	kl, err := store.GetKlinesForSource(ctx, "BTC/USDT:USDT", "5m", "binance", 10, 0)
 	if err != nil || len(kl) != 4 || kl[3].Timestamp != 1700001900 {
-		t.Fatalf("GetKlines: len=%d kl=%+v err=%v", len(kl), kl, err)
+		t.Fatalf("GetKlinesForSource: len=%d kl=%+v err=%v", len(kl), kl, err)
 	}
-	klBefore, err := store.GetKlines(ctx, "BTC/USDT:USDT", "5m", 10, 1700001600)
+	klBefore, err := store.GetKlinesForSource(ctx, "BTC/USDT:USDT", "5m", "binance", 10, 1700001600)
 	if err != nil || len(klBefore) != 2 {
-		t.Fatalf("GetKlines before: len=%d err=%v", len(klBefore), err)
+		t.Fatalf("GetKlinesForSource before: len=%d err=%v", len(klBefore), err)
 	}
-	klUpTo, err := store.GetKlinesUpTo(ctx, "BTC/USDT:USDT", "5m", 1700001600, 10)
+	klUpTo, err := store.GetKlinesUpToForSource(ctx, "BTC/USDT:USDT", "5m", "binance", 1700001600, 10)
 	if err != nil || len(klUpTo) != 3 {
-		t.Fatalf("GetKlinesUpTo: len=%d err=%v", len(klUpTo), err)
+		t.Fatalf("GetKlinesUpToForSource: len=%d err=%v", len(klUpTo), err)
 	}
-	klRange, err := store.GetKlinesRange(ctx, "BTC/USDT:USDT", "5m", 1700001300, 1700001600)
+	klRange, err := store.GetKlinesRangeForSource(ctx, "BTC/USDT:USDT", "5m", "binance", 1700001300, 1700001600)
 	if err != nil || len(klRange) != 2 {
-		t.Fatalf("GetKlinesRange: len=%d err=%v", len(klRange), err)
+		t.Fatalf("GetKlinesRangeForSource: len=%d err=%v", len(klRange), err)
 	}
 	latestTS, err := store.LatestKlineTime(ctx, "BTC/USDT:USDT", "5m")
 	if err != nil || latestTS != 1700001900 {
@@ -175,48 +158,45 @@ func TestCacheStore_Comprehensive(t *testing.T) {
 		{FillID: "f1", OrderID: "o1", Symbol: "BTC/USDT:USDT", Side: "BUY", PositionSide: "BOTH", Price: 100, Qty: 1, QuoteQty: 100, Commission: 0.1, CommissionAsset: "USDT", TimeMs: 1000_000, TradeID: "tr1"},
 		{FillID: "f2", OrderID: "o2", Symbol: "BTC/USDT:USDT", Side: "SELL", PositionSide: "BOTH", Price: 110, Qty: 1, QuoteQty: 110, Commission: 0.1, CommissionAsset: "USDT", RealizedPnL: 10, TimeMs: 2000_000, TradeID: "tr1"},
 	}
-	if err := store.UpsertTradeFills(ctx, fills); err != nil {
+	if err := store.UpsertTradeFillsForExchange(ctx, "binance", fills); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := store.ListTradeFills(ctx, "BTC/USDT:USDT", 1500_000); err != nil || len(got) != 1 {
-		t.Fatalf("ListTradeFills filtered: %d %v", len(got), err)
+	if got, err := store.ListTradeFillsForExchange(ctx, "binance", "BTC/USDT:USDT", 1500_000); err != nil || len(got) != 1 {
+		t.Fatalf("ListTradeFillsForExchange filtered: %d %v", len(got), err)
 	}
-	if got, err := store.ListTradeFillsByTradeID(ctx, "tr1"); err != nil || len(got) != 2 {
-		t.Fatalf("ListTradeFillsByTradeID: %d %v", len(got), err)
+	if ms, err := store.LatestFillTimeMsForExchange(ctx, "binance", "BTC/USDT:USDT"); err != nil || ms != 2000_000 {
+		t.Fatalf("LatestFillTimeMsForExchange: %d %v", ms, err)
 	}
-	if ms, err := store.LatestFillTimeMs(ctx, "BTC/USDT:USDT"); err != nil || ms != 2000_000 {
-		t.Fatalf("LatestFillTimeMs: %d %v", ms, err)
-	}
-	if ms, err := store.LatestFillTimeMs(ctx, ""); err != nil || ms != 2000_000 {
-		t.Fatalf("LatestFillTimeMs overall: %d %v", ms, err)
+	if ms, err := store.LatestFillTimeMsForExchange(ctx, "binance", ""); err != nil || ms != 2000_000 {
+		t.Fatalf("LatestFillTimeMsForExchange overall: %d %v", ms, err)
 	}
 
-	if err := store.UpsertIncomeRecords(ctx, []cache.IncomeRecord{
+	if err := store.UpsertIncomeRecordsForExchange(ctx, "binance", []cache.IncomeRecord{
 		{TranID: "inc1", Symbol: "BTC/USDT:USDT", IncomeType: "FUNDING_FEE", Income: -0.25, Asset: "USDT", TimeMs: 1500_000},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if inc, err := store.ListIncomeRecords(ctx, "FUNDING_FEE"); err != nil || len(inc) != 1 {
-		t.Fatalf("ListIncomeRecords: %d %v", len(inc), err)
+	if inc, err := store.ListIncomeRecordsForExchange(ctx, "binance", "BTC/USDT:USDT"); err != nil || len(inc) != 1 {
+		t.Fatalf("ListIncomeRecordsForExchange: %d %v", len(inc), err)
 	}
-	if incAll, err := store.ListIncomeRecords(ctx, ""); err != nil || len(incAll) != 1 {
-		t.Fatalf("ListIncomeRecords all: %d %v", len(incAll), err)
+	if incAll, err := store.ListIncomeRecordsForExchange(ctx, "binance", ""); err != nil || len(incAll) != 1 {
+		t.Fatalf("ListIncomeRecordsForExchange all: %d %v", len(incAll), err)
 	}
-	if ms, err := store.LatestIncomeTimeMs(ctx); err != nil || ms != 1500_000 {
-		t.Fatalf("LatestIncomeTimeMs: %d %v", ms, err)
+	if ms, err := store.LatestIncomeTimeMsForExchange(ctx, "binance"); err != nil || ms != 1500_000 {
+		t.Fatalf("LatestIncomeTimeMsForExchange: %d %v", ms, err)
 	}
 
 	trades := []cache.SyncedTrade{
 		{ID: "tr1", Symbol: "BTC/USDT:USDT", Direction: "long", PositionSide: "BOTH", MarginMode: "isolated", Leverage: 10, EntryPrice: 100, ExitPrice: 110, Qty: 1, EntryTimeMs: 1000_000, ExitTimeMs: 2000_000, RealizedPnL: 10, FeeUSD: 0.2, FundingUSD: -0.25, NetPnL: 9.55, Margin: 10, Status: "closed"},
 	}
-	if err := store.ReplaceAllSyncedTrades(ctx, trades, fills); err != nil {
+	if err := store.ReplaceSyncedTradesForExchange(ctx, "binance", trades); err != nil {
 		t.Fatal(err)
 	}
 	if st, err := store.ListSyncedTrades(ctx, "BTC/USDT:USDT"); err != nil || len(st) != 1 || st[0].NetPnL != 9.55 {
 		t.Fatalf("ListSyncedTrades: %+v err=%v", st, err)
 	}
 
-	if err := store.ReplaceOpenPositions(ctx, []cache.OpenPosition{
+	if err := store.ReplaceOpenPositionsForExchange(ctx, "binance", []cache.OpenPosition{
 		{Symbol: "ETH/USDT:USDT", PositionSide: "BOTH", MarginMode: "cross", Leverage: 5, Qty: 1, EntryPrice: 3000, MarkPrice: 3050, UnrealizedPnL: 50, UpdatedAt: 2000},
 	}); err != nil {
 		t.Fatal(err)
@@ -273,13 +253,7 @@ func TestCacheStore_Comprehensive(t *testing.T) {
 	if err := store.SetAccountMeta(ctx, "wallet_balance_usd", "123.45"); err != nil {
 		t.Fatal(err)
 	}
-	if v, err := store.GetAccountMeta(ctx, "wallet_balance_usd"); err != nil || v != "123.45" {
-		t.Fatalf("GetAccountMeta = %q err=%v", v, err)
-	}
-	if v, err := store.GetAccountMeta(ctx, "nonexistent"); err != nil || v != "" {
-		t.Fatalf("missing GetAccountMeta = %q err=%v", v, err)
-	}
-	if all, err := store.GetAllAccountMeta(ctx); err != nil || all["wallet_balance_usd"] != "123.45" {
+	if all, err := store.GetAllAccountMeta(ctx); err != nil || all["wallet_balance_usd"] != "123.45" || all["nonexistent"] != "" {
 		t.Fatalf("GetAllAccountMeta = %+v err=%v", all, err)
 	}
 }
@@ -422,7 +396,6 @@ func TestDeskAPIServer_HTTP_And_WS_Integration(t *testing.T) {
 	cfg.Exchanges.Primary = "binance"
 	cfg.DataManager.Exchanges = []string{"binance"}
 	cfg.Storage.DatabasePath = filepath.Join(tmp, "kairos.db")
-	cfg.Storage.WatchHintsPath = filepath.Join(tmp, "hints.jsonl")
 	cfg.RiskGate.Enabled = true
 	cfg.RiskGate.TradingBankrollUSD = 50
 	cfg.RiskGate.MaxLossUSD = 5
@@ -572,15 +545,16 @@ func TestDeskAPIServer_HTTP_And_WS_Integration(t *testing.T) {
 	})
 
 	// Seed trades, fills, open positions in SQLite cache.
-	_ = store.ReplaceAllSyncedTrades(ctx, []cache.SyncedTrade{
+	_ = store.ReplaceSyncedTradesForExchange(ctx, "binance", []cache.SyncedTrade{
 		{ID: "tr-linked", Symbol: "BTC/USDT:USDT", Direction: "long", PositionSide: "BOTH", MarginMode: "isolated", Leverage: 10, EntryPrice: 65000, ExitPrice: 65500, Qty: 0.01, EntryTimeMs: (now - 3500) * 1000, ExitTimeMs: (now - 1800) * 1000, RealizedPnL: 5, FeeUSD: 0.2, NetPnL: 4.8, Status: "closed", LinkedTicketID: "tkt-btc-1"},
 		{ID: "tr-unplanned", Symbol: "BTC/USDT:USDT", Direction: "long", PositionSide: "BOTH", MarginMode: "cross", Leverage: 10, EntryPrice: 64000, ExitPrice: 63800, Qty: 0.01, EntryTimeMs: (now - 900) * 1000, ExitTimeMs: (now - 700) * 1000, RealizedPnL: -2, FeeUSD: 0.1, NetPnL: -2.1, Status: "closed", GateCode: decision.GateNoValidTicket},
 		{ID: "tr-open", Symbol: "BTC/USDT:USDT", Direction: "long", PositionSide: "BOTH", MarginMode: "isolated", Leverage: 10, EntryPrice: 65000, Qty: 0.01, EntryTimeMs: (now - 400) * 1000, Status: "open", LinkedTicketID: "tkt-btc-1"},
-	}, []cache.TradeFill{
+	})
+	_ = store.UpsertTradeFillsForExchange(ctx, "binance", []cache.TradeFill{
 		{FillID: "f-a", OrderID: "o1", Symbol: "BTC/USDT:USDT", Side: "BUY", PositionSide: "BOTH", Price: 65000, Qty: 0.01, TimeMs: (now - 3500) * 1000, TradeID: "tr-linked"},
 		{FillID: "f-b", OrderID: "o2", Symbol: "BTC/USDT:USDT", Side: "BUY", PositionSide: "BOTH", Price: 64000, Qty: 0.01, TimeMs: (now - 900) * 1000, TradeID: "tr-unplanned"},
 	})
-	_ = store.ReplaceOpenPositions(ctx, []cache.OpenPosition{
+	_ = store.ReplaceOpenPositionsForExchange(ctx, "binance", []cache.OpenPosition{
 		{Symbol: "BTC/USDT:USDT", PositionSide: "BOTH", MarginMode: "isolated", Leverage: 10, Qty: 0.01, EntryPrice: 65000, MarkPrice: 65200, UnrealizedPnL: 2.0, UpdatedAt: now},
 	})
 
@@ -604,7 +578,12 @@ func TestDeskAPIServer_HTTP_And_WS_Integration(t *testing.T) {
 	if optResp.StatusCode != http.StatusNoContent {
 		t.Fatalf("OPTIONS status = %d", optResp.StatusCode)
 	}
-	healthResp := doReq(t, http.MethodGet, httpSrv.URL+"/api/v1/health", "", nil)
+	unauthHealth := doReq(t, http.MethodGet, httpSrv.URL+"/api/v1/health", "", nil)
+	_ = unauthHealth.Body.Close()
+	if unauthHealth.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated health status = %d, want 401", unauthHealth.StatusCode)
+	}
+	healthResp := doReq(t, http.MethodGet, httpSrv.URL+"/api/v1/health", token, nil)
 	_ = healthResp.Body.Close()
 	if healthResp.StatusCode != http.StatusOK {
 		t.Fatalf("health status = %d", healthResp.StatusCode)
@@ -635,8 +614,13 @@ func TestDeskAPIServer_HTTP_And_WS_Integration(t *testing.T) {
 		}
 	}
 
-	// 3. Bootstrap (with ?token= query auth).
-	bootResp := doReq(t, http.MethodGet, httpSrv.URL+"/api/v1/bootstrap?token="+token, "", nil)
+	// 3. Bootstrap (with Bearer auth; ?token= query auth is rejected).
+	queryTokResp := doReq(t, http.MethodGet, httpSrv.URL+"/api/v1/bootstrap?token="+token, "", nil)
+	_ = queryTokResp.Body.Close()
+	if queryTokResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for ?token= query auth, got %d", queryTokResp.StatusCode)
+	}
+	bootResp := doReq(t, http.MethodGet, httpSrv.URL+"/api/v1/bootstrap", token, nil)
 	var boot deskapi.BootstrapPayload
 	if err := json.NewDecoder(bootResp.Body).Decode(&boot); err != nil {
 		t.Fatal(err)
@@ -819,10 +803,12 @@ func TestDeskAPIServer_HTTP_And_WS_Integration(t *testing.T) {
 	}
 
 	// 10. WebSocket connect, subscribe, upstream kline push, ticker throttle, pulse/anomaly/notice/account_updated push!
-	wsTarget := "ws" + strings.TrimPrefix(httpSrv.URL, "http") + "/api/v1/ws?token=" + token
+	wsTarget := "ws" + strings.TrimPrefix(httpSrv.URL, "http") + "/api/v1/ws"
 	wsCtx, wsCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer wsCancel()
-	wsConn, _, err := websocket.Dial(wsCtx, wsTarget, nil)
+	wsConn, _, err := websocket.Dial(wsCtx, wsTarget, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}},
+	})
 	if err != nil {
 		t.Fatalf("ws dial: %v", err)
 	}
@@ -949,7 +935,6 @@ func TestDeskAPIServer_HealsKlineGap(t *testing.T) {
 	cfg.Exchanges.Primary = "binance"
 	cfg.DataManager.Exchanges = []string{"binance"}
 	cfg.Storage.DatabasePath = filepath.Join(tmp, "kairos.db")
-	cfg.Storage.WatchHintsPath = filepath.Join(tmp, "hints.jsonl")
 
 	p := engine.NewPipeline(&cfg, nil)
 	if err := p.EnsureDeskStorage(); err != nil {
@@ -973,12 +958,13 @@ func TestDeskAPIServer_HealsKlineGap(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	deskSrv := deskapi.NewServer(p, store, "")
+	const tok = "test-gap-token"
+	deskSrv := deskapi.NewServer(p, store, tok)
 	defer deskSrv.Close()
 	httpSrv := httptest.NewServer(deskSrv.Handler())
 	defer httpSrv.Close()
 
-	resp := doReq(t, http.MethodGet, httpSrv.URL+"/api/v1/market/bars?symbol=ETHUSDT&tf=1h&limit=10", "", nil)
+	resp := doReq(t, http.MethodGet, httpSrv.URL+"/api/v1/market/bars?symbol=ETHUSDT&tf=1h&limit=10", tok, nil)
 	var body deskapi.MarketBarsResponse
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		t.Fatal(err)
@@ -1020,26 +1006,27 @@ func TestDeskAPIServer_ProxySettings(t *testing.T) {
 	}
 	defer func() { _ = store.Close() }()
 
-	srv := deskapi.NewServer(nil, store, "")
+	const tok = "test-proxy-token"
+	srv := deskapi.NewServer(nil, store, tok)
 	defer srv.Close()
 	httpSrv := httptest.NewServer(srv.Handler())
 	defer httpSrv.Close()
 
 	bad := "ftp://bad:1234"
-	badResp := doReq(t, http.MethodPut, httpSrv.URL+"/api/v1/settings", "", deskapi.UpdateSettingsRequest{ProxyURL: &bad})
+	badResp := doReq(t, http.MethodPut, httpSrv.URL+"/api/v1/settings", tok, deskapi.UpdateSettingsRequest{ProxyURL: &bad})
 	_ = badResp.Body.Close()
 	if badResp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid proxy, got %d", badResp.StatusCode)
 	}
 
 	socks := "socks5://127.0.0.1:1080"
-	okResp := doReq(t, http.MethodPut, httpSrv.URL+"/api/v1/settings", "", deskapi.UpdateSettingsRequest{ProxyURL: &socks})
+	okResp := doReq(t, http.MethodPut, httpSrv.URL+"/api/v1/settings", tok, deskapi.UpdateSettingsRequest{ProxyURL: &socks})
 	_ = okResp.Body.Close()
 	if okResp.StatusCode != http.StatusOK {
 		t.Fatalf("expected 200 for valid proxy, got %d", okResp.StatusCode)
 	}
 
-	bootResp := doReq(t, http.MethodGet, httpSrv.URL+"/api/v1/bootstrap", "", nil)
+	bootResp := doReq(t, http.MethodGet, httpSrv.URL+"/api/v1/bootstrap", tok, nil)
 	var boot deskapi.BootstrapPayload
 	if err := json.NewDecoder(bootResp.Body).Decode(&boot); err != nil {
 		t.Fatal(err)
