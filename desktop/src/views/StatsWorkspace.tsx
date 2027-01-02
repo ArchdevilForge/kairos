@@ -88,6 +88,8 @@ export function StatsWorkspace({
   const [loading, setLoading] = useState(true);
   const [errorState, setErrorState] = useState<{ raw: string | null } | null>(null);
   const [hoveredBucket, setHoveredBucket] = useState<string | null>(null);
+  const [pinnedBucket, setPinnedBucket] = useState<string | null>(null);
+  const activeBucket = pinnedBucket ?? hoveredBucket;
   const [statsTab, setStatsTab] = useState<'overview' | 'breakdown' | 'rdist'>('overview');
   const [symbolPage, setSymbolPage] = useState(1);
   const [recentPage, setRecentPage] = useState(1);
@@ -604,28 +606,46 @@ export function StatsWorkspace({
 
         {/* Live Open Positions */}
         {openPositions.length > 0 ? (
-          <section className="kairos-contain-panel">
+          <section aria-labelledby="stats-positions-heading" className="kairos-contain-panel">
             <h2
+              id="stats-positions-heading"
               className="mb-2.5 border-b pb-2 font-editorial text-[19px] font-medium tracking-[-0.015em]"
               style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
             >
               {t('stats.positions.title')}
             </h2>
             <div className="overflow-x-auto">
-              <div className="min-w-[640px]">
-                <div
-                  className="grid grid-cols-[1.15fr_1fr_1.1fr_1.15fr_1.05fr_1fr_1.25fr] gap-3 border-b px-2.5 pb-2 text-[10.5px] font-medium tracking-[0.02em]"
-                  style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }}
-                >
-                  <span>{t('stats.positions.colSymbol')}</span>
-                  <span>{t('stats.positions.colSideLev')}</span>
-                  <span className="text-right">{t('stats.positions.colSizeVal')}</span>
-                  <span className="text-right">{t('stats.positions.colEntryMark')}</span>
-                  <span className="text-right">{t('stats.positions.colSlTp')}</span>
-                  <span className="text-right">{t('stats.positions.colLiq')}</span>
-                  <span className="text-right">{t('stats.positions.colPnl')}</span>
-                </div>
-                <div className="divide-y divide-[var(--border-hairline)]">
+              <table className="w-full min-w-[640px] border-collapse text-left font-mono text-[11.5px] tabular-nums">
+                <caption className="sr-only">{t('stats.positions.title')}</caption>
+                <thead>
+                  <tr
+                    className="border-b font-sans text-[10.5px] font-medium tracking-[0.02em]"
+                    style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }}
+                  >
+                    <th scope="col" className="py-0 pr-3 pb-2 pl-2.5 text-left font-medium">
+                      {t('stats.positions.colSymbol')}
+                    </th>
+                    <th scope="col" className="px-1.5 pb-2 text-left font-medium">
+                      {t('stats.positions.colSideLev')}
+                    </th>
+                    <th scope="col" className="px-1.5 pb-2 text-right font-medium">
+                      {t('stats.positions.colSizeVal')}
+                    </th>
+                    <th scope="col" className="px-1.5 pb-2 text-right font-medium">
+                      {t('stats.positions.colEntryMark')}
+                    </th>
+                    <th scope="col" className="px-1.5 pb-2 text-right font-medium">
+                      {t('stats.positions.colSlTp')}
+                    </th>
+                    <th scope="col" className="px-1.5 pb-2 text-right font-medium">
+                      {t('stats.positions.colLiq')}
+                    </th>
+                    <th scope="col" className="py-0 pr-2.5 pb-2 pl-1.5 text-right font-medium">
+                      {t('stats.positions.colPnl')}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-hairline)]">
                 {openPositions.map((pos) => {
                   const isShort = isShortPosition(pos);
                   const dir = isShort ? t('review.dir.short') : t('review.dir.long');
@@ -667,40 +687,44 @@ export function StatsWorkspace({
                   const roeBarWidth =
                     roe != null ? Math.max(6, Math.min(100, (Math.abs(roe) / 50) * 100)) : 0;
                   return (
-                    <button
+                    <tr
                       key={`${pos.symbol}:${pos.position_side}`}
-                      type="button"
-                      onClick={() => handleDrillPosition(pos)}
-                      className="group grid w-full grid-cols-[1.15fr_1fr_1.1fr_1.15fr_1.05fr_1fr_1.25fr] items-center gap-3 px-2.5 py-3 text-left font-mono text-[11.5px] tabular-nums transition-colors duration-150 hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
-                      title={t('stats.recent.openReview')}
+                      className="group transition-colors duration-150 hover:bg-[var(--bg-hover)]"
                     >
-                      <span
-                        className="flex items-center gap-1 font-semibold"
-                        style={{ color: 'var(--text-primary)' }}
-                      >
-                        <span className="truncate">{cleanSymbol(pos.symbol)}</span>
-                        <ArrowUpRight
-                          className="h-3 w-3 shrink-0 opacity-45 transition-all duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100"
-                          style={{ color: 'var(--text-muted)' }}
-                        />
-                      </span>
-                      <span className="flex items-center gap-1.5">
-                        <span
-                          className="whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-medium"
-                          style={{
-                            backgroundColor: isShort
-                              ? 'var(--candle-bear-soft)'
-                              : 'var(--candle-bull-soft)',
-                            color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
-                          }}
+                      <td className="py-3 pr-3 pl-2.5 align-middle">
+                        <button
+                          type="button"
+                          onClick={() => handleDrillPosition(pos)}
+                          className="flex w-full items-center gap-1 text-left font-semibold focus-visible:underline"
+                          style={{ color: 'var(--text-primary)' }}
+                          title={t('stats.recent.openReview')}
                         >
-                          {dir} {fmtLev(pos.leverage)}
+                          <span className="truncate">{cleanSymbol(pos.symbol)}</span>
+                          <ArrowUpRight
+                            className="h-3 w-3 shrink-0 opacity-45 transition-all duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100"
+                            style={{ color: 'var(--text-muted)' }}
+                          />
+                        </button>
+                      </td>
+                      <td className="px-1.5 py-3 align-middle">
+                        <span className="flex items-center gap-1.5">
+                          <span
+                            className="whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-medium"
+                            style={{
+                              backgroundColor: isShort
+                                ? 'var(--candle-bear-soft)'
+                                : 'var(--candle-bull-soft)',
+                              color: isShort ? 'var(--pnl-neg)' : 'var(--pnl-pos)',
+                            }}
+                          >
+                            {dir} {fmtLev(pos.leverage)}
+                          </span>
+                          <span className="whitespace-nowrap text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                            {mmLabel}
+                          </span>
                         </span>
-                        <span className="whitespace-nowrap text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                          {mmLabel}
-                        </span>
-                      </span>
-                      <span className="text-right">
+                      </td>
+                      <td className="px-1.5 py-3 text-right align-middle">
                         <span className="block whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>
                           {fmtCompactQty(pos.qty)} {baseCoin(pos.symbol)}
                         </span>
@@ -718,24 +742,24 @@ export function StatsWorkspace({
                             </span>
                           ) : null}
                         </span>
-                      </span>
-                      <span className="text-right">
+                      </td>
+                      <td className="px-1.5 py-3 text-right align-middle">
                         <span className="block whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>
                           {fmtPrice(pos.entry_price)}
                         </span>
                         <span className="block whitespace-nowrap text-[10px]" style={{ color: 'var(--text-muted)' }}>
                           {fmtPrice(pos.mark_price)}
                         </span>
-                      </span>
-                      <span className="text-right">
+                      </td>
+                      <td className="px-1.5 py-3 text-right align-middle">
                         <span className="block whitespace-nowrap" style={{ color: 'var(--pnl-pos)' }}>
                           {pos.take_profit && pos.take_profit > 0 ? fmtPrice(pos.take_profit) : '—'}
                         </span>
                         <span className="block whitespace-nowrap text-[10px]" style={{ color: 'var(--pnl-neg)' }}>
                           {pos.stop_loss && pos.stop_loss > 0 ? fmtPrice(pos.stop_loss) : '—'}
                         </span>
-                      </span>
-                      <span className="text-right">
+                      </td>
+                      <td className="px-1.5 py-3 text-right align-middle">
                         <span
                           className="block whitespace-nowrap"
                           style={{ color: pos.liq_price > 0 ? liqTextColor : 'var(--text-muted)' }}
@@ -765,8 +789,8 @@ export function StatsWorkspace({
                             </span>
                           </span>
                         ) : null}
-                      </span>
-                      <span className="text-right">
+                      </td>
+                      <td className="py-3 pr-2.5 pl-1.5 text-right align-middle">
                         <span
                           className="block whitespace-nowrap font-semibold"
                           style={{
@@ -801,12 +825,12 @@ export function StatsWorkspace({
                             </span>
                           </span>
                         ) : null}
-                      </span>
-                    </button>
+                      </td>
+                    </tr>
                   );
                 })}
-                </div>
-              </div>
+                </tbody>
+              </table>
             </div>
           </section>
         ) : null}
@@ -817,8 +841,9 @@ export function StatsWorkspace({
         {statsTab === 'breakdown' ? (
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-8 overflow-hidden lg:grid-cols-5 lg:gap-10">
           {/* Performance by Symbol */}
-          <section className="kairos-contain-panel lg:col-span-3">
+          <section aria-labelledby="stats-by-symbol-heading" className="kairos-contain-panel lg:col-span-3">
             <h2
+              id="stats-by-symbol-heading"
               className="mb-3 border-b pb-2.5 font-editorial text-[19px] font-medium tracking-[-0.015em]"
               style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
             >
@@ -834,71 +859,92 @@ export function StatsWorkspace({
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <div className="min-w-[440px]">
-                  <div
-                    className="grid grid-cols-[1.25fr_0.65fr_0.75fr_0.65fr_0.95fr_0.8fr_1.05fr] gap-2 border-b px-2 pb-2.5 text-[10.5px] font-medium tracking-[0.02em]"
-                    style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }}
-                  >
-                    <span>{t('stats.bySymbol.colSymbol')}</span>
-                    <span className="text-right">{t('stats.bySymbol.colTrades')}</span>
-                    <span className="text-right">{t('stats.bySymbol.colWinRate')}</span>
-                    <span className="text-right">{t('stats.bySymbol.colLev')}</span>
-                    <span className="text-right">{t('stats.bySymbol.colNotional')}</span>
-                    <span className="text-right">{t('stats.bySymbol.colFee')}</span>
-                    <span className="text-right">{t('stats.bySymbol.colNetPnl')}</span>
-                  </div>
-                  <div className="divide-y divide-[var(--border-hairline)]">
+                <table className="w-full min-w-[440px] border-collapse text-left font-mono text-[11px] tabular-nums">
+                  <caption className="sr-only">{t('stats.bySymbol.title')}</caption>
+                  <thead>
+                    <tr
+                      className="border-b font-sans text-[10.5px] font-medium tracking-[0.02em]"
+                      style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-muted)' }}
+                    >
+                      <th scope="col" className="py-0 pr-2 pb-2.5 pl-2 text-left font-medium">
+                        {t('stats.bySymbol.colSymbol')}
+                      </th>
+                      <th scope="col" className="px-1 pb-2.5 text-right font-medium">
+                        {t('stats.bySymbol.colTrades')}
+                      </th>
+                      <th scope="col" className="px-1 pb-2.5 text-right font-medium">
+                        {t('stats.bySymbol.colWinRate')}
+                      </th>
+                      <th scope="col" className="px-1 pb-2.5 text-right font-medium">
+                        {t('stats.bySymbol.colLev')}
+                      </th>
+                      <th scope="col" className="px-1 pb-2.5 text-right font-medium">
+                        {t('stats.bySymbol.colNotional')}
+                      </th>
+                      <th scope="col" className="px-1 pb-2.5 text-right font-medium">
+                        {t('stats.bySymbol.colFee')}
+                      </th>
+                      <th scope="col" className="py-0 pr-2 pb-2.5 pl-1 text-right font-medium">
+                        {t('stats.bySymbol.colNetPnl')}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-hairline)]">
                   {bySymbol.slice((Math.min(Math.max(1, symbolPage), Math.max(1, Math.ceil(bySymbol.length / 6))) - 1) * 6, Math.min(Math.max(1, symbolPage), Math.max(1, Math.ceil(bySymbol.length / 6))) * 6).map((row) => {
                     const hasClosed = row.closed_count > 0;
                     const primaryPnl = hasClosed ? row.net_pnl_usd : row.unrealized_pnl_usd;
                     return (
-                      <button
+                      <tr
                         key={row.symbol}
-                        type="button"
-                        onClick={() => handleDrillSymbolRow(row)}
-                        className="group grid w-full grid-cols-[1.25fr_0.65fr_0.75fr_0.65fr_0.95fr_0.8fr_1.05fr] items-center gap-2 px-2 py-3 text-left font-mono text-[11px] tabular-nums transition-colors duration-150 hover:bg-[var(--bg-hover)] active:bg-[var(--bg-active)]"
-                        title={t('stats.recent.openReview')}
+                        className="group transition-colors duration-150 hover:bg-[var(--bg-hover)]"
                       >
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          <span
-                            className="truncate font-semibold"
-                            style={{ color: 'var(--text-primary)' }}
+                        <td className="py-3 pr-2 pl-2 align-middle">
+                          <button
+                            type="button"
+                            onClick={() => handleDrillSymbolRow(row)}
+                            className="flex min-w-0 items-center gap-1.5 text-left focus-visible:underline"
+                            title={t('stats.recent.openReview')}
                           >
-                            {cleanSymbol(row.symbol)}
-                          </span>
-                          {row.open_count > 0 ? (
                             <span
-                              className="shrink-0 rounded px-1 py-0.5 text-[9px] font-medium"
-                              style={{
-                                backgroundColor: 'var(--bg-elevated)',
-                                color: 'var(--accent-info)',
-                              }}
+                              className="truncate font-semibold"
+                              style={{ color: 'var(--text-primary)' }}
                             >
-                              {t('stats.bySymbol.openTag')}
+                              {cleanSymbol(row.symbol)}
                             </span>
-                          ) : null}
-                          <ArrowUpRight
-                            className="h-3 w-3 shrink-0 opacity-0 transition-all duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-75"
-                            style={{ color: 'var(--text-muted)' }}
-                          />
-                        </span>
-                        <span className="whitespace-nowrap text-right" style={{ color: 'var(--text-primary)' }}>
+                            {row.open_count > 0 ? (
+                              <span
+                                className="shrink-0 rounded px-1 py-0.5 text-[9px] font-medium"
+                                style={{
+                                  backgroundColor: 'var(--bg-elevated)',
+                                  color: 'var(--accent-info)',
+                                }}
+                              >
+                                {t('stats.bySymbol.openTag')}
+                              </span>
+                            ) : null}
+                            <ArrowUpRight
+                              className="h-3 w-3 shrink-0 opacity-0 transition-all duration-150 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-75"
+                              style={{ color: 'var(--text-muted)' }}
+                            />
+                          </button>
+                        </td>
+                        <td className="whitespace-nowrap px-1 py-3 text-right align-middle" style={{ color: 'var(--text-primary)' }}>
                           {row.closed_count}
                           {row.open_count > 0 ? `+${row.open_count}` : ''}
-                        </span>
-                        <span className="whitespace-nowrap text-right" style={{ color: 'var(--text-secondary)' }}>
+                        </td>
+                        <td className="whitespace-nowrap px-1 py-3 text-right align-middle" style={{ color: 'var(--text-secondary)' }}>
                           {hasClosed ? fmtRatioPct(row.win_rate, 0) : '—'}
-                        </span>
-                        <span className="whitespace-nowrap text-right" style={{ color: 'var(--text-secondary)' }}>
+                        </td>
+                        <td className="whitespace-nowrap px-1 py-3 text-right align-middle" style={{ color: 'var(--text-secondary)' }}>
                           {fmtLev(row.avg_leverage)}
-                        </span>
-                        <span className="whitespace-nowrap text-right" style={{ color: 'var(--text-secondary)' }}>
+                        </td>
+                        <td className="whitespace-nowrap px-1 py-3 text-right align-middle" style={{ color: 'var(--text-secondary)' }}>
                           {fmtUsd(row.total_notional_usd)}
-                        </span>
-                        <span className="whitespace-nowrap text-right" style={{ color: 'var(--text-muted)' }}>
+                        </td>
+                        <td className="whitespace-nowrap px-1 py-3 text-right align-middle" style={{ color: 'var(--text-muted)' }}>
                           {fmtUsd(row.fee_usd === 0 ? 0 : -row.fee_usd, true)}
-                        </span>
-                        <span className="text-right">
+                        </td>
+                        <td className="py-3 pr-2 pl-1 text-right align-middle">
                           <span
                             className="block whitespace-nowrap font-semibold"
                             style={{
@@ -920,12 +966,12 @@ export function StatsWorkspace({
                               {fmtUsd(row.unrealized_pnl_usd, true)}
                             </span>
                           ) : null}
-                        </span>
-                      </button>
+                        </td>
+                      </tr>
                     );
                   })}
-                  </div>
-                </div>
+                  </tbody>
+                </table>
                 <PaginationBar
                   page={symbolPage}
                   pageSize={6}
@@ -938,8 +984,9 @@ export function StatsWorkspace({
           </section>
 
           {/* Recent Records Drill-Down to Review */}
-          <section className="kairos-contain-panel lg:col-span-2">
+          <section aria-labelledby="stats-recent-heading" className="kairos-contain-panel lg:col-span-2">
             <h2
+              id="stats-recent-heading"
               className="mb-3 border-b pb-2.5 font-editorial text-[19px] font-medium tracking-[-0.015em]"
               style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
             >
@@ -1045,13 +1092,14 @@ export function StatsWorkspace({
 
         {/* Tab 3: R-Multiple Distribution */}
         {statsTab === 'rdist' ? (
-        <section className="kairos-contain-panel flex min-h-0 flex-1 flex-col overflow-hidden">
+        <section aria-labelledby="stats-rdist-heading" className="kairos-contain-panel flex min-h-0 flex-1 flex-col overflow-hidden">
           <div
             className="mb-4 flex items-baseline justify-between gap-2 border-b pb-2.5"
             style={{ borderColor: 'var(--border-hairline)' }}
           >
             <div className="flex flex-wrap items-baseline gap-3">
               <h2
+                id="stats-rdist-heading"
                 className="font-editorial text-[19px] font-medium tracking-[-0.015em]"
                 style={{ color: 'var(--text-primary)' }}
               >
@@ -1064,13 +1112,13 @@ export function StatsWorkspace({
                 {t('stats.metric.meanR')}: {fmtR(rDist.mean_r)}
               </span>
             </div>
-            {hoveredBucket && totalBucketTrades > 0 ? (
+            {activeBucket && totalBucketTrades > 0 ? (
               <span
                 className="font-mono text-[11px] tabular-nums"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 {(() => {
-                  const hit = rBuckets.find((b) => b.label === hoveredBucket);
+                  const hit = rBuckets.find((b) => b.label === activeBucket);
                   if (!hit) return null;
                   const share = ((hit.count / totalBucketTrades) * 100).toFixed(1);
                   return t('stats.rDist.share', { pct: share });
@@ -1095,21 +1143,23 @@ export function StatsWorkspace({
                     ? ((b.count / totalBucketTrades) * 100).toFixed(0)
                     : '0';
                 const pos = b.min_r >= 0 || b.net_pnl_usd >= 0;
-                const isHovered = hoveredBucket === b.label;
-                const dimmed = hoveredBucket !== null && !isHovered;
+                const isPinned = pinnedBucket === b.label;
+                const isHovered = activeBucket === b.label;
+                const dimmed = activeBucket !== null && !isHovered;
                 return (
-                  <div
+                  <button
                     key={b.label}
-                    tabIndex={0}
+                    type="button"
+                    aria-pressed={isPinned}
                     onMouseEnter={() => setHoveredBucket(b.label)}
                     onMouseLeave={() => setHoveredBucket(null)}
                     onFocus={() => setHoveredBucket(b.label)}
                     onBlur={() => setHoveredBucket(null)}
                     onClick={() =>
-                      setHoveredBucket((prev) => (prev === b.label ? null : b.label))
+                      setPinnedBucket((prev) => (prev === b.label ? null : b.label))
                     }
                     aria-label={`${b.label}: ${t('stats.rDist.tradeCount', { count: b.count })}, ${t('stats.rDist.share', { pct: sharePct })}, ${fmtUsd(b.net_pnl_usd, true)}`}
-                    className="grid cursor-default grid-cols-[64px_1fr_64px_64px] items-center gap-2 rounded-[4px] px-2 py-1.5 font-mono text-[11px] tabular-nums transition-colors duration-150 sm:grid-cols-[96px_1fr_96px_84px] sm:gap-3"
+                    className="grid w-full cursor-pointer grid-cols-[64px_1fr_64px_64px] items-center gap-2 rounded-[4px] px-2 py-1.5 text-left font-mono text-[11px] tabular-nums transition-colors duration-150 sm:grid-cols-[96px_1fr_96px_84px] sm:gap-3"
                     style={{
                       backgroundColor: isHovered ? 'var(--bg-hover)' : 'transparent',
                       opacity: dimmed ? 0.5 : 1,
@@ -1123,12 +1173,13 @@ export function StatsWorkspace({
                     >
                       {b.label}
                     </span>
-                    <div
-                      className="h-2.5 overflow-hidden rounded-[2px]"
+                    <span
+                      aria-hidden="true"
+                      className="block h-2.5 overflow-hidden rounded-[2px]"
                       style={{ backgroundColor: 'var(--bg-hover)' }}
                     >
-                      <div
-                        className="h-full rounded-[2px] transition-[width] duration-300"
+                      <span
+                        className="block h-full rounded-[2px] transition-[width] duration-300"
                         style={{
                           width: `${Math.max(b.count > 0 ? 3 : 0, pct)}%`,
                           backgroundColor: pos
@@ -1136,7 +1187,7 @@ export function StatsWorkspace({
                             : 'var(--candle-bear)',
                         }}
                       />
-                    </div>
+                    </span>
                     <span
                       className="whitespace-nowrap text-right"
                       style={{ color: 'var(--text-primary)' }}
@@ -1155,7 +1206,7 @@ export function StatsWorkspace({
                     >
                       {fmtUsd(b.net_pnl_usd, true)}
                     </span>
-                  </div>
+                  </button>
                 );
               })}
             </div>

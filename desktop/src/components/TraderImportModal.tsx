@@ -565,6 +565,8 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
                 >
                   <button
                     type="button"
+                    aria-expanded={warningsOpen}
+                    aria-controls="trader-import-warnings-list"
                     onClick={() => setWarningsOpen((v) => !v)}
                     className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-[10px]"
                     style={{ color: 'var(--state-warn)' }}
@@ -581,6 +583,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
                   </button>
                   {warningsOpen ? (
                     <ul
+                      id="trader-import-warnings-list"
                       className="max-h-[120px] space-y-0.5 overflow-y-auto px-3 pb-2.5 font-mono text-[10px]"
                       style={{ color: 'var(--text-secondary)' }}
                     >

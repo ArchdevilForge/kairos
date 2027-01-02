@@ -236,6 +236,7 @@ export function ReviewCampaignModal({
                 <button
                   key={opt.id}
                   type="button"
+                  aria-pressed={densitySort === opt.id}
                   onClick={() => setDensitySort(opt.id)}
                   className="kairos-btn rounded-[4px] border px-1.5 py-0.5"
                   style={{
@@ -261,6 +262,7 @@ export function ReviewCampaignModal({
                 <button
                   key={opt.id}
                   type="button"
+                  aria-pressed={sort === opt.id}
                   onClick={() => setSort(opt.id)}
                   className="kairos-btn rounded-[4px] border px-1.5 py-0.5"
                   style={{

@@ -16,7 +16,7 @@ export function PaginationBar({
   onChangePage,
   className = '',
 }: PaginationBarProps) {
-  const { locale } = useI18n();
+  const { locale, t } = useI18n();
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
   if (totalPages <= 1) return null;
 
@@ -25,7 +25,8 @@ export function PaginationBar({
   const endIdx = Math.min(totalItems, safePage * pageSize);
 
   return (
-    <div
+    <nav
+      aria-label={t('pagination.navAria')}
       className={`flex shrink-0 items-center justify-between gap-2 border-t px-4 py-2 text-[11px] ${className}`}
       style={{ borderColor: 'var(--border-hairline)' }}
     >
@@ -64,6 +65,6 @@ export function PaginationBar({
           <ChevronRight className="h-3.5 w-3.5" />
         </button>
       </div>
-    </div>
+    </nav>
   );
 }

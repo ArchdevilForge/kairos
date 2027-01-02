@@ -221,6 +221,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
         <>
           <button
             type="button"
+            aria-pressed={enabled}
             onClick={onToggleEnabled}
             className="flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[11.5px] font-medium transition-colors"
             style={{
@@ -253,7 +254,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
           className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-5"
           style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
         >
-          <div className="flex items-center gap-4">
+          <div role="tablist" aria-label={t('traders.panelTitle')} className="flex items-center gap-4">
             {(
               [
                 { id: 'board', label: t('traders.tabBoard') },
@@ -264,7 +265,11 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
               return (
                 <button
                   key={item.id}
+                  id={`trader-overlay-tab-${item.id}`}
                   type="button"
+                  role="tab"
+                  aria-selected={active}
+                  aria-controls={`trader-overlay-panel-${item.id}`}
                   onClick={() => setTab(item.id)}
                   className="relative py-2.5 text-[12px] font-medium transition-colors"
                   style={{ color: active ? 'var(--text-primary)' : 'var(--text-muted)' }}
@@ -323,7 +328,12 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
       }
     >
       {tab === 'board' ? (
-        <div className="flex flex-col text-[12px]">
+        <div
+          id="trader-overlay-panel-board"
+          role="tabpanel"
+          aria-labelledby="trader-overlay-tab-board"
+          className="flex flex-col text-[12px]"
+        >
           {/* Source filter + Sort + Search */}
           <div className="flex flex-wrap items-center gap-2 border-b px-5 py-2.5" style={{ borderColor: 'var(--border-hairline)' }}>
             <div className="inline-flex items-center gap-0.5 text-[11.5px]">
@@ -333,6 +343,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                   <button
                     key={src}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => setSourceFilter(src)}
                     className="rounded-[5px] px-2 py-1 font-medium transition-colors"
                     style={{
@@ -575,11 +586,17 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
           </div>
         </div>
       ) : (
-        <div className="space-y-0 text-[12px]">
+        <div
+          id="trader-overlay-panel-deliveries"
+          role="tabpanel"
+          aria-labelledby="trader-overlay-tab-deliveries"
+          className="space-y-0 text-[12px]"
+        >
           <div className="flex items-center justify-between gap-2 border-b px-5 py-2.5" style={{ borderColor: 'var(--border-hairline)' }}>
             <div className="flex items-center gap-1 text-[11.5px]">
               <button
                 type="button"
+                aria-pressed={!onlyCurrentSymbol}
                 onClick={() => setOnlyCurrentSymbol(false)}
                 className="rounded-[5px] px-2.5 py-1 font-medium transition-colors"
                 style={{
@@ -591,6 +608,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
               </button>
               <button
                 type="button"
+                aria-pressed={onlyCurrentSymbol}
                 onClick={() => setOnlyCurrentSymbol(true)}
                 className="rounded-[5px] px-2.5 py-1 font-mono font-medium transition-colors"
                 style={{

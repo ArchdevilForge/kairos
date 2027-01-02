@@ -529,6 +529,7 @@ export function ReviewTapeRail({
                       key={subjKey}
                       ref={active ? activeRowRef : null}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => onSelectSubject(subj)}
                       className="kairos-list-item kairos-row relative flex w-full items-center gap-2 border-b px-2.5 py-2 text-left"
                       style={{
@@ -606,6 +607,7 @@ export function ReviewTapeRail({
                       key={subjKey}
                       ref={active ? activeRowRef : null}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => onSelectSubject(subj)}
                       className="kairos-list-item kairos-row relative flex w-full items-center gap-2 border-b px-2.5 py-2 text-left"
                       style={{
@@ -676,6 +678,7 @@ export function ReviewTapeRail({
                     key={subjKey}
                     ref={active ? activeRowRef : null}
                     type="button"
+                    aria-pressed={active}
                     onClick={() => onSelectSubject(subj)}
                     className="kairos-list-item kairos-row relative flex w-full items-center gap-2 border-b px-2.5 py-2 text-left"
                     style={{
@@ -765,6 +768,7 @@ export function ReviewTapeRail({
                     <button
                       key={src}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => onTraderSourceFilterChange(src)}
                       className="flex-1 rounded-[4px] px-1 py-0.5 font-medium whitespace-nowrap transition-colors"
                       style={{
@@ -1405,6 +1409,7 @@ export function ReviewTapeRail({
                       <button
                         key={d.id}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => onSelectSubject({ kind: 'delivery', id: d.id, delivery: d })}
                         className="kairos-list-item kairos-row relative box-border flex h-[54px] w-full flex-col justify-center gap-0.5 border-b px-2.5 text-left"
                         style={{

@@ -3148,6 +3148,8 @@ export function ReviewWorkspace({
       <button
         type="button"
         onClick={() => setRailOpen((v) => !v)}
+        aria-pressed={railOpen}
+        aria-expanded={railOpen}
         title={t('review.tape.expand')}
         aria-label={t('review.tape.expand')}
         className="kairos-btn grid h-6 w-6 shrink-0 place-items-center rounded-[5px] border"
@@ -3358,6 +3360,8 @@ export function ReviewWorkspace({
             <button
               type="button"
               onClick={() => setDetailExpanded((v) => !v)}
+              aria-expanded={detailExpanded}
+              aria-controls="review-detail-drawer"
               title={detailExpanded ? t('review.detail.toggleHide') : t('review.detail.toggleShow')}
               aria-label={detailExpanded ? t('review.detail.toggleHide') : t('review.detail.toggleShow')}
               className="kairos-btn rounded p-0.5"
@@ -3462,6 +3466,8 @@ export function ReviewWorkspace({
             <button
               type="button"
               onClick={() => setDetailExpanded((v) => !v)}
+              aria-expanded={detailExpanded}
+              aria-controls="review-detail-drawer"
               title={detailExpanded ? t('review.detail.toggleHide') : t('review.detail.toggleShow')}
               aria-label={detailExpanded ? t('review.detail.toggleHide') : t('review.detail.toggleShow')}
               className="kairos-btn rounded p-0.5"
@@ -3548,6 +3554,7 @@ export function ReviewWorkspace({
       className="relative flex h-full min-h-0 w-full overflow-hidden"
       style={{ backgroundColor: 'var(--bg-canvas)' }}
     >
+      <h1 className="sr-only">{t('top.tab.review')}</h1>
       {/* Persistent Left Split Tape Rail (`[` to collapse) */}
       <ReviewTapeRail
         open={railOpen}
@@ -3612,7 +3619,10 @@ export function ReviewWorkspace({
       />
 
       {/* Right Main Full-Width Replay Stage */}
-      <section className="relative flex min-w-0 flex-1 flex-col">
+      <section aria-labelledby="review-stage-heading" className="relative flex min-w-0 flex-1 flex-col">
+        <h2 id="review-stage-heading" className="sr-only">
+          {t('review.a11y.replayStage')}
+        </h2>
         <KeyEventsPopover
           open={eventsPanelOpen}
           onClose={() => setEventsPanelOpen(false)}
@@ -3632,6 +3642,7 @@ export function ReviewWorkspace({
         {/* Optional expandable detail drawer for user live position / closed trade */}
         {detailExpanded && !isDeliverySubject && (activePosition || activeTrade) && subjectMatchesSymbol ? (
           <div
+            id="review-detail-drawer"
             className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-b px-3 py-1.5 font-mono text-[11px] tabular-nums"
             style={{
               backgroundColor: 'var(--bg-canvas)',
@@ -3976,6 +3987,7 @@ export function ReviewWorkspace({
               </button>
               <button
                 type="button"
+                aria-pressed={playing}
                 disabled={fullBars.length === 0}
                 onClick={() => {
                   if (!hideFuture) setHideFuture(true);

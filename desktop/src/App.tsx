@@ -868,8 +868,10 @@ function AppShell() {
 
   if (!client || !bootstrap) {
     return (
-      <div
-        className="flex h-full w-full items-center justify-center p-6"
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex h-full w-full items-center justify-center p-6 outline-none"
         style={{ backgroundColor: 'var(--bg-canvas)' }}
       >
         <div className="kairos-floating kairos-animate-modal w-full max-w-[460px] rounded-[12px] p-5">
@@ -921,7 +923,7 @@ function AppShell() {
             </div>
           </form>
         </div>
-      </div>
+      </main>
     );
   }
 
@@ -936,6 +938,16 @@ function AppShell() {
         inert={anyModalOpen ? true : undefined}
         className="flex min-h-0 flex-1 flex-col overflow-hidden"
       >
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:rounded-[6px] focus:px-3 focus:py-1.5 focus:text-xs focus:font-medium focus:shadow-lg"
+          style={{
+            backgroundColor: 'var(--accent-brand-solid)',
+            color: 'var(--bg-canvas)',
+          }}
+        >
+          {t('app.skipToMain')}
+        </a>
         <TopStatusBar
           activeView={activeView}
           onChangeView={setActiveView}
@@ -974,7 +986,13 @@ function AppShell() {
           </div>
         ) : null}
 
-        <main className="min-h-0 flex-1 overflow-hidden">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          role="tabpanel"
+          aria-labelledby={`workspace-tab-${activeView}`}
+          className="min-h-0 flex-1 overflow-hidden outline-none"
+        >
           {activeView === 'watch' ? (
             <div key="view-watch" className="kairos-animate-view h-full w-full">
               <WatchWorkspace

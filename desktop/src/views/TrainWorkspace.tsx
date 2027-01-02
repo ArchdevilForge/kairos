@@ -2622,6 +2622,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
       className="flex h-full w-full flex-col overflow-hidden"
       style={{ backgroundColor: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
     >
+      <h1 className="sr-only">{t('top.tab.train')}</h1>
       {/* Single-Row TradingView-Style Training Toolbar */}
       <div
         className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b px-3 py-1.5 text-[11.5px]"
@@ -2729,6 +2730,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
           <div className="flex items-center gap-0.5 text-[11px]">
             <button
               type="button"
+              aria-pressed={focusedTf === null}
               onClick={() => setFocusedTf(null)}
               className="rounded-[5px] px-2 py-1 font-medium transition-colors hover:bg-[var(--bg-hover)]"
               style={{
@@ -2744,6 +2746,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                 <button
                   key={tf}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => setFocusedTf(active ? null : tf)}
                   className="rounded-[5px] px-2 py-1 font-mono transition-colors hover:bg-[var(--bg-hover)]"
                   style={{
@@ -2885,7 +2888,13 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
       {/* Main Content: 3-TF Multi-Chart Grid + Clean Paper Trading Sidebar */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Left Chart Area */}
-        <div className="relative flex min-w-0 flex-1 flex-col overflow-hidden">
+        <section
+          aria-labelledby="train-charts-heading"
+          className="relative flex min-w-0 flex-1 flex-col overflow-hidden"
+        >
+          <h2 id="train-charts-heading" className="sr-only">
+            {t('train.a11y.chartStage')}
+          </h2>
           {loading ? (
             <div className="kairos-progress-track pointer-events-none absolute top-0 right-0 left-0 z-[25]">
               <div className="kairos-progress-bar" />
@@ -3076,7 +3085,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
               </div>
             </div>
           ) : null}
-        </div>
+        </section>
 
         {/* Paper Trading Blotter Modal — Wide 2-Column Split (No Scrollbar) */}
         {blotterOpen ? (
@@ -4155,6 +4164,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
         <div className="flex items-center gap-1">
           <button
             type="button"
+            aria-pressed={playing}
             disabled={loading || (!playing && !canStep)}
             onClick={() => {
               ++playbackRevisionRef.current;

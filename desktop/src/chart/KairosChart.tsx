@@ -3244,6 +3244,7 @@ const KairosChart = memo(function KairosChart({
               {onTogglePlay ? (
                 <button
                   type="button"
+                  aria-pressed={playing}
                   title={playing ? t('chart.pauseTitle') : t('chart.playTitle')}
                   onClick={onTogglePlay}
                   className="kairos-btn rounded border p-1"
@@ -3315,6 +3316,7 @@ const KairosChart = memo(function KairosChart({
           {onToggleHideFuture ? (
             <button
               type="button"
+              aria-pressed={hideFuture}
               onClick={onToggleHideFuture}
               title={hideFuture ? t('chart.showFullBarsTitle') : t('chart.hideFutureTitle')}
               className="kairos-btn flex items-center gap-1 rounded-[5px] border px-2 py-0.5 text-[11px] font-medium"
@@ -3470,7 +3472,6 @@ const KairosChart = memo(function KairosChart({
 
           {drawings.length > 0 && onEraseDrawings ? (
             <ToolButton
-              active={false}
               title={t('chart.clearDrawingsTitle', { count: drawings.length })}
               onClick={() => {
                 clearTransientRuler();
@@ -3484,7 +3485,6 @@ const KairosChart = memo(function KairosChart({
           ) : null}
           {onClosePane ? (
             <ToolButton
-              active={false}
               title={t('chart.closePaneTitle')}
               onClick={onClosePane}
             >
@@ -3600,7 +3600,7 @@ function ToolButton({
   onClick,
   children,
 }: {
-  active: boolean;
+  active?: boolean;
   title: string;
   onClick: () => void;
   children: ReactNode;
