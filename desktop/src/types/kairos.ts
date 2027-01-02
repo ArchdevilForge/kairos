@@ -1425,8 +1425,6 @@ export interface KairosDesktopBridge {
   restartDaemon?: () => Promise<RestartDaemonResult>;
   getDiagnostics?: (extraContext?: string) => Promise<DiagnosticsPayload>;
   openExternal?: (url: string) => Promise<boolean>;
-  syncNow: () => Promise<void>;
-  notify: (payload: { id?: string; title: string; body: string; symbol?: string }) => void;
   setZoomFactor?: (factor: number) => void;
   onTriggerSync?: (cb: () => void) => () => void;
   onFocusSymbol?: (cb: (symbol: string) => void) => () => void;

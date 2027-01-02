@@ -9,8 +9,6 @@ contextBridge.exposeInMainWorld('kairosDesktop', {
   getDiagnostics: (extraContext) =>
     ipcRenderer.invoke('kairos:get-diagnostics', extraContext),
   openExternal: (url) => ipcRenderer.invoke('kairos:open-external', url),
-  syncNow: () => ipcRenderer.invoke('kairos:sync-now'),
-  notify: (payload) => ipcRenderer.send('kairos:notify', payload),
   setZoomFactor: (factor) => ipcRenderer.send('kairos:set-zoom', factor),
   onTriggerSync: (cb) => {
     const handler = () => cb();
