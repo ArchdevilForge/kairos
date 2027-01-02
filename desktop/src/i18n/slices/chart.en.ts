@@ -26,12 +26,7 @@ export const chartEn: Record<keyof typeof chartZh, string> = {
 
   // KairosChart - replay & toolbar controls
   'chart.hideFuture': 'Hide Future',
-  'chart.hideFutureOn': 'Hide Future On',
-  'chart.hideFutureTitle': 'Hide Future · Zero-lookahead mode',
-  'chart.showFullBarsTitle': 'Show full candlesticks',
   'chart.stepBackTitle': 'Step back (Left)',
-  'chart.playTitle': 'Play replay (Space)',
-  'chart.pauseTitle': 'Pause replay (Space)',
   'chart.stepForwardTitle': 'Step forward (Right)',
   'chart.stepSizeAria': 'Step size',
   'chart.stepBarsOption': '{count} bars',
@@ -55,9 +50,6 @@ export const chartEn: Record<keyof typeof chartZh, string> = {
   'equity.legendWallet': 'Read-Only Wallet',
   'equity.modeEquity': 'Equity',
   'equity.modeDrawdown': 'Drawdown %',
-  'equity.seriesBankroll': 'Bankroll',
-  'equity.seriesWallet': 'Wallet',
-  'equity.seriesDrawdown': 'DD%',
   'equity.readoutBankroll': 'Bankroll {value}',
   'equity.readoutWallet': 'Wallet {value}',
   'equity.readoutTrade': 'Trade {value}',

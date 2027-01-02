@@ -18,6 +18,11 @@ import type {
 import { formatExchangeLabel, resolveAccountExchange } from './utils/doctrine';
 import { createCoalescedRunner, type CoalescedRunner } from './utils/asyncGuards';
 import {
+  API_URL_STORAGE_KEY,
+  clearLegacyTokenStorage,
+  validateLoopbackHttpUrl,
+} from './utils/deskUrl';
+import {
   applyDisplayPrefs,
   loadDisplayPrefs,
   resetDisplayPrefs,
@@ -878,12 +883,20 @@ function AppShell() {
 
   const handleManualConnect = async (e: React.FormEvent) => {
     e.preventDefault();
-    try {
-      if (manualApiUrl.trim()) {
-        localStorage.setItem('kairos.desk.apiUrl', manualApiUrl.trim());
+    const rawApiUrl = manualApiUrl.trim();
+    let validatedApiUrl: string | undefined;
+    if (rawApiUrl) {
+      const checked = validateLoopbackHttpUrl(rawApiUrl);
+      if (!checked) {
+        setConnError(t('app.err.invalidLoopbackUrl'));
+        return;
       }
-      if (manualToken.trim()) {
-        localStorage.setItem('kairos.desk.token', manualToken.trim());
+      validatedApiUrl = checked;
+    }
+    try {
+      clearLegacyTokenStorage(localStorage);
+      if (validatedApiUrl) {
+        localStorage.setItem(API_URL_STORAGE_KEY, validatedApiUrl);
       }
     } catch {
       // ignore storage errors
@@ -891,13 +904,13 @@ function AppShell() {
     let targetClient = client;
     if (!targetClient) {
       targetClient = new DeskClient({
-        baseUrl: manualApiUrl.trim() || undefined,
+        baseUrl: validatedApiUrl,
         token: manualToken.trim() || undefined,
       });
       setClient(targetClient);
     } else {
       targetClient.updateCredentials({
-        baseUrl: manualApiUrl.trim() || undefined,
+        baseUrl: validatedApiUrl,
         token: manualToken.trim() || undefined,
       });
     }

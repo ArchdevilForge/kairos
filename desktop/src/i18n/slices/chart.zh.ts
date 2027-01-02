@@ -24,12 +24,7 @@ export const chartZh = {
 
   // KairosChart - replay & toolbar controls
   'chart.hideFuture': '藏未来',
-  'chart.hideFutureOn': '藏未来 开',
-  'chart.hideFutureTitle': 'Hide Future · 零前视隐藏未来',
-  'chart.showFullBarsTitle': '显示完整 K 线',
   'chart.stepBackTitle': '后退步进 (Left)',
-  'chart.playTitle': '播放回放 (Space)',
-  'chart.pauseTitle': '暂停回放 (Space)',
   'chart.stepForwardTitle': '前进步进 (Right)',
   'chart.stepSizeAria': '单步步进',
   'chart.stepBarsOption': '{count}根',
@@ -53,9 +48,6 @@ export const chartZh = {
   'equity.legendWallet': '只读钱包',
   'equity.modeEquity': '资金曲线',
   'equity.modeDrawdown': '回撤 %',
-  'equity.seriesBankroll': '账面',
-  'equity.seriesWallet': '钱包',
-  'equity.seriesDrawdown': '回撤%',
   'equity.readoutBankroll': '账面 {value}',
   'equity.readoutWallet': '钱包 {value}',
   'equity.readoutTrade': '单笔 {value}',
