@@ -9,6 +9,7 @@
   python research.py report --db research.duckdb
   python research.py sql "SELECT event_type, count(*) FROM events GROUP BY 1" --db research.duckdb
 """
+
 from __future__ import annotations
 
 import argparse
@@ -18,8 +19,10 @@ from pathlib import Path
 import duckdb
 
 
-def _paths(events_dir, journal):
-    ev_files = []
+def _paths(
+    events_dir: str | Path | None, journal: str | Path | None
+) -> tuple[list[Path], Path | None]:
+    ev_files: list[Path] = []
     if events_dir:
         d = Path(events_dir)
         if d.is_dir():
@@ -32,23 +35,36 @@ def _paths(events_dir, journal):
     return ev_files, jf
 
 
-def load(events_dir, journal, db):
-    con = duckdb.connect(db)
+def _sql_quote(path: Path) -> str:
+    return "'" + str(path).replace("'", "''") + "'"
+
+
+def load(
+    events_dir: str | Path | None, journal: str | Path | None, db: str | Path
+) -> None:
+    con = duckdb.connect(str(db))
     ev_files, jf = _paths(events_dir, journal)
 
     if ev_files:
-        files = ", ".join(f"'{f}'" for f in ev_files)
-        con.execute(f"CREATE OR REPLACE VIEW events AS SELECT * FROM read_json_auto([{files}])")
-        n = con.execute("SELECT count(*) FROM events").fetchone()[0]
+        files = ", ".join(_sql_quote(f) for f in ev_files)
+        con.execute(
+            f"CREATE OR REPLACE VIEW events AS SELECT * FROM read_json_auto([{files}])"
+        )
+        row = con.execute("SELECT count(*) FROM events").fetchone()
+        n = row[0] if row is not None else 0
         print(f"events: {n} 行 ({len(ev_files)} 文件)")
 
     if jf:
-        con.execute("CREATE OR REPLACE VIEW journal_raw AS SELECT * FROM read_json_auto(?)", [str(jf)])
-        n = con.execute("SELECT count(*) FROM journal_raw").fetchone()[0]
+        con.execute(
+            "CREATE OR REPLACE VIEW journal_raw AS "
+            f"SELECT * FROM read_json_auto({_sql_quote(jf)})"
+        )
+        row = con.execute("SELECT count(*) FROM journal_raw").fetchone()
+        n = row[0] if row is not None else 0
         print(f"journal_raw: {n} 行")
         con.execute("""
             CREATE OR REPLACE VIEW journal_tickets AS
-            SELECT id, at, payload
+            SELECT id, "at", payload
             FROM journal_raw WHERE kind = 'ticket';
         """)
     con.close()
@@ -68,8 +84,8 @@ REPORTS = {
 }
 
 
-def report(db, which=None):
-    con = duckdb.connect(db, read_only=True)
+def report(db: str | Path, which: str | None = None) -> None:
+    con = duckdb.connect(str(db), read_only=True)
     names = [which] if which else list(REPORTS)
     for name in names:
         q = REPORTS.get(name)
@@ -80,13 +96,13 @@ def report(db, which=None):
         try:
             for row in con.execute(q).fetchall():
                 print("  ", row)
-        except Exception as e:
+        except duckdb.Error as e:
             print("  ERR:", e)
     con.close()
 
 
-def sql(db, query):
-    con = duckdb.connect(db, read_only=True)
+def sql(db: str | Path, query: str) -> None:
+    con = duckdb.connect(str(db), read_only=True)
     for row in con.execute(query).fetchall():
         print(row)
     con.close()
@@ -118,7 +134,7 @@ def run_notice_eval_cli(
     return 0
 
 
-def main():
+def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="kairos research layer (JSONL → DuckDB)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p_load = sub.add_parser("load")
@@ -136,11 +152,13 @@ def main():
         help="Phase 3c 机会通知层离线对比骨架（数据不足时只报计数，不下结论）",
     )
     p_neval.add_argument("--notice-journal", default="../../data/notice-journal.jsonl")
-    p_neval.add_argument("--trading-journal", default="../../data/trading-journal.jsonl")
+    p_neval.add_argument(
+        "--trading-journal", default="../../data/trading-journal.jsonl"
+    )
     p_neval.add_argument("--min-per-arm", type=int, default=30)
     p_neval.add_argument("--link-window-hours", type=float, default=4.0)
     p_neval.add_argument("--out", help="可选: 输出离线对比报告 Markdown")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     if args.cmd == "load":
         load(args.events, args.journal, args.db)
@@ -156,6 +174,7 @@ def main():
             args.link_window_hours,
             args.out,
         )
+    return 0
 
 
 if __name__ == "__main__":

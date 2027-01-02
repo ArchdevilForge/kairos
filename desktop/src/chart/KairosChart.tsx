@@ -38,14 +38,10 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Eye,
-  EyeOff,
   Loader2,
   Magnet,
   Minus,
-  Pause,
   Pencil,
-  Play,
   Ruler,
   SlidersHorizontal,
   Square,
@@ -211,7 +207,6 @@ export interface KairosChartProps {
   availableTimeframes?: readonly Timeframe[];
   bars: Bar[];
   metrics?: MetricsPoint[];
-  entryZone?: { low: number; high: number; signalAt?: number | null } | null;
   direction?: CycleDirection;
   priceLines?: ChartPriceLineSpec[];
   tradeSegment?: ChartTradeSegmentInput | null;
@@ -233,32 +228,19 @@ export interface KairosChartProps {
   symbolSlot?: ReactNode;
   headerBadge?: string;
   showTimeframeTabs?: boolean;
-  showMetricsPane?: boolean;
   visibleRange?: ChartVisibleRangeRequest | null;
   followLatest?: boolean;
   loadingMore?: boolean;
   sessionKey?: number | string;
   hideInlineLoadingPill?: boolean;
 
-  // Replay props (ReviewWorkspace)
+  // Replay props (ReviewWorkspace / TrainWorkspace)
   cursorTs?: number | null;
   onCursorDrag?: (tsSec: number) => void;
   onStepCursor?: (delta: 1 | -1) => void;
-  playing?: boolean;
-  onTogglePlay?: () => void;
-  playSpeed?: number;
-  onPlaySpeedChange?: (speed: number) => void;
-  stepBars?: number;
-  onStepBarsChange?: (bars: number) => void;
   hideFuture?: boolean;
-  onToggleHideFuture?: () => void;
   futureCount?: { shown: number; total: number } | null;
 
-  // Double-blind training overrides
-  tickFormatterOverride?: (time: Time, tickMarkType: TickMarkType) => string;
-  timeFormatterOverride?: (time: Time) => string;
-  priceFormatterOverride?: (price: number) => string;
-  disableAutoShiftRight?: boolean;
   onChartPriceClick?: (price: number) => void;
   pricePickPreview?: ChartPricePickPreviewSpec | null;
 
@@ -602,13 +584,6 @@ function buildChartMarkers(
   return { markers, notesByTime };
 }
 
-interface ChartFormatOverrides {
-  tickFormatter?: (time: Time, tickMarkType: TickMarkType) => string;
-  timeFormatter?: (time: Time) => string;
-  priceFormatter?: (price: number) => string;
-  disableAutoShiftRight?: boolean;
-}
-
 function toLightweightPriceScaleMode(mode?: PriceScaleModePref): PriceScaleMode {
   if (mode === 'log') return PriceScaleMode.Logarithmic;
   if (mode === 'percentage') return PriceScaleMode.Percentage;
@@ -618,7 +593,6 @@ function toLightweightPriceScaleMode(mode?: PriceScaleModePref): PriceScaleMode 
 function toChartOptions(
   theme: ChartTheme,
   locale: Locale,
-  overrides?: ChartFormatOverrides,
   includeInitialViewport = true,
   displayPrefs?: Pick<
     DisplayPrefs,
@@ -666,20 +640,14 @@ function toChartOptions(
       secondsVisible: false,
       ...(includeInitialViewport ? { rightOffset: 6, barSpacing: 8 } : {}),
       minBarSpacing: 0.5,
-      shiftVisibleRangeOnNewBar: !overrides?.disableAutoShiftRight,
+      shiftVisibleRangeOnNewBar: true,
       tickMarkFormatter: (time: Time, tickMarkType: TickMarkType) =>
-        overrides?.tickFormatter
-          ? overrides.tickFormatter(time, tickMarkType)
-          : fmtChartTickUtc8(time, tickMarkType),
+        fmtChartTickUtc8(time, tickMarkType),
     },
     localization: {
       locale: locale === 'en' ? 'en-US' : 'zh-CN',
-      priceFormatter: (price: number) =>
-        overrides?.priceFormatter ? overrides.priceFormatter(price) : fmtPrice(price),
-      timeFormatter: (time: Time) =>
-        overrides?.timeFormatter
-          ? overrides.timeFormatter(time)
-          : fmtChartCrosshairUtc8(time),
+      priceFormatter: (price: number) => fmtPrice(price),
+      timeFormatter: (time: Time) => fmtChartCrosshairUtc8(time),
     },
   };
 }
@@ -690,7 +658,6 @@ const KairosChart = memo(function KairosChart({
   timeframe,
   availableTimeframes = TIMEFRAMES,
   bars,
-  entryZone = null,
   direction,
   priceLines = [],
   tradeSegment = null,
@@ -720,19 +687,8 @@ const KairosChart = memo(function KairosChart({
   cursorTs = null,
   onCursorDrag,
   onStepCursor,
-  playing = false,
-  onTogglePlay,
-  playSpeed = 8,
-  onPlaySpeedChange,
-  stepBars = 1,
-  onStepBarsChange,
   hideFuture = false,
-  onToggleHideFuture,
   futureCount = null,
-  tickFormatterOverride,
-  timeFormatterOverride,
-  priceFormatterOverride,
-  disableAutoShiftRight = false,
   onChartPriceClick,
   pricePickPreview = null,
   onTimeframeChange,
@@ -755,18 +711,6 @@ const KairosChart = memo(function KairosChart({
   const localeRef = useRef<Locale>(locale);
   localeRef.current = locale;
 
-  const formatOverridesRef = useRef<ChartFormatOverrides>({
-    tickFormatter: tickFormatterOverride,
-    timeFormatter: timeFormatterOverride,
-    priceFormatter: priceFormatterOverride,
-    disableAutoShiftRight,
-  });
-  formatOverridesRef.current = {
-    tickFormatter: tickFormatterOverride,
-    timeFormatter: timeFormatterOverride,
-    priceFormatter: priceFormatterOverride,
-    disableAutoShiftRight,
-  };
   const onChartPriceClickRef = useRef(onChartPriceClick);
   onChartPriceClickRef.current = onChartPriceClick;
   const pricePickPreviewRef = useRef<ChartPricePickPreviewSpec | null>(pricePickPreview);
@@ -1394,13 +1338,7 @@ const KairosChart = memo(function KairosChart({
 
     const currentTheme = themeRef.current;
     const chart = createChart(el, {
-      ...toChartOptions(
-        currentTheme,
-        localeRef.current,
-        formatOverridesRef.current,
-        true,
-        displayPrefsRef.current,
-      ),
+      ...toChartOptions(currentTheme, localeRef.current, true, displayPrefsRef.current),
       width: Math.max(1, el.clientWidth),
       height: Math.max(1, el.clientHeight),
     });
@@ -1641,20 +1579,7 @@ const KairosChart = memo(function KairosChart({
 
     isRestoringPrependRef.current = true;
     try {
-      bundle.chart.applyOptions(
-        toChartOptions(
-          theme,
-          locale,
-          {
-            tickFormatter: tickFormatterOverride,
-            timeFormatter: timeFormatterOverride,
-            priceFormatter: priceFormatterOverride,
-            disableAutoShiftRight,
-          },
-          false,
-          displayPrefs,
-        ),
-      );
+      bundle.chart.applyOptions(toChartOptions(theme, locale, false, displayPrefs));
       bundle.candleSeries.priceScale().applyOptions({
         mode: toLightweightPriceScaleMode(displayPrefs.priceScaleMode),
         invertScale: displayPrefs.invertPriceScale,
@@ -1694,10 +1619,6 @@ const KairosChart = memo(function KairosChart({
   }, [
     theme,
     locale,
-    tickFormatterOverride,
-    timeFormatterOverride,
-    priceFormatterOverride,
-    disableAutoShiftRight,
     displayPrefs.chartFontSize,
     displayPrefs.showChartGrid,
     displayPrefs.priceScaleMode,
@@ -2071,7 +1992,6 @@ const KairosChart = memo(function KairosChart({
     const targetLine = priceLines.find((l) => l.id === 'target');
     const isEmpty =
       !smcOverlay &&
-      !entryZone &&
       !tradeSegment &&
       snappedBackgroundSegments.length === 0 &&
       !entryLine &&
@@ -2091,9 +2011,9 @@ const KairosChart = memo(function KairosChart({
         : null;
     const overlaySpec: TicketOverlaySpec = {
       smc: smcOverlay,
-      zoneLow: entryZone?.low ?? null,
-      zoneHigh: entryZone?.high ?? null,
-      signalAt: entryZone?.signalAt ?? ticketSignalAt ?? null,
+      zoneLow: null,
+      zoneHigh: null,
+      signalAt: ticketSignalAt ?? null,
       entryPrice: entryLine?.price ?? null,
       stopPrice: stopLine?.price ?? null,
       targetPrice: targetLine?.price ?? null,
@@ -2121,7 +2041,6 @@ const KairosChart = memo(function KairosChart({
     bundle.primitive.setData(overlaySpec, theme);
   }, [
     smcOverlay,
-    entryZone,
     ticketSignalAt,
     priceLines,
     tradeSegment,
@@ -3307,25 +3226,6 @@ const KairosChart = memo(function KairosChart({
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
               </button>
-              {onTogglePlay ? (
-                <button
-                  type="button"
-                  title={playing ? t('chart.pauseTitle') : t('chart.playTitle')}
-                  onClick={onTogglePlay}
-                  className="kairos-btn rounded border p-1"
-                  style={{
-                    backgroundColor: playing ? 'var(--accent-brand-soft)' : 'transparent',
-                    borderColor: playing ? 'var(--accent-brand)' : 'transparent',
-                    color: playing ? 'var(--accent-brand)' : 'var(--text-primary)',
-                  }}
-                >
-                  {playing ? (
-                    <Pause className="h-3.5 w-3.5" />
-                  ) : (
-                    <Play className="h-3.5 w-3.5" />
-                  )}
-                </button>
-              ) : null}
               <button
                 type="button"
                 title={t('chart.stepForwardTitle')}
@@ -3335,64 +3235,7 @@ const KairosChart = memo(function KairosChart({
               >
                 <ChevronRight className="h-3.5 w-3.5" />
               </button>
-
-              {onStepBarsChange ? (
-                <select
-                  aria-label={t('chart.stepSizeAria')}
-                  value={stepBars}
-                  onChange={(e) => onStepBarsChange(Number(e.target.value))}
-                  className="rounded border px-1.5 py-0.5 font-mono text-[11px] tabular-nums outline-none transition-colors hover:border-[var(--border-hover)]"
-                  style={{
-                    backgroundColor: 'var(--bg-canvas)',
-                    borderColor: 'var(--border-hairline)',
-                    color: 'var(--text-secondary)',
-                  }}
-                >
-                  {[1, 5, 15, 60].map((n) => (
-                    <option key={n} value={n}>
-                      {t('chart.stepBarsOption', { count: n })}
-                    </option>
-                  ))}
-                </select>
-              ) : null}
-
-              {onPlaySpeedChange ? (
-                <select
-                  aria-label={t('chart.playSpeedAria')}
-                  value={playSpeed}
-                  onChange={(e) => onPlaySpeedChange(Number(e.target.value))}
-                  className="rounded border px-1.5 py-0.5 font-mono text-[11px] tabular-nums outline-none transition-colors hover:border-[var(--border-hover)]"
-                  style={{
-                    backgroundColor: 'var(--bg-canvas)',
-                    borderColor: 'var(--border-hairline)',
-                    color: 'var(--text-secondary)',
-                  }}
-                >
-                  {[1, 2, 5, 10, 20].map((s) => (
-                    <option key={s} value={s}>
-                      {s}x
-                    </option>
-                  ))}
-                </select>
-              ) : null}
             </div>
-          ) : null}
-
-          {onToggleHideFuture ? (
-            <button
-              type="button"
-              onClick={onToggleHideFuture}
-              title={hideFuture ? t('chart.showFullBarsTitle') : t('chart.hideFutureTitle')}
-              className="kairos-btn flex items-center gap-1 rounded-[5px] border px-2 py-0.5 text-[11px] font-medium"
-              style={{
-                backgroundColor: hideFuture ? 'var(--accent-brand-soft)' : 'transparent',
-                borderColor: hideFuture ? 'var(--accent-brand)' : 'var(--border-hairline)',
-                color: hideFuture ? 'var(--accent-brand)' : 'var(--text-secondary)',
-              }}
-            >
-              {hideFuture ? <EyeOff className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
-              <span>{hideFuture ? t('chart.hideFutureOn') : t('chart.hideFuture')}</span>
-            </button>
           ) : null}
 
           <div

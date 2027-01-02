@@ -31,14 +31,19 @@ type NoticeJournal struct {
 	mu   sync.Mutex
 	meta ResearchMeta
 
-	loaded        bool
-	cachedSize    int64
-	cachedModNano int64
-	noticesByID   map[string]types.Notice
-	sortedNotices []types.Notice
-	sortedDirty   bool
-	feedbacksByID map[string]types.NoticeFeedback
-	diskScans     int64
+	syncState jsonlSyncState
+
+	byNoticeID         map[string]types.Notice
+	sortedNotices      []types.Notice
+	sortedDirty        bool
+	feedbacks          map[string]types.NoticeFeedback
+	acceptedBySymbol   map[string][]types.Notice
+	acceptedDirty      bool
+	sentTotal          int
+	acceptedTotal      int
+	suppressedTotal    int
+	suppressedByReason map[string]int
+	diskScans          int64
 }
 
 // NewNoticeJournal opens or creates the notice journal directory and handle.
@@ -76,7 +81,7 @@ func (nj *NoticeJournal) Path() string {
 	return nj.path
 }
 
-func (nj *NoticeJournal) append(kind, id string, at time.Time, payload any, updateCache func()) error {
+func (nj *NoticeJournal) append(kind, id string, at time.Time, payload any) error {
 	if nj == nil {
 		return nil
 	}
@@ -91,9 +96,6 @@ func (nj *NoticeJournal) append(kind, id string, at time.Time, payload any, upda
 	}
 	nj.mu.Lock()
 	defer nj.mu.Unlock()
-	if err := nj.syncCacheBeforeAppendLocked(); err != nil {
-		return err
-	}
 	rec := journalLine{
 		Kind:            kind,
 		ID:              id,
@@ -105,20 +107,168 @@ func (nj *NoticeJournal) append(kind, id string, at time.Time, payload any, upda
 		ExperimentID:    nj.meta.ExperimentID,
 		Mode:            nj.meta.Mode,
 	}
-	if err := appendJSONLLine(nj.path, rec); err != nil {
-		return err
+	written, postInfo, err := appendJSONLLineWithStat(nj.path, rec)
+	if err == nil {
+		if canApply, isFresh := nj.syncState.canApplyOwnAppend(written, postInfo); canApply {
+			if isFresh {
+				nj.resetIndexLocked()
+			}
+			nj.applyPayloadLocked(kind, payload)
+			nj.syncState.recordOwnAppend(postInfo)
+		}
 	}
-	if updateCache != nil {
-		updateCache()
+	return err
+}
+
+func noticeLess(a, b types.Notice) bool {
+	if a.CreatedAt.Equal(b.CreatedAt) {
+		return a.NoticeID < b.NoticeID
 	}
-	if info, err := os.Stat(nj.path); err == nil {
-		nj.cachedSize = info.Size()
-		nj.cachedModNano = info.ModTime().UnixNano()
-		nj.loaded = true
+	return a.CreatedAt.Before(b.CreatedAt)
+}
+
+func (nj *NoticeJournal) resetIndexLocked() {
+	nj.byNoticeID = make(map[string]types.Notice)
+	nj.sortedNotices = nil
+	nj.sortedDirty = false
+	nj.feedbacks = make(map[string]types.NoticeFeedback)
+	nj.acceptedBySymbol = make(map[string][]types.Notice)
+	nj.acceptedDirty = false
+	nj.sentTotal = 0
+	nj.acceptedTotal = 0
+	nj.suppressedTotal = 0
+	nj.suppressedByReason = make(map[string]int)
+}
+
+func (nj *NoticeJournal) adjustTotalsLocked(n types.Notice, delta int) {
+	if nj.suppressedByReason == nil {
+		nj.suppressedByReason = make(map[string]int)
+	}
+	if n.DeliveryStatus.Accepted() {
+		nj.acceptedTotal += delta
+	}
+	switch n.DeliveryStatus {
+	case types.NoticeStatusSent:
+		nj.sentTotal += delta
+	case types.NoticeStatusSuppressed:
+		nj.suppressedTotal += delta
+		reason := n.SuppressReason
+		if reason == "" {
+			reason = "unspecified"
+		}
+		nj.suppressedByReason[reason] += delta
+		if nj.suppressedByReason[reason] <= 0 {
+			delete(nj.suppressedByReason, reason)
+		}
+	}
+}
+
+func (nj *NoticeJournal) applyNoticeLocked(n types.Notice) {
+	if n.NoticeID == "" {
+		return
+	}
+	if nj.byNoticeID == nil {
+		nj.byNoticeID = make(map[string]types.Notice)
+	}
+	if nj.acceptedBySymbol == nil {
+		nj.acceptedBySymbol = make(map[string][]types.Notice)
+	}
+	cp := cloneNotice(n)
+	if prev, existed := nj.byNoticeID[cp.NoticeID]; existed {
+		nj.adjustTotalsLocked(prev, -1)
+		nj.sortedDirty = true
+		nj.acceptedDirty = true
 	} else {
-		nj.loaded = false
+		if !nj.sortedDirty {
+			if len(nj.sortedNotices) == 0 || noticeLess(nj.sortedNotices[len(nj.sortedNotices)-1], cp) {
+				nj.sortedNotices = append(nj.sortedNotices, cp)
+			} else {
+				nj.sortedDirty = true
+			}
+		}
+		if !nj.acceptedDirty && cp.DeliveryStatus.Accepted() {
+			nj.acceptedBySymbol[cp.Symbol] = append(nj.acceptedBySymbol[cp.Symbol], cp)
+		}
 	}
-	return nil
+	nj.byNoticeID[cp.NoticeID] = cp
+	nj.adjustTotalsLocked(cp, 1)
+}
+
+func (nj *NoticeJournal) applyFeedbackLocked(fb types.NoticeFeedback) {
+	if fb.NoticeID == "" {
+		return
+	}
+	if nj.feedbacks == nil {
+		nj.feedbacks = make(map[string]types.NoticeFeedback)
+	}
+	nj.feedbacks[fb.NoticeID] = fb
+}
+
+func (nj *NoticeJournal) applyPayloadLocked(kind string, payload any) {
+	switch kind {
+	case NoticeJournalKindNotice:
+		if n, ok := payload.(types.Notice); ok {
+			nj.applyNoticeLocked(n)
+		}
+	case NoticeJournalKindFeedback:
+		if fb, ok := payload.(types.NoticeFeedback); ok {
+			nj.applyFeedbackLocked(fb)
+		}
+	}
+}
+
+func (nj *NoticeJournal) syncLocked() error {
+	err := nj.syncState.sync(nj.path, nj.resetIndexLocked, func(raw string) bool {
+		var line journalLine
+		if err := json.Unmarshal([]byte(raw), &line); err != nil {
+			return false
+		}
+		switch line.Kind {
+		case NoticeJournalKindNotice:
+			var n types.Notice
+			if err := json.Unmarshal(line.Payload, &n); err == nil && n.NoticeID != "" {
+				nj.applyNoticeLocked(n)
+			}
+		case NoticeJournalKindFeedback:
+			var fb types.NoticeFeedback
+			if err := json.Unmarshal(line.Payload, &fb); err == nil && fb.NoticeID != "" {
+				nj.applyFeedbackLocked(fb)
+			}
+		}
+		return true
+	})
+	nj.diskScans = int64(nj.syncState.rebuilds)
+	return err
+}
+
+func (nj *NoticeJournal) ensureSortedLocked() {
+	if !nj.sortedDirty {
+		return
+	}
+	notices := make([]types.Notice, 0, len(nj.byNoticeID))
+	for _, n := range nj.byNoticeID {
+		notices = append(notices, n)
+	}
+	sort.Slice(notices, func(i, j int) bool {
+		return noticeLess(notices[i], notices[j])
+	})
+	nj.sortedNotices = notices
+	nj.sortedDirty = false
+}
+
+func (nj *NoticeJournal) ensureAcceptedLocked() {
+	if !nj.acceptedDirty {
+		return
+	}
+	nj.ensureSortedLocked()
+	bySym := make(map[string][]types.Notice)
+	for _, n := range nj.sortedNotices {
+		if n.DeliveryStatus.Accepted() {
+			bySym[n.Symbol] = append(bySym[n.Symbol], n)
+		}
+	}
+	nj.acceptedBySymbol = bySym
+	nj.acceptedDirty = false
 }
 
 // SaveNotice persists a Notice record (sent, suppressed, dry_run, or failed).
@@ -142,19 +292,7 @@ func (nj *NoticeJournal) SaveNotice(n types.Notice) error {
 	if n.Disclaimer == "" {
 		n.Disclaimer = types.NoticeDisclaimerLine
 	}
-	return nj.append(NoticeJournalKindNotice, n.NoticeID, n.CreatedAt, n, func() {
-		_, existed := nj.noticesByID[n.NoticeID]
-		nj.noticesByID[n.NoticeID] = n
-		if !existed && !nj.sortedDirty {
-			if len(nj.sortedNotices) == 0 || noticeLess(nj.sortedNotices[len(nj.sortedNotices)-1], n) {
-				nj.sortedNotices = append(nj.sortedNotices, n)
-			} else {
-				nj.sortedDirty = true
-			}
-		} else {
-			nj.sortedDirty = true
-		}
-	})
+	return nj.append(NoticeJournalKindNotice, n.NoticeID, n.CreatedAt, n)
 }
 
 // SaveFeedback persists an owner feedback record (看了 / 做了 / 忽略) keyed by notice_id (§3 B5).
@@ -175,136 +313,7 @@ func (nj *NoticeJournal) SaveFeedback(fb types.NoticeFeedback) error {
 	} else {
 		fb.RecordedAt = fb.RecordedAt.UTC()
 	}
-	return nj.append(NoticeJournalKindFeedback, fb.NoticeID, fb.RecordedAt, fb, func() {
-		nj.feedbacksByID[fb.NoticeID] = fb
-	})
-}
-
-func noticeLess(a, b types.Notice) bool {
-	if a.CreatedAt.Equal(b.CreatedAt) {
-		return a.NoticeID < b.NoticeID
-	}
-	return a.CreatedAt.Before(b.CreatedAt)
-}
-
-func (nj *NoticeJournal) resetCacheLocked(loaded bool) {
-	nj.noticesByID = make(map[string]types.Notice)
-	nj.feedbacksByID = make(map[string]types.NoticeFeedback)
-	nj.sortedNotices = nil
-	nj.sortedDirty = false
-	nj.cachedSize = 0
-	nj.cachedModNano = 0
-	nj.loaded = loaded
-}
-
-func (nj *NoticeJournal) syncCacheBeforeAppendLocked() error {
-	info, statErr := os.Stat(nj.path)
-	if !nj.loaded {
-		if os.IsNotExist(statErr) {
-			nj.resetCacheLocked(true)
-			return nil
-		}
-		if statErr != nil {
-			return statErr
-		}
-		return nj.loadFromDiskLocked()
-	}
-	if os.IsNotExist(statErr) {
-		if nj.cachedSize != 0 {
-			nj.resetCacheLocked(true)
-		}
-		return nil
-	}
-	if statErr != nil {
-		return statErr
-	}
-	if info.Size() != nj.cachedSize || info.ModTime().UnixNano() != nj.cachedModNano {
-		return nj.loadFromDiskLocked()
-	}
-	return nil
-}
-
-func (nj *NoticeJournal) ensureLoadedLocked() error {
-	info, statErr := os.Stat(nj.path)
-	if os.IsNotExist(statErr) {
-		nj.resetCacheLocked(true)
-		return nil
-	}
-	if statErr != nil {
-		return statErr
-	}
-	if nj.loaded && info.Size() == nj.cachedSize && info.ModTime().UnixNano() == nj.cachedModNano {
-		return nil
-	}
-	return nj.loadFromDiskLocked()
-}
-
-func (nj *NoticeJournal) loadFromDiskLocked() error {
-	byNoticeID := make(map[string]types.Notice)
-	feedbacks := make(map[string]types.NoticeFeedback)
-
-	nj.diskScans++
-	err := scanJSONLLines(nj.path, 4*1024*1024, func(raw string) {
-		var line journalLine
-		if err := json.Unmarshal([]byte(raw), &line); err != nil {
-			return
-		}
-		switch line.Kind {
-		case NoticeJournalKindNotice:
-			var n types.Notice
-			if err := json.Unmarshal(line.Payload, &n); err == nil && n.NoticeID != "" {
-				byNoticeID[n.NoticeID] = n
-			}
-		case NoticeJournalKindFeedback:
-			var fb types.NoticeFeedback
-			if err := json.Unmarshal(line.Payload, &fb); err == nil && fb.NoticeID != "" {
-				feedbacks[fb.NoticeID] = fb
-			}
-		}
-	})
-	if os.IsNotExist(err) {
-		nj.resetCacheLocked(true)
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-
-	notices := make([]types.Notice, 0, len(byNoticeID))
-	for _, n := range byNoticeID {
-		notices = append(notices, n)
-	}
-	sort.Slice(notices, func(i, j int) bool {
-		return noticeLess(notices[i], notices[j])
-	})
-
-	nj.noticesByID = byNoticeID
-	nj.feedbacksByID = feedbacks
-	nj.sortedNotices = notices
-	nj.sortedDirty = false
-	if postInfo, pErr := os.Stat(nj.path); pErr == nil {
-		nj.cachedSize = postInfo.Size()
-		nj.cachedModNano = postInfo.ModTime().UnixNano()
-		nj.loaded = true
-	} else {
-		nj.loaded = false
-	}
-	return nil
-}
-
-func (nj *NoticeJournal) ensureSortedLocked() {
-	if !nj.sortedDirty {
-		return
-	}
-	notices := make([]types.Notice, 0, len(nj.noticesByID))
-	for _, n := range nj.noticesByID {
-		notices = append(notices, n)
-	}
-	sort.Slice(notices, func(i, j int) bool {
-		return noticeLess(notices[i], notices[j])
-	})
-	nj.sortedNotices = notices
-	nj.sortedDirty = false
+	return nj.append(NoticeJournalKindFeedback, fb.NoticeID, fb.RecordedAt, fb)
 }
 
 // ListNotices returns all persisted notices ordered chronologically.
@@ -314,7 +323,7 @@ func (nj *NoticeJournal) ListNotices() ([]types.Notice, error) {
 	}
 	nj.mu.Lock()
 	defer nj.mu.Unlock()
-	if err := nj.ensureLoadedLocked(); err != nil {
+	if err := nj.syncLocked(); err != nil {
 		return nil, err
 	}
 	nj.ensureSortedLocked()
@@ -322,7 +331,9 @@ func (nj *NoticeJournal) ListNotices() ([]types.Notice, error) {
 		return nil, nil
 	}
 	out := make([]types.Notice, len(nj.sortedNotices))
-	copy(out, nj.sortedNotices)
+	for i, n := range nj.sortedNotices {
+		out[i] = cloneNotice(n)
+	}
 	return out, nil
 }
 
@@ -333,14 +344,14 @@ func (nj *NoticeJournal) GetNotice(noticeID string) (*types.Notice, error) {
 	}
 	nj.mu.Lock()
 	defer nj.mu.Unlock()
-	if err := nj.ensureLoadedLocked(); err != nil {
+	if err := nj.syncLocked(); err != nil {
 		return nil, err
 	}
-	n, ok := nj.noticesByID[noticeID]
+	n, ok := nj.byNoticeID[noticeID]
 	if !ok {
 		return nil, nil
 	}
-	cp := n
+	cp := cloneNotice(n)
 	return &cp, nil
 }
 
@@ -351,12 +362,12 @@ func (nj *NoticeJournal) ListFeedbacks() (map[string]types.NoticeFeedback, error
 	}
 	nj.mu.Lock()
 	defer nj.mu.Unlock()
-	if err := nj.ensureLoadedLocked(); err != nil {
+	if err := nj.syncLocked(); err != nil {
 		return nil, err
 	}
-	out := make(map[string]types.NoticeFeedback, len(nj.feedbacksByID))
-	for k, v := range nj.feedbacksByID {
-		out[k] = v
+	out := make(map[string]types.NoticeFeedback, len(nj.feedbacks))
+	for id, fb := range nj.feedbacks {
+		out[id] = fb
 	}
 	return out, nil
 }
@@ -368,15 +379,14 @@ func (nj *NoticeJournal) GetFeedback(noticeID string) (*types.NoticeFeedback, er
 	}
 	nj.mu.Lock()
 	defer nj.mu.Unlock()
-	if err := nj.ensureLoadedLocked(); err != nil {
+	if err := nj.syncLocked(); err != nil {
 		return nil, err
 	}
-	fb, ok := nj.feedbacksByID[noticeID]
+	fb, ok := nj.feedbacks[noticeID]
 	if !ok {
 		return nil, nil
 	}
-	cp := fb
-	return &cp, nil
+	return &fb, nil
 }
 
 // NoticeBudgetStats summarizes delivery & suppression counts from notice-journal.jsonl (§3 B4).
@@ -408,40 +418,54 @@ func (nj *NoticeJournal) BudgetStats(symbol string, now time.Time, dayWindow tim
 	}
 	nj.mu.Lock()
 	defer nj.mu.Unlock()
-	if err := nj.ensureLoadedLocked(); err != nil {
+	if err := nj.syncLocked(); err != nil {
 		return stats, err
 	}
+	nj.ensureSortedLocked()
+	nj.ensureAcceptedLocked()
+
 	if dayWindow <= 0 {
 		dayWindow = 24 * time.Hour
 	}
 	cutoff := now.Add(-dayWindow)
-	stats.TotalNotices = len(nj.noticesByID)
-	for _, n := range nj.noticesByID {
+	stats.TotalNotices = len(nj.sortedNotices)
+	stats.SentTotal = nj.sentTotal
+	stats.AcceptedTotal = nj.acceptedTotal
+	stats.SuppressedTotal = nj.suppressedTotal
+	for reason, cnt := range nj.suppressedByReason {
+		if cnt > 0 {
+			stats.SuppressedByReason[reason] = cnt
+		}
+	}
+
+	// Binary-search [cutoff, now] on chronologically sorted notices.
+	start := sort.Search(len(nj.sortedNotices), func(i int) bool {
+		return !nj.sortedNotices[i].CreatedAt.Before(cutoff)
+	})
+	for i := start; i < len(nj.sortedNotices); i++ {
+		n := nj.sortedNotices[i]
+		if n.CreatedAt.After(now) {
+			break
+		}
 		if n.DeliveryStatus.Accepted() {
-			stats.AcceptedTotal++
-			if !n.CreatedAt.After(now) && !n.CreatedAt.Before(cutoff) {
-				stats.AcceptedInDayWindow++
+			stats.AcceptedInDayWindow++
+		}
+		if n.DeliveryStatus == types.NoticeStatusSent {
+			stats.SentInDayWindow++
+		}
+	}
+
+	if symbol != "" {
+		for _, n := range nj.acceptedBySymbol[symbol] {
+			if n.CreatedAt.After(now) {
+				continue
 			}
-			if symbol != "" && n.Symbol == symbol && !n.CreatedAt.After(now) && n.CreatedAt.After(stats.LastAcceptedSymbolAt) {
+			if n.CreatedAt.After(stats.LastAcceptedSymbolAt) {
 				stats.LastAcceptedSymbolAt = n.CreatedAt
 			}
-		}
-		switch n.DeliveryStatus {
-		case types.NoticeStatusSent:
-			stats.SentTotal++
-			if !n.CreatedAt.After(now) && !n.CreatedAt.Before(cutoff) {
-				stats.SentInDayWindow++
-			}
-			if symbol != "" && n.Symbol == symbol && !n.CreatedAt.After(now) && n.CreatedAt.After(stats.LastSentSymbolAt) {
+			if n.DeliveryStatus == types.NoticeStatusSent && n.CreatedAt.After(stats.LastSentSymbolAt) {
 				stats.LastSentSymbolAt = n.CreatedAt
 			}
-		case types.NoticeStatusSuppressed:
-			stats.SuppressedTotal++
-			reason := n.SuppressReason
-			if reason == "" {
-				reason = "unspecified"
-			}
-			stats.SuppressedByReason[reason]++
 		}
 	}
 	return stats, nil
@@ -458,15 +482,14 @@ func (nj *NoticeJournal) LastAcceptedEvent(symbol, eventType string, since, unti
 	}
 	nj.mu.Lock()
 	defer nj.mu.Unlock()
-	if err := nj.ensureLoadedLocked(); err != nil {
+	if err := nj.syncLocked(); err != nil {
 		return types.Notice{}, false, err
 	}
+	nj.ensureAcceptedLocked()
+
 	var best types.Notice
 	found := false
-	for _, n := range nj.noticesByID {
-		if !n.DeliveryStatus.Accepted() || n.Symbol != symbol {
-			continue
-		}
+	for _, n := range nj.acceptedBySymbol[symbol] {
 		if n.TriggerFacts.EventType != eventType || n.CreatedAt.Before(since) {
 			continue
 		}
@@ -478,5 +501,8 @@ func (nj *NoticeJournal) LastAcceptedEvent(symbol, eventType string, since, unti
 			found = true
 		}
 	}
-	return best, found, nil
+	if !found {
+		return types.Notice{}, false, nil
+	}
+	return cloneNotice(best), true, nil
 }
