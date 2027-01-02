@@ -198,6 +198,9 @@ type EquityPoint struct {
 	TradePnLUSD float64  `json:"trade_pnl_usd"`
 	CumulativeR float64  `json:"cumulative_r"`
 	DrawdownPct float64  `json:"drawdown_pct"`
+	TradeID     string   `json:"trade_id,omitempty"`
+	Symbol      string   `json:"symbol,omitempty"`
+	TicketID    string   `json:"ticket_id,omitempty"`
 }
 
 // WalletReconciliation reconciles TradingBankroll + realized net PnL against exchange wallet balance.
@@ -247,11 +250,15 @@ type SymbolStatsRow struct {
 
 // RBucket represents one bin of the realized R histogram.
 type RBucket struct {
-	Label     string  `json:"label"`
-	MinR      float64 `json:"min_r"`
-	MaxR      float64 `json:"max_r"`
-	Count     int     `json:"count"`
-	NetPnLUSD float64 `json:"net_pnl_usd"`
+	Label          string  `json:"label"`
+	MinR           float64 `json:"min_r"`
+	MaxR           float64 `json:"max_r"`
+	Count          int     `json:"count"`
+	NetPnLUSD      float64 `json:"net_pnl_usd"`
+	SampleTradeID  string  `json:"sample_trade_id,omitempty"`
+	SampleSymbol   string  `json:"sample_symbol,omitempty"`
+	SampleTicketID string  `json:"sample_ticket_id,omitempty"`
+	SampleTS       int64   `json:"sample_ts,omitempty"`
 }
 
 // RDistribution summarizes R-multiple outcomes with real leverage, fees, funding, and missing-stop count.
@@ -279,14 +286,18 @@ type GateComplianceReport struct {
 
 // HourlyBucket summarizes closed trade metrics by UTC+8 hour-of-day.
 type HourlyBucket struct {
-	Hour         int     `json:"hour"`
-	Label        string  `json:"label"`
-	Count        int     `json:"count"`
-	Wins         int     `json:"wins"`
-	WinRate      float64 `json:"win_rate"`
-	NetPnLUSD    float64 `json:"net_pnl_usd"`
-	MeanR        float64 `json:"mean_r"`
-	InLiveWindow bool    `json:"in_live_window"`
+	Hour           int     `json:"hour"`
+	Label          string  `json:"label"`
+	Count          int     `json:"count"`
+	Wins           int     `json:"wins"`
+	WinRate        float64 `json:"win_rate"`
+	NetPnLUSD      float64 `json:"net_pnl_usd"`
+	MeanR          float64 `json:"mean_r"`
+	InLiveWindow   bool    `json:"in_live_window"`
+	SampleTradeID  string  `json:"sample_trade_id,omitempty"`
+	SampleSymbol   string  `json:"sample_symbol,omitempty"`
+	SampleTicketID string  `json:"sample_ticket_id,omitempty"`
+	SampleTS       int64   `json:"sample_ts,omitempty"`
 }
 
 // TagMetricRow aggregates trade performance by review tag, grade, or emotion.
@@ -313,6 +324,9 @@ type TagBreakdown struct {
 
 // StatsPayload is returned by GET /api/v1/stats.
 type StatsPayload struct {
+	Source               string                   `json:"source,omitempty"`
+	AvailableSymbols     []string                 `json:"available_symbols,omitempty"`
+	AvailableTags        []string                 `json:"available_tags,omitempty"`
 	EquityCurve          []EquityPoint            `json:"equity_curve"`
 	WalletReconciliation WalletReconciliation     `json:"wallet_reconciliation"`
 	Summary              evaluation.SummaryReport `json:"summary"`

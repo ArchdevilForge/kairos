@@ -493,6 +493,29 @@ func (j *Journal) ListTickets(sessionID string) ([]types.DecisionTicket, error) 
 	return out, nil
 }
 
+// TicketModes returns the latest recorded journal Mode ("shadow", "paper", "live") per ticket ID.
+func (j *Journal) TicketModes() (map[string]string, error) {
+	lines, err := j.readAll()
+	if err != nil {
+		return nil, err
+	}
+	modes := make(map[string]string)
+	for _, ln := range lines {
+		if ln.Mode == "" {
+			continue
+		}
+		if ln.Kind != JournalKindTicket && ln.Kind != JournalKindDecision && ln.Kind != JournalKindOutcome {
+			continue
+		}
+		id := strings.TrimSpace(ln.ID)
+		if id == "" {
+			continue
+		}
+		modes[id] = strings.ToLower(strings.TrimSpace(ln.Mode))
+	}
+	return modes, nil
+}
+
 // GetTicket returns the latest ticket by id (last append wins).
 func (j *Journal) GetTicket(id string) (types.DecisionTicket, bool, error) {
 	lines, err := j.readAll()

@@ -128,6 +128,30 @@ func (s *Store) ListImportedTraders(ctx context.Context) ([]ImportedTraderRow, e
 	return out, rows.Err()
 }
 
+// ListImportedTradersWithDeliveries lists all locally imported trader packs including deliveries_json.
+func (s *Store) ListImportedTradersWithDeliveries(ctx context.Context) ([]ImportedTraderRow, error) {
+	if s == nil || s.readDB == nil {
+		return nil, nil
+	}
+	rows, err := s.readDB.QueryContext(ctx, `
+		SELECT id, nickname, profile_json, deliveries_json, created_at, updated_at
+		FROM imported_traders ORDER BY updated_at DESC
+	`)
+	if err != nil {
+		return nil, fmt.Errorf("list imported traders with deliveries: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []ImportedTraderRow
+	for rows.Next() {
+		var r ImportedTraderRow
+		if err := rows.Scan(&r.ID, &r.Nickname, &r.ProfileJSON, &r.DeliveriesJSON, &r.CreatedAt, &r.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // GetImportedTrader loads one imported trader pack including deliveries_json.
 func (s *Store) GetImportedTrader(ctx context.Context, id string) (ImportedTraderRow, bool, error) {
 	if s == nil || s.readDB == nil {
