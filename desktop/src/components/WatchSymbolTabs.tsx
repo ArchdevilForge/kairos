@@ -17,6 +17,7 @@ import { useI18n } from '../i18n';
 import type { SymbolCatalogItem } from '../types/kairos';
 import { normalizeSymbolKey, sameSymbol } from '../utils/doctrine';
 import { fmtPrice } from '../utils/format';
+import { useScopedShortcuts } from '../utils/useScopedShortcuts';
 
 export interface SymbolLeaderBadge {
   tier: 'true_leader' | 'emerging' | 'follower';
@@ -65,12 +66,6 @@ function fmtChange(pct: number | undefined): string | null {
   if (pct == null || !Number.isFinite(pct)) return null;
   const sign = pct > 0 ? '+' : '';
   return `${sign}${Math.abs(pct) >= 10 ? pct.toFixed(1) : pct.toFixed(1)}%`;
-}
-
-function isEditableElement(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
 }
 
 export function WatchSymbolTabs({
@@ -186,38 +181,23 @@ export function WatchSymbolTabs({
     setHighlightIdx(0);
   }, [query, pickerOpen]);
 
-  // Global trader shortcuts for fast Watch tab switching without stealing text inputs.
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (isEditableElement(e.target)) return;
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 't') {
-        if (onReopenClosed && recentlyClosed.length > 0) {
-          e.preventDefault();
-          onReopenClosed();
-        }
-        return;
-      }
-      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
-        if (e.key >= '1' && e.key <= '9') {
-          const idx = Number(e.key) - 1;
-          if (idx >= 0 && idx < tabs.length) {
-            e.preventDefault();
-            onSelectTab(tabs[idx]);
-          }
-          return;
-        }
-        if (e.key.toLowerCase() === 'w') {
-          const norm = normalizeSymbolKey(activeSymbol);
-          if (tabs.length > 1 && !pinnedSet.has(norm)) {
-            e.preventDefault();
-            onCloseTab(activeSymbol);
-          }
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [tabs, activeSymbol, pinnedSet, recentlyClosed.length, onSelectTab, onCloseTab, onReopenClosed]);
+  // Watch tab shortcuts (Alt+1..9, Alt+W, Ctrl/Cmd+Shift+T) bound via registry.
+  useScopedShortcuts('watch', {
+    'watch.tabReopen': () => {
+      if (!onReopenClosed || recentlyClosed.length === 0) return false;
+      onReopenClosed();
+    },
+    'watch.tabSwitch': (e) => {
+      const idx = Number(e.key) - 1;
+      if (idx < 0 || idx >= tabs.length) return false;
+      onSelectTab(tabs[idx]);
+    },
+    'watch.tabClose': () => {
+      const norm = normalizeSymbolKey(activeSymbol);
+      if (tabs.length <= 1 || pinnedSet.has(norm)) return false;
+      onCloseTab(activeSymbol);
+    },
+  });
 
   const updatePickerPos = useCallback(() => {
     const el = addBtnRef.current;

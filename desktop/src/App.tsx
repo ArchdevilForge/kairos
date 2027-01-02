@@ -24,6 +24,12 @@ import {
   stepUiScale,
 } from './utils/displayPrefs';
 import {
+  isEditableElement,
+  matchesModalBlockedShortcut,
+  setTopLevelModalOpen,
+} from './utils/shortcutRegistry';
+import { useScopedShortcuts } from './utils/useScopedShortcuts';
+import {
   DEFAULT_THEME,
   isLightTheme,
   normalizeThemeId,
@@ -54,13 +60,6 @@ const THEME_STORAGE_KEY = 'kairos.desk.theme';
 const CHIME_STORAGE_KEY = 'kairos.desk.chime';
 const SYMBOL_STORAGE_KEY = 'kairos.desk.symbol';
 const MULTI_TF_MODE_STORAGE_KEY = 'kairos.desk.watch.multiTfMode';
-
-function isEditableElement(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-}
 
 function sanitizeSymbol(
   raw: string | null | undefined,
@@ -653,83 +652,77 @@ function AppShell() {
   });
   modalStateRef.current = { paletteOpen, settingsOpen, shortcutsOpen };
 
+  const anyTopModalOpen = paletteOpen || settingsOpen || shortcutsOpen;
+
+  useEffect(() => {
+    setTopLevelModalOpen(anyTopModalOpen);
+    return () => {
+      setTopLevelModalOpen(false);
+    };
+  }, [anyTopModalOpen]);
+
   useEffect(() => {
     applyDisplayPrefs(loadDisplayPrefs());
   }, []);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.altKey) {
-        if (e.key === '=' || e.key === '+') {
-          e.preventDefault();
-          stepUiScale(1);
-          return;
-        }
-        if (e.key === '-' || e.key === '_') {
-          e.preventDefault();
-          stepUiScale(-1);
-          return;
-        }
-        if (e.key === '0') {
-          e.preventDefault();
-          resetDisplayPrefs();
-          return;
-        }
-      }
-      const m = modalStateRef.current;
-      const anyModalOpen = m.paletteOpen || m.settingsOpen || m.shortcutsOpen;
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
+  useScopedShortcuts(
+    'global',
+    {
+      'global.zoomIn': () => {
+        stepUiScale(1);
+      },
+      'global.zoomOut': () => {
+        stepUiScale(-1);
+      },
+      'global.zoomReset': () => {
+        resetDisplayPrefs();
+      },
+      'global.palette': (e) => {
         e.stopImmediatePropagation();
         setSettingsOpen(false);
         setShortcutsOpen(false);
         setPaletteOpen((prev) => !prev);
-        return;
-      }
-
-      if (e.key === 'Escape' && anyModalOpen) {
-        e.preventDefault();
+      },
+      'global.escape': (e) => {
+        const m = modalStateRef.current;
+        if (!m.paletteOpen && !m.settingsOpen && !m.shortcutsOpen) return false;
         e.stopImmediatePropagation();
         if (m.paletteOpen) setPaletteOpen(false);
         else if (m.settingsOpen) setSettingsOpen(false);
         else if (m.shortcutsOpen) setShortcutsOpen(false);
-        return;
-      }
-
-      if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        if (isEditableElement(e.target) || m.paletteOpen || m.settingsOpen) {
-          return;
-        }
-        e.preventDefault();
+      },
+      'global.help': (e) => {
+        const m = modalStateRef.current;
+        if (m.paletteOpen || m.settingsOpen) return false;
         e.stopImmediatePropagation();
         setShortcutsOpen((prev) => !prev);
+      },
+    },
+    { capture: true },
+  );
+
+  // When any top-level modal is open, block all registered modal-blocked workspace shortcuts.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const m = modalStateRef.current;
+      if (!m.paletteOpen && !m.settingsOpen && !m.shortcutsOpen) return;
+      if (!matchesModalBlockedShortcut(e)) return;
+      const target = e.target;
+      if (isEditableElement(target)) return;
+      // Allow native keyboard activation/navigation on focused modal buttons;
+      // background useScopedShortcuts listeners still skip via isTopLevelModalOpen().
+      const key = e.key;
+      if (
+        (key === 'ArrowLeft' ||
+          key === 'ArrowRight' ||
+          key === 'ArrowUp' ||
+          key === 'ArrowDown' ||
+          key === ' ') &&
+        target instanceof HTMLButtonElement
+      ) {
         return;
       }
-
-      // When any top-level modal is open, block background global workspace hotkeys
-      if (anyModalOpen && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        const key = e.key;
-        if (
-          key === ' ' ||
-          key === 'ArrowLeft' ||
-          key === 'ArrowRight' ||
-          key === 'Delete' ||
-          key === 'Backspace' ||
-          (key >= '1' && key <= '5') ||
-          ['s', 'm', 'j', 'k', 'a', 'n', 'e', 'x', 'r'].includes(key.toLowerCase())
-        ) {
-          const target = e.target;
-          if (!isEditableElement(target)) {
-            // Allow Enter/Tab/Arrows inside modal buttons/lists; block workspace-only hotkeys
-            if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== ' ') {
-              e.stopImmediatePropagation();
-            } else if (!(target instanceof HTMLButtonElement)) {
-              e.stopImmediatePropagation();
-            }
-          }
-        }
-      }
+      e.stopImmediatePropagation();
     };
     window.addEventListener('keydown', onKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
@@ -1073,7 +1066,11 @@ function AppShell() {
 
       {shortcutsOpen ? (
         <Suspense fallback={null}>
-          <ShortcutsModal open={shortcutsOpen} onClose={handleCloseShortcuts} />
+          <ShortcutsModal
+            open={shortcutsOpen}
+            onClose={handleCloseShortcuts}
+            activeView={activeView}
+          />
         </Suspense>
       ) : null}
     </div>

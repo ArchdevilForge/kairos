@@ -44,6 +44,7 @@ import { ReviewFloatingHud } from '../components/ReviewFloatingHud';
 import { ToolbarDropdown } from '../components/ToolbarDropdown';
 import { TraderImportModal } from '../components/TraderImportModal';
 import { useToast } from '../components/ToastViewport';
+import { useScopedShortcuts } from '../utils/useScopedShortcuts';
 import {
   buildDensityBuckets,
   buildReviewCampaigns,
@@ -237,13 +238,6 @@ interface LoadTimingBadge {
   key: string;
   ms: number;
   fromCache: boolean;
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 }
 
 function cleanSymbol(sym: string): string {
@@ -1931,102 +1925,23 @@ export function ReviewWorkspace({
     resetRange: handleResetRange,
   };
 
+  // Local Escape handling for Review panels/modals (after top-level modals).
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === 'Escape') {
-        if (replayKeyRef.current.eventsPanelOpen) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          setEventsPanelOpen(false);
-        } else if (replayKeyRef.current.campaignModalOpen) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          setCampaignModalOpen(false);
-        } else if (replayKeyRef.current.railOpen) {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          setRailOpen(false);
-        }
-        return;
-      }
-      if (isEditableTarget(e.target)) return;
-
-      if (replayKeyRef.current.isDeliverySubject) {
-        if (e.key === '1') {
-          e.preventDefault();
-          replayKeyRef.current.selectAct('before');
-          return;
-        }
-        if (e.key === '2') {
-          e.preventDefault();
-          replayKeyRef.current.selectAct('during');
-          return;
-        }
-        if (e.key === '3') {
-          e.preventDefault();
-          replayKeyRef.current.selectAct('reveal');
-          return;
-        }
-      }
-
-      const lower = e.key.toLowerCase();
-      if (lower === 'e') {
+      if (e.key !== 'Escape') return;
+      if (replayKeyRef.current.eventsPanelOpen) {
         e.preventDefault();
-        replayKeyRef.current.jumpEntry();
-        return;
-      }
-      if (lower === 'x') {
+        e.stopImmediatePropagation();
+        setEventsPanelOpen(false);
+      } else if (replayKeyRef.current.campaignModalOpen) {
         e.preventDefault();
-        replayKeyRef.current.jumpExit();
-        return;
-      }
-      if (lower === 'r') {
+        e.stopImmediatePropagation();
+        setCampaignModalOpen(false);
+      } else if (replayKeyRef.current.railOpen) {
         e.preventDefault();
-        replayKeyRef.current.resetRange();
-        return;
-      }
-      if (e.key === '[') {
-        e.preventDefault();
-        setRailOpen((v) => !v);
-        return;
-      }
-      if (lower === 'j' || e.key === 'ArrowDown') {
-        e.preventDefault();
-        replayKeyRef.current.stepSubject(1);
-        return;
-      }
-      if (lower === 'k' || e.key === 'ArrowUp') {
-        e.preventDefault();
-        replayKeyRef.current.stepSubject(-1);
-        return;
-      }
-      if (e.code === 'Space') {
-        e.preventDefault();
-        if (!replayKeyRef.current.hideFuture) {
-          setHideFuture(true);
-        }
-        setPlaying((p) => !p);
-        return;
-      }
-      if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        replayKeyRef.current.stepCursor(-1);
-        return;
-      }
-      if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        replayKeyRef.current.stepCursor(1);
-        return;
-      }
-      if (lower === 'a') {
-        e.preventDefault();
-        replayKeyRef.current.jumpAnomaly(-1);
-        return;
-      }
-      if (lower === 'n') {
-        e.preventDefault();
-        replayKeyRef.current.jumpAnomaly(1);
+        e.stopImmediatePropagation();
+        setRailOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -2034,6 +1949,57 @@ export function ReviewWorkspace({
       window.removeEventListener('keydown', onKeyDown);
     };
   }, []);
+
+  useScopedShortcuts('review', {
+    'review.actBefore': () => {
+      if (!replayKeyRef.current.isDeliverySubject) return false;
+      replayKeyRef.current.selectAct('before');
+    },
+    'review.actDuring': () => {
+      if (!replayKeyRef.current.isDeliverySubject) return false;
+      replayKeyRef.current.selectAct('during');
+    },
+    'review.actReveal': () => {
+      if (!replayKeyRef.current.isDeliverySubject) return false;
+      replayKeyRef.current.selectAct('reveal');
+    },
+    'review.jumpEntry': () => {
+      replayKeyRef.current.jumpEntry();
+    },
+    'review.jumpExit': () => {
+      replayKeyRef.current.jumpExit();
+    },
+    'review.resetRange': () => {
+      replayKeyRef.current.resetRange();
+    },
+    'review.toggleRail': () => {
+      setRailOpen((v) => !v);
+    },
+    'review.nextRecord': () => {
+      replayKeyRef.current.stepSubject(1);
+    },
+    'review.prevRecord': () => {
+      replayKeyRef.current.stepSubject(-1);
+    },
+    'review.playPause': () => {
+      if (!replayKeyRef.current.hideFuture) {
+        setHideFuture(true);
+      }
+      setPlaying((p) => !p);
+    },
+    'review.stepBack': () => {
+      replayKeyRef.current.stepCursor(-1);
+    },
+    'review.stepForward': () => {
+      replayKeyRef.current.stepCursor(1);
+    },
+    'review.prevAnomaly': () => {
+      replayKeyRef.current.jumpAnomaly(-1);
+    },
+    'review.nextAnomaly': () => {
+      replayKeyRef.current.jumpAnomaly(1);
+    },
+  });
 
   // Zero-lookahead visible data passed to KairosChart (strictly closed bars: b.time + tfStepSec <= cursorTs)
   const chartBars = useMemo<Bar[]>(() => {
