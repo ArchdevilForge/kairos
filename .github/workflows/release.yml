@@ -28,7 +28,7 @@ jobs:
       tag: ${{ steps.ver.outputs.tag }}
       semver: ${{ steps.ver.outputs.semver }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Verify release tag format
         id: ver
@@ -49,7 +49,7 @@ jobs:
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "semver=${SEMVER}" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -119,9 +119,9 @@ jobs:
             eb_args: "--mac dmg zip --arm64"
             artifact_name: kairos-desk-mac-arm64
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -168,7 +168,7 @@ jobs:
           ls -lh desktop/release/
 
       - name: Upload desktop artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.artifact_name }}
           path: |
@@ -184,8 +184,19 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Generate SPDX SBOM
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # v0.24.0
+        with:
+          path: .
+          format: spdx-json
+          output-file: kairos-${{ needs.check.outputs.tag }}.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
 
       - name: Download artifacts
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -193,9 +204,33 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - name: Compute SHA256SUMS
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-path: |
+            dist/*.AppImage
+            dist/*.tar.gz
+            dist/*.exe
+            dist/*.dmg
+            dist/*.zip
+
+      - name: Attest SPDX SBOM
+        uses: actions/attest-sbom@bd218ad0dbcb3e146bd073d1d9c6d78e08aa8a0b # v2.4.0
+        with:
+          subject-path: |
+            dist/*.AppImage
+            dist/*.tar.gz
+            dist/*.exe
+            dist/*.dmg
+            dist/*.zip
+          sbom-path: kairos-${{ needs.check.outputs.tag }}.spdx.json
+
+      - name: Stage SBOM and compute SHA256SUMS
+        env:
+          RELEASE_TAG: ${{ needs.check.outputs.tag }}
         run: |
           set -euo pipefail
+          mv "kairos-${RELEASE_TAG}.spdx.json" dist/
           (cd dist && sha256sum * > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
 
@@ -205,6 +240,22 @@ jobs:
           tag_name: ${{ needs.check.outputs.tag }}
           name: ${{ needs.check.outputs.tag }}
           generate_release_notes: true
+          body: |
+            ### Verify Release Artifacts
+
+            Verify any downloaded desktop installer's build provenance with the [GitHub CLI](https://cli.github.com/):
+
+            ```bash
+            gh attestation verify <installer-file> --owner ArchdevilForge
+            ```
+
+            Verify the SPDX SBOM attestation (`kairos-${{ needs.check.outputs.tag }}.spdx.json`):
+
+            ```bash
+            gh attestation verify <installer-file> --owner ArchdevilForge --predicate-type https://spdx.dev/Document
+            ```
+
+            Checksums for all release assets are also published in `SHA256SUMS.txt`.
           files: dist/*
           draft: false
           prerelease: ${{ contains(needs.check.outputs.tag, '-') }}
