@@ -171,6 +171,10 @@ function AppShell() {
   const [wsConnected, setWsConnected] = useState(false);
 
   const [activeView, setActiveView] = useState<WorkspaceTab>('watch');
+  const [trainMounted, setTrainMounted] = useState<boolean>(false);
+  useEffect(() => {
+    if (activeView === 'train') setTrainMounted(true);
+  }, [activeView]);
   const [activeSymbol, setActiveSymbol] = useState<string>(() => {
     try {
       return sanitizeSymbol(localStorage.getItem(SYMBOL_STORAGE_KEY));
@@ -1074,18 +1078,25 @@ function AppShell() {
             </div>
           ) : null}
 
-          {activeView === 'train' ? (
-            <div key="view-train" className="kairos-animate-view h-full w-full">
+          {trainMounted || activeView === 'train' ? (
+            <div
+              key="view-train"
+              hidden={activeView !== 'train'}
+              aria-hidden={activeView !== 'train'}
+              className={activeView === 'train' ? 'kairos-animate-view h-full w-full' : 'hidden h-full w-full'}
+            >
               <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
                 <TrainWorkspace
                   key={`train-${bootstrap.status.exchange}`}
                   client={client}
                   bootstrap={bootstrap}
+                  active={activeView === 'train'}
                   initialSymbol={trainTarget.symbol || activeSymbol}
                   initialCursorTs={trainTarget.cursorTs}
                   intentNonce={trainTarget.intentNonce}
                   onActiveSymbolChange={handleTrainSymbolChange}
                   onOpenInWatch={handleOpenInWatch}
+                  onDrillDownReview={handleOpenInReview}
                 />
               </Suspense>
             </div>

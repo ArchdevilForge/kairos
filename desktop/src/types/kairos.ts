@@ -1272,11 +1272,19 @@ export interface TraderRecordsResponse {
 export interface TrainWorkspaceProps {
   client: DeskClient;
   bootstrap: BootstrapPayload;
+  active?: boolean;
   initialSymbol?: string;
   initialCursorTs?: number;
   intentNonce?: number;
   onActiveSymbolChange?: (sym: string | null) => void;
   onOpenInWatch?: (symbol: string) => void;
+  onDrillDownReview?: (
+    symbol: string,
+    cursorTs?: number,
+    ticketId?: string,
+    subjectKind?: ReviewSubjectType,
+    subjectId?: string,
+  ) => void;
 }
 
 export interface WatchlistItem {

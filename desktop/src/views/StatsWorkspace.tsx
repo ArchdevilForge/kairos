@@ -21,6 +21,7 @@ import {
   fmtRatioPct,
   fmtUsd,
 } from '../utils/format';
+import { isShortPosition } from '../utils/positionDirection';
 import {
   calcEquivalentTranches,
   calcTranchePlan,
@@ -66,8 +67,7 @@ function fmtLev(lev: number | null | undefined): string {
 function calcLiqBufferPct(pos: PositionSnapshot): number | null {
   if (!Number.isFinite(pos.liq_price) || pos.liq_price <= 0) return null;
   if (!Number.isFinite(pos.mark_price) || pos.mark_price <= 0) return null;
-  const sideUpper = pos.position_side.trim().toUpperCase();
-  const isShort = sideUpper === 'SHORT' ? true : sideUpper === 'LONG' ? false : pos.qty < 0;
+  const isShort = isShortPosition(pos);
   const dist = isShort
     ? (pos.liq_price - pos.mark_price) / pos.mark_price
     : (pos.mark_price - pos.liq_price) / pos.mark_price;
@@ -173,7 +173,7 @@ export function StatsWorkspace({
     for (const pos of openPositions) {
       openPosKeys.add(`${pos.symbol}|${pos.position_side}`);
       const entrySec = openTradeTimeByKey.get(`${pos.symbol}|${pos.position_side}`) ?? pos.updated_at;
-      const isShort = pos.qty < 0;
+      const isShort = isShortPosition(pos);
       const dir = isShort ? t('review.dir.short') : t('review.dir.long');
       list.push({
         key: `position:${pos.symbol}:${pos.position_side}`,
@@ -633,7 +633,7 @@ export function StatsWorkspace({
                 </div>
                 <div className="divide-y divide-[var(--border-hairline)]">
                 {openPositions.map((pos) => {
-                  const isShort = pos.qty < 0;
+                  const isShort = isShortPosition(pos);
                   const dir = isShort ? t('review.dir.short') : t('review.dir.long');
                   const mmLabel =
                     pos.margin_mode === 'isolated'
