@@ -8,13 +8,19 @@ import {
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { useDisplayPrefs, type DisplayPrefs } from '../utils/displayPrefs';
+import {
+  updateDisplayPrefs,
+  useDisplayPrefs,
+  type DisplayPrefs,
+  type PriceScaleModePref,
+} from '../utils/displayPrefs';
 import {
   CandlestickSeries,
   ColorType,
   CrosshairMode,
   HistogramSeries,
   LineStyle,
+  PriceScaleMode,
   createChart,
   createSeriesMarkers,
   type IChartApi,
@@ -603,12 +609,21 @@ interface ChartFormatOverrides {
   disableAutoShiftRight?: boolean;
 }
 
+function toLightweightPriceScaleMode(mode?: PriceScaleModePref): PriceScaleMode {
+  if (mode === 'log') return PriceScaleMode.Logarithmic;
+  if (mode === 'percentage') return PriceScaleMode.Percentage;
+  return PriceScaleMode.Normal;
+}
+
 function toChartOptions(
   theme: ChartTheme,
   locale: Locale,
   overrides?: ChartFormatOverrides,
   includeInitialViewport = true,
-  displayPrefs?: Pick<DisplayPrefs, 'chartFontSize' | 'showChartGrid'>,
+  displayPrefs?: Pick<
+    DisplayPrefs,
+    'chartFontSize' | 'showChartGrid' | 'priceScaleMode' | 'invertPriceScale'
+  >,
 ) {
   const fontSize = displayPrefs?.chartFontSize ?? 12;
   const gridColor = displayPrefs?.showChartGrid === false ? 'transparent' : theme.gridLine;
@@ -642,6 +657,8 @@ function toChartOptions(
       borderColor: theme.borderHairline,
       minimumWidth: RIGHT_PRICE_SCALE_MIN_WIDTH,
       scaleMargins: { top: 0.08, bottom: 0.16 },
+      mode: toLightweightPriceScaleMode(displayPrefs?.priceScaleMode),
+      invertScale: Boolean(displayPrefs?.invertPriceScale),
     },
     timeScale: {
       borderColor: theme.borderHairline,
@@ -732,6 +749,9 @@ const KairosChart = memo(function KairosChart({
 }: KairosChartProps) {
   const { t, locale } = useI18n();
   const displayPrefs = useDisplayPrefs();
+  const displayPrefsRef = useRef(displayPrefs);
+  displayPrefsRef.current = displayPrefs;
+  const [autoScale, setAutoScale] = useState(true);
   const localeRef = useRef<Locale>(locale);
   localeRef.current = locale;
 
@@ -979,14 +999,14 @@ const KairosChart = memo(function KairosChart({
     });
   }, []);
 
-  // Observe theme changes on <html data-theme="...">
+  // Observe theme and candle polarity changes on <html data-theme="..." data-candle-polarity="...">
   useEffect(() => {
     const observer = new MutationObserver(() => {
       setTheme(readChartTheme());
     });
     observer.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-theme'],
+      attributeFilter: ['data-theme', 'data-candle-polarity'],
     });
     return () => observer.disconnect();
   }, []);
@@ -1374,7 +1394,13 @@ const KairosChart = memo(function KairosChart({
 
     const currentTheme = themeRef.current;
     const chart = createChart(el, {
-      ...toChartOptions(currentTheme, localeRef.current, formatOverridesRef.current),
+      ...toChartOptions(
+        currentTheme,
+        localeRef.current,
+        formatOverridesRef.current,
+        true,
+        displayPrefsRef.current,
+      ),
       width: Math.max(1, el.clientWidth),
       height: Math.max(1, el.clientHeight),
     });
@@ -1508,6 +1534,31 @@ const KairosChart = memo(function KairosChart({
     chart.timeScale().subscribeVisibleTimeRangeChange(onVisibleRangeChange);
     chart.timeScale().subscribeVisibleLogicalRangeChange(onLogicalRangeChange);
 
+    let autoScaleRaf: number | null = null;
+    const scheduleAutoScaleSync = () => {
+      if (autoScaleRaf !== null) return;
+      autoScaleRaf = requestAnimationFrame(() => {
+        autoScaleRaf = null;
+        try {
+          const isAuto = candleSeries.priceScale().options().autoScale;
+          if (typeof isAuto === 'boolean') {
+            setAutoScale(isAuto);
+          }
+        } catch {
+          // Ignore scale read if chart disposed.
+        }
+      });
+    };
+    const onPointerMoveScale = (evt: PointerEvent) => {
+      if (evt.buttons !== 0) {
+        scheduleAutoScaleSync();
+      }
+    };
+    el.addEventListener('pointermove', onPointerMoveScale, { passive: true });
+    el.addEventListener('pointerup', scheduleAutoScaleSync, { passive: true });
+    el.addEventListener('wheel', scheduleAutoScaleSync, { passive: true });
+    el.addEventListener('dblclick', scheduleAutoScaleSync, { passive: true });
+
     let lastW = Math.max(1, el.clientWidth);
     let lastH = Math.max(1, el.clientHeight);
     let roRaf: number | null = null;
@@ -1541,6 +1592,14 @@ const KairosChart = memo(function KairosChart({
     });
 
     return () => {
+      if (autoScaleRaf !== null) {
+        cancelAnimationFrame(autoScaleRaf);
+        autoScaleRaf = null;
+      }
+      el.removeEventListener('pointermove', onPointerMoveScale);
+      el.removeEventListener('pointerup', scheduleAutoScaleSync);
+      el.removeEventListener('wheel', scheduleAutoScaleSync);
+      el.removeEventListener('dblclick', scheduleAutoScaleSync);
       if (roRaf !== null) {
         cancelAnimationFrame(roRaf);
         roRaf = null;
@@ -1596,6 +1655,10 @@ const KairosChart = memo(function KairosChart({
           displayPrefs,
         ),
       );
+      bundle.candleSeries.priceScale().applyOptions({
+        mode: toLightweightPriceScaleMode(displayPrefs.priceScaleMode),
+        invertScale: displayPrefs.invertPriceScale,
+      });
       bundle.candleSeries.applyOptions({
         upColor: theme.candleBull,
         downColor: theme.candleBear,
@@ -1637,6 +1700,8 @@ const KairosChart = memo(function KairosChart({
     disableAutoShiftRight,
     displayPrefs.chartFontSize,
     displayPrefs.showChartGrid,
+    displayPrefs.priceScaleMode,
+    displayPrefs.invertPriceScale,
   ]);
 
   // Refresh OHLC legend immediately when locale changes
@@ -1754,6 +1819,7 @@ const KairosChart = memo(function KairosChart({
         if (seriesChanged || hasPendingFocus || !didInitViewRef.current) {
           try {
             bundle.candleSeries.priceScale().applyOptions({ autoScale: true });
+            setAutoScale(true);
           } catch {
             // Ignore scale reset before attach settles.
           }
@@ -3328,6 +3394,128 @@ const KairosChart = memo(function KairosChart({
               <span>{hideFuture ? t('chart.hideFutureOn') : t('chart.hideFuture')}</span>
             </button>
           ) : null}
+
+          <div
+            role="group"
+            aria-label={t('chart.scaleGroupAria')}
+            className="flex items-center gap-0.5 border-r pr-1.5 sm:mr-0.5"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <button
+              type="button"
+              aria-pressed={displayPrefs.priceScaleMode === 'log'}
+              title={t('chart.scaleLogTitle')}
+              onClick={() =>
+                updateDisplayPrefs({
+                  priceScaleMode: displayPrefs.priceScaleMode === 'log' ? 'normal' : 'log',
+                })
+              }
+              className="kairos-btn rounded-[5px] border px-1.5 py-0.5 font-mono text-[10px] font-medium"
+              style={{
+                backgroundColor:
+                  displayPrefs.priceScaleMode === 'log' ? 'var(--accent-brand-soft)' : 'transparent',
+                borderColor:
+                  displayPrefs.priceScaleMode === 'log' ? 'var(--accent-brand)' : 'transparent',
+                color:
+                  displayPrefs.priceScaleMode === 'log'
+                    ? 'var(--accent-brand-text)'
+                    : 'var(--text-secondary)',
+              }}
+            >
+              {t('chart.scaleLog')}
+            </button>
+            <button
+              type="button"
+              aria-pressed={displayPrefs.priceScaleMode === 'percentage'}
+              title={t('chart.scalePctTitle')}
+              onClick={() =>
+                updateDisplayPrefs({
+                  priceScaleMode:
+                    displayPrefs.priceScaleMode === 'percentage' ? 'normal' : 'percentage',
+                })
+              }
+              className="kairos-btn rounded-[5px] border px-1.5 py-0.5 font-mono text-[10px] font-medium"
+              style={{
+                backgroundColor:
+                  displayPrefs.priceScaleMode === 'percentage'
+                    ? 'var(--accent-brand-soft)'
+                    : 'transparent',
+                borderColor:
+                  displayPrefs.priceScaleMode === 'percentage'
+                    ? 'var(--accent-brand)'
+                    : 'transparent',
+                color:
+                  displayPrefs.priceScaleMode === 'percentage'
+                    ? 'var(--accent-brand-text)'
+                    : 'var(--text-secondary)',
+              }}
+            >
+              {t('chart.scalePct')}
+            </button>
+            <button
+              type="button"
+              aria-pressed={displayPrefs.invertPriceScale}
+              title={t('chart.scaleInvTitle')}
+              onClick={() =>
+                updateDisplayPrefs({
+                  invertPriceScale: !displayPrefs.invertPriceScale,
+                })
+              }
+              className="kairos-btn rounded-[5px] border px-1.5 py-0.5 font-mono text-[10px] font-medium"
+              style={{
+                backgroundColor: displayPrefs.invertPriceScale
+                  ? 'var(--accent-brand-soft)'
+                  : 'transparent',
+                borderColor: displayPrefs.invertPriceScale ? 'var(--accent-brand)' : 'transparent',
+                color: displayPrefs.invertPriceScale
+                  ? 'var(--accent-brand-text)'
+                  : 'var(--text-secondary)',
+              }}
+            >
+              {t('chart.scaleInv')}
+            </button>
+            <button
+              type="button"
+              aria-pressed={autoScale}
+              title={t('chart.scaleAutoTitle')}
+              onClick={() => {
+                const bundle = bundleRef.current;
+                if (!bundle) return;
+                let savedLogical: { from: number; to: number } | null = null;
+                try {
+                  const lr = bundle.chart.timeScale().getVisibleLogicalRange();
+                  if (lr && Number.isFinite(lr.from) && Number.isFinite(lr.to)) {
+                    savedLogical = { from: lr.from, to: lr.to };
+                  }
+                } catch {
+                  savedLogical = null;
+                }
+                isRestoringPrependRef.current = true;
+                try {
+                  bundle.candleSeries.priceScale().applyOptions({ autoScale: true });
+                  setAutoScale(true);
+                  if (savedLogical) {
+                    try {
+                      bundle.chart.timeScale().setVisibleLogicalRange(savedLogical);
+                    } catch {
+                      // Ignore restore error.
+                    }
+                  }
+                } finally {
+                  isRestoringPrependRef.current = false;
+                }
+                paintOverlayRef.current();
+              }}
+              className="kairos-btn rounded-[5px] border px-1.5 py-0.5 font-mono text-[10px] font-medium"
+              style={{
+                backgroundColor: autoScale ? 'transparent' : 'var(--bg-hover)',
+                borderColor: autoScale ? 'var(--border-strong)' : 'var(--border-hairline)',
+                color: autoScale ? 'var(--text-primary)' : 'var(--text-muted)',
+              }}
+            >
+              {t('chart.scaleAuto')}
+            </button>
+          </div>
 
           <button
             type="button"

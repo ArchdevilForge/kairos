@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react';
 export type UiScale = 0.9 | 1 | 1.1 | 1.15 | 1.25 | 1.35;
 export type ChartFontSize = 11 | 12 | 13 | 14;
 export type ModalScale = 'compact' | 'standard' | 'wide';
+export type PriceScaleModePref = 'normal' | 'log' | 'percentage';
+export type CandlePolarity = 'green-up' | 'red-up';
 
 export interface DisplayPrefs {
   uiScale: UiScale;
@@ -10,10 +12,19 @@ export interface DisplayPrefs {
   showChartGrid: boolean;
   modalScale: ModalScale;
   reducedMotion: boolean;
+  priceScaleMode: PriceScaleModePref;
+  invertPriceScale: boolean;
+  candlePolarity: CandlePolarity;
 }
 
 export const UI_SCALE_OPTIONS: readonly UiScale[] = [0.9, 1, 1.1, 1.15, 1.25, 1.35];
 export const CHART_FONT_SIZE_OPTIONS: readonly ChartFontSize[] = [11, 12, 13, 14];
+export const PRICE_SCALE_MODE_OPTIONS: readonly PriceScaleModePref[] = [
+  'normal',
+  'log',
+  'percentage',
+];
+export const CANDLE_POLARITY_OPTIONS: readonly CandlePolarity[] = ['green-up', 'red-up'];
 
 export const DEFAULT_DISPLAY_PREFS: DisplayPrefs = {
   uiScale: 1.1,
@@ -21,6 +32,9 @@ export const DEFAULT_DISPLAY_PREFS: DisplayPrefs = {
   showChartGrid: true,
   modalScale: 'standard',
   reducedMotion: false,
+  priceScaleMode: 'normal',
+  invertPriceScale: false,
+  candlePolarity: 'green-up',
 };
 
 const STORAGE_KEY = 'kairos.desk.displayPrefs';
@@ -45,25 +59,45 @@ function sanitizeModalScale(v: unknown): ModalScale {
   return DEFAULT_DISPLAY_PREFS.modalScale;
 }
 
+export function sanitizePriceScaleMode(v: unknown): PriceScaleModePref {
+  if (v === 'normal' || v === 'log' || v === 'percentage') return v;
+  return DEFAULT_DISPLAY_PREFS.priceScaleMode;
+}
+
+export function sanitizeCandlePolarity(v: unknown): CandlePolarity {
+  if (v === 'green-up' || v === 'red-up') return v;
+  return DEFAULT_DISPLAY_PREFS.candlePolarity;
+}
+
+export function sanitizeDisplayPrefs(raw: unknown): DisplayPrefs {
+  const parsed = (raw && typeof raw === 'object' ? raw : {}) as Partial<DisplayPrefs>;
+  return {
+    uiScale: sanitizeScale(parsed.uiScale),
+    chartFontSize: sanitizeFontSize(parsed.chartFontSize),
+    showChartGrid:
+      typeof parsed.showChartGrid === 'boolean'
+        ? parsed.showChartGrid
+        : DEFAULT_DISPLAY_PREFS.showChartGrid,
+    modalScale: sanitizeModalScale(parsed.modalScale),
+    reducedMotion:
+      typeof parsed.reducedMotion === 'boolean'
+        ? parsed.reducedMotion
+        : DEFAULT_DISPLAY_PREFS.reducedMotion,
+    priceScaleMode: sanitizePriceScaleMode(parsed.priceScaleMode),
+    invertPriceScale:
+      typeof parsed.invertPriceScale === 'boolean'
+        ? parsed.invertPriceScale
+        : DEFAULT_DISPLAY_PREFS.invertPriceScale,
+    candlePolarity: sanitizeCandlePolarity(parsed.candlePolarity),
+  };
+}
+
 export function loadDisplayPrefs(): DisplayPrefs {
   if (typeof window === 'undefined') return DEFAULT_DISPLAY_PREFS;
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return DEFAULT_DISPLAY_PREFS;
-    const parsed = JSON.parse(raw) as Partial<DisplayPrefs>;
-    return {
-      uiScale: sanitizeScale(parsed.uiScale),
-      chartFontSize: sanitizeFontSize(parsed.chartFontSize),
-      showChartGrid:
-        typeof parsed.showChartGrid === 'boolean'
-          ? parsed.showChartGrid
-          : DEFAULT_DISPLAY_PREFS.showChartGrid,
-      modalScale: sanitizeModalScale(parsed.modalScale),
-      reducedMotion:
-        typeof parsed.reducedMotion === 'boolean'
-          ? parsed.reducedMotion
-          : DEFAULT_DISPLAY_PREFS.reducedMotion,
-    };
+    return sanitizeDisplayPrefs(JSON.parse(raw));
   } catch {
     return DEFAULT_DISPLAY_PREFS;
   }
@@ -74,6 +108,7 @@ export function applyDisplayPrefs(prefs: DisplayPrefs): void {
   const root = document.documentElement;
   root.dataset.modalScale = prefs.modalScale;
   root.dataset.motion = prefs.reducedMotion ? 'reduced' : 'normal';
+  root.dataset.candlePolarity = prefs.candlePolarity;
   root.style.setProperty('--kairos-ui-scale', String(prefs.uiScale));
   if (typeof window !== 'undefined' && window.kairosDesktop?.setZoomFactor) {
     window.kairosDesktop.setZoomFactor(prefs.uiScale);
@@ -81,19 +116,20 @@ export function applyDisplayPrefs(prefs: DisplayPrefs): void {
 }
 
 export function saveDisplayPrefs(next: DisplayPrefs): void {
+  const sanitized = sanitizeDisplayPrefs(next);
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(sanitized));
   } catch {
     // ignore storage errors
   }
-  applyDisplayPrefs(next);
+  applyDisplayPrefs(sanitized);
   if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent<DisplayPrefs>(CHANGE_EVENT, { detail: next }));
+    window.dispatchEvent(new CustomEvent<DisplayPrefs>(CHANGE_EVENT, { detail: sanitized }));
   }
 }
 
 export function updateDisplayPrefs(patch: Partial<DisplayPrefs>): DisplayPrefs {
-  const next = { ...loadDisplayPrefs(), ...patch };
+  const next = sanitizeDisplayPrefs({ ...loadDisplayPrefs(), ...patch });
   saveDisplayPrefs(next);
   return next;
 }

@@ -20,7 +20,9 @@ import {
   resetDisplayPrefs,
   updateDisplayPrefs,
   useDisplayPrefs,
+  type CandlePolarity,
   type ModalScale,
+  type PriceScaleModePref,
 } from '../utils/displayPrefs';
 import { useI18n, type Locale } from '../i18n';
 import type {
@@ -840,6 +842,85 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
       {section === 'appearance' ? (
         <div className="space-y-4">
+          <div
+            className="flex flex-wrap items-center justify-between gap-4 border-b pb-4"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <div>
+              <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                {t('settings.polarityLabel')}
+              </div>
+              <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+                {t('settings.polarityHint')}
+              </div>
+            </div>
+            <SegmentedControl<CandlePolarity>
+              options={[
+                { value: 'green-up', label: t('settings.polarityGreenUp') },
+                { value: 'red-up', label: t('settings.polarityRedUp') },
+              ]}
+              value={displayPrefs.candlePolarity}
+              onChange={(candlePolarity) => updateDisplayPrefs({ candlePolarity })}
+              ariaLabel={t('settings.polarityLabel')}
+              size="xs"
+            />
+          </div>
+
+          <div
+            className="flex flex-wrap items-center justify-between gap-4 border-b pb-4"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
+            <div>
+              <div className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                {t('settings.priceScaleLabel')}
+              </div>
+              <div className="mt-0.5 text-[11.5px]" style={{ color: 'var(--text-muted)' }}>
+                {t('settings.priceScaleHint')}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <SegmentedControl<PriceScaleModePref>
+                options={[
+                  { value: 'normal', label: t('settings.priceScaleNormal') },
+                  { value: 'log', label: t('settings.priceScaleLog') },
+                  { value: 'percentage', label: t('settings.priceScalePercentage') },
+                ]}
+                value={displayPrefs.priceScaleMode}
+                onChange={(priceScaleMode) => updateDisplayPrefs({ priceScaleMode })}
+                ariaLabel={t('settings.priceScaleLabel')}
+                size="xs"
+              />
+              <label className="flex cursor-pointer items-center gap-2 text-[12px]" style={{ color: 'var(--text-secondary)' }}>
+                <span>{t('settings.invertPriceScaleLabel')}</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={displayPrefs.invertPriceScale}
+                  aria-label={t('settings.invertPriceScaleLabel')}
+                  onClick={() =>
+                    updateDisplayPrefs({ invertPriceScale: !displayPrefs.invertPriceScale })
+                  }
+                  className="relative inline-flex h-[20px] w-[36px] shrink-0 items-center rounded-full transition-colors duration-200"
+                  style={{
+                    backgroundColor: displayPrefs.invertPriceScale
+                      ? 'var(--accent-brand)'
+                      : 'var(--bg-elevated)',
+                  }}
+                >
+                  <span
+                    className="inline-block h-[16px] w-[16px] rounded-full transition-transform duration-200"
+                    style={{
+                      backgroundColor: 'var(--text-primary)',
+                      transform: displayPrefs.invertPriceScale
+                        ? 'translateX(18px)'
+                        : 'translateX(2px)',
+                    }}
+                  />
+                </button>
+              </label>
+            </div>
+          </div>
+
           <div className="flex items-center justify-between">
             <span className="text-[12px]" style={{ color: 'var(--text-muted)' }}>
               {t('settings.themeHint')}
