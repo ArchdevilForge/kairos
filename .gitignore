@@ -69,5 +69,6 @@ desktop/resources-bin/
 desktop/*.tsbuildinfo
 
 # Python
+.venv/
 __pycache__/
 *.py[cod]
