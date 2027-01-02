@@ -21,7 +21,7 @@
     "pack:mac": "electron-builder --mac dmg zip --config electron-builder.json --publish never"
   },
   "dependencies": {
-    "lightweight-charts": "^5.1.0",
+    "lightweight-charts": "^5.4.0",
     "lucide-react": "^0.562.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
@@ -29,7 +29,7 @@
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.18",
     "@types/node": "^24.10.1",
-    "@types/react": "^19.2.5",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.1.1",
     "electron": "^35.1.5",
