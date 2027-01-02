@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 export type UiScale = 0.9 | 1 | 1.1 | 1.15 | 1.25 | 1.35;
 export type ChartFontSize = 11 | 12 | 13 | 14;
 export type ModalScale = 'compact' | 'standard' | 'wide';
+export type ShortcutMode = 'single-key' | 'modifier' | 'off';
 
 export interface DisplayPrefs {
   uiScale: UiScale;
@@ -10,10 +11,12 @@ export interface DisplayPrefs {
   showChartGrid: boolean;
   modalScale: ModalScale;
   reducedMotion: boolean;
+  shortcutMode: ShortcutMode;
 }
 
 export const UI_SCALE_OPTIONS: readonly UiScale[] = [0.9, 1, 1.1, 1.15, 1.25, 1.35];
 export const CHART_FONT_SIZE_OPTIONS: readonly ChartFontSize[] = [11, 12, 13, 14];
+export const SHORTCUT_MODE_OPTIONS: readonly ShortcutMode[] = ['single-key', 'modifier', 'off'];
 
 export const DEFAULT_DISPLAY_PREFS: DisplayPrefs = {
   uiScale: 1.1,
@@ -21,6 +24,7 @@ export const DEFAULT_DISPLAY_PREFS: DisplayPrefs = {
   showChartGrid: true,
   modalScale: 'standard',
   reducedMotion: false,
+  shortcutMode: 'single-key',
 };
 
 const STORAGE_KEY = 'kairos.desk.displayPrefs';
@@ -45,6 +49,11 @@ function sanitizeModalScale(v: unknown): ModalScale {
   return DEFAULT_DISPLAY_PREFS.modalScale;
 }
 
+function sanitizeShortcutMode(v: unknown): ShortcutMode {
+  if (v === 'single-key' || v === 'modifier' || v === 'off') return v;
+  return DEFAULT_DISPLAY_PREFS.shortcutMode;
+}
+
 export function loadDisplayPrefs(): DisplayPrefs {
   if (typeof window === 'undefined') return DEFAULT_DISPLAY_PREFS;
   try {
@@ -63,6 +72,7 @@ export function loadDisplayPrefs(): DisplayPrefs {
         typeof parsed.reducedMotion === 'boolean'
           ? parsed.reducedMotion
           : DEFAULT_DISPLAY_PREFS.reducedMotion,
+      shortcutMode: sanitizeShortcutMode(parsed.shortcutMode),
     };
   } catch {
     return DEFAULT_DISPLAY_PREFS;
@@ -74,6 +84,7 @@ export function applyDisplayPrefs(prefs: DisplayPrefs): void {
   const root = document.documentElement;
   root.dataset.modalScale = prefs.modalScale;
   root.dataset.motion = prefs.reducedMotion ? 'reduced' : 'normal';
+  root.dataset.shortcutMode = prefs.shortcutMode;
   root.style.setProperty('--kairos-ui-scale', String(prefs.uiScale));
   if (typeof window !== 'undefined' && window.kairosDesktop?.setZoomFactor) {
     window.kairosDesktop.setZoomFactor(prefs.uiScale);

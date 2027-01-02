@@ -37,7 +37,15 @@ import type {
   TradeFillItem,
   TrainWorkspaceProps,
 } from '../types/kairos';
+import { loadDisplayPrefs } from '../utils/displayPrefs';
 import { fmtPctPoints, fmtPrice, fmtUsd } from '../utils/format';
+import {
+  allowsCharacterShortcut,
+  isEditableTarget,
+  isInteractiveTarget,
+  isTopLevelModalOpen,
+  resolveShortcutKey,
+} from '../utils/keyboardShortcuts';
 import {
   DEFAULT_LEVERAGE,
   DEFAULT_TOTAL_TRANCHES,
@@ -198,12 +206,6 @@ function fmtCursorClock(epochSec: number): string {
   const d = new Date(epochSec * 1000);
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
 }
 
 function mergeBarsSorted(a: readonly Bar[], b: readonly Bar[]): Bar[] {
@@ -1685,19 +1687,37 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
   // Keyboard shortcuts: Space / Right (+1), L (Long), S (Short), C (Close), R (Random), Escape (close popover)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && blotterOpen) {
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key === 'Escape' && blotterOpen) {
+          e.preventDefault();
+          resumeBlotterAfterPickRef.current = false;
+          setBlotterOpen(false);
+          return;
+        }
+        if (e.key === 'Escape' && traderPanelOpen) {
+          e.preventDefault();
+          setTraderPanelOpen(false);
+          return;
+        }
+      }
+      if (isTopLevelModalOpen() || isEditableTarget(e.target)) return;
+
+      if (
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.shiftKey &&
+        !blotterOpen &&
+        !traderPanelOpen &&
+        e.key === 'ArrowRight'
+      ) {
         e.preventDefault();
-        resumeBlotterAfterPickRef.current = false;
-        setBlotterOpen(false);
+        void stepForward(stepBars);
         return;
       }
-      if (e.key === 'Escape' && traderPanelOpen) {
-        e.preventDefault();
-        setTraderPanelOpen(false);
-        return;
-      }
-      if (e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(e.target)) return;
-      const key = e.key.toLowerCase();
+
+      if (!allowsCharacterShortcut(e, loadDisplayPrefs().shortcutMode)) return;
+      const key = resolveShortcutKey(e);
       if (e.shiftKey && key === 'b') {
         e.preventDefault();
         resumeBlotterAfterPickRef.current = false;
@@ -1706,11 +1726,9 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({ client, bootstrap 
       }
       if (e.shiftKey || blotterOpen || traderPanelOpen) return;
       if (key === ' ') {
+        if (isInteractiveTarget(e.target)) return;
         e.preventDefault();
         void stepForward(1);
-      } else if (key === 'arrowright') {
-        e.preventDefault();
-        void stepForward(stepBars);
       } else if (key === 'p') {
         e.preventDefault();
         if (!loading) {

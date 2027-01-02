@@ -5,6 +5,7 @@ import {
   Eye,
   EyeOff,
   Globe,
+  Keyboard,
   Lock,
   Maximize2,
   Palette,
@@ -21,6 +22,7 @@ import {
   updateDisplayPrefs,
   useDisplayPrefs,
   type ModalScale,
+  type ShortcutMode,
 } from '../utils/displayPrefs';
 import { useI18n, type Locale } from '../i18n';
 import type {
@@ -115,6 +117,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       { value: 'en', label: 'EN' },
     ],
     [],
+  );
+
+  const shortcutModeOptions = useMemo<ReadonlyArray<SegmentedOption<ShortcutMode>>>(
+    () => [
+      { value: 'single-key', label: t('settings.shortcutMode.singleKey') },
+      { value: 'modifier', label: t('settings.shortcutMode.modifier') },
+      { value: 'off', label: t('settings.shortcutMode.off') },
+    ],
+    [t],
   );
 
   useEffect(() => {
@@ -805,7 +816,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             />
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-4 py-4">
+          <div
+            className="flex flex-wrap items-center justify-between gap-4 border-b py-4"
+            style={{ borderColor: 'var(--border-hairline)' }}
+          >
             <div className="flex items-center gap-2">
               {chimeEnabled ? (
                 <Bell className="h-3.5 w-3.5" style={{ color: 'var(--accent-brand)' }} />
@@ -834,6 +848,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 }}
               />
             </button>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 py-4">
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex items-center gap-2">
+                <Keyboard
+                  className="h-3.5 w-3.5 shrink-0"
+                  style={{
+                    color:
+                      displayPrefs.shortcutMode === 'off'
+                        ? 'var(--text-muted)'
+                        : 'var(--accent-brand)',
+                  }}
+                />
+                <span className="text-[13px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                  {t('settings.shortcutModeLabel')}
+                </span>
+              </div>
+              <p className="text-[11.5px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                {t('settings.shortcutModeHint')}
+              </p>
+            </div>
+            <SegmentedControl<ShortcutMode>
+              options={shortcutModeOptions}
+              value={displayPrefs.shortcutMode}
+              onChange={(shortcutMode) => updateDisplayPrefs({ shortcutMode })}
+              ariaLabel={t('settings.shortcutModeLabel')}
+              size="xs"
+            />
           </div>
         </div>
       ) : null}

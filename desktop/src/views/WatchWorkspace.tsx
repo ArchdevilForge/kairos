@@ -53,8 +53,15 @@ import {
 } from '../types/kairos';
 import { useI18n } from '../i18n';
 import { createLatestRequestGuard } from '../utils/asyncGuards';
+import { loadDisplayPrefs } from '../utils/displayPrefs';
 import { normalizeSymbolKey, PHASE_LABEL, sameSymbol } from '../utils/doctrine';
 import { TIMEFRAME_SECONDS, fmtDateTimeSec, fmtIsoUtc8, fmtPctPoints } from '../utils/format';
+import {
+  allowsCharacterShortcut,
+  isEditableTarget,
+  isTopLevelModalOpen,
+  resolveShortcutKey,
+} from '../utils/keyboardShortcuts';
 import {
   BUILTIN_TRAIN_EVENTS,
   KEY_EVENTS_CHANGED_EVENT,
@@ -332,13 +339,6 @@ interface HistoryLoadGuard {
   key: string;
   inFlight: boolean;
   exhausted: boolean;
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 }
 
 function cleanSymbol(sym: string, marketLabel: string): string {
@@ -2716,26 +2716,29 @@ export function WatchWorkspace({
   // Keyboard shortcuts (1-5 TFs, s split, m multi-TF, j/k nav, Esc close drawers)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === 'Escape' && hotkeyRef.current.screenerOpen) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        setScreenerOpen(false);
-        return;
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key === 'Escape' && hotkeyRef.current.screenerOpen) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setScreenerOpen(false);
+          return;
+        }
+        if (e.key === 'Escape' && hotkeyRef.current.drawerOpen) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          setDrawerOpen(false);
+          return;
+        }
       }
-      if (e.key === 'Escape' && hotkeyRef.current.drawerOpen) {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        setDrawerOpen(false);
-        return;
-      }
-      if (isEditableTarget(e.target) || e.shiftKey) return;
+      if (isTopLevelModalOpen() || isEditableTarget(e.target) || e.shiftKey) return;
+      if (!allowsCharacterShortcut(e, loadDisplayPrefs().shortcutMode)) return;
 
       const h = hotkeyRef.current;
+      const key = resolveShortcutKey(e);
 
-      if (e.key >= '1' && e.key <= '5') {
+      if (key >= '1' && key <= '5') {
         if (h.multiTfMode) return;
-        const tf = HOTKEY_TFS[Number(e.key) - 1];
+        const tf = HOTKEY_TFS[Number(key) - 1];
         if (tf) {
           e.preventDefault();
           h.onSelectTf(tf);
@@ -2743,22 +2746,21 @@ export function WatchWorkspace({
         return;
       }
 
-      const lower = e.key.toLowerCase();
-      if (lower === 's') {
+      if (key === 's') {
         e.preventDefault();
         h.onToggleSplit();
         return;
       }
-      if (lower === 'm') {
+      if (key === 'm') {
         e.preventDefault();
         h.onToggleMultiTf();
         return;
       }
-      if ((lower === 'j' || lower === 'k') && h.drawerOpen && h.queueItems.length > 0) {
+      if ((key === 'j' || key === 'k') && h.drawerOpen && h.queueItems.length > 0) {
         e.preventDefault();
         const idx = h.queueItems.findIndex((q) => q.id === h.selectedQueueId);
         const nextIdx =
-          lower === 'j'
+          key === 'j'
             ? idx < 0
               ? 0
               : Math.min(h.queueItems.length - 1, idx + 1)

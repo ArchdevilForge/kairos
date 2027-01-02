@@ -24,6 +24,13 @@ import {
   stepUiScale,
 } from './utils/displayPrefs';
 import {
+  allowsCharacterShortcut,
+  isEditableTarget,
+  resolveShortcutKey,
+  setTopLevelModalOpen,
+  shouldBlockBehindOpenModal,
+} from './utils/keyboardShortcuts';
+import {
   DEFAULT_THEME,
   isLightTheme,
   normalizeThemeId,
@@ -54,13 +61,6 @@ const THEME_STORAGE_KEY = 'kairos.desk.theme';
 const CHIME_STORAGE_KEY = 'kairos.desk.chime';
 const SYMBOL_STORAGE_KEY = 'kairos.desk.symbol';
 const MULTI_TF_MODE_STORAGE_KEY = 'kairos.desk.watch.multiTfMode';
-
-function isEditableElement(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
-}
 
 function sanitizeSymbol(
   raw: string | null | undefined,
@@ -654,6 +654,11 @@ function AppShell() {
   modalStateRef.current = { paletteOpen, settingsOpen, shortcutsOpen };
 
   useEffect(() => {
+    setTopLevelModalOpen(paletteOpen || settingsOpen || shortcutsOpen);
+    return () => setTopLevelModalOpen(false);
+  }, [paletteOpen, settingsOpen, shortcutsOpen]);
+
+  useEffect(() => {
     applyDisplayPrefs(loadDisplayPrefs());
   }, []);
 
@@ -697,8 +702,14 @@ function AppShell() {
         return;
       }
 
-      if (e.key === '?' && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        if (isEditableElement(e.target) || m.paletteOpen || m.settingsOpen) {
+      const shortcutMode = loadDisplayPrefs().shortcutMode;
+      if (
+        !m.paletteOpen &&
+        !m.settingsOpen &&
+        allowsCharacterShortcut(e, shortcutMode) &&
+        resolveShortcutKey(e) === '?'
+      ) {
+        if (isEditableTarget(e.target)) {
           return;
         }
         e.preventDefault();
@@ -707,28 +718,9 @@ function AppShell() {
         return;
       }
 
-      // When any top-level modal is open, block background global workspace hotkeys
-      if (anyModalOpen && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        const key = e.key;
-        if (
-          key === ' ' ||
-          key === 'ArrowLeft' ||
-          key === 'ArrowRight' ||
-          key === 'Delete' ||
-          key === 'Backspace' ||
-          (key >= '1' && key <= '5') ||
-          ['s', 'm', 'j', 'k', 'a', 'n', 'e', 'x', 'r'].includes(key.toLowerCase())
-        ) {
-          const target = e.target;
-          if (!isEditableElement(target)) {
-            // Allow Enter/Tab/Arrows inside modal buttons/lists; block workspace-only hotkeys
-            if (key !== 'ArrowLeft' && key !== 'ArrowRight' && key !== ' ') {
-              e.stopImmediatePropagation();
-            } else if (!(target instanceof HTMLButtonElement)) {
-              e.stopImmediatePropagation();
-            }
-          }
-        }
+      // When any top-level modal is open, block background global workspace hotkeys generally
+      if (anyModalOpen && shouldBlockBehindOpenModal(e)) {
+        e.stopImmediatePropagation();
       }
     };
     window.addEventListener('keydown', onKeyDown, { capture: true });

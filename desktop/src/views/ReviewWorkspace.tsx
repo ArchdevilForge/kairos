@@ -44,6 +44,14 @@ import { ReviewFloatingHud } from '../components/ReviewFloatingHud';
 import { ToolbarDropdown } from '../components/ToolbarDropdown';
 import { TraderImportModal } from '../components/TraderImportModal';
 import { useToast } from '../components/ToastViewport';
+import { loadDisplayPrefs } from '../utils/displayPrefs';
+import {
+  allowsCharacterShortcut,
+  isEditableTarget,
+  isInteractiveTarget,
+  isTopLevelModalOpen,
+  resolveShortcutKey,
+} from '../utils/keyboardShortcuts';
 import {
   buildDensityBuckets,
   buildReviewCampaigns,
@@ -237,13 +245,6 @@ interface LoadTimingBadge {
   key: string;
   ms: number;
   fromCache: boolean;
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  const tag = target.tagName;
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
 }
 
 function cleanSymbol(sym: string): string {
@@ -1933,8 +1934,7 @@ export function ReviewWorkspace({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === 'Escape') {
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key === 'Escape') {
         if (replayKeyRef.current.eventsPanelOpen) {
           e.preventDefault();
           e.stopImmediatePropagation();
@@ -1950,58 +1950,86 @@ export function ReviewWorkspace({
         }
         return;
       }
-      if (isEditableTarget(e.target)) return;
+      if (isTopLevelModalOpen() || isEditableTarget(e.target)) return;
+
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          replayKeyRef.current.stepSubject(1);
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          replayKeyRef.current.stepSubject(-1);
+          return;
+        }
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          replayKeyRef.current.stepCursor(-1);
+          return;
+        }
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          replayKeyRef.current.stepCursor(1);
+          return;
+        }
+      }
+
+      if (!allowsCharacterShortcut(e, loadDisplayPrefs().shortcutMode)) return;
+      const key = resolveShortcutKey(e);
+
+      if (key === '[') {
+        e.preventDefault();
+        setRailOpen((v) => !v);
+        return;
+      }
+      if (e.shiftKey) return;
 
       if (replayKeyRef.current.isDeliverySubject) {
-        if (e.key === '1') {
+        if (key === '1') {
           e.preventDefault();
           replayKeyRef.current.selectAct('before');
           return;
         }
-        if (e.key === '2') {
+        if (key === '2') {
           e.preventDefault();
           replayKeyRef.current.selectAct('during');
           return;
         }
-        if (e.key === '3') {
+        if (key === '3') {
           e.preventDefault();
           replayKeyRef.current.selectAct('reveal');
           return;
         }
       }
 
-      const lower = e.key.toLowerCase();
-      if (lower === 'e') {
+      if (key === 'e') {
         e.preventDefault();
         replayKeyRef.current.jumpEntry();
         return;
       }
-      if (lower === 'x') {
+      if (key === 'x') {
         e.preventDefault();
         replayKeyRef.current.jumpExit();
         return;
       }
-      if (lower === 'r') {
+      if (key === 'r') {
         e.preventDefault();
         replayKeyRef.current.resetRange();
         return;
       }
-      if (e.key === '[') {
-        e.preventDefault();
-        setRailOpen((v) => !v);
-        return;
-      }
-      if (lower === 'j' || e.key === 'ArrowDown') {
+      if (key === 'j') {
         e.preventDefault();
         replayKeyRef.current.stepSubject(1);
         return;
       }
-      if (lower === 'k' || e.key === 'ArrowUp') {
+      if (key === 'k') {
         e.preventDefault();
         replayKeyRef.current.stepSubject(-1);
         return;
       }
-      if (e.code === 'Space') {
+      if (key === ' ') {
+        if (isInteractiveTarget(e.target)) return;
         e.preventDefault();
         if (!replayKeyRef.current.hideFuture) {
           setHideFuture(true);
@@ -2009,22 +2037,12 @@ export function ReviewWorkspace({
         setPlaying((p) => !p);
         return;
       }
-      if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        replayKeyRef.current.stepCursor(-1);
-        return;
-      }
-      if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        replayKeyRef.current.stepCursor(1);
-        return;
-      }
-      if (lower === 'a') {
+      if (key === 'a') {
         e.preventDefault();
         replayKeyRef.current.jumpAnomaly(-1);
         return;
       }
-      if (lower === 'n') {
+      if (key === 'n') {
         e.preventDefault();
         replayKeyRef.current.jumpAnomaly(1);
       }
