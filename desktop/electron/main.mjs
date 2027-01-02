@@ -7,18 +7,23 @@ import {
   dialog,
   ipcMain,
   nativeImage,
+  net,
   powerMonitor,
+  protocol,
   session,
 } from 'electron';
+import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createDaemonSupervisor } from './daemonSupervisor.mjs';
 import {
+  APP_PROTOCOL_SCHEME,
   attachNavigationGuards,
   configureSessionPermissions,
   createTrustedUiTarget,
   isTrustedIpcEvent,
   isTrustedUiUrl,
+  resolveAppAssetPath,
   validateNotifyPayload,
 } from './security.mjs';
 import { attachWindowRecoveryHandlers } from './windowRecovery.mjs';
@@ -44,6 +49,19 @@ if (process.platform === 'linux') {
   app.commandLine.appendSwitch('enable-features', 'WaylandWindowDecorations');
 }
 
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: APP_PROTOCOL_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+]);
+
 let mainWindow = null;
 let tray = null;
 let isQuitting = false;
@@ -54,7 +72,21 @@ let cleanupDone = false;
 let lastPulseState = '';
 let lastPulseDir = '';
 let lastNotificationWsKey = '';
-const daemonSupervisor = createDaemonSupervisor({ repoRoot: REPO_ROOT });
+const daemonSpawnEnv = { ...process.env };
+if (trustedUiTarget.mode === 'dev' && trustedUiTarget.origin) {
+  const existing = (daemonSpawnEnv.KAIROS_DESK_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!existing.includes(trustedUiTarget.origin)) {
+    existing.push(trustedUiTarget.origin);
+  }
+  daemonSpawnEnv.KAIROS_DESK_ALLOWED_ORIGINS = existing.join(',');
+}
+const daemonSupervisor = createDaemonSupervisor({
+  repoRoot: REPO_ROOT,
+  env: daemonSpawnEnv,
+});
 const notifiedIds = new Set();
 const anomalyCooldownByKey = new Map();
 const IN_PLAY_NOTIFY_COOLDOWN_MS = 15 * 60 * 1000;
@@ -230,11 +262,12 @@ function connectDaemonNotifications() {
   }
   if (wsClient || isQuitting) return;
 
-  const sep = deskConfig.wsUrl.includes('?') ? '&' : '?';
-  const url = `${deskConfig.wsUrl}${sep}token=${encodeURIComponent(deskConfig.token)}`;
-
   try {
-    const ws = new WebSocket(url);
+    const ws = new WebSocket(deskConfig.wsUrl, {
+      headers: {
+        Authorization: `Bearer ${deskConfig.token}`,
+      },
+    });
     wsClient = ws;
     lastNotificationWsKey = `${deskConfig.wsUrl}|${deskConfig.token}`;
 
@@ -393,11 +426,7 @@ function showMainWindow() {
 
 function loadMainWindowContent(win) {
   if (!win || win.isDestroyed()) return;
-  if (trustedUiTarget.mode === 'dev' && trustedUiTarget.url) {
-    void win.loadURL(trustedUiTarget.url);
-  } else {
-    void win.loadFile(trustedUiTarget.filePath);
-  }
+  void win.loadURL(trustedUiTarget.url);
 }
 
 async function showRecoveryDialog({ title, message, detail }) {
@@ -561,6 +590,13 @@ if (!singleLock) {
 
   app.whenReady().then(async () => {
     configureSessionPermissions(session.defaultSession);
+    session.defaultSession.protocol.handle(APP_PROTOCOL_SCHEME, (request) => {
+      const filePath = resolveAppAssetPath(request.url, trustedUiTarget.distDir);
+      if (!filePath || !fs.existsSync(filePath)) {
+        return new Response('Not Found', { status: 404 });
+      }
+      return net.fetch(pathToFileURL(filePath).href);
+    });
 
     while (!isQuitting) {
       try {

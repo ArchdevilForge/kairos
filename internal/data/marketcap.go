@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"sort"
 	"strconv"
@@ -147,7 +146,7 @@ func fetchCoinGeckoMarketCapEntries(ctx context.Context, timeout time.Duration) 
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "kairos/1.0")
 
-	cli := &http.Client{Timeout: timeout}
+	cli := newHardenedHTTPClient(timeout)
 	resp, err := cli.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("coingecko markets: %w", err)
@@ -158,7 +157,7 @@ func fetchCoinGeckoMarketCapEntries(ctx context.Context, timeout time.Duration) 
 		return nil, fmt.Errorf("coingecko markets: status %d", resp.StatusCode)
 	}
 
-	body, err := io.ReadAll(resp.Body)
+	body, err := readBounded(resp.Body, maxHTTPResponseBytes)
 	if err != nil {
 		return nil, fmt.Errorf("coingecko markets read: %w", err)
 	}

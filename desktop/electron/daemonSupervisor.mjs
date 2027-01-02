@@ -327,6 +327,7 @@ export function createDaemonSupervisor(options = {}) {
       try {
         proc = spawnFn(binPath, spawnArgs, {
           cwd: repoRoot,
+          env,
           stdio: ['ignore', 'pipe', 'pipe'],
         });
       } catch (err) {

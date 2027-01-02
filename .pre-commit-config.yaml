@@ -1,9 +1,111 @@
+default_install_hook_types: [pre-commit, commit-msg, pre-push]
+default_stages: [pre-commit]
+
 repos:
+  # --- Syntax & workflow checks (pre-commit) ---
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-yaml
+        stages: [pre-commit]
+      - id: check-json
+        stages: [pre-commit]
+
+  - repo: https://github.com/rhysd/actionlint
+    rev: v1.7.12
+    hooks:
+      - id: actionlint
+        files: ^\.github/workflows/
+        stages: [pre-commit]
+
+  # --- Python lint (pre-commit) ---
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.8
+    hooks:
+      - id: ruff-check
+        name: ruff (python)
+        files: ^(tools/research|scripts)/.*\.py$
+        args: [--select, "E4,E7,E9,F"]
+        stages: [pre-commit]
+
+  # --- Managed Go lint v2 (pre-commit, no global install required) ---
+  - repo: https://github.com/golangci/golangci-lint
+    rev: v2.1.6
+    hooks:
+      - id: golangci-lint-full
+        name: golangci-lint v2
+        entry: golangci-lint run ./...
+        language_version: "1.26.12"
+        types: [file]
+        files: (\.(go|mod|sum)$|^\.golangci\.yml$)
+        stages: [pre-commit]
+
+  # --- Local polyglot hooks (pre-commit, commit-msg, pre-push) ---
   - repo: local
     hooks:
-      - id: go-check
-        name: go build vet lint test-race
-        entry: make check
+      # Fast Go checks (pre-commit)
+      - id: go-fmt
+        name: gofmt check
+        entry: make fmt-check
+        language: system
+        pass_filenames: false
+        files: \.go$
+        stages: [pre-commit]
+
+      - id: go-vet
+        name: go vet
+        entry: make vet
         language: system
         pass_filenames: false
         files: \.(go|mod|sum)$
+        stages: [pre-commit]
+
+      - id: go-mod-tidy
+        name: go mod tidy -diff
+        entry: make mod-check
+        language: system
+        pass_filenames: false
+        files: \.(go|mod|sum)$
+        stages: [pre-commit]
+
+      # Desktop checks (pre-commit)
+      - id: desktop-typecheck
+        name: desktop typecheck
+        entry: sh -c 'pnpm --dir desktop run typecheck'
+        language: system
+        pass_filenames: false
+        files: ^desktop/
+        stages: [pre-commit]
+
+      - id: desktop-verify-tokens
+        name: desktop verify:tokens
+        entry: sh -c 'pnpm --dir desktop run verify:tokens'
+        language: system
+        pass_filenames: false
+        files: ^desktop/
+        stages: [pre-commit]
+
+      # Commit message validation (commit-msg)
+      - id: conventional-commit-msg
+        name: conventional commit message
+        entry: python scripts/check_commit_msg.py
+        language: python
+        stages: [commit-msg]
+
+      # Heavy test suites (pre-push)
+      - id: go-test-race
+        name: go test -race
+        entry: make test-race
+        language: system
+        pass_filenames: false
+        files: (\.(go|mod|sum)$|^config/|^schemas/)
+        stages: [pre-push]
+
+      - id: python-test
+        name: python pytest (tools/research)
+        entry: make check-python
+        language: system
+        pass_filenames: false
+        files: ^tools/research/
+        stages: [pre-push]
+
