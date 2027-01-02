@@ -93,10 +93,9 @@ async function fetchJSON(url, opts = {}) {
   return { status: res.status, body };
 }
 
-function testWebSocketSubscribe(wsUrl, token) {
+function testWebSocketSubscribe(wsUrl, ticket) {
   return new Promise((resolve, reject) => {
-    const sep = wsUrl.includes('?') ? '&' : '?';
-    const ws = new WebSocket(`${wsUrl}${sep}token=${encodeURIComponent(token)}`);
+    const ws = new WebSocket(wsUrl, ['kairos-desk.v1', `kairos-ticket.${ticket}`]);
     const timer = setTimeout(() => {
       ws.close();
       reject(new Error('Timed out waiting for WS subscribed response'));
@@ -176,8 +175,11 @@ async function main() {
       'Content-Type': 'application/json',
     };
 
-    // 1. GET /api/v1/health (public)
-    const health = await fetchJSON(`${url}/api/v1/health`);
+    // 1. GET /api/v1/health (requires Bearer auth)
+    const unauthHealth = await fetchJSON(`${url}/api/v1/health`);
+    assert.equal(unauthHealth.status, 401);
+
+    const health = await fetchJSON(`${url}/api/v1/health`, { headers: authHeaders });
     assert.equal(health.status, 200);
     assert.equal(health.body.ok, true);
     assert.equal(typeof health.body.ts, 'number');
@@ -228,8 +230,16 @@ async function main() {
     });
     assert.equal(deleted.status, 204);
 
-    // 4. /api/v1/ws subscribe handshake
-    await testWebSocketSubscribe(wsUrl, token);
+    // 4. POST /api/v1/ws/ticket + /api/v1/ws subscribe handshake
+    const ticketRes = await fetchJSON(`${url}/api/v1/ws/ticket`, {
+      method: 'POST',
+      headers: authHeaders,
+    });
+    assert.equal(ticketRes.status, 200);
+    assert.equal(typeof ticketRes.body.ticket, 'string');
+    assert.ok(ticketRes.body.ticket.length >= 16, 'unexpected ws ticket');
+
+    await testWebSocketSubscribe(wsUrl, ticketRes.body.ticket);
 
     // 5. Clean SIGTERM shutdown
     await waitForCleanShutdown(proc);

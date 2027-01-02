@@ -560,6 +560,13 @@ export interface DeskStatus {
   proxy_url?: string;
 }
 
+export interface HistoryPageMeta {
+  limit: number;
+  returned: number;
+  has_more: boolean;
+  next_cursor?: string;
+}
+
 export interface BootstrapPayload {
   status: DeskStatus;
   tickets: TicketBundle[];
@@ -567,6 +574,8 @@ export interface BootstrapPayload {
   open_positions: PositionSnapshot[];
   notices: Notice[];
   anomalies: AnomalyItem[];
+  trades_page?: HistoryPageMeta | null;
+  fills_page?: HistoryPageMeta | null;
 }
 
 export interface ExitAuditResult {
@@ -613,6 +622,8 @@ export interface ReplayStateResponse {
   notices: Notice[];
   tickets: TicketBundle[];
   fills: TradeFillItem[];
+  fills_page?: HistoryPageMeta | null;
+  trades_page?: HistoryPageMeta | null;
   market_cycle?: CycleMap | null;
   symbol_cycle?: CycleMap | null;
   box?: BoxPattern | null;
@@ -795,6 +806,7 @@ export interface StatsPayload {
     emotions: TagMetricRow[];
   };
   by_symbol?: SymbolStatsRow[];
+  trades_page?: HistoryPageMeta | null;
 }
 
 export type WsEvent =
@@ -1377,8 +1389,6 @@ export interface ScreenerResponse {
 
 export interface KairosDesktopBridge {
   getConfig: () => Promise<{ url: string; wsUrl: string; token: string }>;
-  syncNow: () => Promise<void>;
-  notify: (payload: { id?: string; title: string; body: string; symbol?: string }) => void;
   setZoomFactor?: (factor: number) => void;
   onTriggerSync?: (cb: () => void) => () => void;
   onFocusSymbol?: (cb: (symbol: string) => void) => () => void;

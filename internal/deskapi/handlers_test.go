@@ -57,6 +57,9 @@ func doReq(t *testing.T, h http.Handler, method, target, token string, body any)
 			rdr = bytes.NewReader(b)
 		}
 	}
+	if strings.HasPrefix(target, "/") {
+		target = "http://127.0.0.1" + target
+	}
 	req := httptest.NewRequest(method, target, rdr)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -74,17 +77,24 @@ func TestHandleHealthAndAuthMiddleware(t *testing.T) {
 	defer srv.Close()
 	h := srv.Handler()
 
-	// CORS preflight OPTIONS returns 204 without auth.
-	opt := doReq(t, h, http.MethodOptions, "/api/v1/bootstrap", "", nil)
+	// CORS preflight OPTIONS with allowed Origin returns 204 without auth.
+	optReq := httptest.NewRequest(http.MethodOptions, "http://127.0.0.1/api/v1/bootstrap", nil)
+	optReq.Header.Set("Origin", DefaultAppOrigin)
+	opt := httptest.NewRecorder()
+	h.ServeHTTP(opt, optReq)
 	if opt.Code != http.StatusNoContent {
 		t.Fatalf("OPTIONS expected 204, got %d", opt.Code)
 	}
-	if opt.Header().Get("Access-Control-Allow-Origin") != "*" {
-		t.Fatalf("missing CORS header: %v", opt.Header())
+	if opt.Header().Get("Access-Control-Allow-Origin") != DefaultAppOrigin {
+		t.Fatalf("unexpected CORS header: %v", opt.Header())
 	}
 
-	// GET /api/v1/health does not require auth.
-	rec := doReq(t, h, http.MethodGet, "/api/v1/health", "", nil)
+	// GET /api/v1/health requires Bearer auth and returns ok+ts when authorized.
+	unauthHealth := doReq(t, h, http.MethodGet, "/api/v1/health", "", nil)
+	if unauthHealth.Code != http.StatusUnauthorized {
+		t.Fatalf("GET /api/v1/health without token expected 401, got %d", unauthHealth.Code)
+	}
+	rec := doReq(t, h, http.MethodGet, "/api/v1/health", "secret-token", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /api/v1/health expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -99,7 +109,7 @@ func TestHandleHealthAndAuthMiddleware(t *testing.T) {
 		t.Fatalf("unexpected health payload: %+v", health)
 	}
 
-	// Protected route rejects missing or wrong token.
+	// Protected route rejects missing, wrong, or query-string tokens.
 	unauth := doReq(t, h, http.MethodGet, "/api/v1/drawings?symbol=BTCUSDT", "", nil)
 	if unauth.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 without token, got %d", unauth.Code)
@@ -108,11 +118,9 @@ func TestHandleHealthAndAuthMiddleware(t *testing.T) {
 	if wrong.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 with wrong token, got %d", wrong.Code)
 	}
-
-	// Query token auth also succeeds.
 	qAuth := doReq(t, h, http.MethodGet, "/api/v1/drawings?symbol=BTCUSDT&token=secret-token", "", nil)
-	if qAuth.Code != http.StatusOK {
-		t.Fatalf("expected 200 with query token, got %d", qAuth.Code)
+	if qAuth.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 with query token, got %d", qAuth.Code)
 	}
 }
 

@@ -302,7 +302,7 @@ func TestExportAndVerifyContractFixtures(t *testing.T) {
 	httpFixtures := make(map[string]any)
 
 	// 1. GET /api/v1/health
-	healthRec := doReq(t, h, http.MethodGet, "/api/v1/health", "", nil)
+	healthRec := doReq(t, h, http.MethodGet, "/api/v1/health", "contract-tok", nil)
 	if healthRec.Code != http.StatusOK {
 		t.Fatalf("health status=%d", healthRec.Code)
 	}
@@ -493,8 +493,10 @@ func TestExportAndVerifyContractFixtures(t *testing.T) {
 	defer ts.Close()
 	wsCtx, wsCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer wsCancel()
-	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/ws?token=contract-tok"
-	conn, _, err := websocket.Dial(wsCtx, wsURL, nil)
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http") + "/api/v1/ws"
+	conn, _, err := websocket.Dial(wsCtx, wsURL, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": []string{"Bearer contract-tok"}},
+	})
 	if err != nil {
 		t.Fatalf("ws dial: %v", err)
 	}

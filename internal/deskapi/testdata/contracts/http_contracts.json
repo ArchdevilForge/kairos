@@ -14,6 +14,11 @@
   },
   "GET /api/v1/bootstrap": {
     "anomalies": [],
+    "fills_page": {
+      "has_more": false,
+      "limit": 500,
+      "returned": 1
+    },
     "notices": [],
     "open_positions": [
       {
@@ -151,6 +156,11 @@
       "window_start_hour": 18
     },
     "tickets": [],
+    "trades_page": {
+      "has_more": false,
+      "limit": 200,
+      "returned": 1
+    },
     "unplanned_trades": [
       {
         "direction": "long",
@@ -443,9 +453,19 @@
         "trade_id": "trd-contract-1"
       }
     ],
+    "fills_page": {
+      "has_more": false,
+      "limit": 500,
+      "returned": 1
+    },
     "notices": [],
     "symbol": "BTC/USDT:USDT",
-    "tickets": []
+    "tickets": [],
+    "trades_page": {
+      "has_more": false,
+      "limit": 200,
+      "returned": 1
+    }
   },
   "GET /api/v1/screener": {
     "btc_change_24h_pct": 2,
@@ -967,6 +987,11 @@
       "error_tags": [],
       "grades": [],
       "setup_tags": []
+    },
+    "trades_page": {
+      "has_more": false,
+      "limit": 500,
+      "returned": 1
     },
     "wallet_reconciliation": {
       "account_type": "UNIFIED",
