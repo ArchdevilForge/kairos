@@ -90,7 +90,7 @@ import {
   type TraderProfile,
   type TraderSource,
 } from '../types/kairos';
-import { useI18n } from '../i18n';
+import { useI18n, useI18nSlice } from '../i18n';
 import { sameSymbol } from '../utils/doctrine';
 import {
   TIMEFRAME_SECONDS,
@@ -467,6 +467,7 @@ export function ReviewWorkspace({
   syncingAccount = false,
 }: ReviewWorkspaceProps) {
   const { t, locale } = useI18n();
+  useI18nSlice('review');
   const { pushToast } = useToast();
   const traderOverlay = useTraderOverlay(client);
 

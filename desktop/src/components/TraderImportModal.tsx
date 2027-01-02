@@ -8,7 +8,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { ModalShell } from './ModalShell';
-import { useI18n } from '../i18n';
+import { useI18n, useI18nSlice } from '../i18n';
 import type { DeskClient } from '../services/deskClient';
 import type { ImportTraderResponse } from '../types/kairos';
 import { fmtDateTimeSec, fmtPrice, fmtUsd } from '../utils/format';
@@ -80,6 +80,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
   onImported,
 }) => {
   const { t } = useI18n();
+  useI18nSlice('review');
   const [dragging, setDragging] = useState(false);
   const [filename, setFilename] = useState('');
   const [parsed, setParsed] = useState<ParsedTraderImport | null>(null);

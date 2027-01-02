@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Activity,
@@ -24,15 +24,12 @@ import KairosChart, {
   type ChartTraderDelivery,
 } from '../chart/KairosChart';
 import { syncChartGroup, type SyncChartHandle } from '../chart/syncCharts';
-import { KeyEventsPopover } from '../components/KeyEventsPopover';
 import { ModalShell } from '../components/ModalShell';
 import { PaginationBar } from '../components/PaginationBar';
 import { SegmentedControl, type SegmentedOption } from '../components/SegmentedControl';
+import { WorkspaceFallback } from '../components/Skeleton';
 import { ToolbarDropdown } from '../components/ToolbarDropdown';
 import { useToast } from '../components/ToastViewport';
-import { TraderOverlayPanel } from '../components/TraderOverlayPanel';
-import { WatchMultiSymbolGrid } from '../components/WatchMultiSymbolGrid';
-import { WatchScreenerPanel } from '../components/WatchScreenerPanel';
 import { WatchSymbolTabs, type SymbolLeaderBadge, type SymbolTabMeta } from '../components/WatchSymbolTabs';
 import {
   TIMEFRAMES,
@@ -51,7 +48,7 @@ import {
   type WatchWorkspaceProps,
   type WatchlistItem,
 } from '../types/kairos';
-import { useI18n } from '../i18n';
+import { loadI18nSlice, useI18n } from '../i18n';
 import { createLatestRequestGuard } from '../utils/asyncGuards';
 import { normalizeSymbolKey, PHASE_LABEL, sameSymbol } from '../utils/doctrine';
 import { TIMEFRAME_SECONDS, fmtDateTimeSec, fmtIsoUtc8, fmtPctPoints } from '../utils/format';
@@ -63,6 +60,27 @@ import {
   type TrainKeyEvent,
 } from '../utils/trainEvents';
 import { useTraderOverlay } from '../utils/traderOverlayStore';
+
+const KeyEventsPopover = lazy(() =>
+  Promise.all([import('../components/KeyEventsPopover'), loadI18nSlice('train')]).then(([m]) => ({
+    default: m.KeyEventsPopover,
+  })),
+);
+const TraderOverlayPanel = lazy(() =>
+  Promise.all([import('../components/TraderOverlayPanel'), loadI18nSlice('review')]).then(([m]) => ({
+    default: m.TraderOverlayPanel,
+  })),
+);
+const WatchMultiSymbolGrid = lazy(() =>
+  import('../components/WatchMultiSymbolGrid').then((m) => ({
+    default: m.WatchMultiSymbolGrid,
+  })),
+);
+const WatchScreenerPanel = lazy(() =>
+  import('../components/WatchScreenerPanel').then((m) => ({
+    default: m.WatchScreenerPanel,
+  })),
+);
 
 type WatchTranslate = ReturnType<typeof useI18n>['t'];
 
@@ -78,6 +96,7 @@ const FULL_BARS_THRESHOLD = 500;
 const PREFETCH_TFS: readonly Timeframe[] = ['15m', '5m', '1h', '4h', '1m', '1d'];
 const PREFETCH_FRESH_MS = 180_000;
 const PREFETCH_DELAY_MS = 300;
+const PREFETCH_CONCURRENCY = 2;
 const DEFAULT_MULTI_TFS: readonly [Timeframe, Timeframe, Timeframe, Timeframe] = [
   '4h',
   '1h',
@@ -2393,8 +2412,10 @@ export function WatchWorkspace({
     makeMultiSetter,
   ]);
 
-  // Idle sequential prefetch of peer timeframes for the active symbol
+  // Idle bounded-concurrency prefetch of peer timeframes for the active symbol after primary paint
+  const primaryPainted = multiTfMode || (!primarySlice.loading && primarySlice.bars.length > 0);
   useEffect(() => {
+    if (multiSymbolMode || !primaryPainted) return;
     const excluded = new Set<Timeframe>(multiTfMode ? uniqueMultiTfs : [activeTf]);
     const queue = PREFETCH_TFS.filter((tf) => !excluded.has(tf));
     if (queue.length === 0) return;
@@ -2402,9 +2423,13 @@ export function WatchWorkspace({
     let cancelled = false;
     const ac = new AbortController();
     const timer = window.setTimeout(() => {
-      void (async () => {
-        for (const tf of queue) {
-          if (cancelled || ac.signal.aborted) break;
+      let nextIndex = 0;
+      const workerCount = Math.min(PREFETCH_CONCURRENCY, queue.length);
+      const runWorker = async () => {
+        while (!cancelled && !ac.signal.aborted) {
+          const idx = nextIndex++;
+          if (idx >= queue.length) break;
+          const tf = queue[idx];
           const cached = getCachedSlice(activeSymbol, tf);
           if (
             cached &&
@@ -2421,7 +2446,7 @@ export function WatchWorkspace({
               includeCycle: false,
               signal: ac.signal,
             });
-            if (cancelled) break;
+            if (cancelled || ac.signal.aborted) break;
             const loaded = res.bars ?? [];
             if (loaded.length === 0) continue;
             const tfSec = TIMEFRAME_SECONDS[tf] ?? 300;
@@ -2442,7 +2467,8 @@ export function WatchWorkspace({
             if (cancelled || ac.signal.aborted) break;
           }
         }
-      })();
+      };
+      void Promise.all(Array.from({ length: workerCount }, () => runWorker()));
     }, PREFETCH_DELAY_MS);
 
     return () => {
@@ -2450,7 +2476,17 @@ export function WatchWorkspace({
       window.clearTimeout(timer);
       ac.abort();
     };
-  }, [client, activeSymbol, activeTf, multiTfMode, uniqueMultiTfsKey, getCachedSlice, setCachedSlice]);
+  }, [
+    client,
+    activeSymbol,
+    activeTf,
+    multiTfMode,
+    multiSymbolMode,
+    primaryPainted,
+    uniqueMultiTfsKey,
+    getCachedSlice,
+    setCachedSlice,
+  ]);
 
   // Clear WS kline subscriptions when WatchWorkspace unmounts (switching to Review/Stats/Train).
   useEffect(() => {
@@ -3759,37 +3795,45 @@ export function WatchWorkspace({
         ) : null}
 
         <div className="relative z-40 shrink-0">
-          <TraderOverlayPanel
-            open={traderPanelOpen}
-            onClose={() => setTraderPanelOpen(false)}
-            client={client}
-            activeSymbol={activeSymbol}
-            mode="watch"
-            enabled={traderOverlay.enabled}
-            onToggleEnabled={traderOverlay.toggleEnabled}
-            selected={traderOverlay.selected}
-            recordsByTrader={traderOverlay.recordsByTrader}
-            loadingRecords={traderOverlay.loadingRecords}
-            onToggleTrader={traderOverlay.toggleTrader}
-            onSelectTraders={traderOverlay.selectTraders}
-            onClearTraders={traderOverlay.clearTraders}
-            onAddCustomTrader={traderOverlay.addCustomTrader}
-            onRefreshRecords={traderOverlay.refreshSelectedRecords}
-            onSwitchSymbol={onSelectSymbol}
-            align="right"
-          />
-          <KeyEventsPopover
-            open={eventsPanelOpen}
-            onClose={() => setEventsPanelOpen(false)}
-            events={allKeyEvents}
-            activeSymbol={activeSymbol}
-            showOnChart={showEventContext}
-            onToggleShowOnChart={setShowEventContext}
-            onAddEvent={handleAddWatchEvent}
-            onDeleteEvent={handleDeleteWatchEvent}
-            onJumpEvent={(ev) => void handleJumpWatchEvent(ev)}
-            align="right"
-          />
+          {traderPanelOpen ? (
+            <Suspense fallback={null}>
+              <TraderOverlayPanel
+                open={traderPanelOpen}
+                onClose={() => setTraderPanelOpen(false)}
+                client={client}
+                activeSymbol={activeSymbol}
+                mode="watch"
+                enabled={traderOverlay.enabled}
+                onToggleEnabled={traderOverlay.toggleEnabled}
+                selected={traderOverlay.selected}
+                recordsByTrader={traderOverlay.recordsByTrader}
+                loadingRecords={traderOverlay.loadingRecords}
+                onToggleTrader={traderOverlay.toggleTrader}
+                onSelectTraders={traderOverlay.selectTraders}
+                onClearTraders={traderOverlay.clearTraders}
+                onAddCustomTrader={traderOverlay.addCustomTrader}
+                onRefreshRecords={traderOverlay.refreshSelectedRecords}
+                onSwitchSymbol={onSelectSymbol}
+                align="right"
+              />
+            </Suspense>
+          ) : null}
+          {eventsPanelOpen ? (
+            <Suspense fallback={null}>
+              <KeyEventsPopover
+                open={eventsPanelOpen}
+                onClose={() => setEventsPanelOpen(false)}
+                events={allKeyEvents}
+                activeSymbol={activeSymbol}
+                showOnChart={showEventContext}
+                onToggleShowOnChart={setShowEventContext}
+                onAddEvent={handleAddWatchEvent}
+                onDeleteEvent={handleDeleteWatchEvent}
+                onJumpEvent={(ev) => void handleJumpWatchEvent(ev)}
+                align="right"
+              />
+            </Suspense>
+          ) : null}
         </div>
         {multiSymbolMode ? (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -3808,35 +3852,37 @@ export function WatchWorkspace({
               </span>
               <div className="flex shrink-0 items-center gap-1.5">{chartControls}</div>
             </div>
-            <WatchMultiSymbolGrid
-              client={client}
-              symbols={multiSymbols}
-              tfs={multiSymbolTfs}
-              availableSymbols={cryptoSymbols}
-              symbolCatalog={bootstrap.status.symbol_catalog}
-              leaderBadges={leaderBadges}
-              onChangeSlotSymbol={(slotIdx, nextSym) => {
-                setMultiSymbols((prev) => {
-                  const copy: [string, string, string, string] = [...prev];
-                  copy[slotIdx] = nextSym;
-                  return copy;
-                });
-              }}
-              onChangeSlotTf={(slotIdx, nextTf) => {
-                setMultiSymbolTfs((prev) => {
-                  const copy: [Timeframe, Timeframe, Timeframe, Timeframe] = [...prev];
-                  copy[slotIdx] = nextTf;
-                  return copy;
-                });
-              }}
-              onMaximizeSlot={(sym, tf) => {
-                setMultiSymbolMode(false);
-                if (multiTfMode) onToggleMultiTf();
-                if (splitMode) onToggleSplit();
-                onSelectSymbol(sym);
-                onSelectTf(tf);
-              }}
-            />
+            <Suspense fallback={<WorkspaceFallback label={t('chart.loading')} />}>
+              <WatchMultiSymbolGrid
+                client={client}
+                symbols={multiSymbols}
+                tfs={multiSymbolTfs}
+                availableSymbols={cryptoSymbols}
+                symbolCatalog={bootstrap.status.symbol_catalog}
+                leaderBadges={leaderBadges}
+                onChangeSlotSymbol={(slotIdx, nextSym) => {
+                  setMultiSymbols((prev) => {
+                    const copy: [string, string, string, string] = [...prev];
+                    copy[slotIdx] = nextSym;
+                    return copy;
+                  });
+                }}
+                onChangeSlotTf={(slotIdx, nextTf) => {
+                  setMultiSymbolTfs((prev) => {
+                    const copy: [Timeframe, Timeframe, Timeframe, Timeframe] = [...prev];
+                    copy[slotIdx] = nextTf;
+                    return copy;
+                  });
+                }}
+                onMaximizeSlot={(sym, tf) => {
+                  setMultiSymbolMode(false);
+                  if (multiTfMode) onToggleMultiTf();
+                  if (splitMode) onToggleSplit();
+                  onSelectSymbol(sym);
+                  onSelectTf(tf);
+                }}
+              />
+            </Suspense>
           </div>
         ) : multiTfMode ? (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -4101,20 +4147,24 @@ export function WatchWorkspace({
         )}
       </section>
 
-      <WatchScreenerPanel
-        open={screenerOpen}
-        onClose={() => setScreenerOpen(false)}
-        client={client}
-        exchange={marketExchange}
-        activeSymbol={activeSymbol}
-        watchlist={watchlistItems}
-        pendingSymbols={watchlistPending}
-        onToggleWatchlist={(sym) => void handleToggleWatchlist(sym)}
-        onSelectSymbol={onSelectSymbol}
-        onScreenerItemsLoaded={setScreenerItems}
-        drawerRef={screenerDrawerRef}
-        closeBtnRef={screenerCloseBtnRef}
-      />
+      {screenerOpen ? (
+        <Suspense fallback={null}>
+          <WatchScreenerPanel
+            open={screenerOpen}
+            onClose={() => setScreenerOpen(false)}
+            client={client}
+            exchange={marketExchange}
+            activeSymbol={activeSymbol}
+            watchlist={watchlistItems}
+            pendingSymbols={watchlistPending}
+            onToggleWatchlist={(sym) => void handleToggleWatchlist(sym)}
+            onSelectSymbol={onSelectSymbol}
+            onScreenerItemsLoaded={setScreenerItems}
+            drawerRef={screenerDrawerRef}
+            closeBtnRef={screenerCloseBtnRef}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

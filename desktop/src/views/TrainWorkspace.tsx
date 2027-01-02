@@ -31,7 +31,7 @@ import { CandlestickLoader } from '../components/Skeleton';
 import { ToolbarDropdown } from '../components/ToolbarDropdown';
 import { TraderOverlayPanel } from '../components/TraderOverlayPanel';
 import { TrainQuickOrderDock } from '../components/TrainQuickOrderDock';
-import { useI18n } from '../i18n';
+import { useI18n, useI18nSlice } from '../i18n';
 import type {
   Bar,
   ChartDrawingItem,
@@ -623,6 +623,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
   onDrillDownReview,
 }) => {
   const { t, locale } = useI18n();
+  useI18nSlice('train');
 
   const catalogBySymbol = useMemo(() => {
     const map = new Map<string, string>();
