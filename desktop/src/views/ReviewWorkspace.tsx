@@ -44,6 +44,7 @@ import { ReviewFloatingHud } from '../components/ReviewFloatingHud';
 import { ToolbarDropdown } from '../components/ToolbarDropdown';
 import { TraderImportModal } from '../components/TraderImportModal';
 import { useToast } from '../components/ToastViewport';
+import { useChartDrawings } from '../hooks/useChartDrawings';
 import { isShortPosition } from '../utils/positionDirection';
 import {
   buildDensityBuckets,
@@ -77,8 +78,6 @@ import {
   type Bar,
   type BootstrapPayload,
   type ChartDrawingItem,
-  type ChartDrawingPoint,
-  type DrawingKind,
   type ImportTraderResponse,
   type MetricsPoint,
   type PositionSnapshot,
@@ -521,7 +520,13 @@ export function ReviewWorkspace({
     bars: [],
   });
   const [fullMetrics, setFullMetrics] = useState<MetricsPoint[]>([]);
-  const [fullDrawings, setFullDrawings] = useState<ChartDrawingItem[]>([]);
+  const {
+    drawings: fullDrawings,
+    handleUserDrawing,
+    handleDeleteDrawing,
+    handleUpdateDrawing,
+    handleEraseDrawings,
+  } = useChartDrawings({ client, symbol });
   const [barsLoading, setBarsLoading] = useState(false);
   const [loadingMoreBars, setLoadingMoreBars] = useState(false);
   const [barsErrorState, setBarsErrorState] = useState<{ raw: string | null } | null>(null);
@@ -1536,24 +1541,6 @@ export function ReviewWorkspace({
       window.clearTimeout(timer);
     };
   }, [client, sourceMode, filteredDeliveries, deliveries, activeDelivery, activeTrader]);
-
-  // Load drawings only when symbol changes (never on timeframe switch)
-  useEffect(() => {
-    let cancelled = false;
-    const ac = new AbortController();
-    client
-      .getDrawings(symbol, ac.signal)
-      .then((drawList) => {
-        if (!cancelled) setFullDrawings(drawList);
-      })
-      .catch(() => {
-        if (!cancelled) setFullDrawings([]);
-      });
-    return () => {
-      cancelled = true;
-      ac.abort();
-    };
-  }, [client, symbol]);
 
   const handleLoadMoreHistory = useCallback(
     (oldestTimeSec: number) => {
@@ -2635,71 +2622,6 @@ export function ReviewWorkspace({
     selectedBounds.exitSec,
     tfStepSec,
   ]);
-
-  const handleUserDrawing = useCallback(
-    async (kind: DrawingKind, points: ChartDrawingPoint[]) => {
-      const nowSec = Math.floor(Date.now() / 1000);
-      const tempId = -Date.now() - Math.floor(Math.random() * 1000);
-      const optimistic: ChartDrawingItem = {
-        id: tempId,
-        symbol,
-        kind,
-        points,
-        created_at: nowSec,
-        updated_at: nowSec,
-      };
-      setFullDrawings((prev) => [...prev, optimistic]);
-      try {
-        const created = await client.createDrawing({ symbol, kind, points });
-        const replaceTemp = (list: ChartDrawingItem[]) =>
-          list.map((d) => (d.id === tempId ? { ...created, points: d.points } : d));
-        setFullDrawings(replaceTemp);
-      } catch {
-        // Ignore transient failure.
-      }
-    },
-    [client, symbol],
-  );
-
-  const handleDeleteDrawing = useCallback(
-    async (id: number) => {
-      setFullDrawings((prev) => prev.filter((d) => d.id !== id));
-      if (id <= 0) return;
-      try {
-        await client.deleteDrawing(id);
-      } catch {
-        // Ignore.
-      }
-    },
-    [client],
-  );
-
-  const handleUpdateDrawing = useCallback(
-    async (id: number, points: ChartDrawingPoint[]) => {
-      const patch = (list: ChartDrawingItem[]) =>
-        list.map((d) => (d.id === id ? { ...d, points } : d));
-      setFullDrawings(patch);
-      if (id <= 0) return;
-      try {
-        const updated = await client.updateDrawing(id, { points });
-        const apply = (list: ChartDrawingItem[]) =>
-          list.map((d) => (d.id === id ? updated : d));
-        setFullDrawings(apply);
-      } catch {
-        // Ignore transient failure.
-      }
-    },
-    [client],
-  );
-
-  const handleEraseDrawings = useCallback(async () => {
-    setFullDrawings([]);
-    try {
-      await client.deleteDrawingsForSymbol(symbol);
-    } catch {
-      // Ignore.
-    }
-  }, [client, symbol]);
 
   const activeTicket =
     selectedSubject?.kind === 'ticket' ? selectedSubject.bundle : null;
