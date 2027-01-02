@@ -17,6 +17,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import {
   attachNavigationGuards,
+  configureSessionCsp,
   configureSessionPermissions,
   createTrustedUiTarget,
   isTrustedIpcEvent,
@@ -334,14 +335,14 @@ function connectDaemonNotifications() {
   }
   if (wsClient || isQuitting) return;
 
-  const sep = deskConfig.wsUrl.includes('?') ? '&' : '?';
-  const url = `${deskConfig.wsUrl}${sep}token=${encodeURIComponent(deskConfig.token)}`;
+  const url = deskConfig.wsUrl;
 
   try {
     const ws = new WebSocket(url);
     wsClient = ws;
 
     ws.onopen = () => {
+      ws.send(JSON.stringify({ type: 'auth', token: deskConfig.token }));
       ws.send(JSON.stringify({ type: 'subscribe', symbol: '', tfs: [] }));
     };
 
@@ -658,6 +659,7 @@ if (!singleLock) {
 
   app.whenReady().then(async () => {
     configureSessionPermissions(session.defaultSession);
+    configureSessionCsp(session.defaultSession, trustedUiTarget);
 
     try {
       deskConfig = await startDaemon();

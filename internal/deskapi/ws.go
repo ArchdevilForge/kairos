@@ -503,6 +503,15 @@ func (h *wsHub) releaseKlineLocked(key klineSubKey) {
 // WebSocket handler & 16ms coalescing client
 // -----------------------------------------------------------------------------
 
+const defaultWSAuthTimeout = 5 * time.Second
+
+func (s *Server) effectiveWSAuthTimeout() time.Duration {
+	if s.wsAuthTimeout > 0 {
+		return s.wsAuthTimeout
+	}
+	return defaultWSAuthTimeout
+}
+
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		InsecureSkipVerify: true,
@@ -511,6 +520,31 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
+
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
+	authenticatedViaFrame := false
+	if !s.isBearerAuthorized(r) {
+		authCtx, authCancel := context.WithTimeout(ctx, s.effectiveWSAuthTimeout())
+		_, authMsg, err := conn.Read(authCtx)
+		authCancel()
+		if err != nil {
+			_ = conn.Close(websocket.StatusPolicyViolation, "unauthorized")
+			return
+		}
+		var authReq struct {
+			Type  string `json:"type"`
+			Token string `json:"token"`
+		}
+		if err := json.Unmarshal(authMsg, &authReq); err != nil ||
+			authReq.Type != "auth" ||
+			!s.isTokenValid(strings.TrimSpace(authReq.Token)) {
+			_ = conn.Close(websocket.StatusPolicyViolation, "unauthorized")
+			return
+		}
+		authenticatedViaFrame = true
+	}
 
 	client := &wsClient{
 		hub:     s.wsHub,
@@ -522,10 +556,13 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	s.wsHub.addClient(client)
 	defer s.wsHub.removeClient(client)
 
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-
 	go client.flushLoop(ctx)
+
+	if authenticatedViaFrame {
+		client.enqueueDiscrete(map[string]any{
+			"type": "authenticated",
+		})
+	}
 
 	for {
 		_, msg, err := conn.Read(ctx)
@@ -535,6 +572,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		}
 		var req struct {
 			Type   string      `json:"type"`
+			Token  string      `json:"token"`
 			Symbol string      `json:"symbol"`
 			TFs    []string    `json:"tfs"`
 			Subs   []wsSubSpec `json:"subs"`
@@ -543,6 +581,17 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			client.enqueueDiscrete(map[string]any{
 				"type":    "error",
 				"message": "invalid JSON subscribe payload",
+			})
+			continue
+		}
+		if req.Type == "auth" {
+			if !s.isTokenValid(strings.TrimSpace(req.Token)) {
+				close(client.done)
+				_ = conn.Close(websocket.StatusPolicyViolation, "unauthorized")
+				return
+			}
+			client.enqueueDiscrete(map[string]any{
+				"type": "authenticated",
 			})
 			continue
 		}

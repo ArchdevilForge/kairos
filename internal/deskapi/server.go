@@ -50,7 +50,8 @@ type Server struct {
 	restFallback    exchange.Exchange
 	token           string
 
-	wsHub *wsHub
+	wsHub         *wsHub
+	wsAuthTimeout time.Duration
 
 	bgCtx    context.Context
 	bgCancel context.CancelFunc
@@ -783,7 +784,7 @@ func (s *Server) Handler() http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		if r.URL.Path != "/api/v1/health" && strings.HasPrefix(r.URL.Path, "/api/v1/") {
+		if r.URL.Path != "/api/v1/health" && r.URL.Path != "/api/v1/ws" && strings.HasPrefix(r.URL.Path, "/api/v1/") {
 			if !s.isAuthorized(r) {
 				writeError(w, http.StatusUnauthorized, "unauthorized", "UNAUTHORIZED")
 				return
@@ -793,23 +794,35 @@ func (s *Server) Handler() http.Handler {
 	})
 }
 
-func (s *Server) isAuthorized(r *http.Request) bool {
+func (s *Server) isTokenValid(got string) bool {
 	if s.token == "" {
 		return true
-	}
-	got := ""
-	if auth := strings.TrimSpace(r.Header.Get("Authorization")); auth != "" {
-		if len(auth) > 7 && strings.EqualFold(auth[:7], "Bearer ") {
-			got = strings.TrimSpace(auth[7:])
-		}
-	}
-	if got == "" {
-		got = r.URL.Query().Get("token")
 	}
 	if len(got) != len(s.token) {
 		return false
 	}
 	return subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1
+}
+
+func (s *Server) isBearerAuthorized(r *http.Request) bool {
+	if s.token == "" {
+		return true
+	}
+	auth := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(auth) <= 7 || !strings.EqualFold(auth[:7], "Bearer ") {
+		return false
+	}
+	return s.isTokenValid(strings.TrimSpace(auth[7:]))
+}
+
+func (s *Server) isAuthorized(r *http.Request) bool {
+	if s.token == "" {
+		return true
+	}
+	if s.isBearerAuthorized(r) {
+		return true
+	}
+	return s.isTokenValid(r.URL.Query().Get("token"))
 }
 
 // -----------------------------------------------------------------------------

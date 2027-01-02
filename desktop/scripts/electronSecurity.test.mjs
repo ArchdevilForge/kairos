@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   NOTIFY_LIMITS,
   attachNavigationGuards,
+  buildContentSecurityPolicy,
+  configureSessionCsp,
   configureSessionPermissions,
   createTrustedUiTarget,
   isTrustedIpcEvent,
@@ -269,4 +272,104 @@ test('configureSessionPermissions registers default-deny request and check handl
   });
   assert.equal(granted, false);
   assert.equal(checkHandler({}, 'notifications', 'https://example.com', {}), false);
+});
+
+test('buildContentSecurityPolicy enforces strict directives with frame-ancestors none by default', () => {
+  const strictCsp = buildContentSecurityPolicy();
+  assert.ok(strictCsp.includes("script-src 'self';"));
+  assert.equal(strictCsp.includes("script-src 'self' 'unsafe-inline'"), false);
+  assert.ok(strictCsp.includes("object-src 'none';"));
+  assert.ok(strictCsp.includes("base-uri 'self';"));
+  assert.ok(strictCsp.includes("frame-ancestors 'none';"));
+
+  const devCsp = buildContentSecurityPolicy({ allowInlineScript: true });
+  assert.ok(devCsp.includes("script-src 'self' 'unsafe-inline';"));
+  assert.ok(devCsp.includes("object-src 'none';"));
+  assert.ok(devCsp.includes("base-uri 'self';"));
+  assert.ok(devCsp.includes("frame-ancestors 'none';"));
+});
+
+test('configureSessionCsp attaches strict CSP for packaged file builds and relaxes script-src only for dev origin', () => {
+  let headersHandler = null;
+  const fakeSession = {
+    webRequest: {
+      onHeadersReceived(fn) {
+        headersHandler = fn;
+      },
+    },
+  };
+
+  const fileTarget = createTrustedUiTarget({
+    distIndexPath: path.resolve('/tmp/kairos/desktop/dist/index.html'),
+    devUrl: undefined,
+    isPackaged: true,
+  });
+  configureSessionCsp(fakeSession, fileTarget);
+  assert.equal(typeof headersHandler, 'function');
+
+  let out = null;
+  headersHandler(
+    {
+      url: 'file:///tmp/kairos/desktop/dist/index.html',
+      responseHeaders: { 'content-security-policy': ["default-src *"], 'X-Test': ['1'] },
+    },
+    (res) => {
+      out = res.responseHeaders;
+    },
+  );
+  assert.equal(out['content-security-policy'], undefined);
+  assert.deepEqual(out['X-Test'], ['1']);
+  assert.ok(out['Content-Security-Policy'][0].includes("script-src 'self';"));
+  assert.ok(out['Content-Security-Policy'][0].includes("frame-ancestors 'none';"));
+
+  const devTarget = createTrustedUiTarget({
+    distIndexPath: path.resolve('/tmp/kairos/desktop/dist/index.html'),
+    devUrl: 'http://127.0.0.1:5173',
+    isPackaged: false,
+  });
+  configureSessionCsp(fakeSession, devTarget);
+
+  let devOut = null;
+  headersHandler(
+    { url: 'http://127.0.0.1:5173/index.html', responseHeaders: {} },
+    (res) => {
+      devOut = res.responseHeaders;
+    },
+  );
+  assert.ok(devOut['Content-Security-Policy'][0].includes("script-src 'self' 'unsafe-inline';"));
+  assert.ok(devOut['Content-Security-Policy'][0].includes("frame-ancestors 'none';"));
+
+  let otherOriginOut = null;
+  headersHandler(
+    { url: 'http://127.0.0.1:9530/api/v1/health', responseHeaders: {} },
+    (res) => {
+      otherOriginOut = res.responseHeaders;
+    },
+  );
+  assert.ok(otherOriginOut['Content-Security-Policy'][0].includes("script-src 'self';"));
+  assert.equal(
+    otherOriginOut['Content-Security-Policy'][0].includes("script-src 'self' 'unsafe-inline'"),
+    false,
+  );
+});
+
+test('desktop/index.html removes inline scripts/onload and enforces strict CSP', () => {
+  const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const html = fs.readFileSync(path.join(desktopRoot, 'index.html'), 'utf8');
+  const initThemePath = path.join(desktopRoot, 'public', 'init-theme.js');
+
+  assert.equal(fs.existsSync(initThemePath), true, 'public/init-theme.js must exist');
+  assert.ok(html.includes("script-src 'self';"));
+  assert.equal(html.includes("script-src 'self' 'unsafe-inline'"), false);
+  assert.ok(html.includes("object-src 'none';"));
+  assert.ok(html.includes("base-uri 'self';"));
+  assert.equal(/\bonload\s*=/i.test(html), false, 'index.html must not contain inline onload handler');
+  assert.ok(html.includes('<script src="./init-theme.js"></script>'));
+  // Ensure every <script> tag has a src attribute (no inline script bodies).
+  const scriptTags = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+  assert.ok(scriptTags.length >= 2);
+  for (const [, attrs, body] of scriptTags) {
+    assert.ok(/\bsrc\s*=/.test(attrs), `script tag missing src: <script${attrs}>`);
+    assert.equal(body.trim(), '', `script tag must not have inline body: <script${attrs}>`);
+  }
 });

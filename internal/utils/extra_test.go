@@ -810,11 +810,15 @@ func TestDeskAPIServer_HTTP_And_WS_Integration(t *testing.T) {
 		t.Fatalf("system/wake status = %d", wakeResp.StatusCode)
 	}
 
-	// 10. WebSocket connect, subscribe, upstream kline push, ticker throttle, pulse/anomaly/notice/account_updated push!
-	wsTarget := "ws" + strings.TrimPrefix(httpSrv.URL, "http") + "/api/v1/ws?token=" + token
+	// 10. WebSocket connect (via Authorization: Bearer header), subscribe, upstream kline push, ticker throttle, pulse/anomaly/notice/account_updated push!
+	wsTarget := "ws" + strings.TrimPrefix(httpSrv.URL, "http") + "/api/v1/ws"
 	wsCtx, wsCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer wsCancel()
-	wsConn, _, err := websocket.Dial(wsCtx, wsTarget, nil)
+	wsConn, _, err := websocket.Dial(wsCtx, wsTarget, &websocket.DialOptions{
+		HTTPHeader: http.Header{
+			"Authorization": []string{"Bearer " + token},
+		},
+	})
 	if err != nil {
 		t.Fatalf("ws dial: %v", err)
 	}
