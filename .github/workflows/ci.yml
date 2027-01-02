@@ -26,6 +26,7 @@ jobs:
       desktop: ${{ steps.filter.outputs.desktop }}
       go: ${{ steps.filter.outputs.go }}
       python: ${{ steps.filter.outputs.python }}
+      docker: ${{ steps.filter.outputs.docker }}
       workflow: ${{ steps.filter.outputs.workflow }}
     steps:
       - name: Detect changed paths
@@ -47,6 +48,13 @@ jobs:
               - '.golangci.yml'
             python:
               - 'tools/research/**'
+            docker:
+              - 'Dockerfile'
+              - '.dockerignore'
+              - 'cmd/**'
+              - 'internal/**'
+              - 'go.mod'
+              - 'go.sum'
             workflow:
               - '.github/workflows/ci.yml'
 
@@ -149,13 +157,51 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v5
+      - uses: astral-sh/setup-uv@v7
 
       # 本仓仅剩 tools/research 判定。
       - run: make check-python
 
+  docker-build:
+    needs: changes
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      needs.changes.outputs.workflow == 'true' ||
+      needs.changes.outputs.docker == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify Go version parity between go.mod and Dockerfile
+        run: |
+          set -euo pipefail
+          GO_MOD_VER=$(awk '/^go[[:space:]]+/ { print $2; exit }' go.mod)
+          DOCKER_GO_VER=$(sed -nE 's/^FROM[[:space:]]+(--[^[:space:]]+[[:space:]]+)*golang:([0-9]+\.[0-9]+(\.[0-9]+)?)([-@[:space:]].*)?$/\2/p' Dockerfile | head -n 1)
+          if [ -z "$GO_MOD_VER" ]; then
+            echo "Failed to extract Go version from go.mod" >&2
+            exit 1
+          fi
+          if [ -z "$DOCKER_GO_VER" ]; then
+            echo "Failed to extract Go builder image version from Dockerfile" >&2
+            exit 1
+          fi
+          if [ "$GO_MOD_VER" != "$DOCKER_GO_VER" ]; then
+            echo "Go version mismatch: go.mod declares '${GO_MOD_VER}', but Dockerfile uses 'golang:${DOCKER_GO_VER}'" >&2
+            exit 1
+          fi
+          echo "Go version parity verified: ${GO_MOD_VER}"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
   ci-gate:
-    needs: [changes, desktop-light, contract-integration, check, python-check]
+    needs: [changes, desktop-light, contract-integration, check, python-check, docker-build]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -166,6 +212,7 @@ jobs:
           CONTRACT_RESULT: ${{ needs.contract-integration.result }}
           CHECK_RESULT: ${{ needs.check.result }}
           PYTHON_RESULT: ${{ needs.python-check.result }}
+          DOCKER_RESULT: ${{ needs.docker-build.result }}
         run: |
           set -euo pipefail
           echo "changes=${CHANGES_RESULT}"
@@ -173,7 +220,8 @@ jobs:
           echo "contract-integration=${CONTRACT_RESULT}"
           echo "check=${CHECK_RESULT}"
           echo "python-check=${PYTHON_RESULT}"
-          for result in "$CHANGES_RESULT" "$DESKTOP_RESULT" "$CONTRACT_RESULT" "$CHECK_RESULT" "$PYTHON_RESULT"; do
+          echo "docker-build=${DOCKER_RESULT}"
+          for result in "$CHANGES_RESULT" "$DESKTOP_RESULT" "$CONTRACT_RESULT" "$CHECK_RESULT" "$PYTHON_RESULT" "$DOCKER_RESULT"; do
             if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
               echo "CI gate failed: unexpected job result '$result'" >&2
               exit 1
