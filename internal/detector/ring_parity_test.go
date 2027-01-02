@@ -229,9 +229,9 @@ func TestLookupPriceAndVasicekBetaParity(t *testing.T) {
 				if len(refPts) > 0 && tk.ts < refPts[len(refPts)-1].ts {
 					refPts = refUpsertPricePoint(refPts, tk.ts, tk.price)
 				} else if len(refPts) > 0 && int64(refPts[len(refPts)-1].ts) == int64(tk.ts) {
-					refPts[len(refPts)-1] = mpPricePoint{ts: tk.ts, price: tk.price}
+					refPts[len(refPts)-1] = mpPricePoint(tk)
 				} else {
-					refPts = append(refPts, mpPricePoint{ts: tk.ts, price: tk.price})
+					refPts = append(refPts, mpPricePoint(tk))
 				}
 				refPts = refPrune(refPts, tk.ts-float64(cfg.HistoryRetentionSeconds))
 			}
@@ -332,7 +332,7 @@ func TestVolumeSpikeCheckSpikeParity(t *testing.T) {
 			ring := &volPointRing{}
 			var ref []volPoint
 			for _, s := range tc.samples {
-				vp := volPoint{ts: s.ts, vol: s.vol}
+				vp := volPoint(s)
 				ring.push(vp)
 				if len(ref) >= maxVolumeSamples {
 					ref = ref[1:]
