@@ -129,8 +129,8 @@ export function SegmentedControl<T extends string>({
 
   const padClass =
     size === 'xs'
-      ? 'px-1.5 py-0.5 text-[11px]'
-      : 'px-2 py-0.5 text-[12px] sm:px-2.5';
+      ? 'min-h-6 min-w-6 px-1.5 py-0.5 text-[11px]'
+      : 'min-h-6 min-w-6 px-2 py-0.5 text-[12px] sm:px-2.5';
 
   return (
     <div

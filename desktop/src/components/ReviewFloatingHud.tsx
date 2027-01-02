@@ -72,11 +72,11 @@ export function ReviewFloatingHud({
         <span className="truncate font-semibold" style={{ color: 'var(--text-primary)' }}>
           {traderName}
         </span>
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={onOpenModal}
-            className="kairos-btn flex items-center gap-0.5 rounded-[4px] border px-1.5 py-0.5 text-[9.5px] font-medium"
+            className="kairos-btn flex min-h-6 items-center gap-0.5 rounded-[4px] border px-1.5 py-0.5 text-[9.5px] font-medium"
             style={{
               backgroundColor: 'var(--accent-brand-soft)',
               borderColor: 'var(--accent-brand)',
@@ -90,7 +90,7 @@ export function ReviewFloatingHud({
             type="button"
             onClick={onClose}
             aria-label={t('review.hud.hide')}
-            className="kairos-btn rounded p-0.5"
+            className="kairos-btn grid h-6 w-6 shrink-0 place-items-center rounded"
             style={{ color: 'var(--text-muted)' }}
           >
             <X className="h-3 w-3" />

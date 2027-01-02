@@ -2060,7 +2060,7 @@ const KairosChart = memo(function KairosChart({
         const ly = bundle.candleSeries.priceToCoordinate(spec.price);
         if (ly == null || !Number.isFinite(ly)) continue;
         const dist = Math.abs(ly - y);
-        if (dist <= 8 && (best == null || dist < best.dist)) {
+        if (dist <= 12 && (best == null || dist < best.dist)) {
           best = { spec, dist };
         }
       }
@@ -2192,9 +2192,9 @@ const KairosChart = memo(function KairosChart({
         return;
       }
 
-      // Replay vertical cursor drag (priority within ±6px)
+      // Replay vertical cursor drag (priority within ±12px for 24px pointer target)
       const cx = getCursorX();
-      if (cx != null && Math.abs(x - cx) <= 6) {
+      if (cx != null && Math.abs(x - cx) <= 12) {
         overlayHandledPointerRef.current = true;
         suppressChartClickUntilRef.current = performance.now() + 200;
         cursorDragRef.current = true;
@@ -2232,6 +2232,7 @@ const KairosChart = memo(function KairosChart({
         mapDrawingPoint,
         priceToY,
         selectedDrawingIdRef.current,
+        12,
       );
       if (hit) {
         overlayHandledPointerRef.current = true;
@@ -2271,7 +2272,7 @@ const KairosChart = memo(function KairosChart({
       if (onSelectBackgroundTradeRef.current && snappedBgSegmentsRef.current.length > 0) {
         const tsApi = bundle.chart.timeScale();
         let bestId: string | null = null;
-        let bestDist = 11;
+        let bestDist = 12;
         for (let i = 0; i < snappedBgSegmentsRef.current.length; i += 1) {
           const seg = snappedBgSegmentsRef.current[i];
           const x1 = tsApi.timeToCoordinate(seg.entryBarTime as Time);
@@ -2299,7 +2300,7 @@ const KairosChart = memo(function KairosChart({
           }
           if (hasEntry && hasExit) {
             const dLine = distPointToSegment(x, y, x1, y1, x2, y2);
-            if (dLine <= 6 && dLine + 2 < bestDist) {
+            if (dLine <= 12 && dLine + 2 < bestDist) {
               bestDist = dLine + 2;
               bestId = seg.id;
             }
@@ -2495,7 +2496,7 @@ const KairosChart = memo(function KairosChart({
       }
 
       const cx = getCursorX();
-      const nearCursor = cx != null && Math.abs(x - cx) <= 6;
+      const nearCursor = cx != null && Math.abs(x - cx) <= 12;
       const nearLine = hitTestPriceLine(y) != null;
       const hit =
         !nearCursor && !nearLine
@@ -2507,6 +2508,7 @@ const KairosChart = memo(function KairosChart({
               mapDrawingPoint,
               priceToY,
               selectedDrawingIdRef.current,
+              12,
             )
           : null;
 
@@ -2527,7 +2529,7 @@ const KairosChart = memo(function KairosChart({
         snappedBgSegmentsRef.current.length > 0
       ) {
         const tsApi = bundle.chart.timeScale();
-        let bestDist = 11;
+        let bestDist = 12;
         for (let i = 0; i < snappedBgSegmentsRef.current.length; i += 1) {
           const seg = snappedBgSegmentsRef.current[i];
           const x1 = tsApi.timeToCoordinate(seg.entryBarTime as Time);
@@ -2555,7 +2557,7 @@ const KairosChart = memo(function KairosChart({
           }
           if (hasEntry && hasExit) {
             const dLine = distPointToSegment(x, y, x1, y1, x2, y2);
-            if (dLine <= 6 && dLine + 2 < bestDist) {
+            if (dLine <= 12 && dLine + 2 < bestDist) {
               bestDist = dLine + 2;
               nextBgHoverId = seg.id;
             }
@@ -3156,7 +3158,7 @@ const KairosChart = memo(function KairosChart({
                 type="button"
                 title={t('chart.stepBackTitle')}
                 onClick={() => onStepCursor(-1)}
-                className="kairos-btn rounded border border-transparent p-1"
+                className="kairos-btn grid h-6 w-6 place-items-center rounded border border-transparent"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
@@ -3165,20 +3167,19 @@ const KairosChart = memo(function KairosChart({
                 type="button"
                 title={t('chart.stepForwardTitle')}
                 onClick={() => onStepCursor(1)}
-                className="kairos-btn rounded border border-transparent p-1"
+                className="kairos-btn grid h-6 w-6 place-items-center rounded border border-transparent"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 <ChevronRight className="h-3.5 w-3.5" />
               </button>
             </div>
           ) : null}
-
           <button
             type="button"
             aria-pressed={smcOpen}
             onClick={() => setSmcOpen((v) => !v)}
             title={t('chart.smcTitle')}
-            className="kairos-btn rounded-[5px] border px-1.5 py-0.5 font-mono text-[10px] font-medium"
+            className="kairos-btn min-h-6 min-w-6 rounded-[5px] border px-1.5 py-0.5 font-mono text-[10px] font-medium"
             style={{
               backgroundColor: smcOpen ? 'var(--accent-brand-soft)' : 'transparent',
               borderColor: smcOpen ? 'var(--accent-brand)' : 'var(--border-hairline)',
@@ -3220,7 +3221,7 @@ const KairosChart = memo(function KairosChart({
               aria-expanded={drawMenuOpen}
               aria-haspopup="menu"
               onClick={() => setDrawMenuOpen((v) => !v)}
-              className="kairos-btn flex items-center gap-0.5 rounded-[5px] border px-1 py-1"
+              className="kairos-btn flex min-h-6 min-w-6 items-center justify-center gap-0.5 rounded-[5px] border px-1 py-1"
               style={{
                 backgroundColor:
                   isExtraDrawActive || drawMenuOpen
@@ -3455,7 +3456,7 @@ function ToolButton({
       title={title}
       aria-pressed={active}
       onClick={onClick}
-      className="kairos-btn rounded-[5px] border p-1"
+      className="kairos-btn grid h-6 w-6 place-items-center rounded-[5px] border"
       style={{
         backgroundColor: active ? 'var(--accent-brand-soft)' : 'transparent',
         borderColor: active ? 'var(--accent-brand)' : 'transparent',

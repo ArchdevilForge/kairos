@@ -222,7 +222,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
           <button
             type="button"
             onClick={onToggleEnabled}
-            className="flex items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[11.5px] font-medium transition-colors"
+            className="flex min-h-6 min-w-6 items-center gap-1.5 rounded-[6px] px-2.5 py-1 text-[11.5px] font-medium transition-colors"
             style={{
               backgroundColor: enabled ? 'var(--bg-active)' : 'transparent',
               color: enabled ? 'var(--text-primary)' : 'var(--text-muted)',
@@ -310,7 +310,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                     }
                     aria-label={t('traders.removeTrader', { name: sel.nickname })}
                     title={t('traders.removeTrader', { name: sel.nickname })}
-                    className="grid h-5 w-5 place-items-center rounded-[4px] hover:bg-[var(--bg-hover)]"
+                    className="grid h-6 w-6 place-items-center rounded-[4px] hover:bg-[var(--bg-hover)]"
                     style={{ color: 'var(--text-muted)' }}
                   >
                     <X className="h-3 w-3" aria-hidden="true" />
@@ -334,7 +334,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                     key={src}
                     type="button"
                     onClick={() => setSourceFilter(src)}
-                    className="rounded-[5px] px-2 py-1 font-medium transition-colors"
+                    className="min-h-6 min-w-6 rounded-[5px] px-2 py-1 font-medium transition-colors"
                     style={{
                       backgroundColor: active ? 'var(--bg-active)' : 'transparent',
                       color: active ? 'var(--text-primary)' : 'var(--text-muted)',
@@ -396,7 +396,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
             <span style={{ color: 'var(--text-muted)' }}>
               {t('traders.maxSelected', { count: MAX_SELECTED_TRADERS })}
             </span>
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 disabled={
@@ -405,7 +405,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                   !boardList.some((trader) => !selectedMap.has(trader.id))
                 }
                 onClick={() => onSelectTraders(boardList)}
-                className="font-medium disabled:opacity-35 hover:underline"
+                className="min-h-6 rounded-[4px] px-1.5 font-medium transition-colors hover:bg-[var(--bg-hover)] hover:underline disabled:opacity-35"
                 style={{ color: 'var(--accent-brand-text)' }}
               >
                 {t('traders.selectAll')}
@@ -414,7 +414,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
                 type="button"
                 disabled={selected.length === 0}
                 onClick={onClearTraders}
-                className="font-medium disabled:opacity-35 hover:underline"
+                className="min-h-6 rounded-[4px] px-1.5 font-medium transition-colors hover:bg-[var(--bg-hover)] hover:underline disabled:opacity-35"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 {t('traders.clearAll')}
@@ -581,7 +581,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setOnlyCurrentSymbol(false)}
-                className="rounded-[5px] px-2.5 py-1 font-medium transition-colors"
+                className="min-h-6 rounded-[5px] px-2.5 py-1 font-medium transition-colors"
                 style={{
                   backgroundColor: !onlyCurrentSymbol ? 'var(--bg-active)' : 'transparent',
                   color: !onlyCurrentSymbol ? 'var(--text-primary)' : 'var(--text-muted)',
@@ -592,7 +592,7 @@ export const TraderOverlayPanel: React.FC<TraderOverlayPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setOnlyCurrentSymbol(true)}
-                className="rounded-[5px] px-2.5 py-1 font-mono font-medium transition-colors"
+                className="min-h-6 rounded-[5px] px-2.5 py-1 font-mono font-medium transition-colors"
                 style={{
                   backgroundColor: onlyCurrentSymbol ? 'var(--bg-active)' : 'transparent',
                   color: onlyCurrentSymbol ? 'var(--text-primary)' : 'var(--text-muted)',

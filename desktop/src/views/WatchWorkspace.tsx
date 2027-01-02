@@ -3229,7 +3229,7 @@ export function WatchWorkspace({
           }}
           title={t('watch.screener.toggleTooltip')}
           aria-pressed={screenerOpen}
-          className="flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          className="flex min-h-6 items-center gap-1.5 rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           style={{
             backgroundColor: screenerOpen ? 'var(--bg-active)' : 'transparent',
             color: screenerOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -3259,7 +3259,7 @@ export function WatchWorkspace({
             });
           }}
           title={t('watch.queue.toggleTooltip')}
-          className="flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          className="flex min-h-6 items-center gap-1.5 rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           style={{
             backgroundColor: drawerOpen ? 'var(--bg-active)' : 'transparent',
             color: drawerOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -3319,7 +3319,7 @@ export function WatchWorkspace({
           }}
           title={t('watch.multi.maximizeTitle')}
           aria-label={t('watch.multi.maximizeTitle')}
-          className="kairos-btn flex items-center justify-center rounded-[5px] border p-1"
+          className="kairos-btn grid h-6 w-6 place-items-center rounded-[5px] border"
           style={{
             borderColor: 'var(--border-hairline)',
             color: 'var(--text-secondary)',
@@ -3557,7 +3557,7 @@ export function WatchWorkspace({
                                     setSelectedQueueId(item.id);
                                     onSelectSymbol(chip.symbol);
                                   }}
-                                  className="kairos-btn tabular-nums flex items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-[10px]"
+                                  className="kairos-btn tabular-nums flex min-h-6 items-center gap-1 rounded-[5px] border px-1.5 py-0.5 text-[10px]"
                                   style={{
                                     backgroundColor: 'var(--bg-surface)',
                                     borderColor: 'var(--border-hairline)',
@@ -3862,7 +3862,7 @@ export function WatchWorkspace({
                         key={preset.id}
                         type="button"
                         onClick={() => setMultiTfs([...preset.tfs])}
-                        className="kairos-btn whitespace-nowrap rounded-[5px] border px-2 py-0.5 text-[11px] font-medium"
+                        className="kairos-btn min-h-6 whitespace-nowrap rounded-[5px] border px-2 py-0.5 text-[11px] font-medium"
                         style={{
                           backgroundColor: active ? 'var(--accent-brand-soft)' : 'transparent',
                           borderColor: active ? 'var(--accent-brand)' : 'var(--border-hairline)',
@@ -3882,7 +3882,7 @@ export function WatchWorkspace({
                   onClick={() => setTimeSync((v) => !v)}
                   title={t('watch.multi.timeSyncTitle')}
                   aria-pressed={timeSync}
-                  className="kairos-btn flex items-center gap-1 whitespace-nowrap rounded-[5px] border px-1.5 py-0.5 text-[11px] font-medium"
+                  className="kairos-btn flex min-h-6 items-center gap-1 whitespace-nowrap rounded-[5px] border px-1.5 py-0.5 text-[11px] font-medium"
                   style={{
                     backgroundColor: timeSync ? 'var(--accent-brand-soft)' : 'transparent',
                     borderColor: timeSync ? 'var(--accent-brand)' : 'var(--border-hairline)',
@@ -3981,54 +3981,60 @@ export function WatchWorkspace({
               />
             </div>
 
-            {/* Interactive Split Resize Handle */}
-            <div
-              role="separator"
-              tabIndex={0}
-              aria-orientation="horizontal"
-              aria-label={t('watch.split.resizeAria')}
-              aria-valuemin={25}
-              aria-valuemax={75}
-              aria-valuenow={Math.round(splitRatio * 100)}
-              title={t('watch.split.resizeTitle')}
-              onPointerDown={handleSplitDividerPointerDown}
-              onDoubleClick={() => {
-                setSplitRatio(0.5);
-                persistSplitRatio(0.5);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowUp') {
-                  e.preventDefault();
-                  const next = Math.max(0.25, Number((splitRatioRef.current - 0.05).toFixed(2)));
-                  setSplitRatio(next);
-                  persistSplitRatio(next);
-                } else if (e.key === 'ArrowDown') {
-                  e.preventDefault();
-                  const next = Math.min(0.75, Number((splitRatioRef.current + 0.05).toFixed(2)));
-                  setSplitRatio(next);
-                  persistSplitRatio(next);
-                } else if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
+            {/* Interactive Split Resize Handle (7px visual hairline with centered 24px vertical pointer hit zone) */}
+            <div className="relative h-[7px] shrink-0">
+              <div
+                role="separator"
+                tabIndex={0}
+                aria-orientation="horizontal"
+                aria-label={t('watch.split.resizeAria')}
+                aria-valuemin={25}
+                aria-valuemax={75}
+                aria-valuenow={Math.round(splitRatio * 100)}
+                title={t('watch.split.resizeTitle')}
+                onPointerDown={handleSplitDividerPointerDown}
+                onDoubleClick={() => {
                   setSplitRatio(0.5);
                   persistSplitRatio(0.5);
-                }
-              }}
-              className="group relative flex h-[7px] shrink-0 cursor-row-resize items-center justify-center border-y transition-colors"
-              style={{
-                backgroundColor: draggingSplit
-                  ? 'var(--accent-brand-soft)'
-                  : 'var(--bg-surface)',
-                borderColor: draggingSplit
-                  ? 'var(--accent-brand)'
-                  : 'var(--border-hairline)',
-              }}
-            >
-              <GripHorizontal
-                className="h-3 w-3 transition-colors group-hover:text-[var(--accent-brand)]"
-                style={{
-                  color: draggingSplit ? 'var(--accent-brand)' : 'var(--text-muted)',
                 }}
-              />
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    const next = Math.max(0.25, Number((splitRatioRef.current - 0.05).toFixed(2)));
+                    setSplitRatio(next);
+                    persistSplitRatio(next);
+                  } else if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    const next = Math.min(0.75, Number((splitRatioRef.current + 0.05).toFixed(2)));
+                    setSplitRatio(next);
+                    persistSplitRatio(next);
+                  } else if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setSplitRatio(0.5);
+                    persistSplitRatio(0.5);
+                  }
+                }}
+                className="group absolute inset-x-0 top-1/2 z-20 flex h-6 -translate-y-1/2 cursor-row-resize items-center justify-center"
+              >
+                <div
+                  className="flex h-[7px] w-full items-center justify-center border-y transition-colors"
+                  style={{
+                    backgroundColor: draggingSplit
+                      ? 'var(--accent-brand-soft)'
+                      : 'var(--bg-surface)',
+                    borderColor: draggingSplit
+                      ? 'var(--accent-brand)'
+                      : 'var(--border-hairline)',
+                  }}
+                >
+                  <GripHorizontal
+                    className="h-3 w-3 transition-colors group-hover:text-[var(--accent-brand)]"
+                    style={{
+                      color: draggingSplit ? 'var(--accent-brand)' : 'var(--text-muted)',
+                    }}
+                  />
+                </div>
+              </div>
             </div>
 
             <div
@@ -4261,7 +4267,7 @@ function CompareSymbolPicker({
         aria-expanded={open}
         aria-haspopup="listbox"
         onClick={() => setOpen((v) => !v)}
-        className="kairos-btn flex items-center gap-1 rounded-[5px] border px-2 py-0.5 font-mono text-xs font-semibold tabular-nums"
+        className="kairos-btn flex min-h-6 items-center gap-1 rounded-[5px] border px-2 py-0.5 font-mono text-xs font-semibold tabular-nums"
         style={{
           backgroundColor: 'var(--bg-canvas)',
           borderColor: open ? 'var(--accent-brand)' : 'var(--border-hairline)',
@@ -4301,7 +4307,7 @@ function CompareSymbolPicker({
                     }
                   }}
                   placeholder={t('watch.comparePicker.searchPlaceholder')}
-                  className="w-full bg-transparent font-mono text-xs outline-none"
+                  className="min-h-6 w-full bg-transparent font-mono text-xs outline-none"
                   style={{ color: 'var(--text-primary)' }}
                 />
               </div>

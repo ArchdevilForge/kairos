@@ -3012,7 +3012,7 @@ export function ReviewWorkspace({
             type="button"
             aria-pressed={plotMode === 'single'}
             onClick={() => handleChangePlotMode('single')}
-            className="rounded-[4px] px-2 py-0.5 font-medium whitespace-nowrap transition-colors"
+            className="min-h-6 min-w-6 rounded-[4px] px-2 py-0.5 font-medium whitespace-nowrap transition-colors"
             style={{
               backgroundColor: plotMode === 'single' ? 'var(--bg-active)' : 'transparent',
               color: plotMode === 'single' ? 'var(--text-primary)' : 'var(--text-muted)',
@@ -3024,7 +3024,7 @@ export function ReviewWorkspace({
             type="button"
             aria-pressed={plotMode === 'all'}
             onClick={() => handleChangePlotMode('all')}
-            className="rounded-[4px] px-2 py-0.5 font-mono font-medium whitespace-nowrap tabular-nums transition-colors"
+            className="min-h-6 min-w-6 rounded-[4px] px-2 py-0.5 font-mono font-medium whitespace-nowrap tabular-nums transition-colors"
             style={{
               backgroundColor: plotMode === 'all' ? 'var(--bg-active)' : 'transparent',
               color: plotMode === 'all' ? 'var(--text-primary)' : 'var(--text-muted)',
@@ -3040,7 +3040,7 @@ export function ReviewWorkspace({
           type="button"
           onClick={() => setCampaignModalOpen(true)}
           aria-pressed={campaignModalOpen}
-          className="flex items-center gap-1.5 rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          className="flex min-h-6 items-center gap-1.5 rounded-[5px] px-2 py-1 text-[11.5px] font-medium transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
           style={{
             backgroundColor: campaignModalOpen ? 'var(--bg-active)' : 'transparent',
             color: campaignModalOpen ? 'var(--text-primary)' : 'var(--text-secondary)',
@@ -3161,7 +3161,7 @@ export function ReviewWorkspace({
         type="button"
         onClick={handleToggleHideFuture}
         aria-pressed={hideFuture}
-        className="kairos-btn flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 py-0.5 text-[11px] font-medium"
+        className="kairos-btn flex min-h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 py-0.5 text-[11px] font-medium"
         style={{
           backgroundColor: hideFuture ? 'var(--accent-brand-soft)' : 'var(--bg-canvas)',
           borderColor: hideFuture ? 'var(--accent-brand)' : 'var(--border-hairline)',
@@ -3389,7 +3389,7 @@ export function ReviewWorkspace({
               onClick={() => setDetailExpanded((v) => !v)}
               title={detailExpanded ? t('review.detail.toggleHide') : t('review.detail.toggleShow')}
               aria-label={detailExpanded ? t('review.detail.toggleHide') : t('review.detail.toggleShow')}
-              className="kairos-btn rounded p-0.5"
+              className="kairos-btn grid h-6 w-6 place-items-center rounded"
               style={{ color: 'var(--text-muted)' }}
             >
               {detailExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
@@ -3493,7 +3493,7 @@ export function ReviewWorkspace({
               onClick={() => setDetailExpanded((v) => !v)}
               title={detailExpanded ? t('review.detail.toggleHide') : t('review.detail.toggleShow')}
               aria-label={detailExpanded ? t('review.detail.toggleHide') : t('review.detail.toggleShow')}
-              className="kairos-btn rounded p-0.5"
+              className="kairos-btn grid h-6 w-6 place-items-center rounded"
               style={{ color: 'var(--text-muted)' }}
             >
               {detailExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
@@ -3907,7 +3907,7 @@ export function ReviewWorkspace({
                       onClick={() => handleSelectStoryboardAct(item.id)}
                       aria-pressed={active}
                       title={item.title}
-                      className="kairos-press flex items-center gap-0.5 rounded-[4px] px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap"
+                      className="kairos-press flex min-h-6 min-w-6 items-center justify-center gap-0.5 rounded-[4px] px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap"
                       style={{
                         backgroundColor: active ? 'var(--accent-brand-soft)' : 'transparent',
                         color: active ? 'var(--accent-brand-text)' : 'var(--text-secondary)',
@@ -3998,7 +3998,7 @@ export function ReviewWorkspace({
                 onClick={() => stepCursor(-1)}
                 title={t('review.scrub.prevBar')}
                 aria-label={t('review.scrub.prevBar')}
-                className="kairos-btn grid h-6 w-5 place-items-center rounded border border-transparent disabled:opacity-40"
+                className="kairos-btn grid h-6 w-6 place-items-center rounded border border-transparent disabled:opacity-40"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
@@ -4027,7 +4027,7 @@ export function ReviewWorkspace({
                 onClick={() => stepCursor(1)}
                 title={t('review.scrub.nextBar')}
                 aria-label={t('review.scrub.nextBar')}
-                className="kairos-btn grid h-6 w-5 place-items-center rounded border border-transparent disabled:opacity-40"
+                className="kairos-btn grid h-6 w-6 place-items-center rounded border border-transparent disabled:opacity-40"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 <ChevronRight className="h-3.5 w-3.5" />
@@ -4042,7 +4042,7 @@ export function ReviewWorkspace({
                   aria-label={t('review.scrub.entryPin')}
                   title={`${t('review.scrub.entryPin')} · ${fmtDateTimeWithSec(selectedBounds.entrySec)}`}
                   onClick={handleJumpEntry}
-                  className="absolute top-0 bottom-0 z-10 flex -translate-x-1/2 flex-col items-center justify-center"
+                  className="absolute top-0 bottom-0 z-10 flex h-6 w-6 -translate-x-1/2 flex-col items-center justify-center"
                   style={{ left: `${entryPinPct}%` }}
                 >
                   <span
@@ -4077,7 +4077,7 @@ export function ReviewWorkspace({
                   aria-label={t('review.scrub.exitPin')}
                   title={`${t('review.scrub.exitPin')} · ${fmtDateTimeWithSec(selectedBounds.exitSec)}`}
                   onClick={handleJumpExit}
-                  className="absolute top-0 bottom-0 z-10 flex -translate-x-1/2 flex-col items-center justify-center"
+                  className="absolute top-0 bottom-0 z-10 flex h-6 w-6 -translate-x-1/2 flex-col items-center justify-center"
                   style={{ left: `${exitPinPct}%` }}
                 >
                   <span
@@ -4120,7 +4120,7 @@ export function ReviewWorkspace({
                   if (!hideFuture) setHideFuture(true);
                   setCursorTs(Number(e.target.value));
                 }}
-                className="kairos-range relative z-[5] h-4 w-full disabled:opacity-40"
+                className="kairos-range relative z-[5] h-6 w-full disabled:opacity-40"
               />
             </div>
 
@@ -4160,7 +4160,7 @@ export function ReviewWorkspace({
                   title={t('review.replay.prevAnomaly')}
                   aria-label={t('review.replay.prevAnomaly')}
                   onClick={() => jumpAnomaly(-1)}
-                  className="kairos-btn grid h-6 w-5 place-items-center rounded border border-transparent"
+                  className="kairos-btn grid h-6 w-6 place-items-center rounded border border-transparent"
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   <SkipBack className="h-3 w-3" />
@@ -4170,7 +4170,7 @@ export function ReviewWorkspace({
                   title={t('review.replay.nextAnomaly')}
                   aria-label={t('review.replay.nextAnomaly')}
                   onClick={() => jumpAnomaly(1)}
-                  className="kairos-btn grid h-6 w-5 place-items-center rounded border border-transparent"
+                  className="kairos-btn grid h-6 w-6 place-items-center rounded border border-transparent"
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   <SkipForward className="h-3 w-3" />
@@ -4182,7 +4182,7 @@ export function ReviewWorkspace({
               aria-label={t('chart.stepSizeAria')}
               value={stepBars}
               onChange={(e) => handleChangeStepBars(Number(e.target.value))}
-              className="rounded border px-1 py-0.5 font-mono text-[10px] tabular-nums outline-none"
+              className="min-h-6 rounded border px-1 py-0.5 font-mono text-[10px] tabular-nums outline-none"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
@@ -4200,7 +4200,7 @@ export function ReviewWorkspace({
               aria-label={t('chart.playSpeedAria')}
               value={playSpeed}
               onChange={(e) => setPlaySpeed(Number(e.target.value))}
-              className="rounded border px-1 py-0.5 font-mono text-[10px] tabular-nums outline-none"
+              className="min-h-6 rounded border px-1 py-0.5 font-mono text-[10px] tabular-nums outline-none"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
