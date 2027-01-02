@@ -26,7 +26,7 @@ export interface ReviewCampaignModalProps {
   densityBuckets: readonly ReviewDensityBucket[];
   btcDailyBars: readonly Bar[];
   stats: GrayZoneStats;
-  account: CursorAccountSnapshot;
+  account: CursorAccountSnapshot | null;
   allDeliveries: readonly TraderDelivery[];
   onPlayCampaign: (campaign: ReviewCampaign, autoPlay?: boolean) => void;
   onJumpDensity: (bucket: ReviewDensityBucket, autoPlay?: boolean) => void;
@@ -95,7 +95,7 @@ export function ReviewCampaignModal({
     return copy.slice(0, 80);
   }, [densityBuckets, densitySort]);
 
-  if (!open) return null;
+  if (!open || !account) return null;
 
   const maxWeeklyCount = densityBuckets.reduce((m, b) => Math.max(m, b.tradeCount), 1);
 

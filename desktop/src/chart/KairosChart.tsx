@@ -102,7 +102,7 @@ import {
   type BackgroundTradeSegmentSpec,
   type TicketOverlaySpec,
 } from './ticketPrimitive';
-import { computeSmcOverlay } from '../utils/smc';
+import { updateSmcOverlayIncremental, type SmcIncrementalState } from '../utils/smc';
 
 const INCREMENTAL_UPDATE_MAX_APPEND = 2;
 
@@ -1942,11 +1942,27 @@ const KairosChart = memo(function KairosChart({
     });
   }, [markerBarKey, anomalies, notices, fills, ticketSignalAt, timeAnnotations, traderDeliveries, suppressTraderDeliveryMarkers, theme, t, chartEpoch]);
 
-  const smcOverlay = useMemo(
-    () => (smcOpen && smcBarKey ? computeSmcOverlay(bars) : null),
+  const smcCacheRef = useRef<{
+    symbol: string;
+    timeframe: Timeframe;
+    state: SmcIncrementalState | null;
+  } | null>(null);
+
+  const smcOverlay = useMemo(() => {
+    if (!smcOpen || !smcBarKey) {
+      smcCacheRef.current = null;
+      return null;
+    }
+    const cached = smcCacheRef.current;
+    const prevState =
+      cached && cached.symbol === symbol && cached.timeframe === timeframe
+        ? cached.state
+        : null;
+    const { state, overlay } = updateSmcOverlayIncremental(prevState, bars);
+    smcCacheRef.current = { symbol, timeframe, state };
+    return overlay;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [smcOpen, smcBarKey],
-  );
+  }, [smcOpen, smcBarKey, symbol, timeframe]);
 
   // Snap only background trades overlapping the loaded candle range (O(N) scan, zero DOM nodes).
   const snappedBackgroundSegments = useMemo<BackgroundTradeSegmentSpec[]>(() => {

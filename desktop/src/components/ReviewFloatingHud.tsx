@@ -8,7 +8,7 @@ export interface ReviewFloatingHudProps {
   onClose: () => void;
   onOpenModal: () => void;
   traderName: string;
-  account: CursorAccountSnapshot;
+  account: CursorAccountSnapshot | null;
   dailyAnchor: DailyAnchorSnapshot | null;
   btcCycle?: BtcCycleSnapshot | null;
 }
@@ -38,7 +38,7 @@ export function ReviewFloatingHud({
   btcCycle = null,
 }: ReviewFloatingHudProps) {
   const { t } = useI18n();
-  if (!open) return null;
+  if (!open || !account) return null;
 
   const effColor =
     account.effectiveLeverage >= 5
