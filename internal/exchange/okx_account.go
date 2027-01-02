@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 	"strconv"
@@ -146,12 +145,15 @@ func (c *OKXAccountClient) signedGet(ctx context.Context, requestPath string, ds
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return fmt.Errorf("okx http %d: unexpected redirect", resp.StatusCode)
+	}
+	body, err := readBoundedBody(resp.Body, defaultHTTPBodyLimitBytes)
 	if err != nil {
 		return fmt.Errorf("okx read: %w", err)
 	}
 	if resp.StatusCode >= 400 {
-		return fmt.Errorf("okx http %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return fmt.Errorf("okx http %d: %s", resp.StatusCode, truncateErrorSnippet(string(body)))
 	}
 
 	var envelope struct {
@@ -159,7 +161,7 @@ func (c *OKXAccountClient) signedGet(ctx context.Context, requestPath string, ds
 		Msg  string `json:"msg"`
 	}
 	if err := json.Unmarshal(body, &envelope); err == nil && envelope.Code != "" && envelope.Code != "0" {
-		return fmt.Errorf("okx api error %s: %s", envelope.Code, envelope.Msg)
+		return fmt.Errorf("okx api error %s: %s", envelope.Code, truncateErrorSnippet(envelope.Msg))
 	}
 	return json.Unmarshal(body, dst)
 }
@@ -294,7 +296,7 @@ func (c *OKXAccountClient) SyncToCache(
 
 	for _, fetchErr := range []error{balErr, posErr, histErr} {
 		if fetchErr != nil {
-			_ = store.SetExchangeMeta(ctx, ex, "sync_error", fetchErr.Error())
+			_ = store.SetExchangeMeta(ctx, ex, "sync_error", truncateErrorSnippet(fetchErr.Error()))
 			return nil, fetchErr
 		}
 	}

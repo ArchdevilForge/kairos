@@ -167,16 +167,16 @@ func TestVolumeSpike_RatioIndependentOfPushFrequency(t *testing.T) {
 		start := now - 660 // 11 minutes of history
 		// Baseline flow: 100 quote/s. Last minute: 500 quote/s (5x spike).
 		cum := 0.0
-		var pts []volPoint
+		ring := &volPointRing{}
 		for ts := start; ts <= now; ts += tickInterval {
 			rate := 100.0
 			if ts > now-60 {
 				rate = 500.0
 			}
 			cum += rate * tickInterval
-			pts = append(pts, volPoint{ts: ts, vol: cum})
+			ring.push(volPoint{ts: ts, vol: cum})
 		}
-		d.volumeHistory["X/USDT:USDT"] = pts
+		d.volumeHistory["X/USDT:USDT"] = ring
 		d.lastPrice["X/USDT:USDT"] = 1
 		d.checkSpike("X/USDT:USDT", now)
 		select {
