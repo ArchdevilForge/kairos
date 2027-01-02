@@ -16,6 +16,7 @@ import {
   TrendingUp,
   Users,
   Wallet,
+  X,
 } from 'lucide-react';
 import KairosChart, {
   type ChartDrawMode,
@@ -30,12 +31,13 @@ import { PaginationBar } from '../components/PaginationBar';
 import { CandlestickLoader } from '../components/Skeleton';
 import { ToolbarDropdown } from '../components/ToolbarDropdown';
 import { TraderOverlayPanel } from '../components/TraderOverlayPanel';
-import { TrainQuickOrderDock } from '../components/TrainQuickOrderDock';
+import { TrainQuickOrderDock, type DockPickTarget } from '../components/TrainQuickOrderDock';
 import { useI18n } from '../i18n';
 import type {
   Bar,
   ChartDrawingItem,
   ChartDrawingPoint,
+  CycleDirection,
   DrawingKind,
   MarketBarsResponse,
   Timeframe,
@@ -57,16 +59,26 @@ import {
   DEFAULT_TRANCHE_COUNT,
   LEVERAGE_PRESETS,
   MAX_PAPER_LEVERAGE,
+  RISK_PCT_PRESETS,
   TRANCHE_PRESETS,
   calcAddOnMarginForUnits,
   calcEquivalentTranches,
+  calcRiskBasedSizing,
+  calcTrailingStopUpdate,
   calcTrancheMargin,
   calcTranchePlan,
   calcTrancheUsage,
+  evalBarExits,
+  evalPendingOrderTrigger,
   formatTrancheCount,
   isMajorPerpSymbol,
   mergeSameSidePosition,
   validatePaperOrderSizing,
+  type PaperOrderType,
+  type PaperTpTarget,
+  type PendingPaperOrder,
+  type RiskPctPreset,
+  type SizingMode,
   type TranchePreset,
 } from '../utils/positionSizing';
 import { useTraderOverlay } from '../utils/traderOverlayStore';
@@ -90,10 +102,13 @@ interface PaperPosition {
   leverage: number;
   tranches: number;
   qty: number;
+  initialQty?: number;
   feeRate: number;
   entryFee: number;
   sl: number;
   tp: number;
+  tpTargets?: PaperTpTarget[];
+  trailingStopDist?: number;
 }
 
 interface PaperTradeRecord {
@@ -312,21 +327,78 @@ function calcPositionPnl(
   return { grossPnl, feeUsd, netPnl, roePct };
 }
 
-function evalBarExit(
+function computePartialSettlement(
   pos: PaperPosition,
-  bar: Bar,
-): { price: number; reason: 'sl' | 'tp' | 'liq' } | null {
-  const liqPrice = calcLiqPrice(pos.entryPrice, pos.side, pos.leverage);
-  if (pos.side === 'long') {
-    if (bar.low <= liqPrice) return { price: liqPrice, reason: 'liq' };
-    if (pos.sl > 0 && bar.low <= pos.sl) return { price: Math.min(bar.open, pos.sl), reason: 'sl' };
-    if (pos.tp > 0 && bar.high >= pos.tp) return { price: Math.max(bar.open, pos.tp), reason: 'tp' };
-  } else {
-    if (bar.high >= liqPrice) return { price: liqPrice, reason: 'liq' };
-    if (pos.sl > 0 && bar.high >= pos.sl) return { price: Math.max(bar.open, pos.sl), reason: 'sl' };
-    if (pos.tp > 0 && bar.low <= pos.tp) return { price: Math.min(bar.open, pos.tp), reason: 'tp' };
-  }
-  return null;
+  ratio: number,
+  exitPrice: number,
+  exitTime: number,
+  reason: 'manual' | 'sl' | 'tp' | 'liq',
+  tag: string,
+): {
+  closedPart: PaperPosition;
+  remainPart: PaperPosition | null;
+  fill: TradeFillItem;
+  trade: PaperTradeRecord;
+  realizedPnl: number;
+  feeUsd: number;
+} {
+  const isFull = ratio >= 0.9999;
+  const closedPart: PaperPosition = isFull
+    ? pos
+    : {
+        ...pos,
+        margin: pos.margin * ratio,
+        qty: pos.qty * ratio,
+        entryFee: pos.entryFee * ratio,
+        tranches: pos.tranches * ratio,
+      };
+  const remainPart: PaperPosition | null = isFull
+    ? null
+    : {
+        ...pos,
+        margin: pos.margin - closedPart.margin,
+        qty: pos.qty - closedPart.qty,
+        entryFee: pos.entryFee - closedPart.entryFee,
+        tranches: Math.max(0, pos.tranches - closedPart.tranches),
+      };
+  const { grossPnl, feeUsd, netPnl, roePct } = calcPositionPnl(closedPart, exitPrice);
+  const realizedPnl = reason === 'liq' ? Math.max(-closedPart.margin, netPnl) : netPnl;
+  const exitFee = closedPart.qty * exitPrice * closedPart.feeRate;
+  const exitSide = closedPart.side === 'long' ? 'SELL' : 'BUY';
+  const fillId = `${closedPart.id}-${tag}-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+  const fill: TradeFillItem = {
+    fill_id: fillId,
+    order_id: fillId,
+    symbol: closedPart.symbol,
+    side: exitSide,
+    position_side: closedPart.side === 'long' ? 'LONG' : 'SHORT',
+    price: exitPrice,
+    qty: closedPart.qty,
+    quote_qty: closedPart.qty * exitPrice,
+    commission: exitFee,
+    commission_asset: 'USDT',
+    realized_pnl: realizedPnl,
+    time_ms: exitTime * 1000,
+    trade_id: fillId,
+  };
+  const trade: PaperTradeRecord = {
+    id: isFull ? closedPart.id : fillId,
+    symbol: closedPart.symbol,
+    side: closedPart.side,
+    entryPrice: closedPart.entryPrice,
+    exitPrice,
+    entryTime: closedPart.entryTime,
+    exitTime,
+    margin: closedPart.margin,
+    leverage: closedPart.leverage,
+    tranches: closedPart.tranches,
+    grossPnl,
+    feeUsd,
+    netPnl: realizedPnl,
+    roePct: closedPart.margin > 0 ? (realizedPnl / closedPart.margin) * 100 : roePct,
+    reason,
+  };
+  return { closedPart, remainPart, fill, trade, realizedPnl, feeUsd };
 }
 
 interface PersistedPaperAccount {
@@ -336,6 +408,10 @@ interface PersistedPaperAccount {
   selectedTranches: TranchePreset | null;
   marginInput: number;
   leverage: number;
+  sizingMode?: SizingMode;
+  riskPct?: number;
+  riskUsd?: number;
+  pendingOrders?: PendingPaperOrder[];
   selectedSymbol?: string;
   cursorTs?: number;
   position?: PaperPosition | null;
@@ -345,6 +421,59 @@ interface PersistedPaperAccount {
 
 function isTranchePreset(raw: unknown): raw is TranchePreset {
   return raw === 1 || raw === 2 || raw === 3;
+}
+
+function isSizingMode(raw: unknown): raw is SizingMode {
+  return raw === 'tranches' || raw === 'risk_pct' || raw === 'risk_usd';
+}
+
+function isValidTpTarget(raw: unknown): raw is PaperTpTarget {
+  if (!raw || typeof raw !== 'object') return false;
+  const t = raw as Record<string, unknown>;
+  return (
+    typeof t.id === 'string' &&
+    typeof t.price === 'number' &&
+    Number.isFinite(t.price) &&
+    t.price > 0 &&
+    typeof t.closeRatio === 'number' &&
+    Number.isFinite(t.closeRatio) &&
+    t.closeRatio > 0 &&
+    t.closeRatio <= 1 &&
+    typeof t.moveSlToBe === 'boolean'
+  );
+}
+
+function isValidPendingOrder(raw: unknown): raw is PendingPaperOrder {
+  if (!raw || typeof raw !== 'object') return false;
+  const o = raw as Record<string, unknown>;
+  return (
+    typeof o.id === 'string' &&
+    typeof o.symbol === 'string' &&
+    (o.side === 'long' || o.side === 'short') &&
+    (o.orderType === 'limit' || o.orderType === 'stop') &&
+    typeof o.triggerPrice === 'number' &&
+    Number.isFinite(o.triggerPrice) &&
+    o.triggerPrice > 0 &&
+    typeof o.margin === 'number' &&
+    Number.isFinite(o.margin) &&
+    o.margin > 0 &&
+    typeof o.leverage === 'number' &&
+    Number.isFinite(o.leverage) &&
+    o.leverage >= 1 &&
+    typeof o.tranches === 'number' &&
+    Number.isFinite(o.tranches) &&
+    typeof o.qty === 'number' &&
+    Number.isFinite(o.qty) &&
+    o.qty > 0 &&
+    typeof o.feeRate === 'number' &&
+    Number.isFinite(o.feeRate) &&
+    typeof o.sl === 'number' &&
+    Number.isFinite(o.sl) &&
+    typeof o.tp === 'number' &&
+    Number.isFinite(o.tp) &&
+    typeof o.createdAt === 'number' &&
+    Number.isFinite(o.createdAt)
+  );
 }
 
 function isValidTradeRecord(raw: unknown): raw is PaperTradeRecord {
@@ -536,6 +665,10 @@ function loadPersistedPaperAccount(): PersistedPaperAccount {
     selectedTranches: DEFAULT_TRANCHE_COUNT,
     marginInput: defaultMargin,
     leverage: DEFAULT_LEVERAGE,
+    sizingMode: 'tranches',
+    riskPct: 1,
+    riskUsd: 100,
+    pendingOrders: [],
     selectedSymbol: undefined,
     cursorTs: undefined,
     position: null,
@@ -583,6 +716,23 @@ function loadPersistedPaperAccount(): PersistedPaperAccount {
     const trades = Array.isArray(parsed.trades)
       ? parsed.trades.filter(isValidTradeRecord).slice(0, MAX_PERSISTED_TRADES)
       : [];
+    const sizingMode: SizingMode = isSizingMode(parsed.sizingMode) ? parsed.sizingMode : 'tranches';
+    const riskPct =
+      typeof parsed.riskPct === 'number' && Number.isFinite(parsed.riskPct) && parsed.riskPct > 0
+        ? parsed.riskPct
+        : 1;
+    const riskUsd =
+      typeof parsed.riskUsd === 'number' && Number.isFinite(parsed.riskUsd) && parsed.riskUsd > 0
+        ? parsed.riskUsd
+        : 100;
+    const pendingOrders: PendingPaperOrder[] = Array.isArray(parsed.pendingOrders)
+      ? parsed.pendingOrders
+          .filter(isValidPendingOrder)
+          .map((ord) => ({
+            ...ord,
+            tpTargets: Array.isArray(ord.tpTargets) ? ord.tpTargets.filter(isValidTpTarget) : undefined,
+          }))
+      : [];
     const selectedSymbol =
       typeof parsed.selectedSymbol === 'string' && parsed.selectedSymbol.trim().length > 0
         ? parsed.selectedSymbol.trim()
@@ -593,7 +743,15 @@ function loadPersistedPaperAccount(): PersistedPaperAccount {
       parsed.cursorTs >= MIN_VALID_REPLAY_TS
         ? Math.floor(parsed.cursorTs)
         : undefined;
-    const position = isValidPaperPosition(parsed.position) ? parsed.position : null;
+    const rawPosition = isValidPaperPosition(parsed.position) ? parsed.position : null;
+    const position: PaperPosition | null = rawPosition
+      ? {
+          ...rawPosition,
+          tpTargets: Array.isArray(rawPosition.tpTargets)
+            ? rawPosition.tpTargets.filter(isValidTpTarget)
+            : undefined,
+        }
+      : null;
     const fills = Array.isArray(parsed.fills)
       ? capFillsForStorage(parsed.fills.filter(isValidTradeFill))
       : [];
@@ -605,6 +763,10 @@ function loadPersistedPaperAccount(): PersistedPaperAccount {
       selectedTranches,
       marginInput,
       leverage,
+      sizingMode,
+      riskPct,
+      riskUsd,
+      pendingOrders,
       selectedSymbol,
       cursorTs,
       position,
@@ -818,6 +980,24 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
   const [marginText, setMarginText] = useState<string>(() =>
     initialAccount.marginInput > 0 ? initialAccount.marginInput.toFixed(2) : '',
   );
+  const [sizingMode, setSizingMode] = useState<SizingMode>(() => initialAccount.sizingMode ?? 'tranches');
+  const [riskPct, setRiskPct] = useState<number>(() => initialAccount.riskPct ?? 1);
+  const [riskPctText, setRiskPctText] = useState<string>(() => String(initialAccount.riskPct ?? 1));
+  const [riskUsd, setRiskUsd] = useState<number>(() => initialAccount.riskUsd ?? 100);
+  const [riskUsdText, setRiskUsdText] = useState<string>(() => String(initialAccount.riskUsd ?? 100));
+  const [orderType, setOrderType] = useState<PaperOrderType>('market');
+  const [entryTriggerInput, setEntryTriggerInput] = useState<string>('');
+  const [pendingOrders, setPendingOrders] = useState<PendingPaperOrder[]>(
+    () => initialAccount.pendingOrders ?? [],
+  );
+  const [multiTpEnabled, setMultiTpEnabled] = useState<boolean>(false);
+  const [tp1Input, setTp1Input] = useState<string>('');
+  const [tp1RatioPct, setTp1RatioPct] = useState<number>(50);
+  const [tp1AutoBe, setTp1AutoBe] = useState<boolean>(true);
+  const [tp2Input, setTp2Input] = useState<string>('');
+  const [tp2RatioPct, setTp2RatioPct] = useState<number>(50);
+  const [trailingEnabled, setTrailingEnabled] = useState<boolean>(false);
+  const [trailingPctText, setTrailingPctText] = useState<string>('1.0');
   const [addMarginText, setAddMarginText] = useState<string>('');
   const [leverage, setLeverage] = useState<number>(() => initialAccount.leverage);
   const [slInput, setSlInput] = useState<string>(() =>
@@ -830,7 +1010,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
       ? restoredPosition.tp.toFixed(inferPriceDecimals(restoredPosition.entryPrice))
       : '',
   );
-  const [pickTarget, setPickTarget] = useState<'none' | 'sl' | 'tp'>('none');
+  const [pickTarget, setPickTarget] = useState<'none' | DockPickTarget>('none');
   const [sharedDrawMode, setSharedDrawMode] = useState<ChartDrawMode>('none');
   const [tradeErr, setTradeErr] = useState<string | null>(null);
   const [position, setPosition] = useState<PaperPosition | null>(() => restoredPosition);
@@ -859,6 +1039,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
         selectedTranches,
         marginInput,
         leverage,
+        sizingMode,
+        riskPct,
+        riskUsd,
+        pendingOrders,
         selectedSymbol,
         cursorTs: cursorTs > 0 ? cursorTs : undefined,
         position,
@@ -877,9 +1061,13 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     fills,
     leverage,
     marginInput,
+    pendingOrders,
     position,
+    riskPct,
+    riskUsd,
     selectedSymbol,
     selectedTranches,
+    sizingMode,
     trades,
   ]);
 
@@ -895,6 +1083,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
   const playbackRevisionRef = useRef(0);
   const positionRef = useRef(position);
   positionRef.current = position;
+  const pendingOrdersRef = useRef(pendingOrders);
+  pendingOrdersRef.current = pendingOrders;
   const syncHandlesRef = useRef<Map<string, SyncChartHandle>>(new Map());
   const syncCallbacksRef = useRef<Map<string, (h: SyncChartHandle | null) => void>>(new Map());
   const syncDisposeRef = useRef<(() => void) | null>(null);
@@ -1163,6 +1353,8 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
       setAddMarginText('');
       setSlInput('');
       setTpInput('');
+      setTp1Input('');
+      setTp2Input('');
       setTradeErr(null);
     },
     [position],
@@ -1171,70 +1363,23 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
   const closePartialPosition = useCallback(
     (ratio: number) => {
       if (!position || markPrice <= 0 || cursorTs <= 0) return;
+      const barTime = visible5mBars[visible5mBars.length - 1]?.time ?? cursorTs - 300;
       if (ratio <= 0 || ratio >= 1) {
-        const barTime = visible5mBars[visible5mBars.length - 1]?.time ?? cursorTs - 300;
         settleActivePosition(markPrice, barTime, 'manual', position);
         return;
       }
-      const barTime = visible5mBars[visible5mBars.length - 1]?.time ?? cursorTs - 300;
-      const closedPart: PaperPosition = {
-        ...position,
-        margin: position.margin * ratio,
-        qty: position.qty * ratio,
-        entryFee: position.entryFee * ratio,
-        tranches: position.tranches * ratio,
-      };
-      const remainPart: PaperPosition = {
-        ...position,
-        margin: position.margin - closedPart.margin,
-        qty: position.qty - closedPart.qty,
-        entryFee: position.entryFee - closedPart.entryFee,
-        tranches: Math.max(0, position.tranches - closedPart.tranches),
-      };
-      const { grossPnl, feeUsd, netPnl, roePct } = calcPositionPnl(closedPart, markPrice);
-      const exitFee = closedPart.qty * markPrice * closedPart.feeRate;
-      const exitSide = closedPart.side === 'long' ? 'SELL' : 'BUY';
-      const fillId = `${closedPart.id}-trim-${Date.now()}`;
-      setBalance((prev) => Math.max(0, prev + netPnl));
+      const { remainPart, fill, trade, realizedPnl, feeUsd } = computePartialSettlement(
+        position,
+        ratio,
+        markPrice,
+        barTime,
+        'manual',
+        'trim',
+      );
+      setBalance((prev) => Math.max(0, prev + realizedPnl));
       setCumulativeFees((prev) => prev + feeUsd);
-      setFills((prev) => [
-        ...prev,
-        {
-          fill_id: fillId,
-          order_id: fillId,
-          symbol: closedPart.symbol,
-          side: exitSide,
-          position_side: closedPart.side === 'long' ? 'LONG' : 'SHORT',
-          price: markPrice,
-          qty: closedPart.qty,
-          quote_qty: closedPart.qty * markPrice,
-          commission: exitFee,
-          commission_asset: 'USDT',
-          realized_pnl: netPnl,
-          time_ms: barTime * 1000,
-          trade_id: fillId,
-        },
-      ]);
-      setTrades((prev) => [
-        {
-          id: fillId,
-          symbol: closedPart.symbol,
-          side: closedPart.side,
-          entryPrice: closedPart.entryPrice,
-          exitPrice: markPrice,
-          entryTime: closedPart.entryTime,
-          exitTime: barTime,
-          margin: closedPart.margin,
-          leverage: closedPart.leverage,
-          tranches: closedPart.tranches,
-          grossPnl,
-          feeUsd,
-          netPnl,
-          roePct: closedPart.margin > 0 ? (netPnl / closedPart.margin) * 100 : roePct,
-          reason: 'manual',
-        },
-        ...prev,
-      ]);
+      setFills((prev) => [...prev, fill]);
+      setTrades((prev) => [trade, ...prev]);
       setPosition(remainPart);
       setTradeErr(null);
     },
@@ -1678,19 +1823,160 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
           return;
         }
 
-        const activePosition = positionRef.current;
-        if (runUntilExit && (!activePosition || activePosition.id !== runPositionId)) return;
+        const initialPos = positionRef.current;
+        if (runUntilExit && (!initialPos || initialPos.id !== runPositionId)) return;
         const slice = runUntilExit ? futureBars : futureBars.slice(0, barsCount);
         let nextCursorTs = cursorTs;
-        let hitExit: { price: number; time: number; reason: 'sl' | 'tp' | 'liq' } | null = null;
+
+        let curPos: PaperPosition | null = initialPos
+          ? {
+              ...initialPos,
+              tpTargets: initialPos.tpTargets?.map((tgt) => ({ ...tgt })),
+            }
+          : null;
+        let curPending = [...pendingOrdersRef.current];
+        let pendingChanged = false;
+        let posChanged = false;
+        let syncedSl: number | null = null;
+        let syncedTp: number | null = null;
+        let balanceDelta = 0;
+        let feeDelta = 0;
+        const newFills: TradeFillItem[] = [];
+        const newTrades: PaperTradeRecord[] = [];
 
         for (const bar of slice) {
           nextCursorTs = bar.time + 300;
-          if (activePosition) {
-            const hit = evalBarExit(activePosition, bar);
-            if (hit) {
-              hitExit = { price: hit.price, time: bar.time, reason: hit.reason };
+
+          // 1. Evaluate pending limit/stop orders BEFORE exit checks on each revealed 5m bar.
+          if (!curPos && curPending.length > 0) {
+            const matchIdx = curPending.findIndex((ord) => {
+              if (ord.symbol !== base.symbol) return false;
+              return evalPendingOrderTrigger(ord, bar).triggered;
+            });
+            if (matchIdx >= 0) {
+              const ord = curPending[matchIdx];
+              const { fillPrice } = evalPendingOrderTrigger(ord, bar);
+              curPending = [...curPending.slice(0, matchIdx), ...curPending.slice(matchIdx + 1)];
+              pendingChanged = true;
+              const entryNotional = ord.qty * fillPrice;
+              const entryFee = entryNotional * ord.feeRate;
+              const posId = `paper-${Date.now()}-${matchIdx}`;
+              curPos = {
+                id: posId,
+                symbol: ord.symbol,
+                side: ord.side,
+                entryPrice: fillPrice,
+                entryTime: bar.time,
+                margin: ord.margin,
+                leverage: ord.leverage,
+                tranches: ord.tranches,
+                qty: ord.qty,
+                initialQty: ord.qty,
+                feeRate: ord.feeRate,
+                entryFee,
+                sl: ord.sl,
+                tp: ord.tp,
+                tpTargets: ord.tpTargets?.map((tgt) => ({ ...tgt })),
+                trailingStopDist: ord.trailingStopDist,
+              };
+              posChanged = true;
+              syncedSl = ord.sl > 0 ? ord.sl : null;
+              syncedTp = ord.tp > 0 ? ord.tp : null;
+              newFills.push({
+                fill_id: `${posId}-entry`,
+                order_id: `${posId}-entry`,
+                symbol: ord.symbol,
+                side: ord.side === 'long' ? 'BUY' : 'SELL',
+                position_side: ord.side === 'long' ? 'LONG' : 'SHORT',
+                price: fillPrice,
+                qty: ord.qty,
+                quote_qty: entryNotional,
+                commission: entryFee,
+                commission_asset: 'USDT',
+                realized_pnl: 0,
+                time_ms: bar.time * 1000,
+                trade_id: `${posId}-entry`,
+              });
+            }
+          }
+
+          // 2. Conservative intrabar exit checks (`liq` before `sl` before `tp` / `tpTargets`).
+          if (curPos) {
+            const liqPrice = calcLiqPrice(curPos.entryPrice, curPos.side, curPos.leverage);
+            const ev = evalBarExits(curPos, bar, liqPrice);
+            if (ev.fullExit) {
+              const settled = computePartialSettlement(
+                curPos,
+                1,
+                ev.fullExit.price,
+                bar.time,
+                ev.fullExit.reason,
+                'exit',
+              );
+              balanceDelta += settled.realizedPnl;
+              feeDelta += settled.feeUsd;
+              newFills.push(settled.fill);
+              newTrades.push(settled.trade);
+              curPos = null;
+              posChanged = true;
               break;
+            }
+            if (ev.partialFills.length > 0) {
+              for (const pf of ev.partialFills) {
+                if (!curPos) break;
+                if (curPos.tpTargets) {
+                  curPos = {
+                    ...curPos,
+                    tpTargets: curPos.tpTargets.map((tgt) =>
+                      tgt.id === pf.targetId ? { ...tgt, filled: true } : tgt,
+                    ),
+                  };
+                }
+                const baseQty =
+                  curPos.initialQty && curPos.initialQty > 0 ? curPos.initialQty : curPos.qty;
+                const effectiveRatio = curPos.qty > 0 ? Math.min(1, (baseQty * pf.closeRatio) / curPos.qty) : 1;
+                const settled = computePartialSettlement(
+                  curPos,
+                  effectiveRatio,
+                  pf.price,
+                  bar.time,
+                  'tp',
+                  'tp',
+                );
+                balanceDelta += settled.realizedPnl;
+                feeDelta += settled.feeUsd;
+                newFills.push(settled.fill);
+                newTrades.push(settled.trade);
+                curPos = settled.remainPart;
+                posChanged = true;
+                if (curPos && pf.moveSlToBe) {
+                  const shouldMoveBe =
+                    curPos.sl <= 0 ||
+                    (curPos.side === 'long'
+                      ? curPos.sl < curPos.entryPrice
+                      : curPos.sl > curPos.entryPrice);
+                  if (shouldMoveBe) {
+                    curPos = { ...curPos, sl: curPos.entryPrice };
+                    syncedSl = curPos.entryPrice;
+                  }
+                }
+              }
+              if (!curPos) break;
+            }
+
+            // 3. Monotonic trailing stop advancement from favorable bar extremes.
+            if (curPos && curPos.trailingStopDist && curPos.trailingStopDist > 0) {
+              const nextSl = calcTrailingStopUpdate(
+                curPos.side,
+                curPos.sl,
+                curPos.trailingStopDist,
+                bar,
+              );
+              if (nextSl !== curPos.sl) {
+                curPos = { ...curPos, sl: nextSl };
+                posChanged = true;
+                syncedSl = nextSl;
+              }
             }
           }
         }
@@ -1698,8 +1984,40 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
         setCursorTs(nextCursorTs);
         setTimeInput(toDateTimeLocalValue(nextCursorTs));
         setReplayNotice(null);
-        if (hitExit && activePosition) {
-          settleActivePosition(hitExit.price, hitExit.time, hitExit.reason, activePosition);
+
+        if (balanceDelta !== 0) {
+          setBalance((prev) => Math.max(0, prev + balanceDelta));
+        }
+        if (feeDelta !== 0) {
+          setCumulativeFees((prev) => prev + feeDelta);
+        }
+        if (newFills.length > 0) {
+          setFills((prev) => [...prev, ...newFills]);
+        }
+        if (newTrades.length > 0) {
+          setTrades((prev) => [...newTrades.slice().reverse(), ...prev]);
+        }
+        if (pendingChanged) {
+          setPendingOrders(curPending);
+        }
+        if (posChanged) {
+          setPosition(curPos);
+          if (!curPos) {
+            setAddMarginText('');
+            setSlInput('');
+            setTpInput('');
+            setTp1Input('');
+            setTp2Input('');
+            setTradeErr(null);
+          } else {
+            const dec = inferPriceDecimals(curPos.entryPrice);
+            if (syncedSl !== null && syncedSl > 0) {
+              setSlInput(syncedSl.toFixed(dec));
+            }
+            if (syncedTp !== null && syncedTp > 0) {
+              setTpInput(syncedTp.toFixed(dec));
+            }
+          }
         }
         const lastCachedOpen = bars5m[bars5m.length - 1].time;
         if (
@@ -1839,58 +2157,155 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     return () => window.clearInterval(id);
   }, [playSpeed, playing, stepForward]);
 
+  const buildConfiguredTpTargets = useCallback(
+    (side: 'long' | 'short', refEntry: number): PaperTpTarget[] | undefined => {
+      if (!multiTpEnabled) return undefined;
+      const targets: PaperTpTarget[] = [];
+      const p1 = parsePositiveFloat(tp1Input);
+      const p2 = parsePositiveFloat(tp2Input);
+      const validSide = (px: number) =>
+        Number.isFinite(px) && px > 0 && (side === 'long' ? px > refEntry : px < refEntry);
+      if (validSide(p1) && tp1RatioPct > 0) {
+        targets.push({
+          id: 'tp1',
+          price: p1,
+          closeRatio: Math.min(1, Math.max(0.05, tp1RatioPct / 100)),
+          moveSlToBe: tp1AutoBe,
+        });
+      }
+      if (validSide(p2) && tp2RatioPct > 0) {
+        targets.push({
+          id: 'tp2',
+          price: p2,
+          closeRatio: Math.min(1, Math.max(0.05, tp2RatioPct / 100)),
+          moveSlToBe: false,
+        });
+      }
+      return targets.length > 0 ? targets : undefined;
+    },
+    [multiTpEnabled, tp1AutoBe, tp1Input, tp1RatioPct, tp2Input, tp2RatioPct],
+  );
+
   const openPaperPosition = useCallback(
     (side: 'long' | 'short') => {
       if (!dataset || markPrice <= 0 || visible5mBars.length === 0 || position) return;
-      const availableMargin = Math.max(0, balance);
-      const sizingCheck = validatePaperOrderSizing({
-        margin: marginInput,
-        leverage,
-        availableMargin,
-        totalCapital: balance,
-        symbol: dataset.symbol,
-      });
-      if (!sizingCheck.ok && sizingCheck.errorKey) {
-        setTradeErr(t(sizingCheck.errorKey));
+      const isPending = orderType !== 'market';
+      const refEntry = isPending ? parsePositiveFloat(entryTriggerInput) : markPrice;
+      if (!Number.isFinite(refEntry) || refEntry <= 0) {
+        setTradeErr(t('train.err.needEntryTrigger'));
         return;
       }
+
       const slVal = parsePositiveFloat(slInput);
       const tpVal = parsePositiveFloat(tpInput);
       const sl = Number.isFinite(slVal) ? slVal : 0;
       const tp = Number.isFinite(tpVal) ? tpVal : 0;
+      const feeRate = feeRatePct / 100;
 
-      if (sl > 0) {
-        if (side === 'long' && sl >= markPrice) {
-          setTradeErr(t('train.err.invalidSlLong'));
+      let effectiveMargin = 0;
+      let notional = 0;
+      let qty = 0;
+      let tranches = 0;
+
+      if (sizingMode !== 'tranches') {
+        const riskCheck = calcRiskBasedSizing({
+          balance,
+          availableMargin: Math.max(0, balance),
+          mode: sizingMode,
+          riskPct,
+          riskUsd,
+          entryPrice: refEntry,
+          stopPrice: sl,
+          side,
+          leverage,
+          feeRate,
+          symbol: dataset.symbol,
+        });
+        if (!riskCheck.ok && riskCheck.errorKey) {
+          setTradeErr(t(riskCheck.errorKey));
           return;
         }
-        if (side === 'short' && sl <= markPrice) {
-          setTradeErr(t('train.err.invalidSlShort'));
+        effectiveMargin = riskCheck.requiredMargin;
+        notional = riskCheck.notional;
+        qty = riskCheck.qty;
+        tranches = riskCheck.tranches;
+      } else {
+        const availableMargin = Math.max(0, balance);
+        const sizingCheck = validatePaperOrderSizing({
+          margin: marginInput,
+          leverage,
+          availableMargin,
+          totalCapital: balance,
+          symbol: dataset.symbol,
+        });
+        if (!sizingCheck.ok && sizingCheck.errorKey) {
+          setTradeErr(t(sizingCheck.errorKey));
           return;
         }
+        if (sl > 0) {
+          if (side === 'long' && sl >= refEntry) {
+            setTradeErr(t('train.err.invalidSlLong'));
+            return;
+          }
+          if (side === 'short' && sl <= refEntry) {
+            setTradeErr(t('train.err.invalidSlShort'));
+            return;
+          }
+        }
+        effectiveMargin = Math.min(balance, marginInput);
+        notional = effectiveMargin * leverage;
+        qty = notional / refEntry;
+        tranches =
+          selectedTranches !== null
+            ? selectedTranches
+            : (calcEquivalentTranches(balance, effectiveMargin) ?? sizingCheck.tranches);
       }
+
       if (tp > 0) {
-        if (side === 'long' && tp <= markPrice) {
+        if (side === 'long' && tp <= refEntry) {
           setTradeErr(t('train.err.invalidTpLong'));
           return;
         }
-        if (side === 'short' && tp >= markPrice) {
+        if (side === 'short' && tp >= refEntry) {
           setTradeErr(t('train.err.invalidTpShort'));
           return;
         }
       }
 
-      const effectiveMargin = Math.min(balance, marginInput);
-      const notional = effectiveMargin * leverage;
-      const qty = notional / markPrice;
-      const feeRate = feeRatePct / 100;
-      const entryFee = notional * feeRate;
+      const tpTargets = buildConfiguredTpTargets(side, refEntry);
+      const trailPct = parsePositiveFloat(trailingPctText);
+      const trailingStopDist =
+        trailingEnabled && Number.isFinite(trailPct) && trailPct > 0
+          ? refEntry * (trailPct / 100)
+          : undefined;
       const barTime = visible5mBars[visible5mBars.length - 1].time;
+
+      if (isPending) {
+        const pendingId = `pend-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+        const nextOrder: PendingPaperOrder = {
+          id: pendingId,
+          symbol: dataset.symbol,
+          side,
+          orderType,
+          triggerPrice: refEntry,
+          margin: effectiveMargin,
+          leverage,
+          tranches,
+          qty,
+          feeRate,
+          sl,
+          tp,
+          tpTargets,
+          trailingStopDist,
+          createdAt: barTime,
+        };
+        setPendingOrders((prev) => [...prev, nextOrder]);
+        setTradeErr(null);
+        return;
+      }
+
+      const entryFee = notional * feeRate;
       const id = `paper-${Date.now()}`;
-      const tranches =
-        selectedTranches !== null
-          ? selectedTranches
-          : (calcEquivalentTranches(balance, effectiveMargin) ?? sizingCheck.tranches);
 
       setPosition({
         id,
@@ -1902,10 +2317,13 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
         leverage,
         tranches,
         qty,
+        initialQty: qty,
         feeRate,
         entryFee,
         sl,
         tp,
+        tpTargets,
+        trailingStopDist,
       });
       setFills((prev) => [
         ...prev,
@@ -1928,7 +2346,28 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
       setTradeErr(null);
       setAddMarginText('');
     },
-    [balance, dataset, feeRatePct, leverage, marginInput, markPrice, position, selectedTranches, slInput, t, tpInput, visible5mBars],
+    [
+      balance,
+      buildConfiguredTpTargets,
+      dataset,
+      entryTriggerInput,
+      feeRatePct,
+      leverage,
+      marginInput,
+      markPrice,
+      orderType,
+      position,
+      riskPct,
+      riskUsd,
+      selectedTranches,
+      sizingMode,
+      slInput,
+      t,
+      tpInput,
+      trailingEnabled,
+      trailingPctText,
+      visible5mBars,
+    ],
   );
 
   const addToPaperPosition = useCallback(
@@ -2021,9 +2460,197 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     }
   }, []);
 
+  const syncOpenMultiTp = useCallback(
+    (
+      nextEnabled: boolean,
+      nextTp1: string,
+      nextTp1Pct: number,
+      nextAutoBe: boolean,
+      nextTp2: string,
+      nextTp2Pct: number,
+    ) => {
+      if (!position) return;
+      if (!nextEnabled) {
+        setPosition((prev) => (prev ? { ...prev, tpTargets: undefined } : prev));
+        return;
+      }
+      const p1 = parsePositiveFloat(nextTp1);
+      const p2 = parsePositiveFloat(nextTp2);
+      const validSide = (px: number) =>
+        Number.isFinite(px) &&
+        px > 0 &&
+        (position.side === 'long' ? px > position.entryPrice : px < position.entryPrice);
+      const prevById = new Map((position.tpTargets ?? []).map((tgt) => [tgt.id, tgt]));
+      const nextTargets: PaperTpTarget[] = [];
+      if (validSide(p1) && nextTp1Pct > 0) {
+        nextTargets.push({
+          id: 'tp1',
+          price: p1,
+          closeRatio: Math.min(1, Math.max(0.05, nextTp1Pct / 100)),
+          moveSlToBe: nextAutoBe,
+          filled: prevById.get('tp1')?.filled ?? false,
+        });
+      }
+      if (validSide(p2) && nextTp2Pct > 0) {
+        nextTargets.push({
+          id: 'tp2',
+          price: p2,
+          closeRatio: Math.min(1, Math.max(0.05, nextTp2Pct / 100)),
+          moveSlToBe: false,
+          filled: prevById.get('tp2')?.filled ?? false,
+        });
+      }
+      setPosition((prev) =>
+        prev ? { ...prev, tpTargets: nextTargets.length > 0 ? nextTargets : undefined } : prev,
+      );
+    },
+    [position],
+  );
+
+  const handleToggleMultiTp = useCallback(() => {
+    setMultiTpEnabled((prev) => {
+      const next = !prev;
+      syncOpenMultiTp(next, tp1Input, tp1RatioPct, tp1AutoBe, tp2Input, tp2RatioPct);
+      return next;
+    });
+  }, [syncOpenMultiTp, tp1AutoBe, tp1Input, tp1RatioPct, tp2Input, tp2RatioPct]);
+
+  const handleTp1InputChange = useCallback(
+    (raw: string) => {
+      setTp1Input(raw);
+      syncOpenMultiTp(multiTpEnabled, raw, tp1RatioPct, tp1AutoBe, tp2Input, tp2RatioPct);
+    },
+    [multiTpEnabled, syncOpenMultiTp, tp1AutoBe, tp1RatioPct, tp2Input, tp2RatioPct],
+  );
+
+  const handleTp1RatioChange = useCallback(
+    (pct: number) => {
+      const safe = Number.isFinite(pct) ? Math.min(90, Math.max(10, Math.round(pct))) : 50;
+      setTp1RatioPct(safe);
+      syncOpenMultiTp(multiTpEnabled, tp1Input, safe, tp1AutoBe, tp2Input, tp2RatioPct);
+    },
+    [multiTpEnabled, syncOpenMultiTp, tp1AutoBe, tp1Input, tp2Input, tp2RatioPct],
+  );
+
+  const handleTp1AutoBeChange = useCallback(
+    (enabled: boolean) => {
+      setTp1AutoBe(enabled);
+      syncOpenMultiTp(multiTpEnabled, tp1Input, tp1RatioPct, enabled, tp2Input, tp2RatioPct);
+    },
+    [multiTpEnabled, syncOpenMultiTp, tp1Input, tp1RatioPct, tp2Input, tp2RatioPct],
+  );
+
+  const handleTp2InputChange = useCallback(
+    (raw: string) => {
+      setTp2Input(raw);
+      syncOpenMultiTp(multiTpEnabled, tp1Input, tp1RatioPct, tp1AutoBe, raw, tp2RatioPct);
+    },
+    [multiTpEnabled, syncOpenMultiTp, tp1AutoBe, tp1Input, tp1RatioPct, tp2RatioPct],
+  );
+
+  const handleTp2RatioChange = useCallback(
+    (pct: number) => {
+      const safe = Number.isFinite(pct) ? Math.min(100, Math.max(10, Math.round(pct))) : 50;
+      setTp2RatioPct(safe);
+      syncOpenMultiTp(multiTpEnabled, tp1Input, tp1RatioPct, tp1AutoBe, tp2Input, safe);
+    },
+    [multiTpEnabled, syncOpenMultiTp, tp1AutoBe, tp1Input, tp1RatioPct, tp2Input],
+  );
+
+  const handleApplySplitPreset = useCallback(() => {
+    const refEntry = position
+      ? position.entryPrice
+      : orderType !== 'market' && Number.isFinite(parsePositiveFloat(entryTriggerInput))
+        ? parsePositiveFloat(entryTriggerInput)
+        : markPrice;
+    const slVal = parsePositiveFloat(slInput);
+    if (!Number.isFinite(refEntry) || refEntry <= 0 || !Number.isFinite(slVal) || slVal <= 0 || slVal === refEntry) {
+      setMultiTpEnabled(true);
+      return;
+    }
+    const oneR = Math.abs(refEntry - slVal);
+    const dirSign = position ? (position.side === 'long' ? 1 : -1) : slVal < refEntry ? 1 : -1;
+    const dec = inferPriceDecimals(refEntry);
+    const p1 = (refEntry + dirSign * oneR).toFixed(dec);
+    const p2 = (refEntry + dirSign * oneR * 2).toFixed(dec);
+    setMultiTpEnabled(true);
+    setTp1Input(p1);
+    setTp1RatioPct(50);
+    setTp1AutoBe(true);
+    setTp2Input(p2);
+    setTp2RatioPct(50);
+    syncOpenMultiTp(true, p1, 50, true, p2, 50);
+    setTradeErr(null);
+  }, [entryTriggerInput, markPrice, orderType, position, slInput, syncOpenMultiTp]);
+
+  const handleToggleTrailing = useCallback(() => {
+    setTrailingEnabled((prev) => {
+      const next = !prev;
+      if (position) {
+        const pct = parsePositiveFloat(trailingPctText);
+        const dist =
+          next && Number.isFinite(pct) && pct > 0 ? position.entryPrice * (pct / 100) : undefined;
+        setPosition((p) => (p ? { ...p, trailingStopDist: dist } : p));
+      }
+      return next;
+    });
+  }, [position, trailingPctText]);
+
+  const handleTrailingPctChange = useCallback(
+    (raw: string) => {
+      setTrailingPctText(raw);
+      if (position && trailingEnabled) {
+        const pct = parsePositiveFloat(raw);
+        const dist = Number.isFinite(pct) && pct > 0 ? position.entryPrice * (pct / 100) : undefined;
+        setPosition((p) => (p ? { ...p, trailingStopDist: dist } : p));
+      }
+    },
+    [position, trailingEnabled],
+  );
+
+  const handleCancelPendingOrder = useCallback((id: string) => {
+    setPendingOrders((prev) => prev.filter((ord) => ord.id !== id));
+  }, []);
+
+  const handleSizingModeChange = useCallback((mode: SizingMode) => {
+    setSizingMode(mode);
+    setTradeErr(null);
+  }, []);
+
+  const handleSelectRiskPctPreset = useCallback((preset: RiskPctPreset) => {
+    setRiskPct(preset);
+    setRiskPctText(String(preset));
+    setTradeErr(null);
+  }, []);
+
+  const handleRiskPctChange = useCallback((raw: string) => {
+    setRiskPctText(raw);
+    const parsed = parsePositiveFloat(raw);
+    setRiskPct(Number.isFinite(parsed) ? parsed : 0);
+    setTradeErr(null);
+  }, []);
+
+  const handleRiskUsdChange = useCallback((raw: string) => {
+    setRiskUsdText(raw);
+    const parsed = parsePositiveFloat(raw);
+    setRiskUsd(Number.isFinite(parsed) ? parsed : 0);
+    setTradeErr(null);
+  }, []);
+
+  const handleOrderTypeChange = useCallback((nextType: PaperOrderType) => {
+    setOrderType(nextType);
+    if (nextType === 'market') {
+      setPickTarget((prev) => (prev === 'entry' ? 'none' : prev));
+    } else if (!entryTriggerInput && markPrice > 0) {
+      const dec = inferPriceDecimals(markPrice);
+      setEntryTriggerInput(markPrice.toFixed(dec));
+    }
+    setTradeErr(null);
+  }, [entryTriggerInput, markPrice]);
+
   const togglePickMode = useCallback(
-    (target: 'sl' | 'tp') => {
-      const nextTarget: 'none' | 'sl' | 'tp' = pickTarget === target ? 'none' : target;
+    (target: DockPickTarget) => {
+      const nextTarget: 'none' | DockPickTarget = pickTarget === target ? 'none' : target;
       setSharedDrawMode('none');
       setPickTarget(nextTarget);
       if (nextTarget !== 'none') {
@@ -2051,7 +2678,9 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
       }
       const dec = inferPriceDecimals(markPrice);
       const formatted = px.toFixed(dec);
-      if (pickTarget === 'tp') {
+      if (pickTarget === 'entry') {
+        setEntryTriggerInput(formatted);
+      } else if (pickTarget === 'tp') {
         if (position) updateOpenTp(formatted);
         else setTpInput(formatted);
       } else {
@@ -2146,10 +2775,37 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     (id: string, price: number) => {
       const dec = inferPriceDecimals(markPrice || price);
       const formatted = price.toFixed(dec);
-      if (id === 'paper-sl') updateOpenSl(formatted);
-      if (id === 'paper-tp') updateOpenTp(formatted);
+      if (id === 'stop') {
+        updateOpenSl(formatted);
+      } else if (id === 'target') {
+        if (multiTpEnabled) {
+          const tp1AlreadyFilled = Boolean(position?.tpTargets?.find((tgt) => tgt.id === 'tp1')?.filled);
+          if (tp1AlreadyFilled) handleTp2InputChange(formatted);
+          else handleTp1InputChange(formatted);
+        } else {
+          updateOpenTp(formatted);
+        }
+      } else if (id === 'target-2') {
+        handleTp2InputChange(formatted);
+      } else if (id === 'entry' && !position && orderType !== 'market') {
+        setEntryTriggerInput(formatted);
+      } else if (id.startsWith('pending-')) {
+        const orderId = id.slice('pending-'.length);
+        setPendingOrders((prev) =>
+          prev.map((ord) => (ord.id === orderId ? { ...ord, triggerPrice: price } : ord)),
+        );
+      }
     },
-    [markPrice, updateOpenSl, updateOpenTp],
+    [
+      handleTp1InputChange,
+      handleTp2InputChange,
+      markPrice,
+      multiTpEnabled,
+      orderType,
+      position,
+      updateOpenSl,
+      updateOpenTp,
+    ],
   );
 
   // Keyboard shortcuts: Space / Right (+step), Left (-step), L (Long), S (Short), C (Close), R (Random), Escape (close popover)
@@ -2224,7 +2880,13 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
       } else if (key === 'e' && position) {
         e.preventDefault();
         handleSetBreakevenSl();
-      } else if (key === 'f' && position && (position.sl > 0 || position.tp > 0)) {
+      } else if (
+        key === 'f' &&
+        position &&
+        (position.sl > 0 ||
+          position.tp > 0 ||
+          Boolean(position.tpTargets?.some((tgt) => !tgt.filled && tgt.price > 0)))
+      ) {
         e.preventDefault();
         void stepForward(0, true);
       } else if (key === 'c' && position && markPrice > 0 && cursorTs > 0) {
@@ -2348,48 +3010,168 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     [loadReplayAt],
   );
 
+  const activePendingOrders = useMemo(
+    () => pendingOrders.filter((ord) => ord.symbol === activeSym),
+    [activeSym, pendingOrders],
+  );
+
+  const entryRefPrice = useMemo(() => {
+    if (position) return position.entryPrice;
+    if (orderType !== 'market') {
+      const trig = parsePositiveFloat(entryTriggerInput);
+      if (Number.isFinite(trig) && trig > 0) return trig;
+    }
+    return markPrice;
+  }, [entryTriggerInput, markPrice, orderType, position]);
+
+  const chartDirection = useMemo<CycleDirection | undefined>(() => {
+    if (position) return position.side === 'long' ? 'up' : 'down';
+    const sl = parsePositiveFloat(slInput);
+    if (Number.isFinite(sl) && sl > 0 && entryRefPrice > 0 && sl !== entryRefPrice) {
+      return sl < entryRefPrice ? 'up' : 'down';
+    }
+    return undefined;
+  }, [entryRefPrice, position, slInput]);
+
   const priceLines5m = useMemo<ChartPriceLineSpec[]>(() => {
     const lines: ChartPriceLineSpec[] = [];
+    const sl = parsePositiveFloat(slInput);
+    const tp = parsePositiveFloat(tpInput);
+    const tp1 = parsePositiveFloat(tp1Input);
+    const tp2 = parsePositiveFloat(tp2Input);
+    const trig = parsePositiveFloat(entryTriggerInput);
+
     if (position) {
       lines.push({
-        id: 'paper-entry',
+        id: 'entry',
         price: position.entryPrice,
         title: position.side === 'long' ? 'Entry L' : 'Entry S',
         color: 'var(--accent-info)',
         dashed: false,
         draggable: false,
       });
-    }
-    const sl = parsePositiveFloat(slInput);
-    if (Number.isFinite(sl)) {
-      const slPct = markPrice > 0 ? ((sl - markPrice) / markPrice) * 100 : null;
+    } else if (
+      (Number.isFinite(sl) && sl > 0 && entryRefPrice > 0) ||
+      (orderType !== 'market' && Number.isFinite(trig) && trig > 0)
+    ) {
       lines.push({
-        id: 'paper-sl',
+        id: 'entry',
+        price: entryRefPrice,
+        title:
+          orderType === 'market'
+            ? 'Entry'
+            : orderType === 'limit'
+              ? 'Limit Entry'
+              : 'Stop Entry',
+        dragTitle: 'Entry',
+        referencePrice: markPrice > 0 ? markPrice : undefined,
+        color: 'var(--accent-info)',
+        dashed: orderType !== 'market',
+        draggable: orderType !== 'market',
+      });
+    }
+
+    if (Number.isFinite(sl) && sl > 0) {
+      const ref = entryRefPrice > 0 ? entryRefPrice : markPrice;
+      const slPct = ref > 0 ? ((sl - ref) / ref) * 100 : null;
+      lines.push({
+        id: 'stop',
         price: sl,
         title: slPct != null ? `SL ${fmtPctPoints(slPct)}` : 'SL',
         dragTitle: 'SL',
-        referencePrice: markPrice > 0 ? markPrice : undefined,
+        referencePrice: ref > 0 ? ref : undefined,
         color: 'var(--candle-bear)',
         dashed: true,
         draggable: true,
       });
     }
-    const tp = parsePositiveFloat(tpInput);
-    if (Number.isFinite(tp)) {
-      const tpPct = markPrice > 0 ? ((tp - markPrice) / markPrice) * 100 : null;
+
+    const ref = entryRefPrice > 0 ? entryRefPrice : markPrice;
+    if (multiTpEnabled) {
+      const tp1Filled = Boolean(position?.tpTargets?.find((tgt) => tgt.id === 'tp1')?.filled);
+      const tp2Filled = Boolean(position?.tpTargets?.find((tgt) => tgt.id === 'tp2')?.filled);
+      if (!tp1Filled && Number.isFinite(tp1) && tp1 > 0) {
+        const pct = ref > 0 ? ((tp1 - ref) / ref) * 100 : null;
+        lines.push({
+          id: 'target',
+          price: tp1,
+          title: pct != null ? `TP1 (${tp1RatioPct}%) ${fmtPctPoints(pct)}` : `TP1 (${tp1RatioPct}%)`,
+          dragTitle: 'TP1',
+          referencePrice: ref > 0 ? ref : undefined,
+          color: 'var(--candle-bull)',
+          dashed: true,
+          draggable: true,
+        });
+        if (!tp2Filled && Number.isFinite(tp2) && tp2 > 0) {
+          const pct2 = ref > 0 ? ((tp2 - ref) / ref) * 100 : null;
+          lines.push({
+            id: 'target-2',
+            price: tp2,
+            title: pct2 != null ? `TP2 (${tp2RatioPct}%) ${fmtPctPoints(pct2)}` : `TP2 (${tp2RatioPct}%)`,
+            dragTitle: 'TP2',
+            referencePrice: ref > 0 ? ref : undefined,
+            color: 'var(--candle-bull)',
+            dashed: true,
+            draggable: true,
+          });
+        }
+      } else if (!tp2Filled && Number.isFinite(tp2) && tp2 > 0) {
+        const pct2 = ref > 0 ? ((tp2 - ref) / ref) * 100 : null;
+        lines.push({
+          id: 'target',
+          price: tp2,
+          title: pct2 != null ? `TP2 (${tp2RatioPct}%) ${fmtPctPoints(pct2)}` : `TP2 (${tp2RatioPct}%)`,
+          dragTitle: 'TP2',
+          referencePrice: ref > 0 ? ref : undefined,
+          color: 'var(--candle-bull)',
+          dashed: true,
+          draggable: true,
+        });
+      }
+    } else if (Number.isFinite(tp) && tp > 0) {
+      const tpPct = ref > 0 ? ((tp - ref) / ref) * 100 : null;
       lines.push({
-        id: 'paper-tp',
+        id: 'target',
         price: tp,
         title: tpPct != null ? `TP ${fmtPctPoints(tpPct)}` : 'TP',
         dragTitle: 'TP',
-        referencePrice: markPrice > 0 ? markPrice : undefined,
+        referencePrice: ref > 0 ? ref : undefined,
         color: 'var(--candle-bull)',
         dashed: true,
         draggable: true,
       });
     }
+
+    for (const ord of activePendingOrders) {
+      const tag = `${ord.side === 'long' ? 'L' : 'S'} ${ord.orderType === 'limit' ? 'Limit' : 'Stop'}`;
+      lines.push({
+        id: `pending-${ord.id}`,
+        price: ord.triggerPrice,
+        title: tag,
+        dragTitle: tag,
+        referencePrice: markPrice > 0 ? markPrice : undefined,
+        color: ord.side === 'long' ? 'var(--candle-bull)' : 'var(--candle-bear)',
+        dashed: true,
+        draggable: true,
+      });
+    }
+
     return lines;
-  }, [markPrice, position, slInput, tpInput]);
+  }, [
+    activePendingOrders,
+    entryRefPrice,
+    entryTriggerInput,
+    markPrice,
+    multiTpEnabled,
+    orderType,
+    position,
+    slInput,
+    tp1Input,
+    tp1RatioPct,
+    tp2Input,
+    tp2RatioPct,
+    tpInput,
+  ]);
 
   const visibleFills5m = useMemo<TradeFillItem[]>(() => {
     if (!dataset) return [];
@@ -2425,6 +3207,35 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
       }),
     [activeSym, balance, leverage, marginInput, trancheUsage.freeMargin],
   );
+  const riskPreview = useMemo(() => {
+    if (sizingMode === 'tranches') return null;
+    const slVal = parsePositiveFloat(slInput);
+    return calcRiskBasedSizing({
+      balance,
+      availableMargin: trancheUsage.freeMargin,
+      mode: sizingMode,
+      riskPct,
+      riskUsd,
+      entryPrice: entryRefPrice,
+      stopPrice: Number.isFinite(slVal) ? slVal : 0,
+      leverage,
+      feeRate: feeRatePct / 100,
+      symbol: activeSym,
+    });
+  }, [
+    activeSym,
+    balance,
+    entryRefPrice,
+    feeRatePct,
+    leverage,
+    riskPct,
+    riskUsd,
+    sizingMode,
+    slInput,
+    trancheUsage.freeMargin,
+  ]);
+  const effectivePlannedNotional =
+    sizingMode === 'tranches' ? orderValidation.notional : (riskPreview?.notional ?? 0);
   const plannedTranches =
     selectedTranches !== null
       ? selectedTranches
@@ -2467,9 +3278,10 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
   const slTpDistance = useMemo(() => {
     const sl = parsePositiveFloat(slInput);
     const tp = parsePositiveFloat(tpInput);
-    const hasSl = Number.isFinite(sl) && sl > 0 && markPrice > 0;
-    const hasTp = Number.isFinite(tp) && tp > 0 && markPrice > 0;
-    const slDistPct = hasSl ? ((sl - markPrice) / markPrice) * 100 : null;
+    const refBase = position ? markPrice : entryRefPrice > 0 ? entryRefPrice : markPrice;
+    const hasSl = Number.isFinite(sl) && sl > 0 && refBase > 0;
+    const hasTp = Number.isFinite(tp) && tp > 0 && refBase > 0;
+    const slDistPct = hasSl ? ((sl - refBase) / refBase) * 100 : null;
     const slEntryDistPct =
       hasSl && position && position.entryPrice > 0
         ? ((sl - position.entryPrice) / position.entryPrice) * 100
@@ -2481,11 +3293,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
         ? position.side === 'long'
           ? (sl - position.entryPrice) * position.qty
           : (position.entryPrice - sl) * position.qty
-        : orderValidation.notional > 0
-          ? -orderValidation.notional * (Math.abs(sl - markPrice) / markPrice)
+        : effectivePlannedNotional > 0 && refBase > 0
+          ? -effectivePlannedNotional * (Math.abs(sl - refBase) / refBase)
           : null
       : null;
-    const tpDistPct = hasTp ? ((tp - markPrice) / markPrice) * 100 : null;
+    const tpDistPct = hasTp ? ((tp - refBase) / refBase) * 100 : null;
     const tpRMultiple =
       slDistPct != null &&
       tpDistPct != null &&
@@ -2494,7 +3306,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
         ? Math.abs(tpDistPct) / Math.abs(slDistPct)
         : null;
     return { slDistPct, slEntryDistPct, slIsWide, slEstPnlUsd, tpDistPct, tpRMultiple };
-  }, [activeSym, markPrice, orderValidation.notional, position, slInput, tpInput]);
+  }, [activeSym, effectivePlannedNotional, entryRefPrice, markPrice, position, slInput, tpInput]);
 
   const handleSelectTranche = useCallback(
     (preset: TranchePreset) => {
@@ -2589,6 +3401,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
   const canStep = hasFutureBars || canExtendForward;
   const canStepBack = cursorTs > 0 && dataset !== null && dataset.bars5m.length > 0;
 
+  const isEntryPickActive = sharedDrawMode === 'none' && pickTarget === 'entry';
   const isSlPickActive = sharedDrawMode === 'none' && pickTarget === 'sl';
   const isTpPickActive = sharedDrawMode === 'none' && pickTarget === 'tp';
 
@@ -2596,6 +3409,19 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     const resetMargin = calcTrancheMargin(INITIAL_BALANCE_USD, DEFAULT_TRANCHE_COUNT);
     setPlaying(false);
     setPosition(null);
+    setPendingOrders([]);
+    setOrderType('market');
+    setEntryTriggerInput('');
+    setSizingMode('tranches');
+    setRiskPct(1);
+    setRiskPctText('1');
+    setRiskUsd(100);
+    setRiskUsdText('100');
+    setMultiTpEnabled(false);
+    setTp1Input('');
+    setTp2Input('');
+    setTrailingEnabled(false);
+    setTrailingPctText('1.0');
     setAddMarginText('');
     setSlInput('');
     setTpInput('');
@@ -2903,23 +3729,39 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
               <span>{errorMsg}</span>
             </div>
           ) : null}
-          {isSlPickActive || isTpPickActive ? (
+          {isEntryPickActive || isSlPickActive || isTpPickActive ? (
             <div
               role="status"
               aria-live="polite"
               data-testid="train-pick-armed-hint"
               className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1 text-[11px]"
               style={{
-                backgroundColor: isTpPickActive
-                  ? 'var(--candle-bull-soft)'
-                  : 'var(--candle-bear-soft)',
-                borderColor: isTpPickActive ? 'var(--candle-bull)' : 'var(--candle-bear)',
-                color: isTpPickActive ? 'var(--pnl-pos)' : 'var(--pnl-neg)',
+                backgroundColor: isEntryPickActive
+                  ? 'var(--accent-brand-soft)'
+                  : isTpPickActive
+                    ? 'var(--candle-bull-soft)'
+                    : 'var(--candle-bear-soft)',
+                borderColor: isEntryPickActive
+                  ? 'var(--accent-info)'
+                  : isTpPickActive
+                    ? 'var(--candle-bull)'
+                    : 'var(--candle-bear)',
+                color: isEntryPickActive
+                  ? 'var(--accent-brand-text)'
+                  : isTpPickActive
+                    ? 'var(--pnl-pos)'
+                    : 'var(--pnl-neg)',
               }}
             >
               <span className="flex items-center gap-1.5 font-medium">
                 <Crosshair className="h-3 w-3 shrink-0" />
-                <span>{isTpPickActive ? t('train.pickArmedTp') : t('train.pickArmedSl')}</span>
+                <span>
+                  {isEntryPickActive
+                    ? t('train.pickArmedEntry')
+                    : isTpPickActive
+                      ? t('train.pickArmedTp')
+                      : t('train.pickArmedSl')}
+                </span>
               </span>
               <button
                 type="button"
@@ -2962,6 +3804,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                     hideInlineLoadingPill
                     loadingMore={Boolean(loadingMoreByTf[tf]) || forwardLoading}
                     priceLines={priceLines5m}
+                    direction={chartDirection}
                     fills={tf === '5m' ? visibleFills5m : EMPTY_FILLS}
                     drawings={trainDrawings}
                     timeAnnotations={trainTimeAnnotations}
@@ -2976,9 +3819,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                     }
                     pricePickPreview={
                       sharedDrawMode === 'none' && pickTarget !== 'none' && markPrice > 0
-                        ? isTpPickActive
-                          ? { label: 'TP', color: 'var(--candle-bull)', referencePrice: markPrice }
-                          : { label: 'SL', color: 'var(--candle-bear)', referencePrice: markPrice }
+                        ? isEntryPickActive
+                          ? { label: 'Entry', color: 'var(--accent-info)', referencePrice: markPrice }
+                          : isTpPickActive
+                            ? { label: 'TP', color: 'var(--candle-bull)', referencePrice: markPrice }
+                            : { label: 'SL', color: 'var(--candle-bear)', referencePrice: markPrice }
                         : null
                     }
                     onDragPriceLine={handleDragPriceLine}
@@ -2997,10 +3842,17 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
 
           <TrainQuickOrderDock
             markPrice={markPrice}
+            sizingMode={sizingMode}
+            riskPctText={riskPctText}
+            riskUsdText={riskUsdText}
+            riskPreview={riskPreview}
+            orderType={orderType}
+            entryTriggerInput={entryTriggerInput}
+            pendingOrders={activePendingOrders}
             selectedTranches={selectedTranches}
             marginText={marginText}
             leverage={leverage}
-            notional={orderValidation.notional}
+            notional={effectivePlannedNotional}
             slInput={slInput}
             tpInput={tpInput}
             slDistPct={slTpDistance.slDistPct}
@@ -3008,6 +3860,14 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
             slEstPnlUsd={slTpDistance.slEstPnlUsd}
             tpDistPct={slTpDistance.tpDistPct}
             tpRMultiple={slTpDistance.tpRMultiple}
+            multiTpEnabled={multiTpEnabled}
+            tp1Input={tp1Input}
+            tp1RatioPct={tp1RatioPct}
+            tp1AutoBe={tp1AutoBe}
+            tp2Input={tp2Input}
+            tp2RatioPct={tp2RatioPct}
+            trailingEnabled={trailingEnabled}
+            trailingPctText={trailingPctText}
             pickTarget={pickTarget}
             drawModeActive={sharedDrawMode !== 'none'}
             tradeErr={tradeErr}
@@ -3025,12 +3885,31 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                     roePct: activeUnrealized.roePct,
                     liqPrice: activePosLiqPrice,
                     hasSl: position.sl > 0,
-                    hasTp: position.tp > 0,
+                    hasTp:
+                      position.tp > 0 ||
+                      Boolean(position.tpTargets?.some((tgt) => !tgt.filled && tgt.price > 0)),
                     canAddOneTranche:
                       trancheUsage.remainingTranches >= 0.01 && trancheUsage.freeMargin > 0.005,
                   }
                 : null
             }
+            onSizingModeChange={handleSizingModeChange}
+            onSelectRiskPctPreset={handleSelectRiskPctPreset}
+            onRiskPctChange={handleRiskPctChange}
+            onRiskUsdChange={handleRiskUsdChange}
+            onOrderTypeChange={handleOrderTypeChange}
+            onEntryTriggerChange={setEntryTriggerInput}
+            onClearEntryTrigger={() => setEntryTriggerInput('')}
+            onCancelPendingOrder={handleCancelPendingOrder}
+            onToggleMultiTp={handleToggleMultiTp}
+            onApplySplitPreset={handleApplySplitPreset}
+            onTp1InputChange={handleTp1InputChange}
+            onTp1RatioChange={handleTp1RatioChange}
+            onTp1AutoBeChange={handleTp1AutoBeChange}
+            onTp2InputChange={handleTp2InputChange}
+            onTp2RatioChange={handleTp2RatioChange}
+            onToggleTrailing={handleToggleTrailing}
+            onTrailingPctChange={handleTrailingPctChange}
             onSelectTranche={handleSelectTranche}
             onMarginChange={handleManualMarginChange}
             onLeverageChange={handleManualLeverageChange}
@@ -3051,7 +3930,14 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
               if (addUsd > 0) addToPaperPosition(addUsd);
             }}
             onFastForward={() => {
-              if (!position || (position.sl <= 0 && position.tp <= 0)) return;
+              if (
+                !position ||
+                (position.sl <= 0 &&
+                  position.tp <= 0 &&
+                  !position.tpTargets?.some((tgt) => !tgt.filled && tgt.price > 0))
+              ) {
+                return;
+              }
               void stepForward(0, true);
             }}
             onTogglePickTarget={togglePickMode}
@@ -3094,7 +3980,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
           >
           {/* Left Column: Account KPI + Order / Position Ticket */}
           <div
-            className="flex min-h-0 flex-col space-y-2 overflow-hidden px-5 py-2.5 md:border-r"
+            className="flex min-h-0 flex-col space-y-2 overflow-y-auto px-5 py-2.5 md:border-r"
             style={{ borderColor: 'var(--border-hairline)' }}
           >
           {/* Account & 3-Tranche Position Management HUD */}
@@ -3641,7 +4527,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                   type="button"
                   disabled={!canStep}
                   onClick={() => {
-                    if (position.sl <= 0 && position.tp <= 0) {
+                    if (
+                      position.sl <= 0 &&
+                      position.tp <= 0 &&
+                      !position.tpTargets?.some((tgt) => !tgt.filled && tgt.price > 0)
+                    ) {
                       setTradeErr(t('train.needSlTp'));
                       return;
                     }
@@ -3664,97 +4554,280 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
               className="space-y-3 border-b pb-4"
               style={{ borderColor: 'var(--border-hairline)' }}
             >
-              {/* Fixed 1/2/3 Tranche Quick Sizing */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2 text-[10px]">
-                  <span className="whitespace-nowrap font-medium tracking-[0.02em]" style={{ color: 'var(--text-secondary)' }}>
-                    {t('train.quickSizeLabel')}
-                  </span>
-                  <span
-                    className="whitespace-nowrap font-mono font-medium tabular-nums"
-                    style={{ color: 'var(--accent-brand-text)' }}
-                  >
-                    {selectedTranches !== null
-                      ? `${t('train.tranchePreset', { count: selectedTranches })} ${leverage}x`
-                      : t('train.trancheCustom', { count: formatTrancheCount(plannedTranches) })}
-                  </span>
-                </div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {TRANCHE_PRESETS.map((units) => {
-                    const active = selectedTranches === units;
-                    const presetMargin = calcTrancheMargin(balance, units);
-                    const presetNotional = presetMargin * leverage;
+              {/* Order Type (Market / Limit / Stop) + Sizing Mode (Tranches / % Risk / $ Risk) */}
+              <div className="grid grid-cols-2 gap-1.5">
+                <div
+                  className="grid grid-cols-3 gap-0.5 rounded-[5px] p-0.5"
+                  style={{ backgroundColor: 'var(--bg-surface)' }}
+                >
+                  {(['market', 'limit', 'stop'] as const).map((ot) => {
+                    const active = orderType === ot;
+                    const labelKey =
+                      ot === 'market'
+                        ? 'train.orderType.market'
+                        : ot === 'limit'
+                          ? 'train.orderType.limit'
+                          : 'train.orderType.stop';
                     return (
                       <button
-                        key={units}
+                        key={ot}
                         type="button"
                         aria-pressed={active}
-                        onClick={() => handleSelectTranche(units)}
-                        className="kairos-press flex flex-col items-center justify-center rounded-[5px] border px-1.5 py-2 text-center font-mono tabular-nums transition-[background-color,border-color,color,transform] duration-150"
+                        onClick={() => handleOrderTypeChange(ot)}
+                        className="rounded-[4px] py-1 text-[10px] font-semibold transition-colors"
                         style={{
-                          backgroundColor: active ? 'var(--accent-brand-soft)' : 'transparent',
-                          borderColor: active ? 'var(--accent-brand)' : 'var(--border-hairline)',
-                          color: active ? 'var(--accent-brand-text)' : 'var(--text-primary)',
+                          backgroundColor: active ? 'var(--bg-active)' : 'transparent',
+                          color: active ? 'var(--text-primary)' : 'var(--text-muted)',
                         }}
                       >
-                        <span className="whitespace-nowrap text-[11px] font-semibold leading-tight">
-                          {t('train.tranchePreset', { count: units })}
-                        </span>
-                        <span
-                          className="mt-0.5 whitespace-nowrap text-[10px] leading-tight"
-                          style={{ color: active ? 'var(--accent-brand-text)' : 'var(--text-muted)' }}
-                        >
-                          {fmtUsd(presetNotional)}
-                        </span>
+                        {t(labelKey)}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div
+                  className="grid grid-cols-3 gap-0.5 rounded-[5px] p-0.5"
+                  style={{ backgroundColor: 'var(--bg-surface)' }}
+                >
+                  {(
+                    [
+                      { id: 'tranches', key: 'train.sizing.tranches' },
+                      { id: 'risk_pct', key: 'train.sizing.riskPct' },
+                      { id: 'risk_usd', key: 'train.sizing.riskUsd' },
+                    ] as const
+                  ).map((item) => {
+                    const active = sizingMode === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => handleSizingModeChange(item.id)}
+                        className="rounded-[4px] py-1 text-[10px] font-semibold transition-colors"
+                        style={{
+                          backgroundColor: active ? 'var(--accent-brand-soft)' : 'transparent',
+                          color: active ? 'var(--accent-brand-text)' : 'var(--text-muted)',
+                        }}
+                      >
+                        {t(item.key)}
                       </button>
                     );
                   })}
                 </div>
               </div>
 
-              {/* Manual Margin Fine-Tune + Live Notional */}
-              <div
-                className="space-y-1.5 border-t pt-3"
-                style={{ borderColor: 'var(--border-hairline)' }}
-              >
-                <div className="flex items-center justify-between gap-2 text-[10px]">
-                  <label
-                    htmlFor="train-margin-input"
-                    className="whitespace-nowrap"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
-                    {t('train.manualFineTune')}
-                  </label>
-                  <span
-                    className="whitespace-nowrap font-mono tabular-nums"
-                    style={{ color: 'var(--text-primary)' }}
-                  >
-                    {t('train.notional')} {fmtUsd(orderValidation.notional)}
-                  </span>
-                </div>
-                <input
-                  id="train-margin-input"
-                  type="number"
-                  min={0}
-                  step="50"
-                  value={marginText}
-                  onChange={(e) => handleManualMarginChange(e.target.value)}
-                  className="w-full rounded-[4px] border px-2.5 py-1.5 font-mono text-[11px] tabular-nums transition-colors duration-150 focus-visible:border-[var(--accent-brand)]"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor:
-                      orderValidation.errorKey === 'train.err.badMargin'
-                        ? 'var(--candle-bear)'
-                        : 'var(--border-hairline)',
-                    color: 'var(--text-primary)',
-                  }}
-                />
-                {orderValidation.errorKey === 'train.err.badMargin' ? (
-                  <div className="text-[10px]" style={{ color: 'var(--pnl-neg)' }}>
-                    {t('train.err.badMargin')}
+              {orderType !== 'market' ? (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span style={{ color: 'var(--accent-info)' }}>{t('train.pending.entryTrigger')}</span>
+                    <button
+                      type="button"
+                      onClick={() => togglePickMode('entry')}
+                      className="flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px]"
+                      style={{
+                        backgroundColor: isEntryPickActive ? 'var(--accent-brand-soft)' : 'transparent',
+                        color: isEntryPickActive ? 'var(--accent-brand-text)' : 'var(--text-muted)',
+                      }}
+                    >
+                      <Crosshair className="h-2.5 w-2.5" />
+                      <span>{t('train.pickOnChart')}</span>
+                    </button>
                   </div>
-                ) : null}
-              </div>
+                  <input
+                    type="text"
+                    aria-label={t('train.pending.entryTrigger')}
+                    value={entryTriggerInput}
+                    onChange={(e) => setEntryTriggerInput(e.target.value)}
+                    placeholder={t('train.pending.clickToSetEntry')}
+                    className="w-full rounded-[4px] border px-2 py-1 font-mono text-[11px] tabular-nums"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: isEntryPickActive ? 'var(--accent-brand)' : 'var(--border-hairline)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                </div>
+              ) : null}
+
+              {sizingMode === 'tranches' ? (
+                <>
+                  {/* Fixed 1/2/3 Tranche Quick Sizing */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-[10px]">
+                      <span className="whitespace-nowrap font-medium tracking-[0.02em]" style={{ color: 'var(--text-secondary)' }}>
+                        {t('train.quickSizeLabel')}
+                      </span>
+                      <span
+                        className="whitespace-nowrap font-mono font-medium tabular-nums"
+                        style={{ color: 'var(--accent-brand-text)' }}
+                      >
+                        {selectedTranches !== null
+                          ? `${t('train.tranchePreset', { count: selectedTranches })} ${leverage}x`
+                          : t('train.trancheCustom', { count: formatTrancheCount(plannedTranches) })}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {TRANCHE_PRESETS.map((units) => {
+                        const active = selectedTranches === units;
+                        const presetMargin = calcTrancheMargin(balance, units);
+                        const presetNotional = presetMargin * leverage;
+                        return (
+                          <button
+                            key={units}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => handleSelectTranche(units)}
+                            className="kairos-press flex flex-col items-center justify-center rounded-[5px] border px-1.5 py-2 text-center font-mono tabular-nums transition-[background-color,border-color,color,transform] duration-150"
+                            style={{
+                              backgroundColor: active ? 'var(--accent-brand-soft)' : 'transparent',
+                              borderColor: active ? 'var(--accent-brand)' : 'var(--border-hairline)',
+                              color: active ? 'var(--accent-brand-text)' : 'var(--text-primary)',
+                            }}
+                          >
+                            <span className="whitespace-nowrap text-[11px] font-semibold leading-tight">
+                              {t('train.tranchePreset', { count: units })}
+                            </span>
+                            <span
+                              className="mt-0.5 whitespace-nowrap text-[10px] leading-tight"
+                              style={{ color: active ? 'var(--accent-brand-text)' : 'var(--text-muted)' }}
+                            >
+                              {fmtUsd(presetNotional)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Manual Margin Fine-Tune + Live Notional */}
+                  <div
+                    className="space-y-1.5 border-t pt-3"
+                    style={{ borderColor: 'var(--border-hairline)' }}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[10px]">
+                      <label
+                        htmlFor="train-margin-input"
+                        className="whitespace-nowrap"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {t('train.manualFineTune')}
+                      </label>
+                      <span
+                        className="whitespace-nowrap font-mono tabular-nums"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        {t('train.notional')} {fmtUsd(orderValidation.notional)}
+                      </span>
+                    </div>
+                    <input
+                      id="train-margin-input"
+                      type="number"
+                      min={0}
+                      step="50"
+                      value={marginText}
+                      onChange={(e) => handleManualMarginChange(e.target.value)}
+                      className="w-full rounded-[4px] border px-2.5 py-1.5 font-mono text-[11px] tabular-nums transition-colors duration-150 focus-visible:border-[var(--accent-brand)]"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor:
+                          orderValidation.errorKey === 'train.err.badMargin'
+                            ? 'var(--candle-bear)'
+                            : 'var(--border-hairline)',
+                        color: 'var(--text-primary)',
+                      }}
+                    />
+                    {orderValidation.errorKey === 'train.err.badMargin' ? (
+                      <div className="text-[10px]" style={{ color: 'var(--pnl-neg)' }}>
+                        {t('train.err.badMargin')}
+                      </div>
+                    ) : null}
+                  </div>
+                </>
+              ) : (
+                <div className="space-y-2">
+                  {sizingMode === 'risk_pct' ? (
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {RISK_PCT_PRESETS.map((preset) => {
+                        const active = Math.abs(riskPct - preset) < 1e-6;
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => handleSelectRiskPctPreset(preset)}
+                            className="kairos-press rounded-[5px] border py-1.5 font-mono text-[11px] font-semibold tabular-nums transition-colors"
+                            style={{
+                              backgroundColor: active ? 'var(--accent-brand-soft)' : 'transparent',
+                              borderColor: active ? 'var(--accent-brand)' : 'var(--border-hairline)',
+                              color: active ? 'var(--accent-brand-text)' : 'var(--text-primary)',
+                            }}
+                          >
+                            {preset}%
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span style={{ color: 'var(--text-secondary)' }}>
+                        {sizingMode === 'risk_pct' ? t('train.sizing.riskPct') : t('train.sizing.riskUsd')}
+                      </span>
+                      <span className="font-mono tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                        {t('train.notional')} {fmtUsd(effectivePlannedNotional)}
+                      </span>
+                    </div>
+                    <input
+                      type="number"
+                      min={0}
+                      step={sizingMode === 'risk_pct' ? '0.25' : '25'}
+                      value={sizingMode === 'risk_pct' ? riskPctText : riskUsdText}
+                      onChange={(e) =>
+                        sizingMode === 'risk_pct'
+                          ? handleRiskPctChange(e.target.value)
+                          : handleRiskUsdChange(e.target.value)
+                      }
+                      className="w-full rounded-[4px] border px-2.5 py-1.5 font-mono text-[11px] tabular-nums"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-hairline)',
+                        color: 'var(--text-primary)',
+                      }}
+                    />
+                  </div>
+                  <div
+                    className="grid grid-cols-3 gap-2 rounded-[5px] border px-2.5 py-1.5 font-mono text-[10px] tabular-nums"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    <div>
+                      <div className="text-[9px]">{t('train.sizing.riskAmount')}</div>
+                      <div style={{ color: 'var(--pnl-neg)' }}>
+                        {riskPreview && riskPreview.riskUsd > 0 ? fmtUsd(riskPreview.riskUsd) : '--'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[9px]">{t('train.sizing.impliedLev')}</div>
+                      <div style={{ color: 'var(--text-primary)' }}>
+                        {riskPreview && riskPreview.notional > 0
+                          ? `${riskPreview.impliedLeverage.toFixed(2)}x`
+                          : '--'}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-[9px]">{t('train.sizing.feeR')}</div>
+                      <div style={{ color: 'var(--text-secondary)' }}>
+                        {riskPreview && riskPreview.notional > 0
+                          ? `${riskPreview.feeInR.toFixed(2)}R`
+                          : '--'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Leverage Presets (Default 5x) + Manual Fine-Tune */}
               <div className="space-y-1 text-[10px]">
@@ -3843,7 +4916,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                 >
                   <span>{t('train.estFee')}</span>
                   <span style={{ color: 'var(--pnl-neg)' }}>
-                    {fmtUsd(-(orderValidation.notional * (feeRatePct / 100) * 2), true)}
+                    {fmtUsd(-(effectivePlannedNotional * (feeRatePct / 100) * 2), true)}
                   </span>
                 </div>
               </div>
@@ -3965,11 +5038,41 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                 {t('train.chartClickHint')}
               </div>
 
+              {activePendingOrders.length > 0 ? (
+                <div className="space-y-1 border-t pt-2" style={{ borderColor: 'var(--border-hairline)' }}>
+                  <div className="text-[10px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                    {t('train.pending.title')} ({activePendingOrders.length})
+                  </div>
+                  {activePendingOrders.map((ord) => (
+                    <div
+                      key={ord.id}
+                      className="flex items-center justify-between gap-2 rounded-[4px] border px-2 py-1 font-mono text-[10px] tabular-nums"
+                      style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-hairline)' }}
+                    >
+                      <span style={{ color: ord.side === 'long' ? 'var(--pnl-pos)' : 'var(--pnl-neg)' }}>
+                        {ord.side === 'long' ? 'L' : 'S'}{' '}
+                        {ord.orderType === 'limit' ? t('train.orderType.limit') : t('train.orderType.stop')}{' '}
+                        @ {fmtPrice(ord.triggerPrice)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleCancelPendingOrder(ord.id)}
+                        aria-label={t('train.pending.cancel')}
+                        className="grid h-4 w-4 place-items-center rounded hover:bg-[var(--bg-hover)]"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
               {/* Long & Short Entry CTAs */}
               <div className="grid grid-cols-2 gap-2 pt-0.5">
                 <button
                   type="button"
-                  disabled={loading || markPrice <= 0 || !orderValidation.ok}
+                  disabled={loading || markPrice <= 0 || (sizingMode === 'tranches' && !orderValidation.ok)}
                   onClick={() => openPaperPosition('long')}
                   className="kairos-press flex items-center justify-center gap-1 rounded-[5px] border py-2 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
                   style={{
@@ -3979,11 +5082,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                   }}
                 >
                   <TrendingUp className="h-3.5 w-3.5" />
-                  <span>{t('train.openLong')}</span>
+                  <span>{orderType === 'market' ? t('train.openLong') : t('train.pending.queueLong')}</span>
                 </button>
                 <button
                   type="button"
-                  disabled={loading || markPrice <= 0 || !orderValidation.ok}
+                  disabled={loading || markPrice <= 0 || (sizingMode === 'tranches' && !orderValidation.ok)}
                   onClick={() => openPaperPosition('short')}
                   className="kairos-press flex items-center justify-center gap-1 rounded-[5px] border py-2 text-[11px] font-semibold disabled:cursor-not-allowed disabled:opacity-45"
                   style={{
@@ -3993,7 +5096,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
                   }}
                 >
                   <TrendingDown className="h-3.5 w-3.5" />
-                  <span>{t('train.openShort')}</span>
+                  <span>{orderType === 'market' ? t('train.openShort') : t('train.pending.queueShort')}</span>
                 </button>
               </div>
             </div>

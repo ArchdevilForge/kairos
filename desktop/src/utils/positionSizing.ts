@@ -369,3 +369,371 @@ export function mergeSameSidePosition(input: PositionMergeInput): PositionMergeR
     nextTranches,
   };
 }
+
+export type SizingMode = 'tranches' | 'risk_pct' | 'risk_usd';
+export type PaperOrderType = 'market' | 'limit' | 'stop';
+export const RISK_PCT_PRESETS = [0.5, 1, 2] as const;
+export type RiskPctPreset = (typeof RISK_PCT_PRESETS)[number];
+
+export interface PaperTpTarget {
+  id: string;
+  price: number;
+  closeRatio: number; // fraction of initial position (0..1]
+  moveSlToBe: boolean;
+  filled?: boolean;
+}
+
+export interface PendingPaperOrder {
+  id: string;
+  symbol: string;
+  side: 'long' | 'short';
+  orderType: 'limit' | 'stop';
+  triggerPrice: number;
+  margin: number;
+  leverage: number;
+  tranches: number;
+  qty: number;
+  feeRate: number;
+  sl: number;
+  tp: number;
+  tpTargets?: PaperTpTarget[];
+  trailingStopDist?: number;
+  createdAt: number;
+}
+
+export interface OhlcBar {
+  time: number;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
+
+export type RiskSizingErrorKey =
+  | 'train.err.badRisk'
+  | 'train.err.riskNeedSl'
+  | 'train.err.invalidSlLong'
+  | 'train.err.invalidSlShort'
+  | 'train.err.riskExceedsMaxLev'
+  | 'train.err.riskExceedsBalance'
+  | 'train.err.badLeverage';
+
+export interface RiskSizingInput {
+  balance: number;
+  availableMargin: number;
+  mode: 'risk_pct' | 'risk_usd';
+  riskPct: number;
+  riskUsd: number;
+  entryPrice: number;
+  stopPrice: number;
+  side?: 'long' | 'short';
+  leverage: number;
+  feeRate: number;
+  symbol?: string;
+}
+
+export interface RiskSizingResult {
+  ok: boolean;
+  errorKey: RiskSizingErrorKey | null;
+  inferredSide: 'long' | 'short' | null;
+  riskUsd: number;
+  stopDist: number;
+  stopDistPct: number;
+  notional: number;
+  qty: number;
+  requiredMargin: number;
+  impliedLeverage: number;
+  roundTripFeeUsd: number;
+  feeInR: number;
+  tranches: number;
+  recommendedMaxLev: number;
+  exceedsRecommendedLev: boolean;
+}
+
+/**
+ * Pure risk-based sizing helper.
+ * Computes notional = riskUsd / (|entry - stop| / entry), quantity, required margin,
+ * implied leverage, and round-trip fee expressed in R-multiples.
+ */
+export function calcRiskBasedSizing(input: RiskSizingInput): RiskSizingResult {
+  const {
+    balance,
+    availableMargin,
+    mode,
+    riskPct,
+    riskUsd: rawRiskUsd,
+    entryPrice,
+    stopPrice,
+    side,
+    leverage,
+    feeRate,
+    symbol,
+  } = input;
+
+  const safeBalance = Number.isFinite(balance) && balance > 0 ? balance : 0;
+  const safeAvailable = Number.isFinite(availableMargin) && availableMargin > 0 ? availableMargin : 0;
+  const safeFeeRate = Number.isFinite(feeRate) && feeRate >= 0 ? feeRate : 0;
+  const safeLev = Number.isFinite(leverage) ? leverage : 0;
+  const recommendedMaxLev = isMajorPerpSymbol(symbol) ? 10 : DEFAULT_LEVERAGE;
+
+  const riskUsd =
+    mode === 'risk_pct'
+      ? Number.isFinite(riskPct) && riskPct > 0
+        ? safeBalance * (riskPct / 100)
+        : 0
+      : Number.isFinite(rawRiskUsd) && rawRiskUsd > 0
+        ? rawRiskUsd
+        : 0;
+
+  const inferredSide: 'long' | 'short' | null =
+    Number.isFinite(entryPrice) &&
+    entryPrice > 0 &&
+    Number.isFinite(stopPrice) &&
+    stopPrice > 0 &&
+    stopPrice !== entryPrice
+      ? stopPrice < entryPrice
+        ? 'long'
+        : 'short'
+      : null;
+
+  const fail = (
+    errorKey: RiskSizingErrorKey,
+    partial?: Partial<RiskSizingResult>,
+  ): RiskSizingResult => ({
+    ok: false,
+    errorKey,
+    inferredSide,
+    riskUsd,
+    stopDist: 0,
+    stopDistPct: 0,
+    notional: 0,
+    qty: 0,
+    requiredMargin: 0,
+    impliedLeverage: 0,
+    roundTripFeeUsd: 0,
+    feeInR: 0,
+    tranches: 0,
+    recommendedMaxLev,
+    exceedsRecommendedLev: safeLev > recommendedMaxLev,
+    ...partial,
+  });
+
+  if (!Number.isFinite(riskUsd) || riskUsd <= 0) {
+    return fail('train.err.badRisk');
+  }
+  if (!Number.isFinite(leverage) || leverage < 1 || leverage > MAX_PAPER_LEVERAGE) {
+    return fail('train.err.badLeverage');
+  }
+  if (!Number.isFinite(entryPrice) || entryPrice <= 0 || !Number.isFinite(stopPrice) || stopPrice <= 0) {
+    return fail('train.err.riskNeedSl');
+  }
+
+  const effectiveSide = side ?? inferredSide;
+  if (effectiveSide === 'long' && stopPrice >= entryPrice) {
+    return fail('train.err.invalidSlLong');
+  }
+  if (effectiveSide === 'short' && stopPrice <= entryPrice) {
+    return fail('train.err.invalidSlShort');
+  }
+  if (stopPrice === entryPrice) {
+    return fail('train.err.riskNeedSl');
+  }
+
+  const stopDist = Math.abs(entryPrice - stopPrice);
+  const stopDistPct = stopDist / entryPrice;
+  const notional = riskUsd / stopDistPct;
+  const qty = notional / entryPrice;
+  const requiredMargin = notional / leverage;
+  const impliedLeverage = safeBalance > 0 ? notional / safeBalance : Infinity;
+  const roundTripFeeUsd = notional * safeFeeRate * 2;
+  const feeInR = riskUsd > 0 ? roundTripFeeUsd / riskUsd : 0;
+  const tranches = calcEquivalentTranches(safeBalance, requiredMargin) ?? 0;
+
+  const metrics: Partial<RiskSizingResult> = {
+    stopDist,
+    stopDistPct,
+    notional,
+    qty,
+    requiredMargin,
+    impliedLeverage,
+    roundTripFeeUsd,
+    feeInR,
+    tranches,
+    exceedsRecommendedLev: impliedLeverage > recommendedMaxLev || safeLev > recommendedMaxLev,
+  };
+
+  if (impliedLeverage > MAX_PAPER_LEVERAGE + 1e-9) {
+    return fail('train.err.riskExceedsMaxLev', metrics);
+  }
+  if (requiredMargin > safeAvailable + 1e-6) {
+    return fail('train.err.riskExceedsBalance', metrics);
+  }
+
+  return {
+    ok: true,
+    errorKey: null,
+    inferredSide,
+    riskUsd,
+    stopDist,
+    stopDistPct,
+    notional,
+    qty,
+    requiredMargin,
+    impliedLeverage,
+    roundTripFeeUsd,
+    feeInR,
+    tranches,
+    recommendedMaxLev,
+    exceedsRecommendedLev: impliedLeverage > recommendedMaxLev || safeLev > recommendedMaxLev,
+  };
+}
+
+/**
+ * Evaluates whether a revealed 5m bar triggers a pending limit or stop entry.
+ * Limit fills at triggerPrice (or favorable bar open on gaps).
+ * Stop fills at triggerPrice (or adverse bar open on gaps).
+ */
+export function evalPendingOrderTrigger(
+  order: Pick<PendingPaperOrder, 'side' | 'orderType' | 'triggerPrice'>,
+  bar: OhlcBar,
+): { triggered: boolean; fillPrice: number } {
+  const trigger = order.triggerPrice;
+  if (!Number.isFinite(trigger) || trigger <= 0) {
+    return { triggered: false, fillPrice: 0 };
+  }
+  if (order.orderType === 'limit') {
+    if (order.side === 'long') {
+      if (bar.low <= trigger) {
+        return { triggered: true, fillPrice: bar.open <= trigger ? bar.open : trigger };
+      }
+      return { triggered: false, fillPrice: 0 };
+    }
+    // limit short
+    if (bar.high >= trigger) {
+      return { triggered: true, fillPrice: bar.open >= trigger ? bar.open : trigger };
+    }
+    return { triggered: false, fillPrice: 0 };
+  }
+
+  // stop entry
+  if (order.side === 'long') {
+    if (bar.high >= trigger) {
+      return { triggered: true, fillPrice: bar.open >= trigger ? bar.open : trigger };
+    }
+    return { triggered: false, fillPrice: 0 };
+  }
+  // stop short
+  if (bar.low <= trigger) {
+    return { triggered: true, fillPrice: bar.open <= trigger ? bar.open : trigger };
+  }
+  return { triggered: false, fillPrice: 0 };
+}
+
+/**
+ * Monotonically advances a trailing stop loss in favor of the position from the bar extreme.
+ * Never widens SL against the position.
+ */
+export function calcTrailingStopUpdate(
+  side: 'long' | 'short',
+  currentSl: number,
+  trailingStopDist: number,
+  bar: OhlcBar,
+): number {
+  if (!Number.isFinite(trailingStopDist) || trailingStopDist <= 0) return currentSl;
+  if (side === 'long') {
+    const candidate = bar.high - trailingStopDist;
+    if (candidate > 0 && (currentSl <= 0 || candidate > currentSl)) {
+      return candidate;
+    }
+    return currentSl;
+  }
+  const candidate = bar.low + trailingStopDist;
+  if (candidate > 0 && (currentSl <= 0 || candidate < currentSl)) {
+    return candidate;
+  }
+  return currentSl;
+}
+
+export interface MultiExitPositionView {
+  side: 'long' | 'short';
+  entryPrice: number;
+  sl: number;
+  tp: number;
+  tpTargets?: PaperTpTarget[];
+}
+
+export interface BarPartialTpFill {
+  targetId: string;
+  price: number;
+  closeRatio: number;
+  moveSlToBe: boolean;
+}
+
+export interface BarExitEvaluation {
+  fullExit: { price: number; reason: 'liq' | 'sl' | 'tp' } | null;
+  partialFills: BarPartialTpFill[];
+}
+
+/**
+ * Evaluates conservative intrabar exits (`liq` before `sl` before `tp` / `tpTargets`).
+ * Ordered multi-TP targets are checked ascending for longs and descending for shorts.
+ */
+export function evalBarExits(
+  pos: MultiExitPositionView,
+  bar: OhlcBar,
+  liqPrice: number,
+): BarExitEvaluation {
+  if (pos.side === 'long') {
+    if (bar.low <= liqPrice) {
+      return { fullExit: { price: liqPrice, reason: 'liq' }, partialFills: [] };
+    }
+    if (pos.sl > 0 && bar.low <= pos.sl) {
+      return { fullExit: { price: Math.min(bar.open, pos.sl), reason: 'sl' }, partialFills: [] };
+    }
+  } else {
+    if (bar.high >= liqPrice) {
+      return { fullExit: { price: liqPrice, reason: 'liq' }, partialFills: [] };
+    }
+    if (pos.sl > 0 && bar.high >= pos.sl) {
+      return { fullExit: { price: Math.max(bar.open, pos.sl), reason: 'sl' }, partialFills: [] };
+    }
+  }
+
+  const activeTargets = (pos.tpTargets ?? [])
+    .filter((t) => !t.filled && Number.isFinite(t.price) && t.price > 0 && t.closeRatio > 0)
+    .sort((a, b) => (pos.side === 'long' ? a.price - b.price : b.price - a.price));
+
+  if (activeTargets.length > 0) {
+    const partialFills: BarPartialTpFill[] = [];
+    for (const target of activeTargets) {
+      const hit = pos.side === 'long' ? bar.high >= target.price : bar.low <= target.price;
+      if (!hit) continue;
+      const fillPrice =
+        pos.side === 'long'
+          ? Math.max(bar.open, target.price)
+          : Math.min(bar.open, target.price);
+      partialFills.push({
+        targetId: target.id,
+        price: fillPrice,
+        closeRatio: target.closeRatio,
+        moveSlToBe: target.moveSlToBe,
+      });
+    }
+    if (partialFills.length > 0) {
+      return { fullExit: null, partialFills };
+    }
+    return { fullExit: null, partialFills: [] };
+  }
+
+  if (pos.side === 'long') {
+    if (pos.tp > 0 && bar.high >= pos.tp) {
+      return { fullExit: { price: Math.max(bar.open, pos.tp), reason: 'tp' }, partialFills: [] };
+    }
+  } else {
+    if (pos.tp > 0 && bar.low <= pos.tp) {
+      return { fullExit: { price: Math.min(bar.open, pos.tp), reason: 'tp' }, partialFills: [] };
+    }
+  }
+
+  return { fullExit: null, partialFills: [] };
+}
