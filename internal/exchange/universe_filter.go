@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 	"sort"
@@ -261,10 +260,13 @@ func httpGetJSON(ctx context.Context, cli *http.Client, targetURL string, dst an
 		return err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return fmt.Errorf("http status %d: unexpected redirect", resp.StatusCode)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("http status %d", resp.StatusCode)
 	}
-	body, err := io.ReadAll(resp.Body)
+	body, err := readBoundedBody(resp.Body, universeHTTPBodyLimitBytes)
 	if err != nil {
 		return err
 	}
