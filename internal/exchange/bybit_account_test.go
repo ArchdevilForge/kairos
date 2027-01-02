@@ -287,22 +287,29 @@ func TestBybitConcurrentChunks_CancelsSiblingsOnFatalError(t *testing.T) {
 	}
 }
 
-func TestBybitSyncToCache_ConcurrentAccountInfoAndCachedUTAHint(t *testing.T) {
-	// Part 1: Verify GetAccountInfo runs concurrently with wallet/position fetches.
-	var acctInfoEntered, otherEntered atomic.Bool
+func TestBybitSyncToCache_AccountModeRoutingAndClassicFallback(t *testing.T) {
+	// Part 1: UTA account runs the 5 fetch streams concurrently and cleanly falls back
+	// to Classic execution/list?execType=Funding when /v5/account/transaction-log returns 10001.
+	var walletEntered, posEntered atomic.Bool
 	bothEntered := make(chan struct{})
 	var closeOnce sync.Once
 	signalIfBoth := func() {
-		if acctInfoEntered.Load() && otherEntered.Load() {
+		if walletEntered.Load() && posEntered.Load() {
 			closeOnce.Do(func() { close(bothEntered) })
 		}
 	}
+	var sawTxLog10001, sawFundingFallback atomic.Bool
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/v5/account/info":
-			acctInfoEntered.Store(true)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"retCode": 0,
+				"result":  map[string]any{"unifiedMarginStatus": 4, "marginMode": "REGULAR_MARGIN"},
+			})
+		case "/v5/account/wallet-balance":
+			walletEntered.Store(true)
 			signalIfBoth()
 			select {
 			case <-bothEntered:
@@ -310,18 +317,32 @@ func TestBybitSyncToCache_ConcurrentAccountInfoAndCachedUTAHint(t *testing.T) {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"retCode": 0,
-				"result":  map[string]any{"unifiedMarginStatus": 4, "marginMode": "REGULAR_MARGIN"},
-			})
-		case "/v5/account/wallet-balance":
-			otherEntered.Store(true)
-			signalIfBoth()
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"retCode": 0,
 				"result": map[string]any{
 					"list": []map[string]any{{"accountType": "UNIFIED", "totalWalletBalance": "100"}},
 				},
 			})
-		case "/v5/position/list", "/v5/execution/list", "/v5/position/closed-pnl", "/v5/account/transaction-log":
+		case "/v5/position/list":
+			posEntered.Store(true)
+			signalIfBoth()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"retCode": 0,
+				"result":  map[string]any{"nextPageCursor": "", "list": []any{}},
+			})
+		case "/v5/account/transaction-log":
+			sawTxLog10001.Store(true)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"retCode": 10001,
+				"retMsg":  "accountType UNIFIED not supported",
+			})
+		case "/v5/execution/list":
+			if r.URL.Query().Get("execType") == "Funding" {
+				sawFundingFallback.Store(true)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"retCode": 0,
+				"result":  map[string]any{"nextPageCursor": "", "list": []any{}},
+			})
+		case "/v5/position/closed-pnl":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"retCode": 0,
 				"result":  map[string]any{"nextPageCursor": "", "list": []any{}},
@@ -332,7 +353,7 @@ func TestBybitSyncToCache_ConcurrentAccountInfoAndCachedUTAHint(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	store, err := cache.Open(filepath.Join(t.TempDir(), "concurrent_info.db"))
+	store, err := cache.Open(filepath.Join(t.TempDir(), "uta_concurrent.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,10 +371,14 @@ func TestBybitSyncToCache_ConcurrentAccountInfoAndCachedUTAHint(t *testing.T) {
 	select {
 	case <-bothEntered:
 	default:
-		t.Fatal("expected GetAccountInfo to run concurrently with wallet-balance inside sync.WaitGroup")
+		t.Fatal("expected wallet-balance and position/list to run concurrently inside sync.WaitGroup")
+	}
+	if !sawTxLog10001.Load() || !sawFundingFallback.Load() {
+		t.Fatalf("expected UTA transaction-log 10001 fallback to execution/list?execType=Funding, got txLog=%v fallback=%v", sawTxLog10001.Load(), sawFundingFallback.Load())
 	}
 
-	// Part 2: Cached account_type=CONTRACT skips UNIFIED wallet and transaction-log probes.
+	// Part 2: Classic account (even with empty uncached store) routes directly to CONTRACT
+	// wallet and execution/list?execType=Funding without probing UNIFIED endpoints.
 	var sawUnifiedWallet, sawTxLog, sawContractWallet, sawFundingExec atomic.Bool
 	classicSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -398,12 +423,11 @@ func TestBybitSyncToCache_ConcurrentAccountInfoAndCachedUTAHint(t *testing.T) {
 	}))
 	defer classicSrv.Close()
 
-	classicStore, err := cache.Open(filepath.Join(t.TempDir(), "classic_hint.db"))
+	classicStore, err := cache.Open(filepath.Join(t.TempDir(), "classic_uncached.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = classicStore.Close() }()
-	_ = classicStore.SetExchangeMeta(context.Background(), "bybit", "account_type", "CONTRACT")
 
 	classicCli := &BybitAccountClient{
 		apiKey:    "k",
@@ -412,10 +436,10 @@ func TestBybitSyncToCache_ConcurrentAccountInfoAndCachedUTAHint(t *testing.T) {
 		httpCli:   classicSrv.Client(),
 	}
 	if _, err := classicCli.SyncToCache(context.Background(), classicStore, nil, nil); err != nil {
-		t.Fatalf("Classic cached-hint SyncToCache failed: %v", err)
+		t.Fatalf("Classic SyncToCache failed: %v", err)
 	}
 	if sawUnifiedWallet.Load() || sawTxLog.Load() {
-		t.Fatalf("expected cached CONTRACT hint to skip UNIFIED probes, got unifiedWallet=%v txLog=%v", sawUnifiedWallet.Load(), sawTxLog.Load())
+		t.Fatalf("expected Classic account to skip UNIFIED probes directly, got unifiedWallet=%v txLog=%v", sawUnifiedWallet.Load(), sawTxLog.Load())
 	}
 	if !sawContractWallet.Load() || !sawFundingExec.Load() {
 		t.Fatalf("expected CONTRACT wallet and Funding execution-list calls, got contractWallet=%v fundingExec=%v", sawContractWallet.Load(), sawFundingExec.Load())
@@ -660,17 +684,177 @@ func TestBybitSyncToCache_TargetedLeverageHealWatermark(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if meta[bybitLeverageHealMetaKey] == "" {
-		t.Fatalf("expected %q watermark persisted in exchange meta, got %+v", bybitLeverageHealMetaKey, meta)
+	if want := strconv.FormatInt(tradeExitMs, 10); meta[bybitLeverageHealMetaKey] != want {
+		t.Fatalf("expected %q watermark = confirmed tradeExitMs (%s), got %q", bybitLeverageHealMetaKey, want, meta[bybitLeverageHealMetaKey])
 	}
 
-	// Sync 2: Trade still has Leverage == 1, but watermark is recorded -> incremental sync only (1 chunk)!
+	// Sync 2: Trade still has Leverage == 1, but watermark covers tradeExitMs -> incremental sync only (1 chunk)!
 	closedPnLCalls.Store(0)
 	if _, err := cli.SyncToCache(ctx, store, nil, nil); err != nil {
 		t.Fatalf("sync 2 failed: %v", err)
 	}
 	if got := closedPnLCalls.Load(); got != 1 {
 		t.Fatalf("expected 1 incremental closed-pnl chunk after heal watermark, got %d", got)
+	}
+}
+
+func TestBybitSyncToCache_LeverageHealWatermarkDoesNotBypassMissedTrade(t *testing.T) {
+	nowMs := time.Now().UnixMilli()
+	tradeEntryMs := nowMs - 20*24*3600*1000 - 3600*1000
+	tradeExitMs := nowMs - 20*24*3600*1000
+	recentFillMs := nowMs - 5*60*1000
+
+	var returnClosedPnL atomic.Bool
+	var closedPnLCalls atomic.Int32
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v5/account/info":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"retCode": 0,
+				"result":  map[string]any{"unifiedMarginStatus": 4, "marginMode": "REGULAR_MARGIN"},
+			})
+		case "/v5/account/wallet-balance":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"retCode": 0,
+				"result":  map[string]any{"list": []map[string]any{{"accountType": "UNIFIED", "totalWalletBalance": "500"}}},
+			})
+		case "/v5/position/list", "/v5/execution/list", "/v5/account/transaction-log":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"retCode": 0,
+				"result":  map[string]any{"nextPageCursor": "", "list": []any{}},
+			})
+		case "/v5/position/closed-pnl":
+			closedPnLCalls.Add(1)
+			var list []map[string]any
+			if returnClosedPnL.Load() {
+				list = []map[string]any{
+					{
+						"symbol":      "BTCUSDT",
+						"orderId":     "ord-lag-exit",
+						"leverage":    "5",
+						"closedPnl":   "25",
+						"updatedTime": strconv.FormatInt(tradeExitMs, 10),
+					},
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"retCode": 0,
+				"result":  map[string]any{"nextPageCursor": "", "list": list},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	store, err := cache.Open(filepath.Join(t.TempDir(), "leverage_heal_lag.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	ctx := context.Background()
+	if err := store.UpsertTradeFillsForExchange(ctx, "bybit", []cache.TradeFill{
+		{
+			Exchange: "bybit", FillID: "bybit:BTC/USDT:USDT:f1", OrderID: "ord-lag-entry",
+			Symbol: "BTC/USDT:USDT", Side: "BUY", PositionSide: "BOTH",
+			Price: 60000, Qty: 0.1, QuoteQty: 6000, TimeMs: tradeEntryMs,
+		},
+		{
+			Exchange: "bybit", FillID: "bybit:BTC/USDT:USDT:f2", OrderID: "ord-lag-exit",
+			Symbol: "BTC/USDT:USDT", Side: "SELL", PositionSide: "BOTH",
+			Price: 60250, Qty: 0.1, QuoteQty: 6025, RealizedPnL: 25, TimeMs: tradeExitMs,
+		},
+		{
+			Exchange: "bybit", FillID: "bybit:ETH/USDT:USDT:f3", OrderID: "ord-recent",
+			Symbol: "ETH/USDT:USDT", Side: "BUY", PositionSide: "BOTH",
+			Price: 3000, Qty: 1, QuoteQty: 3000, TimeMs: recentFillMs,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReplaceSyncedTradesForExchange(ctx, "bybit", []cache.SyncedTrade{
+		{
+			ID: "bybit:BTC/USDT:USDT:1", Exchange: "bybit", Symbol: "BTC/USDT:USDT",
+			Direction: "long", PositionSide: "BOTH", Status: "closed",
+			Leverage: 1, EntryTimeMs: tradeEntryMs, ExitTimeMs: tradeExitMs,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	cli := &BybitAccountClient{
+		apiKey:    "k",
+		apiSecret: "s",
+		baseURL:   srv.URL,
+		httpCli:   srv.Client(),
+	}
+
+	// Sync 1: closed-pnl temporarily misses the trade (empty list). Watermark MUST NOT advance past tradeExitMs.
+	if _, err := cli.SyncToCache(ctx, store, nil, nil); err != nil {
+		t.Fatalf("sync 1 failed: %v", err)
+	}
+	meta, err := store.GetAllExchangeMeta(ctx, "bybit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta[bybitLeverageHealMetaKey] != "" {
+		t.Fatalf("expected watermark to remain unset when <=1x trade was not confirmed, got %q", meta[bybitLeverageHealMetaKey])
+	}
+
+	// Sync 2: closed-pnl now returns leverage=5. Sync MUST retry healing and update the trade to 5x.
+	returnClosedPnL.Store(true)
+	closedPnLCalls.Store(0)
+	if _, err := cli.SyncToCache(ctx, store, nil, nil); err != nil {
+		t.Fatalf("sync 2 failed: %v", err)
+	}
+	if got := closedPnLCalls.Load(); got <= 1 {
+		t.Fatalf("expected sync 2 to widen closed-pnl lookback for unhealed 20d trade, got %d calls", got)
+	}
+	trades, err := store.ListSyncedTradesForExchange(ctx, "bybit", "BTC/USDT:USDT")
+	if err != nil || len(trades) != 1 {
+		t.Fatalf("expected 1 BTC closed trade, got %d err=%v", len(trades), err)
+	}
+	if trades[0].Leverage != 5 {
+		t.Fatalf("expected missed trade to be healed to 5x on sync 2, got %v", trades[0].Leverage)
+	}
+}
+
+func TestComputeBybitLeverageHealWatermark(t *testing.T) {
+	defaultStart := int64(1_000)
+
+	// Older trade A (unhealed <=1x at t=5000) + newer trade B (confirmed 1x at t=9000):
+	// watermark must stay strictly below A (4999), never skipping over A.
+	trades := []cache.SyncedTrade{
+		{ID: "tA", Symbol: "BTC/USDT:USDT", Status: "closed", Leverage: 1, EntryTimeMs: 4000, ExitTimeMs: 5000},
+		{ID: "tB", Symbol: "ETH/USDT:USDT", Status: "closed", Leverage: 1, EntryTimeMs: 8000, ExitTimeMs: 9000},
+	}
+	fills := []cache.TradeFill{
+		{FillID: "fA", TradeID: "tA", OrderID: "ordA", Symbol: "BTC/USDT:USDT"},
+		{FillID: "fB", TradeID: "tB", OrderID: "ordB", Symbol: "ETH/USDT:USDT"},
+	}
+	freshHints := []ClosedTradeHint{
+		{Symbol: "ETH/USDT:USDT", OrderID: "ordB", Leverage: 1, UpdatedAtMs: 9000},
+	}
+
+	got := computeBybitLeverageHealWatermark(0, defaultStart, trades, fills, freshHints)
+	if got != 4999 {
+		t.Fatalf("watermark with older unhealed trade = %d, want 4999", got)
+	}
+
+	// Once trade A is healed to 10x, only confirmed 1x trade B remains -> watermark advances to 9000.
+	trades[0].Leverage = 10
+	got = computeBybitLeverageHealWatermark(4999, defaultStart, trades, fills, freshHints)
+	if got != 9000 {
+		t.Fatalf("watermark after older trade healed = %d, want 9000", got)
+	}
+
+	// If no <=1x trades are newly confirmed, watermark does not advance (never jumps to nowMs).
+	got = computeBybitLeverageHealWatermark(9000, defaultStart, trades, fills, nil)
+	if got != 9000 {
+		t.Fatalf("watermark with no newly confirmed trades = %d, want 9000", got)
 	}
 }
 

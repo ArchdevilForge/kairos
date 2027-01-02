@@ -370,10 +370,6 @@ func bybitRateLimitDelay(resetHeader string, now time.Time, retryIdx int) time.D
 	return wait
 }
 
-func isBybitFatalAuthErr(err error) bool {
-	return isBybitErrCode(err, 10003) || isBybitErrCode(err, 10004) || isBybitErrCode(err, 10005)
-}
-
 func (c *BybitAccountClient) signedGet(ctx context.Context, path string, params url.Values) (json.RawMessage, error) {
 	clockRetries := 0
 	rateLimitRetries := 0
@@ -1052,10 +1048,15 @@ func (c *BybitAccountClient) SyncToCache(
 	const ex = "bybit"
 	_ = trackedSymbols
 
-	// 1. Read cached exchange metadata (account_type hint + leverage heal watermark) and
-	//    compute incremental lookback windows before launching concurrent fetches.
+	// 1. Fetch account/info once to distinguish UTA vs Classic and resolve UTA marginMode.
+	acctInfo, err := c.GetAccountInfo(ctx)
+	if err != nil {
+		_ = store.SetExchangeMeta(ctx, ex, "sync_error", err.Error())
+		return nil, err
+	}
+	isUTA := acctInfo.IsUTA()
+
 	cachedMeta, _ := store.GetAllExchangeMeta(ctx, ex)
-	initialIsUTA := !strings.EqualFold(strings.TrimSpace(cachedMeta["account_type"]), "CONTRACT")
 	healedAtMs, _ := strconv.ParseInt(strings.TrimSpace(cachedMeta[bybitLeverageHealMetaKey]), 10, 64)
 
 	latestIncomeMs, err := store.LatestIncomeTimeMsForExchange(ctx, ex)
@@ -1085,14 +1086,17 @@ func (c *BybitAccountClient) SyncToCache(
 		}
 	}
 	// Targeted leverage heal: widen closedStartMs only for closed trades with Leverage <= 1
-	// that have not yet been covered by the persisted heal watermark, so legitimate 1x trades
-	// do not re-trigger 90-day scans on subsequent incremental syncs.
+	// within the 90-day lookback window that have not yet been covered by the persisted heal
+	// watermark, so legitimate 1x trades do not re-trigger 90-day scans on subsequent syncs.
 	closedStartMs := fillStartMs
 	for _, tr := range existingTrades {
 		if tr.Status != "closed" || tr.Leverage > 1 {
 			continue
 		}
-		if healedAtMs > 0 && tr.ExitTimeMs <= healedAtMs {
+		if tr.ExitTimeMs > 0 && tr.ExitTimeMs < defaultStartMs {
+			continue
+		}
+		if healedAtMs > 0 && tr.ExitTimeMs > 0 && tr.ExitTimeMs <= healedAtMs {
 			continue
 		}
 		targetStart := defaultStartMs
@@ -1107,10 +1111,8 @@ func (c *BybitAccountClient) SyncToCache(
 		}
 	}
 
-	// 2. Fetch account info, wallet balance, positions, executions, closed PnL, and funding concurrently.
+	// 2. Fetch wallet balance, positions, executions, closed PnL, and funding concurrently.
 	var (
-		acctInfo      *BybitAccountInfo
-		acctInfoErr   error
 		wallet        *BybitAccountSummary
 		walletErr     error
 		rawPos        []BybitPositionRow
@@ -1138,15 +1140,10 @@ func (c *BybitAccountClient) SyncToCache(
 	}
 
 	var wg sync.WaitGroup
-	wg.Add(6)
+	wg.Add(5)
 	go func() {
 		defer wg.Done()
-		acctInfo, acctInfoErr = c.GetAccountInfo(fetchCtx)
-		recordFatal(acctInfoErr)
-	}()
-	go func() {
-		defer wg.Done()
-		wallet, walletErr = c.getWalletBalanceWithMode(fetchCtx, initialIsUTA)
+		wallet, walletErr = c.getWalletBalanceWithMode(fetchCtx, isUTA)
 		recordFatal(walletErr)
 	}()
 	go func() {
@@ -1166,26 +1163,15 @@ func (c *BybitAccountClient) SyncToCache(
 	}()
 	go func() {
 		defer wg.Done()
-		if initialIsUTA {
+		if isUTA {
 			newIncomes, incomeErr = c.GetTransactionLog(fetchCtx, incomeStartMs, nowMs)
-			if incomeErr != nil && isBybitFatalAuthErr(incomeErr) {
-				recordFatal(incomeErr)
-			}
 		} else {
 			newIncomes, incomeErr = c.getFundingFromExecutionList(fetchCtx, incomeStartMs, nowMs)
-			recordFatal(incomeErr)
 		}
+		recordFatal(incomeErr)
 	}()
 	wg.Wait()
 
-	// If initial UTA hint was uncached/wrong and account/info resolved Classic while
-	// UTA transaction-log failed (e.g. non-10001 error), fall back to Classic funding.
-	if firstFetchErr == nil && incomeErr != nil && initialIsUTA && acctInfo != nil && !acctInfo.IsUTA() {
-		newIncomes, incomeErr = c.getFundingFromExecutionList(ctx, incomeStartMs, nowMs)
-	}
-	if firstFetchErr == nil && incomeErr != nil {
-		firstFetchErr = incomeErr
-	}
 	if firstFetchErr != nil {
 		_ = store.SetExchangeMeta(ctx, ex, "sync_error", firstFetchErr.Error())
 		return nil, firstFetchErr
@@ -1322,7 +1308,8 @@ func (c *BybitAccountClient) SyncToCache(
 			})
 		}
 	}
-	closedHints = append(closedHints, bybitClosedPnLToHints(closedRows)...)
+	freshClosedHints := bybitClosedPnLToHints(closedRows)
+	closedHints = append(closedHints, freshClosedHints...)
 	defaultMM := acctInfo.ResolvedMarginMode()
 	if defaultMM == "" {
 		defaultMM = "cross"
@@ -1356,7 +1343,9 @@ func (c *BybitAccountClient) SyncToCache(
 	_ = store.SetExchangeMeta(ctx, ex, "available_balance_usd", strconv.FormatFloat(wallet.AvailableBalance, 'f', 6, 64))
 	_ = store.SetExchangeMeta(ctx, ex, "initial_margin_usd", strconv.FormatFloat(wallet.InitialMarginUSD, 'f', 6, 64))
 	_ = store.SetExchangeMeta(ctx, ex, "margin_balance_usd", strconv.FormatFloat(wallet.MarginBalanceUSD, 'f', 6, 64))
-	_ = store.SetExchangeMeta(ctx, ex, bybitLeverageHealMetaKey, strconv.FormatInt(nowMs, 10))
+	if newHealedAtMs := computeBybitLeverageHealWatermark(healedAtMs, defaultStartMs, trades, linkedFills, freshClosedHints); newHealedAtMs > healedAtMs {
+		_ = store.SetExchangeMeta(ctx, ex, bybitLeverageHealMetaKey, strconv.FormatInt(newHealedAtMs, 10))
+	}
 
 	return &AccountSyncOutcome{
 		SyncedTrades:     len(trades),
@@ -1586,4 +1575,116 @@ func bybitClosedPnLToHints(rows []BybitClosedPnLRow) []ClosedTradeHint {
 		})
 	}
 	return out
+}
+
+// matchedClosedTradeIDs returns the set of closed trade IDs matched by freshHints
+// using the same TradeID -> OrderID -> (Symbol, UpdatedAtMs) resolution rules as
+// applyClosedTradeHints.
+func matchedClosedTradeIDs(trades []cache.SyncedTrade, linkedFills []cache.TradeFill, freshHints []ClosedTradeHint) map[string]bool {
+	matched := make(map[string]bool)
+	if len(trades) == 0 || len(freshHints) == 0 {
+		return matched
+	}
+	tradeIdxByID := make(map[string]int, len(trades))
+	for i := range trades {
+		tradeIdxByID[trades[i].ID] = i
+	}
+	closedIdxByOrder := make(map[string]int, len(linkedFills))
+	for _, f := range linkedFills {
+		if f.OrderID == "" || f.TradeID == "" || strings.HasSuffix(f.FillID, ":flip") {
+			continue
+		}
+		if idx, ok := tradeIdxByID[f.TradeID]; ok && trades[idx].Status == "closed" {
+			closedIdxByOrder[f.Symbol+"|"+f.OrderID] = idx
+		}
+	}
+
+	for _, h := range freshHints {
+		if h.Leverage <= 0 {
+			continue
+		}
+		targetIdx := -1
+		if h.TradeID != "" {
+			if idx, ok := tradeIdxByID[h.TradeID]; ok && trades[idx].Status == "closed" {
+				targetIdx = idx
+			}
+		}
+		if targetIdx < 0 && h.OrderID != "" {
+			if idx, ok := closedIdxByOrder[h.Symbol+"|"+h.OrderID]; ok {
+				targetIdx = idx
+			}
+		}
+		if targetIdx < 0 && h.Symbol != "" && h.UpdatedAtMs > 0 {
+			for i := range trades {
+				tr := &trades[i]
+				if tr.Status != "closed" || tr.Symbol != h.Symbol {
+					continue
+				}
+				if h.UpdatedAtMs >= tr.EntryTimeMs && h.UpdatedAtMs <= tr.ExitTimeMs+5000 {
+					targetIdx = i
+					break
+				}
+			}
+		}
+		if targetIdx >= 0 {
+			matched[trades[targetIdx].ID] = true
+		}
+	}
+	return matched
+}
+
+// computeBybitLeverageHealWatermark advances the persisted leverage heal watermark
+// conservatively: it only advances up to the latest ExitTimeMs among closed <=1x trades
+// that were explicitly confirmed by fresh /v5/position/closed-pnl hints in this sync,
+// and strictly below any remaining unhealed closed <=1x trade within [defaultStartMs, ∞).
+// This guarantees that a <=1x trade missed during a sync (e.g. closed-pnl indexing lag)
+// is never bypassed by the watermark and will be retried on subsequent syncs.
+func computeBybitLeverageHealWatermark(
+	prevWatermarkMs int64,
+	defaultStartMs int64,
+	trades []cache.SyncedTrade,
+	linkedFills []cache.TradeFill,
+	freshHints []ClosedTradeHint,
+) int64 {
+	matched := matchedClosedTradeIDs(trades, linkedFills, freshHints)
+	var (
+		maxConfirmedExitMs int64
+		minUnhealedExitMs  int64
+	)
+	for _, tr := range trades {
+		if tr.Status != "closed" || tr.Leverage > 1 {
+			continue
+		}
+		if tr.ExitTimeMs > 0 && tr.ExitTimeMs < defaultStartMs {
+			continue
+		}
+		if prevWatermarkMs > 0 && tr.ExitTimeMs > 0 && tr.ExitTimeMs <= prevWatermarkMs {
+			continue
+		}
+		if matched[tr.ID] {
+			if tr.ExitTimeMs > maxConfirmedExitMs {
+				maxConfirmedExitMs = tr.ExitTimeMs
+			}
+			continue
+		}
+		// Unmatched <=1x trade: cannot advance watermark past this trade.
+		if tr.ExitTimeMs <= 0 {
+			return prevWatermarkMs
+		}
+		if minUnhealedExitMs == 0 || tr.ExitTimeMs < minUnhealedExitMs {
+			minUnhealedExitMs = tr.ExitTimeMs
+		}
+	}
+
+	if maxConfirmedExitMs <= prevWatermarkMs {
+		return prevWatermarkMs
+	}
+	candidate := maxConfirmedExitMs
+	if minUnhealedExitMs > 0 && candidate >= minUnhealedExitMs {
+		candidate = minUnhealedExitMs - 1
+	}
+	if candidate <= prevWatermarkMs {
+		return prevWatermarkMs
+	}
+	return candidate
 }
