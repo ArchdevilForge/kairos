@@ -39,7 +39,7 @@ func fetchCoinGlassViaPython(ctx context.Context, path string, params map[string
 	paramStr := encodeCoinGlassParams(params)
 	//nolint:gosec // G204: python and script paths are resolved from local configuration without shell interpolation
 	cmd := exec.CommandContext(ctx, python, script, "--path", path, "--params", paramStr, "--timeout", fmt.Sprintf("%d", int(timeout.Seconds())))
-	cmd.Env = append(os.Environ(), envCoinGlassDecrypt+"="+decryptRoot)
+	cmd.Env = buildCoinGlassPythonEnv(decryptRoot)
 
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -59,14 +59,37 @@ func fetchCoinGlassViaPython(ctx context.Context, path string, params map[string
 	return unwrapCoinGlassPayload(payload), nil
 }
 
+var coinGlassPythonEnvAllowlist = []string{
+	"PATH",
+	"HOME",
+	"TMPDIR",
+	"HTTP_PROXY",
+	"HTTPS_PROXY",
+	"NO_PROXY",
+	"http_proxy",
+	"https_proxy",
+	"no_proxy",
+	"SSL_CERT_FILE",
+	"SSL_CERT_DIR",
+}
+
+func buildCoinGlassPythonEnv(decryptRoot string) []string {
+	env := make([]string, 0, len(coinGlassPythonEnvAllowlist)+1)
+	for _, key := range coinGlassPythonEnvAllowlist {
+		if val, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+val)
+		}
+	}
+	env = append(env, envCoinGlassDecrypt+"="+decryptRoot)
+	return env
+}
+
 func coinGlassUsePython() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(envCoinGlassUsePy))) {
-	case "0", "false", "no", "off":
-		return false
 	case "1", "true", "yes", "on":
 		return true
 	default:
-		return resolveCoinGlassDecryptRoot() != ""
+		return false
 	}
 }
 
