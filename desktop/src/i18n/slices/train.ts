@@ -147,6 +147,9 @@ export const trainZh = {
   'train.dock.closeShort': '平仓',
   'train.dock.addOne': '+1份',
   'train.dock.fastForward': '快进 F',
+  'train.action.openInWatch': '看盘',
+  'train.action.openInWatchTitle': '在看盘中打开 {symbol} 实时图表',
+  'train.listingFallbackNotice': '{symbol} 在目标时间尚无历史 K 线，已自动回退至可用时段 {date}',
 } as const;
 
 export const trainEn: Record<keyof typeof trainZh, string> = {
@@ -298,4 +301,7 @@ export const trainEn: Record<keyof typeof trainZh, string> = {
   'train.dock.closeShort': 'Close',
   'train.dock.addOne': '+1 Unit',
   'train.dock.fastForward': 'Run F',
+  'train.action.openInWatch': 'Watch',
+  'train.action.openInWatchTitle': 'Open {symbol} live chart in Watch',
+  'train.listingFallbackNotice': 'No historical bars for {symbol} at the requested time; loaded available history at {date}',
 };

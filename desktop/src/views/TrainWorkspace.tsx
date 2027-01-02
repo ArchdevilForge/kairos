@@ -1,6 +1,7 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
+  CandlestickChart,
   ChevronLeft,
   ChevronRight,
   Crosshair,
@@ -43,7 +44,7 @@ import type {
   TrainWorkspaceProps,
 } from '../types/kairos';
 import { sameSymbol } from '../utils/doctrine';
-import { fmtPctPoints, fmtPrice, fmtUsd } from '../utils/format';
+import { fmtDateTimeSec, fmtPctPoints, fmtPrice, fmtUsd } from '../utils/format';
 import {
   BUILTIN_TRAIN_EVENTS,
   KEY_EVENTS_CHANGED_EVENT,
@@ -620,6 +621,11 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
   client,
   bootstrap,
   active = true,
+  initialSymbol: initialSymbolProp,
+  initialCursorTs,
+  intentNonce,
+  onActiveSymbolChange,
+  onOpenInWatch,
   onDrillDownReview,
 }) => {
   const { t, locale } = useI18n();
@@ -642,6 +648,15 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
           ? bootstrap.status.symbols
           : ['BTC/USDT:USDT', 'ETH/USDT:USDT', 'SOL/USDT:USDT'];
     const uniq = Array.from(new Set(raw));
+    const trimmedProp = (initialSymbolProp ?? '').trim();
+    if (
+      trimmedProp &&
+      trimmedProp.includes('/') &&
+      trimmedProp.toUpperCase() !== 'MARKET' &&
+      !uniq.some((s) => sameSymbol(s, trimmedProp))
+    ) {
+      uniq.unshift(trimmedProp);
+    }
     // Show crypto pairs first in dropdown; non-crypto (stock/tradfi/forex) remain selectable at tail.
     const cryptoSyms: string[] = [];
     const otherSyms: string[] = [];
@@ -651,7 +666,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
       else cryptoSyms.push(sym);
     }
     return [...cryptoSyms, ...otherSyms];
-  }, [bootstrap.status.available_symbols, bootstrap.status.symbols, catalogBySymbol]);
+  }, [bootstrap.status.available_symbols, bootstrap.status.symbols, catalogBySymbol, initialSymbolProp]);
 
   const randomCryptoPool = useMemo<string[]>(() => {
     const cryptoOnly = symbolOptions.filter((sym) => {
@@ -669,23 +684,47 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
 
   const initialAccount = useMemo(() => loadPersistedPaperAccount(), []);
 
+  const resolvedPropSymbol = useMemo(() => {
+    const trimmedProp = (initialSymbolProp ?? '').trim();
+    if (trimmedProp && trimmedProp.includes('/') && trimmedProp.toUpperCase() !== 'MARKET') {
+      const matched = symbolOptions.find((sym) => sameSymbol(sym, trimmedProp));
+      if (matched) return matched;
+      return trimmedProp;
+    }
+    return null;
+  }, [initialSymbolProp, symbolOptions]);
+
   const initialSymbol = useMemo(() => {
+    if (intentNonce && intentNonce > 0 && resolvedPropSymbol) {
+      return resolvedPropSymbol;
+    }
     if (
       initialAccount.selectedSymbol &&
       symbolOptions.includes(initialAccount.selectedSymbol)
     ) {
       return initialAccount.selectedSymbol;
     }
+    if (resolvedPropSymbol) {
+      return resolvedPropSymbol;
+    }
     return symbolOptions.includes('BTC/USDT:USDT') ? 'BTC/USDT:USDT' : symbolOptions[0];
-  }, [initialAccount.selectedSymbol, symbolOptions]);
+  }, [initialAccount.selectedSymbol, intentNonce, resolvedPropSymbol, symbolOptions]);
 
   // Replay session state
   const [selectedSymbol, setSelectedSymbol] = useState<string>(initialSymbol);
   const [timeInput, setTimeInput] = useState<string>(() =>
     toDateTimeLocalValue(
-      initialAccount.cursorTs ?? Math.floor(Date.now() / 1000) - 7 * 86400,
+      intentNonce && intentNonce > 0
+        ? initialCursorTs && initialCursorTs > 0
+          ? initialCursorTs
+          : Math.floor(Date.now() / 1000) - 7 * 86400
+        : initialAccount.cursorTs ??
+          (initialCursorTs && initialCursorTs > 0
+            ? initialCursorTs
+            : Math.floor(Date.now() / 1000) - 7 * 86400),
     ),
   );
+  const lastIntentNonceRef = useRef<number | undefined>(intentNonce);
   const [dataset, setDataset] = useState<ReplayDataset | null>(null);
   const [cursorTs, setCursorTs] = useState<number>(() => initialAccount.cursorTs ?? 0);
   const [focusedTf, setFocusedTf] = useState<ReplayTf | null>(null);
@@ -1456,7 +1495,14 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
         forwardRetryAtRef.current.clear();
         setForwardInFlight(0);
         setLoadingMoreByTf({ '1h': false, '15m': false, '5m': false });
-        setReplayNotice(null);
+        setReplayNotice(
+          hitListingFallback
+            ? t('train.listingFallbackNotice', {
+                symbol: stripQuoteSuffix(symbol),
+                date: fmtDateTimeSec(effectiveCursorTs),
+              })
+            : null,
+        );
         setPickTarget('none');
         setSharedDrawMode('none');
         setSelectedSymbol(symbol);
@@ -1533,12 +1579,39 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     [client, cursorTs, markPrice, position, prefetchForwardBars, settleActivePosition, t],
   );
 
-  // Launch immediately into a naked 3-TF chart replay on mount, restoring persisted session if present.
+  // Sync TopStatusBar active symbol immediately whenever Train is active or its selected symbol changes.
+  useEffect(() => {
+    if (!onActiveSymbolChange || !active) return;
+    if (didBootRef.current && intentNonce !== undefined && intentNonce !== lastIntentNonceRef.current) {
+      return;
+    }
+    onActiveSymbolChange(selectedSymbol);
+  }, [active, intentNonce, selectedSymbol, onActiveSymbolChange]);
+
+  useEffect(() => {
+    if (!onActiveSymbolChange) return;
+    return () => {
+      onActiveSymbolChange(null);
+    };
+  }, [onActiveSymbolChange]);
+
+  // Launch immediately into a naked 3-TF chart replay on mount, restoring persisted session if present
+  // unless an explicit cross-workspace handoff intent was provided.
   useEffect(() => {
     if (didBootRef.current) return;
     const timer = window.setTimeout(() => {
       didBootRef.current = true;
-      if (initialAccount.cursorTs && initialAccount.cursorTs >= MIN_VALID_REPLAY_TS) {
+      const hasExplicitIntent = Boolean(intentNonce && intentNonce > 0);
+      const hasExplicitTs = Boolean(initialCursorTs && initialCursorTs > 0);
+      if (hasExplicitIntent || hasExplicitTs) {
+        const targetTs = hasExplicitTs
+          ? (initialCursorTs as number)
+          : Math.floor(Date.now() / 1000) - 7 * 86400;
+        void loadReplayAt(initialSymbol, targetTs, {
+          exact: hasExplicitTs,
+          mode: hasExplicitTs ? 'jump' : 'boot',
+        });
+      } else if (initialAccount.cursorTs && initialAccount.cursorTs >= MIN_VALID_REPLAY_TS) {
         void loadReplayAt(initialSymbol, initialAccount.cursorTs, {
           exact: true,
           mode: 'boot',
@@ -1550,7 +1623,24 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [initialAccount.cursorTs, initialSymbol, loadReplayAt]);
+  }, [initialAccount.cursorTs, initialCursorTs, initialSymbol, intentNonce, loadReplayAt]);
+
+  // Reload replay when a new cross-workspace handoff intent arrives while already mounted.
+  useEffect(() => {
+    if (!didBootRef.current) return;
+    if (intentNonce === undefined || intentNonce === lastIntentNonceRef.current) return;
+    lastIntentNonceRef.current = intentNonce;
+    const targetSymbol = resolvedPropSymbol ?? initialSymbol;
+    const hasExplicitTs = Boolean(initialCursorTs && initialCursorTs > 0);
+    const targetTs = hasExplicitTs
+      ? (initialCursorTs as number)
+      : Math.floor(Date.now() / 1000) - 7 * 86400;
+    setSelectedSymbol(targetSymbol);
+    void loadReplayAt(targetSymbol, targetTs, {
+      exact: hasExplicitTs,
+      mode: hasExplicitTs ? 'jump' : 'symbol',
+    });
+  }, [initialCursorTs, initialSymbol, intentNonce, loadReplayAt, resolvedPropSymbol]);
 
   const handleRandomSession = useCallback(() => {
     let nextSym = selectedSymbol;
@@ -1564,6 +1654,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
     const nowSec = Math.floor(Date.now() / 1000);
     const daysBack = 3 + Math.random() * (randomDays - 3);
     const rawTs = Math.floor((nowSec - daysBack * 86400) / 300) * 300;
+    setSelectedSymbol(nextSym);
     void loadReplayAt(nextSym, rawTs, { exact: false, mode: 'random' });
   }, [loadReplayAt, randomCryptoPool, randomDays, randomSymbolMode, selectedSymbol]);
 
@@ -1575,6 +1666,7 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
 
   const handleSymbolChange = useCallback(
     (nextSym: string) => {
+      setSelectedSymbol(nextSym);
       const targetTs = fromDateTimeLocalValue(timeInput) ?? (cursorTs || Math.floor(Date.now() / 1000) - 7 * 86400);
       void loadReplayAt(nextSym, targetTs, { exact: true, mode: 'symbol' });
     },
@@ -2813,6 +2905,23 @@ const TrainWorkspaceInner: React.FC<TrainWorkspaceProps> = ({
           />
 
           <span aria-hidden="true" className="mx-0.5 h-3.5 w-[1px]" style={{ backgroundColor: 'var(--border-hairline)' }} />
+
+          {onOpenInWatch ? (
+            <button
+              type="button"
+              onClick={() => onOpenInWatch(selectedSymbol)}
+              title={t('train.action.openInWatchTitle', { symbol: stripQuoteSuffix(selectedSymbol) })}
+              className="kairos-btn flex shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 py-1 text-[11px] font-medium"
+              style={{
+                backgroundColor: 'var(--bg-canvas)',
+                borderColor: 'var(--border-hairline)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <CandlestickChart className="h-3.5 w-3.5" />
+              <span>{t('train.action.openInWatch')}</span>
+            </button>
+          ) : null}
 
           <button
             type="button"

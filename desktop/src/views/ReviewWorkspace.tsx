@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Bookmark,
+  CandlestickChart,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -16,6 +17,7 @@ import {
   Pause,
   Play,
   RefreshCw,
+  RotateCcw,
   SkipBack,
   SkipForward,
   Zap,
@@ -463,18 +465,38 @@ export function ReviewWorkspace({
   initialTicketId,
   initialSubjectKind,
   initialSubjectId,
+  intentNonce,
   onSelectSymbol,
   onActiveSymbolChange,
+  onOpenInWatch,
+  onOpenInTrain,
   syncingAccount = false,
 }: ReviewWorkspaceProps) {
   const { t, locale } = useI18n();
   const { pushToast } = useToast();
   const traderOverlay = useTraderOverlay(client);
 
+  const initialResolved = useMemo(
+    () =>
+      resolveInitialReviewTarget(
+        bootstrap,
+        initialSymbol,
+        initialTicketId,
+        initialSubjectKind,
+        initialSubjectId,
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
   const [railOpen, setRailOpen] = useState(false);
   const [sourceMode, setSourceMode] = useState<ReviewSourceMode>(() =>
     loadSavedReviewSourceMode(
-      Boolean(initialTicketId || (initialSubjectKind && initialSubjectId)),
+      Boolean(
+        initialTicketId ||
+          (initialSubjectKind && initialSubjectId) ||
+          (intentNonce && intentNonce > 0 && initialResolved.selectedKey),
+      ),
     ),
   );
   const [selectorTab, setSelectorTab] = useState<ReviewSelectorTab>('all');
@@ -498,22 +520,10 @@ export function ReviewWorkspace({
   const [cacheRev, setCacheRev] = useState(0);
   const [loadTiming, setLoadTiming] = useState<LoadTimingBadge | null>(null);
 
-  const initialResolved = useMemo(
-    () =>
-      resolveInitialReviewTarget(
-        bootstrap,
-        initialSymbol,
-        initialTicketId,
-        initialSubjectKind,
-        initialSubjectId,
-      ),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  );
-
   const [symbol, setSymbol] = useState<string>(initialResolved.symbol);
   const [activeTf, setActiveTf] = useState<Timeframe>('15m');
   const [selectedKey, setSelectedKey] = useState<string>(initialResolved.selectedKey);
+  const lastIntentNonceRef = useRef<number | undefined>(intentNonce);
 
   const selectedKeyRef = useRef<string>(initialResolved.selectedKey);
   selectedKeyRef.current = selectedKey;
@@ -631,6 +641,40 @@ export function ReviewWorkspace({
     lifecycleRef.current.active = false;
     setLifecycleActive(false);
   }, []);
+
+  // React to updated cross-workspace navigation intents instead of reading initial props only once on mount.
+  useEffect(() => {
+    if (intentNonce === undefined || intentNonce === lastIntentNonceRef.current) return;
+    lastIntentNonceRef.current = intentNonce;
+    const resolved = resolveInitialReviewTarget(
+      bootstrap,
+      initialSymbol,
+      initialTicketId,
+      initialSubjectKind,
+      initialSubjectId,
+    );
+    stopLifecyclePlayback();
+    setPlaying(false);
+    if (initialTicketId || (initialSubjectKind && initialSubjectId) || resolved.selectedKey) {
+      setSourceMode('mine');
+    }
+    setSymbol(resolved.symbol);
+    setSelectedKey(resolved.selectedKey);
+    const nextCursor =
+      initialCursorTs && initialCursorTs > 0
+        ? initialCursorTs
+        : (resolved.anchorSec ?? Math.floor(Date.now() / 1000));
+    setCursorTs(nextCursor);
+  }, [
+    bootstrap,
+    initialCursorTs,
+    initialSubjectId,
+    initialSubjectKind,
+    initialSymbol,
+    initialTicketId,
+    intentNonce,
+    stopLifecyclePlayback,
+  ]);
 
   const handleChangeStepBars = useCallback((raw: number) => {
     const saved = saveReplayStepBars(raw);
@@ -3173,6 +3217,60 @@ export function ReviewWorkspace({
       </button>
     );
 
+    const activeHandoffSymbol =
+      activeDelivery && subjectMatchesSymbol
+        ? activeDelivery.symbol
+        : activePosition && subjectMatchesSymbol
+          ? activePosition.symbol
+          : activeTrade && subjectMatchesSymbol
+            ? activeTrade.symbol
+            : activeTicket && subjectMatchesSymbol
+              ? activeTicket.ticket.symbol
+              : symbol;
+
+    const activeHandoffCursorTs =
+      selectedBounds.entrySec > 0
+        ? selectedBounds.entrySec
+        : cursorTs > 0
+          ? cursorTs
+          : undefined;
+
+    const handoffButtons = (
+      <>
+        {onOpenInWatch ? (
+          <button
+            type="button"
+            onClick={() => onOpenInWatch(activeHandoffSymbol)}
+            title={t('review.action.openInWatchTitle', { symbol: cleanSymbol(activeHandoffSymbol) })}
+            className="kairos-btn flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] border px-2 text-[11px] font-medium"
+            style={{
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <CandlestickChart className="h-3 w-3 shrink-0" style={{ color: 'var(--text-secondary)' }} />
+            <span>{t('review.action.openInWatch')}</span>
+          </button>
+        ) : null}
+        {onOpenInTrain ? (
+          <button
+            type="button"
+            onClick={() => onOpenInTrain(activeHandoffSymbol, activeHandoffCursorTs)}
+            title={t('review.action.practiceInTrainTitle')}
+            className="kairos-press flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-[5px] px-2 text-[11px] font-semibold transition-all duration-150 hover:brightness-110"
+            style={{
+              backgroundColor: 'var(--accent-brand-solid)',
+              color: 'var(--bg-canvas)',
+            }}
+          >
+            <RotateCcw className="h-3 w-3 shrink-0" />
+            <span>{t('review.action.practiceInTrain')}</span>
+          </button>
+        ) : null}
+      </>
+    );
+
     const expandRailBtn = (
       <button
         type="button"
@@ -3314,6 +3412,7 @@ export function ReviewWorkspace({
             {cacheBadge}
             {cycleButtons}
             {hideFutureBtn}
+            {handoffButtons}
           </div>
         </div>
       );
@@ -3384,6 +3483,7 @@ export function ReviewWorkspace({
             {cacheBadge}
             {cycleButtons}
             {hideFutureBtn}
+            {handoffButtons}
             <button
               type="button"
               onClick={() => setDetailExpanded((v) => !v)}
@@ -3488,6 +3588,7 @@ export function ReviewWorkspace({
             {cacheBadge}
             {cycleButtons}
             {hideFutureBtn}
+            {handoffButtons}
             <button
               type="button"
               onClick={() => setDetailExpanded((v) => !v)}
@@ -3544,6 +3645,7 @@ export function ReviewWorkspace({
             {cacheBadge}
             {cycleButtons}
             {hideFutureBtn}
+            {handoffButtons}
           </div>
         </div>
       );
@@ -3567,6 +3669,7 @@ export function ReviewWorkspace({
         <div className="flex shrink-0 items-center gap-1.5">
           {cacheBadge}
           {hideFutureBtn}
+          {handoffButtons}
         </div>
       </div>
     );

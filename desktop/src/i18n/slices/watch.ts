@@ -199,6 +199,10 @@ export const watchZh = {
   'watch.screener.tagActive': '高活跃',
   'watch.screener.starAddAria': '将 {symbol} 加入自选',
   'watch.screener.starRemoveAria': '将 {symbol} 移出自选',
+  'watch.action.review': '复盘',
+  'watch.action.reviewTitle': '在复盘中查看 {symbol}',
+  'watch.action.train': '训练',
+  'watch.action.trainTitle': '在训练中演练 {symbol}',
 } as const;
 
 export const watchEn: Record<keyof typeof watchZh, string> = {
@@ -402,4 +406,8 @@ export const watchEn: Record<keyof typeof watchZh, string> = {
   'watch.screener.tagActive': 'Active',
   'watch.screener.starAddAria': 'Pin {symbol} to watchlist',
   'watch.screener.starRemoveAria': 'Remove {symbol} from watchlist',
+  'watch.action.review': 'Review',
+  'watch.action.reviewTitle': 'Inspect {symbol} trades in Review',
+  'watch.action.train': 'Train',
+  'watch.action.trainTitle': 'Practice {symbol} in Train replay',
 };
