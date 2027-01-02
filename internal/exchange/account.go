@@ -1009,35 +1009,36 @@ func persistAccountSync(
 	walletBalanceUSD, unrealizedPnLUSD float64,
 	nowSec int64,
 ) error {
-	if err := store.ReplaceSyncedTradesForExchange(ctx, exchange, trades); err != nil {
-		return err
+	if store == nil {
+		return nil
 	}
-	if len(linkedFills) > 0 {
-		if err := store.DeleteFlipTradeFillsForExchange(ctx, exchange); err != nil {
-			return err
-		}
-		if err := store.UpsertTradeFillsForExchange(ctx, exchange, linkedFills); err != nil {
-			return err
-		}
-	}
-	if err := store.ReplaceOpenPositionsForExchange(ctx, exchange, openPositions); err != nil {
-		return err
+	ex := strings.ToLower(strings.TrimSpace(exchange))
+	if ex == "" {
+		ex = "binance"
 	}
 	walletStr := strconv.FormatFloat(walletBalanceUSD, 'f', 6, 64)
 	unrealStr := strconv.FormatFloat(unrealizedPnLUSD, 'f', 6, 64)
 	lastSyncStr := strconv.FormatInt(nowSec, 10)
-	_ = store.SetExchangeMeta(ctx, exchange, "wallet_balance_usd", walletStr)
-	_ = store.SetExchangeMeta(ctx, exchange, "unrealized_pnl_usd", unrealStr)
-	_ = store.SetExchangeMeta(ctx, exchange, "last_sync_at", lastSyncStr)
-	_ = store.SetExchangeMeta(ctx, exchange, "sync_error", "")
-	if exchange == "binance" {
-		// Mirror legacy unprefixed keys while Wave A deskapi still reads GetAllAccountMeta.
-		_ = store.SetAccountMeta(ctx, "wallet_balance_usd", walletStr)
-		_ = store.SetAccountMeta(ctx, "unrealized_pnl_usd", unrealStr)
-		_ = store.SetAccountMeta(ctx, "last_sync_at", lastSyncStr)
-		_ = store.SetAccountMeta(ctx, "sync_error", "")
+	meta := map[string]string{
+		ex + ":wallet_balance_usd": walletStr,
+		ex + ":unrealized_pnl_usd": unrealStr,
+		ex + ":last_sync_at":       lastSyncStr,
+		ex + ":sync_error":         "",
 	}
-	return nil
+	if ex == "binance" {
+		// Mirror legacy unprefixed keys while Wave A deskapi still reads GetAllAccountMeta.
+		meta["wallet_balance_usd"] = walletStr
+		meta["unrealized_pnl_usd"] = unrealStr
+		meta["last_sync_at"] = lastSyncStr
+		meta["sync_error"] = ""
+	}
+	return store.PersistAccountSync(ctx, cache.AccountSyncBatch{
+		Exchange:      ex,
+		Trades:        trades,
+		LinkedFills:   linkedFills,
+		OpenPositions: openPositions,
+		Meta:          meta,
+	})
 }
 
 type timeWindow struct {

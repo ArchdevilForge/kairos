@@ -178,7 +178,7 @@ func (s *Server) isAccountSymbol(ctx context.Context, exName, sym string) bool {
 	if s.cache == nil || sym == "" {
 		return false
 	}
-	if trades, err := s.cache.ListSyncedTradesForExchange(ctx, exName, sym); err == nil && len(trades) > 0 {
+	if trades, err := s.cache.ListSyncedTradesForExchange(ctx, exName, sym, cache.SyncedTradeQuery{Limit: 1}); err == nil && len(trades) > 0 {
 		return true
 	}
 	if positions, err := s.cache.ListOpenPositionsForExchange(ctx, exName); err == nil {
@@ -259,19 +259,76 @@ func (s *Server) handleReplayState(w http.ResponseWriter, r *http.Request) {
 		barsByTF[tf] = candlesToBars(candles)
 	}
 
+	const (
+		defaultReplayFillsLimit  = 500
+		maxReplayFillsLimit      = 5000
+		defaultReplayTradesLimit = 200
+		maxReplayTradesLimit     = 2000
+	)
+	q := r.URL.Query()
+	fillsLimit := parseLimit(q.Get("fills_limit"), defaultReplayFillsLimit, maxReplayFillsLimit)
+	tradesLimit := parseLimit(q.Get("trades_limit"), defaultReplayTradesLimit, maxReplayTradesLimit)
+	fillBeforeMs, fillBeforeID := parseHistoryCursor(q.Get("fills_cursor"))
+	tradeBeforeMs, tradeBeforeID := parseHistoryCursor(q.Get("trades_cursor"))
+	sinceMs := parsePositiveInt64(q.Get("since_ms"))
+
 	drawings := []cache.ChartDrawing{}
 	fills := []cache.TradeFill{}
 	syncedTrades := []cache.SyncedTrade{}
+	var fillsPage, tradesPage *HistoryPageMeta
 	acctEx := s.activeAccountExchange()
 	if s.cache != nil {
 		if d, err := s.cache.ListDrawings(ctx, sym, cursorTS); err == nil && d != nil {
 			drawings = d
 		}
-		if fl, err := s.cache.ListTradeFillsForExchange(ctx, acctEx, sym, cursorTS*1000); err == nil && fl != nil {
+		if fl, err := s.cache.ListTradeFillsForExchange(ctx, acctEx, sym, cursorTS*1000, cache.TradeFillQuery{
+			MinTimeMs:    sinceMs,
+			MaxTimeMs:    cursorTS * 1000,
+			BeforeTimeMs: fillBeforeMs,
+			BeforeFillID: fillBeforeID,
+			Limit:        fillsLimit + 1,
+			NewestFirst:  true,
+		}); err == nil && fl != nil {
+			hasMore := len(fl) > fillsLimit
+			if hasMore {
+				fl = fl[len(fl)-fillsLimit:]
+			}
 			fills = fl
+			nextCur := ""
+			if hasMore && len(fills) > 0 {
+				oldest := fills[0]
+				nextCur = formatHistoryCursor(oldest.TimeMs, oldest.FillID)
+			}
+			fillsPage = &HistoryPageMeta{
+				Limit:      fillsLimit,
+				Returned:   len(fills),
+				HasMore:    hasMore,
+				NextCursor: nextCur,
+			}
 		}
-		if st, err := s.cache.ListSyncedTradesForExchange(ctx, acctEx, sym); err == nil {
+		if st, err := s.cache.ListSyncedTradesForExchange(ctx, acctEx, sym, cache.SyncedTradeQuery{
+			MinEntryTimeMs: sinceMs,
+			MaxEntryTimeMs: cursorTS * 1000,
+			BeforeTimeMs:   tradeBeforeMs,
+			BeforeID:       tradeBeforeID,
+			Limit:          tradesLimit + 1,
+		}); err == nil {
+			hasMore := len(st) > tradesLimit
+			if hasMore {
+				st = st[:tradesLimit]
+			}
 			syncedTrades = st
+			nextCur := ""
+			if hasMore && len(syncedTrades) > 0 {
+				last := syncedTrades[len(syncedTrades)-1]
+				nextCur = formatHistoryCursor(last.EntryTimeMs, last.ID)
+			}
+			tradesPage = &HistoryPageMeta{
+				Limit:      tradesLimit,
+				Returned:   len(syncedTrades),
+				HasMore:    hasMore,
+				NextCursor: nextCur,
+			}
 		}
 	}
 
@@ -392,6 +449,8 @@ func (s *Server) handleReplayState(w http.ResponseWriter, r *http.Request) {
 		Notices:     notices,
 		Tickets:     tickets,
 		Fills:       fills,
+		FillsPage:   fillsPage,
+		TradesPage:  tradesPage,
 		MarketCycle: mktCycle,
 		SymbolCycle: symCycle,
 		Box:         nil,

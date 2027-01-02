@@ -124,6 +124,14 @@ type TicketBundle struct {
 	LinkedTrade *cache.SyncedTrade             `json:"linked_trade,omitempty"`
 }
 
+// HistoryPageMeta describes cursor pagination state for bounded trade or fill history slices.
+type HistoryPageMeta struct {
+	Limit      int    `json:"limit"`
+	Returned   int    `json:"returned"`
+	HasMore    bool   `json:"has_more"`
+	NextCursor string `json:"next_cursor,omitempty"`
+}
+
 // BootstrapPayload is returned by GET /api/v1/bootstrap.
 type BootstrapPayload struct {
 	Status          DeskStatus           `json:"status"`
@@ -132,6 +140,8 @@ type BootstrapPayload struct {
 	OpenPositions   []cache.OpenPosition `json:"open_positions"`
 	Notices         []types.Notice       `json:"notices"`
 	Anomalies       []types.AnomalyEvent `json:"anomalies"`
+	TradesPage      *HistoryPageMeta     `json:"trades_page,omitempty"`
+	FillsPage       *HistoryPageMeta     `json:"fills_page,omitempty"`
 }
 
 // CreateDrawingRequest is accepted by POST /api/v1/drawings.
@@ -158,6 +168,8 @@ type ReplayStateResponse struct {
 	Notices     []types.Notice       `json:"notices"`
 	Tickets     []TicketBundle       `json:"tickets"`
 	Fills       []cache.TradeFill    `json:"fills"`
+	FillsPage   *HistoryPageMeta     `json:"fills_page,omitempty"`
+	TradesPage  *HistoryPageMeta     `json:"trades_page,omitempty"`
 	MarketCycle *types.CycleMap      `json:"market_cycle,omitempty"`
 	SymbolCycle *types.CycleMap      `json:"symbol_cycle,omitempty"`
 	Box         *types.BoxPattern    `json:"box,omitempty"`
@@ -321,6 +333,7 @@ type StatsPayload struct {
 	HourlyUTC8           []HourlyBucket           `json:"hourly_utc8"`
 	TagBreakdown         TagBreakdown             `json:"tag_breakdown"`
 	BySymbol             []SymbolStatsRow         `json:"by_symbol"`
+	TradesPage           *HistoryPageMeta         `json:"trades_page,omitempty"`
 }
 
 // ScreenerResponse is returned by GET /api/v1/screener.

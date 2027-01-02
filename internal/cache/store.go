@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -295,17 +296,25 @@ func (s *Store) initSchema(ctx context.Context) error {
 	}
 
 	indexStmts := []string{
+		`CREATE INDEX IF NOT EXISTS idx_klines_source_symbol ON klines(source, symbol);`,
+		`CREATE INDEX IF NOT EXISTS idx_klines_sym_tf_time ON klines(symbol, tf, time_sec);`,
 		`CREATE INDEX IF NOT EXISTS idx_trade_fills_sym_time ON trade_fills(symbol, time_ms);`,
 		`CREATE INDEX IF NOT EXISTS idx_trade_fills_trade_id ON trade_fills(trade_id);`,
 		`CREATE INDEX IF NOT EXISTS idx_trade_fills_ex_sym_time ON trade_fills(exchange, symbol, time_ms);`,
 		`CREATE INDEX IF NOT EXISTS idx_trade_fills_ex_trade_id ON trade_fills(exchange, trade_id);`,
+		`CREATE INDEX IF NOT EXISTS idx_trade_fills_ex_time_id ON trade_fills(exchange, time_ms, fill_id);`,
 		`CREATE INDEX IF NOT EXISTS idx_synced_trades_sym_entry ON synced_trades(symbol, entry_time_ms);`,
 		`CREATE INDEX IF NOT EXISTS idx_synced_trades_ex_sym_entry ON synced_trades(exchange, symbol, entry_time_ms);`,
+		`CREATE INDEX IF NOT EXISTS idx_synced_trades_ex_entry_id ON synced_trades(exchange, entry_time_ms DESC, id DESC);`,
 		`CREATE INDEX IF NOT EXISTS idx_chart_drawings_symbol ON chart_drawings(symbol);`,
 		`CREATE INDEX IF NOT EXISTS idx_account_income_sym_time ON account_income(symbol, time_ms);`,
 		`CREATE INDEX IF NOT EXISTS idx_account_income_ex_sym_time ON account_income(exchange, symbol, time_ms);`,
+		`CREATE INDEX IF NOT EXISTS idx_account_income_ex_time_tran ON account_income(exchange, time_ms, tran_id);`,
+		`CREATE INDEX IF NOT EXISTS idx_account_income_type_time_tran ON account_income(income_type, time_ms, tran_id);`,
 		`CREATE INDEX IF NOT EXISTS idx_trainer_attempts_session_seq ON trainer_attempts(session_id, seq_no);`,
 		`CREATE INDEX IF NOT EXISTS idx_trainer_attempts_scenario ON trainer_attempts(scenario_id, started_at_ms);`,
+		`CREATE INDEX IF NOT EXISTS idx_trainer_attempts_started_scenario ON trainer_attempts(started_at_ms, scenario_id);`,
+		`CREATE INDEX IF NOT EXISTS idx_trainer_sessions_updated_at ON trainer_sessions(updated_at DESC);`,
 	}
 	for _, stmt := range indexStmts {
 		if _, err := s.writeDB.ExecContext(ctx, stmt); err != nil {
@@ -819,6 +828,115 @@ func normalizeCacheExchange(exchange, fallback string) string {
 	return "binance"
 }
 
+// SyncedTradeQuery configures optional time-window, keyset cursor, and row-limit
+// bounds for ListSyncedTradesForExchange. Zero fields are ignored.
+type SyncedTradeQuery struct {
+	MinEntryTimeMs int64
+	MaxEntryTimeMs int64
+	BeforeTimeMs   int64
+	BeforeID       string
+	Limit          int
+}
+
+// TradeFillQuery configures optional time-window, keyset cursor, and row-limit
+// bounds for ListTradeFillsForExchange. Zero fields are ignored.
+type TradeFillQuery struct {
+	MinTimeMs    int64
+	MaxTimeMs    int64
+	BeforeTimeMs int64
+	BeforeFillID string
+	Limit        int
+	NewestFirst  bool
+}
+
+// AccountSyncBatch bundles all derived account-sync mutations for one exchange
+// so PersistAccountSync commits them atomically in a single writeDB transaction.
+type AccountSyncBatch struct {
+	Exchange      string
+	Trades        []SyncedTrade
+	LinkedFills   []TradeFill
+	OpenPositions []OpenPosition
+	Meta          map[string]string
+}
+
+func buildTradeFillsUpsertSQL(rows int) string {
+	var b strings.Builder
+	b.WriteString(`INSERT INTO trade_fills (
+		fill_id, exchange, order_id, symbol, side, position_side,
+		price, qty, quote_qty, commission, commission_asset,
+		realized_pnl, time_ms, trade_id
+	) VALUES `)
+	for i := 0; i < rows; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	}
+	b.WriteString(` ON CONFLICT(fill_id) DO UPDATE SET
+		exchange = excluded.exchange,
+		order_id = excluded.order_id,
+		symbol = excluded.symbol,
+		side = excluded.side,
+		position_side = excluded.position_side,
+		price = excluded.price,
+		qty = excluded.qty,
+		quote_qty = excluded.quote_qty,
+		commission = excluded.commission,
+		commission_asset = excluded.commission_asset,
+		realized_pnl = excluded.realized_pnl,
+		time_ms = excluded.time_ms,
+		trade_id = excluded.trade_id`)
+	return b.String()
+}
+
+func upsertTradeFillsTx(ctx context.Context, tx *sql.Tx, forcedExchange string, fills []TradeFill) error {
+	if len(fills) == 0 {
+		return nil
+	}
+	// 14 columns/row * 64 rows = 896 bind params (< 999 SQLite limit).
+	const maxBatchRows = 64
+	var fullStmt *sql.Stmt
+	if len(fills) >= maxBatchRows {
+		var err error
+		fullStmt, err = tx.PrepareContext(ctx, buildTradeFillsUpsertSQL(maxBatchRows))
+		if err != nil {
+			return err
+		}
+		defer func() { _ = fullStmt.Close() }()
+	}
+
+	args := make([]any, 0, maxBatchRows*14)
+	for i := 0; i < len(fills); i += maxBatchRows {
+		end := i + maxBatchRows
+		if end > len(fills) {
+			end = len(fills)
+		}
+		chunk := fills[i:end]
+		args = args[:0]
+		for _, f := range chunk {
+			ex := forcedExchange
+			if ex == "" {
+				ex = normalizeCacheExchange(f.Exchange, "binance")
+			}
+			args = append(args,
+				f.FillID, ex, f.OrderID, f.Symbol, f.Side, f.PositionSide,
+				f.Price, f.Qty, f.QuoteQty, f.Commission, f.CommissionAsset,
+				f.RealizedPnL, f.TimeMs, f.TradeID,
+			)
+		}
+		if len(chunk) == maxBatchRows && fullStmt != nil {
+			if _, err := fullStmt.ExecContext(ctx, args...); err != nil {
+				return err
+			}
+		} else {
+			if _, err := tx.ExecContext(ctx, buildTradeFillsUpsertSQL(len(chunk)), args...); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // UpsertTradeFillsForExchange persists or updates fills scoped to exchange in desktop-cache.db.
 func (s *Store) UpsertTradeFillsForExchange(ctx context.Context, exchange string, fills []TradeFill) error {
 	return s.upsertTradeFills(ctx, normalizeCacheExchange(exchange, ""), fills)
@@ -834,44 +952,8 @@ func (s *Store) upsertTradeFills(ctx context.Context, forcedExchange string, fil
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	stmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO trade_fills (
-			fill_id, exchange, order_id, symbol, side, position_side,
-			price, qty, quote_qty, commission, commission_asset,
-			realized_pnl, time_ms, trade_id
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(fill_id) DO UPDATE SET
-			exchange = excluded.exchange,
-			order_id = excluded.order_id,
-			symbol = excluded.symbol,
-			side = excluded.side,
-			position_side = excluded.position_side,
-			price = excluded.price,
-			qty = excluded.qty,
-			quote_qty = excluded.quote_qty,
-			commission = excluded.commission,
-			commission_asset = excluded.commission_asset,
-			realized_pnl = excluded.realized_pnl,
-			time_ms = excluded.time_ms,
-			trade_id = excluded.trade_id
-	`)
-	if err != nil {
+	if err := upsertTradeFillsTx(ctx, tx, forcedExchange, fills); err != nil {
 		return err
-	}
-	defer func() { _ = stmt.Close() }()
-
-	for _, f := range fills {
-		ex := forcedExchange
-		if ex == "" {
-			ex = normalizeCacheExchange(f.Exchange, "binance")
-		}
-		if _, err := stmt.ExecContext(ctx,
-			f.FillID, ex, f.OrderID, f.Symbol, f.Side, f.PositionSide,
-			f.Price, f.Qty, f.QuoteQty, f.Commission, f.CommissionAsset,
-			f.RealizedPnL, f.TimeMs, f.TradeID,
-		); err != nil {
-			return err
-		}
 	}
 	return tx.Commit()
 }
@@ -887,11 +969,19 @@ func (s *Store) DeleteFlipTradeFillsForExchange(ctx context.Context, exchange st
 }
 
 // ListTradeFillsForExchange returns cached fills for exchange ordered ascending by time_ms.
-func (s *Store) ListTradeFillsForExchange(ctx context.Context, exchange, symbol string, maxTimeMs int64) ([]TradeFill, error) {
-	return s.listTradeFills(ctx, normalizeCacheExchange(exchange, ""), symbol, maxTimeMs)
+// Optional TradeFillQuery bounds time range, keyset cursor, and row limit.
+func (s *Store) ListTradeFillsForExchange(ctx context.Context, exchange, symbol string, maxTimeMs int64, opts ...TradeFillQuery) ([]TradeFill, error) {
+	var q TradeFillQuery
+	if len(opts) > 0 {
+		q = opts[0]
+	}
+	if q.MaxTimeMs <= 0 && maxTimeMs > 0 {
+		q.MaxTimeMs = maxTimeMs
+	}
+	return s.listTradeFills(ctx, normalizeCacheExchange(exchange, ""), symbol, q)
 }
 
-func (s *Store) listTradeFills(ctx context.Context, exchange, symbol string, maxTimeMs int64) ([]TradeFill, error) {
+func (s *Store) listTradeFills(ctx context.Context, exchange, symbol string, opt TradeFillQuery) ([]TradeFill, error) {
 	if s == nil {
 		return nil, nil
 	}
@@ -907,9 +997,22 @@ func (s *Store) listTradeFills(ctx context.Context, exchange, symbol string, max
 		clauses = append(clauses, "symbol = ?")
 		args = append(args, symbol)
 	}
-	if maxTimeMs > 0 {
+	if opt.MinTimeMs > 0 {
+		clauses = append(clauses, "time_ms >= ?")
+		args = append(args, opt.MinTimeMs)
+	}
+	if opt.MaxTimeMs > 0 {
 		clauses = append(clauses, "time_ms <= ?")
-		args = append(args, maxTimeMs)
+		args = append(args, opt.MaxTimeMs)
+	}
+	if opt.BeforeTimeMs > 0 {
+		if opt.BeforeFillID != "" {
+			clauses = append(clauses, "(time_ms, fill_id) < (?, ?)")
+			args = append(args, opt.BeforeTimeMs, opt.BeforeFillID)
+		} else {
+			clauses = append(clauses, "time_ms < ?")
+			args = append(args, opt.BeforeTimeMs)
+		}
 	}
 	q := `SELECT exchange, fill_id, order_id, symbol, side, position_side, price, qty, quote_qty,
 		commission, commission_asset, realized_pnl, time_ms, trade_id
@@ -917,7 +1020,15 @@ func (s *Store) listTradeFills(ctx context.Context, exchange, symbol string, max
 	if len(clauses) > 0 {
 		q += " WHERE " + strings.Join(clauses, " AND ")
 	}
-	q += " ORDER BY time_ms ASC, fill_id ASC"
+	if opt.NewestFirst {
+		q += " ORDER BY time_ms DESC, fill_id DESC"
+	} else {
+		q += " ORDER BY time_ms ASC, fill_id ASC"
+	}
+	if opt.Limit > 0 {
+		q += " LIMIT ?"
+		args = append(args, opt.Limit)
+	}
 
 	rows, err := s.readDB.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -937,7 +1048,92 @@ func (s *Store) listTradeFills(ctx context.Context, exchange, symbol string, max
 		}
 		out = append(out, f)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if opt.NewestFirst {
+		for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+			out[i], out[j] = out[j], out[i]
+		}
+	}
+	return out, nil
+}
+
+// ListTradeFillsByTradeIDsForExchange returns cached fills for the given trade IDs
+// on exchange, ordered ascending by time_ms, chunking IN clauses below SQLite parameter limits.
+func (s *Store) ListTradeFillsByTradeIDsForExchange(ctx context.Context, exchange string, tradeIDs []string) ([]TradeFill, error) {
+	if s == nil || len(tradeIDs) == 0 {
+		return nil, nil
+	}
+	ex := normalizeCacheExchange(exchange, "")
+	seen := make(map[string]struct{}, len(tradeIDs))
+	uniq := make([]string, 0, len(tradeIDs))
+	for _, id := range tradeIDs {
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		uniq = append(uniq, id)
+	}
+	if len(uniq) == 0 {
+		return nil, nil
+	}
+
+	const chunkSize = 500
+	out := make([]TradeFill, 0)
+	for i := 0; i < len(uniq); i += chunkSize {
+		end := i + chunkSize
+		if end > len(uniq) {
+			end = len(uniq)
+		}
+		chunk := uniq[i:end]
+		placeholders := strings.Repeat("?,", len(chunk))
+		placeholders = placeholders[:len(placeholders)-1]
+		args := make([]any, 0, 1+len(chunk))
+		args = append(args, ex)
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		rows, err := s.readDB.QueryContext(ctx, `
+			SELECT exchange, fill_id, order_id, symbol, side, position_side, price, qty, quote_qty,
+				commission, commission_asset, realized_pnl, time_ms, trade_id
+			FROM trade_fills
+			WHERE exchange = ? AND trade_id IN (`+placeholders+`)
+			ORDER BY time_ms ASC, fill_id ASC
+		`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var f TradeFill
+			if err := rows.Scan(
+				&f.Exchange, &f.FillID, &f.OrderID, &f.Symbol, &f.Side, &f.PositionSide,
+				&f.Price, &f.Qty, &f.QuoteQty, &f.Commission, &f.CommissionAsset,
+				&f.RealizedPnL, &f.TimeMs, &f.TradeID,
+			); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			out = append(out, f)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		_ = rows.Close()
+	}
+	if len(uniq) > chunkSize {
+		sort.Slice(out, func(i, j int) bool {
+			if out[i].TimeMs != out[j].TimeMs {
+				return out[i].TimeMs < out[j].TimeMs
+			}
+			return out[i].FillID < out[j].FillID
+		})
+	}
+	return out, nil
 }
 
 // LatestFillTimeMsForExchange returns the max time_ms in trade_fills for exchange and optional symbol.
@@ -1071,6 +1267,71 @@ func (s *Store) LatestIncomeTimeMsForExchange(ctx context.Context, exchange stri
 	return ts.Int64, nil
 }
 
+func buildSyncedTradesInsertSQL(rows int) string {
+	var b strings.Builder
+	b.WriteString(`INSERT INTO synced_trades (
+		id, exchange, symbol, direction, position_side, margin_mode, leverage,
+		entry_price, exit_price, qty, entry_time_ms, exit_time_ms,
+		realized_pnl, fee_usd, funding_usd, net_pnl, margin, liq_price,
+		status, linked_ticket_id, gate_code
+	) VALUES `)
+	for i := 0; i < rows; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	}
+	return b.String()
+}
+
+func replaceSyncedTradesTx(ctx context.Context, tx *sql.Tx, ex string, trades []SyncedTrade) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM synced_trades WHERE exchange = ?`, ex); err != nil {
+		return err
+	}
+	if len(trades) == 0 {
+		return nil
+	}
+	// 21 columns/row * 45 rows = 945 bind params (< 999 SQLite limit).
+	const maxBatchRows = 45
+	var fullStmt *sql.Stmt
+	if len(trades) >= maxBatchRows {
+		var err error
+		fullStmt, err = tx.PrepareContext(ctx, buildSyncedTradesInsertSQL(maxBatchRows))
+		if err != nil {
+			return err
+		}
+		defer func() { _ = fullStmt.Close() }()
+	}
+
+	args := make([]any, 0, maxBatchRows*21)
+	for i := 0; i < len(trades); i += maxBatchRows {
+		end := i + maxBatchRows
+		if end > len(trades) {
+			end = len(trades)
+		}
+		chunk := trades[i:end]
+		args = args[:0]
+		for _, t := range chunk {
+			args = append(args,
+				t.ID, ex, t.Symbol, t.Direction, t.PositionSide, t.MarginMode, t.Leverage,
+				t.EntryPrice, t.ExitPrice, t.Qty, t.EntryTimeMs, t.ExitTimeMs,
+				t.RealizedPnL, t.FeeUSD, t.FundingUSD, t.NetPnL, t.Margin, t.LiqPrice,
+				t.Status, t.LinkedTicketID, t.GateCode,
+			)
+		}
+		if len(chunk) == maxBatchRows && fullStmt != nil {
+			if _, err := fullStmt.ExecContext(ctx, args...); err != nil {
+				return err
+			}
+		} else {
+			if _, err := tx.ExecContext(ctx, buildSyncedTradesInsertSQL(len(chunk)), args...); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // ReplaceSyncedTradesForExchange atomically replaces synced_trades rows belonging to exchange.
 func (s *Store) ReplaceSyncedTradesForExchange(ctx context.Context, exchange string, trades []SyncedTrade) error {
 	if s == nil {
@@ -1083,46 +1344,28 @@ func (s *Store) ReplaceSyncedTradesForExchange(ctx context.Context, exchange str
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := tx.ExecContext(ctx, `DELETE FROM synced_trades WHERE exchange = ?`, ex); err != nil {
+	if err := replaceSyncedTradesTx(ctx, tx, ex, trades); err != nil {
 		return err
-	}
-	stmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO synced_trades (
-			id, exchange, symbol, direction, position_side, margin_mode, leverage,
-			entry_price, exit_price, qty, entry_time_ms, exit_time_ms,
-			realized_pnl, fee_usd, funding_usd, net_pnl, margin, liq_price,
-			status, linked_ticket_id, gate_code
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = stmt.Close() }()
-
-	for _, t := range trades {
-		if _, err := stmt.ExecContext(ctx,
-			t.ID, ex, t.Symbol, t.Direction, t.PositionSide, t.MarginMode, t.Leverage,
-			t.EntryPrice, t.ExitPrice, t.Qty, t.EntryTimeMs, t.ExitTimeMs,
-			t.RealizedPnL, t.FeeUSD, t.FundingUSD, t.NetPnL, t.Margin, t.LiqPrice,
-			t.Status, t.LinkedTicketID, t.GateCode,
-		); err != nil {
-			return err
-		}
 	}
 	return tx.Commit()
 }
 
 // ListSyncedTrades returns synced trades ordered newest-first by entry_time_ms.
 func (s *Store) ListSyncedTrades(ctx context.Context, symbol string) ([]SyncedTrade, error) {
-	return s.listSyncedTrades(ctx, "", symbol)
+	return s.listSyncedTrades(ctx, "", symbol, SyncedTradeQuery{})
 }
 
 // ListSyncedTradesForExchange returns synced trades for exchange ordered newest-first by entry_time_ms.
-func (s *Store) ListSyncedTradesForExchange(ctx context.Context, exchange, symbol string) ([]SyncedTrade, error) {
-	return s.listSyncedTrades(ctx, normalizeCacheExchange(exchange, ""), symbol)
+// Optional SyncedTradeQuery bounds time range, keyset cursor, and row limit.
+func (s *Store) ListSyncedTradesForExchange(ctx context.Context, exchange, symbol string, opts ...SyncedTradeQuery) ([]SyncedTrade, error) {
+	var opt SyncedTradeQuery
+	if len(opts) > 0 {
+		opt = opts[0]
+	}
+	return s.listSyncedTrades(ctx, normalizeCacheExchange(exchange, ""), symbol, opt)
 }
 
-func (s *Store) listSyncedTrades(ctx context.Context, exchange, symbol string) ([]SyncedTrade, error) {
+func (s *Store) listSyncedTrades(ctx context.Context, exchange, symbol string, opt SyncedTradeQuery) ([]SyncedTrade, error) {
 	if s == nil {
 		return nil, nil
 	}
@@ -1138,6 +1381,23 @@ func (s *Store) listSyncedTrades(ctx context.Context, exchange, symbol string) (
 		clauses = append(clauses, "symbol = ?")
 		args = append(args, symbol)
 	}
+	if opt.MinEntryTimeMs > 0 {
+		clauses = append(clauses, "entry_time_ms >= ?")
+		args = append(args, opt.MinEntryTimeMs)
+	}
+	if opt.MaxEntryTimeMs > 0 {
+		clauses = append(clauses, "entry_time_ms <= ?")
+		args = append(args, opt.MaxEntryTimeMs)
+	}
+	if opt.BeforeTimeMs > 0 {
+		if opt.BeforeID != "" {
+			clauses = append(clauses, "(entry_time_ms, id) < (?, ?)")
+			args = append(args, opt.BeforeTimeMs, opt.BeforeID)
+		} else {
+			clauses = append(clauses, "entry_time_ms < ?")
+			args = append(args, opt.BeforeTimeMs)
+		}
+	}
 	q := `SELECT exchange, id, symbol, direction, position_side, margin_mode, leverage,
 		entry_price, exit_price, qty, entry_time_ms, exit_time_ms,
 		realized_pnl, fee_usd, funding_usd, net_pnl, margin, liq_price,
@@ -1147,6 +1407,10 @@ func (s *Store) listSyncedTrades(ctx context.Context, exchange, symbol string) (
 		q += " WHERE " + strings.Join(clauses, " AND ")
 	}
 	q += " ORDER BY entry_time_ms DESC, id DESC"
+	if opt.Limit > 0 {
+		q += " LIMIT ?"
+		args = append(args, opt.Limit)
+	}
 
 	rows, err := s.readDB.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -1154,6 +1418,10 @@ func (s *Store) listSyncedTrades(ctx context.Context, exchange, symbol string) (
 	}
 	defer func() { _ = rows.Close() }()
 
+	return scanSyncedTrades(rows)
+}
+
+func scanSyncedTrades(rows *sql.Rows) ([]SyncedTrade, error) {
 	out := make([]SyncedTrade, 0)
 	for rows.Next() {
 		var t SyncedTrade
@@ -1168,6 +1436,237 @@ func (s *Store) listSyncedTrades(ctx context.Context, exchange, symbol string) (
 		out = append(out, t)
 	}
 	return out, rows.Err()
+}
+
+// ListOpenSyncedTradesForExchange returns synced trades with status='open' for exchange.
+func (s *Store) ListOpenSyncedTradesForExchange(ctx context.Context, exchange string) ([]SyncedTrade, error) {
+	if s == nil {
+		return nil, nil
+	}
+	ex := normalizeCacheExchange(exchange, "")
+	rows, err := s.readDB.QueryContext(ctx, `
+		SELECT exchange, id, symbol, direction, position_side, margin_mode, leverage,
+			entry_price, exit_price, qty, entry_time_ms, exit_time_ms,
+			realized_pnl, fee_usd, funding_usd, net_pnl, margin, liq_price,
+			status, linked_ticket_id, gate_code
+		FROM synced_trades
+		WHERE exchange = ? AND status = 'open'
+		ORDER BY entry_time_ms DESC, id DESC
+	`, ex)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	return scanSyncedTrades(rows)
+}
+
+// ListSyncedTradesByLinkedTicketsForExchange returns synced trades linked to any of ticketIDs.
+func (s *Store) ListSyncedTradesByLinkedTicketsForExchange(ctx context.Context, exchange string, ticketIDs []string) ([]SyncedTrade, error) {
+	if s == nil || len(ticketIDs) == 0 {
+		return nil, nil
+	}
+	ex := normalizeCacheExchange(exchange, "")
+	seen := make(map[string]struct{}, len(ticketIDs))
+	uniq := make([]string, 0, len(ticketIDs))
+	for _, id := range ticketIDs {
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		uniq = append(uniq, id)
+	}
+	if len(uniq) == 0 {
+		return nil, nil
+	}
+
+	const chunkSize = 500
+	out := make([]SyncedTrade, 0)
+	for i := 0; i < len(uniq); i += chunkSize {
+		end := i + chunkSize
+		if end > len(uniq) {
+			end = len(uniq)
+		}
+		chunk := uniq[i:end]
+		placeholders := strings.Repeat("?,", len(chunk))
+		placeholders = placeholders[:len(placeholders)-1]
+		args := make([]any, 0, 1+len(chunk))
+		args = append(args, ex)
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+		rows, err := s.readDB.QueryContext(ctx, `
+			SELECT exchange, id, symbol, direction, position_side, margin_mode, leverage,
+				entry_price, exit_price, qty, entry_time_ms, exit_time_ms,
+				realized_pnl, fee_usd, funding_usd, net_pnl, margin, liq_price,
+				status, linked_ticket_id, gate_code
+			FROM synced_trades
+			WHERE exchange = ? AND linked_ticket_id IN (`+placeholders+`)
+			ORDER BY entry_time_ms DESC, id DESC
+		`, args...)
+		if err != nil {
+			return nil, err
+		}
+		part, err := scanSyncedTrades(rows)
+		_ = rows.Close()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, part...)
+	}
+	return out, nil
+}
+
+// ListSyncedTradeSymbolsForExchange returns distinct symbols present in synced_trades for exchange.
+func (s *Store) ListSyncedTradeSymbolsForExchange(ctx context.Context, exchange string) ([]string, error) {
+	if s == nil {
+		return nil, nil
+	}
+	ex := normalizeCacheExchange(exchange, "")
+	rows, err := s.readDB.QueryContext(ctx, `
+		SELECT DISTINCT symbol FROM synced_trades WHERE exchange = ? ORDER BY symbol ASC
+	`, ex)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var sym string
+		if err := rows.Scan(&sym); err != nil {
+			return nil, err
+		}
+		out = append(out, sym)
+	}
+	return out, rows.Err()
+}
+
+func buildOpenPositionsInsertSQL(rows int) string {
+	var b strings.Builder
+	b.WriteString(`INSERT INTO open_positions (
+		exchange, symbol, position_side, margin_mode, leverage, qty,
+		entry_price, mark_price, unrealized_pnl, liq_price, isolated_wallet,
+		stop_loss, take_profit, position_value, break_even_price, cur_realised_pnl,
+		updated_at
+	) VALUES `)
+	for i := 0; i < rows; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(`(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+	}
+	return b.String()
+}
+
+func replaceOpenPositionsTx(ctx context.Context, tx *sql.Tx, forcedExchange string, positions []OpenPosition) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM open_positions WHERE exchange = ?`, forcedExchange); err != nil {
+		return err
+	}
+	if len(positions) == 0 {
+		return nil
+	}
+	// 17 columns/row * 50 rows = 850 bind params (< 999 SQLite limit).
+	const maxBatchRows = 50
+	var fullStmt *sql.Stmt
+	if len(positions) >= maxBatchRows {
+		var err error
+		fullStmt, err = tx.PrepareContext(ctx, buildOpenPositionsInsertSQL(maxBatchRows))
+		if err != nil {
+			return err
+		}
+		defer func() { _ = fullStmt.Close() }()
+	}
+
+	args := make([]any, 0, maxBatchRows*17)
+	for i := 0; i < len(positions); i += maxBatchRows {
+		end := i + maxBatchRows
+		if end > len(positions) {
+			end = len(positions)
+		}
+		chunk := positions[i:end]
+		args = args[:0]
+		for _, p := range chunk {
+			args = append(args,
+				forcedExchange, p.Symbol, p.PositionSide, p.MarginMode, p.Leverage, p.Qty,
+				p.EntryPrice, p.MarkPrice, p.UnrealizedPnL, p.LiqPrice, p.IsolatedWallet,
+				p.StopLoss, p.TakeProfit, p.PositionValue, p.BreakEvenPrice, p.CurRealisedPnL,
+				p.UpdatedAt,
+			)
+		}
+		if len(chunk) == maxBatchRows && fullStmt != nil {
+			if _, err := fullStmt.ExecContext(ctx, args...); err != nil {
+				return err
+			}
+		} else {
+			if _, err := tx.ExecContext(ctx, buildOpenPositionsInsertSQL(len(chunk)), args...); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func upsertAccountMetaTx(ctx context.Context, tx *sql.Tx, meta map[string]string) error {
+	if len(meta) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(meta))
+	for k := range meta {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO account_meta (key, value) VALUES (?, ?)
+		ON CONFLICT(key) DO UPDATE SET value = excluded.value
+	`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = stmt.Close() }()
+
+	for _, k := range keys {
+		if _, err := stmt.ExecContext(ctx, k, meta[k]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// PersistAccountSync executes synced trade replacement, flip-fill deletion,
+// batched fill upserts, open position replacement, and account_meta updates
+// atomically inside a single writeDB transaction.
+func (s *Store) PersistAccountSync(ctx context.Context, batch AccountSyncBatch) error {
+	if s == nil {
+		return nil
+	}
+	ex := normalizeCacheExchange(batch.Exchange, "")
+	tx, err := s.writeDB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := replaceSyncedTradesTx(ctx, tx, ex, batch.Trades); err != nil {
+		return err
+	}
+	if len(batch.LinkedFills) > 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM trade_fills WHERE exchange = ? AND fill_id LIKE '%:flip'`, ex); err != nil {
+			return err
+		}
+		if err := upsertTradeFillsTx(ctx, tx, ex, batch.LinkedFills); err != nil {
+			return err
+		}
+	}
+	if err := replaceOpenPositionsTx(ctx, tx, ex, batch.OpenPositions); err != nil {
+		return err
+	}
+	if err := upsertAccountMetaTx(ctx, tx, batch.Meta); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ReplaceOpenPositionsForExchange atomically replaces open_positions rows belonging to exchange.
@@ -1185,32 +1684,8 @@ func (s *Store) replaceOpenPositions(ctx context.Context, forcedExchange string,
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := tx.ExecContext(ctx, `DELETE FROM open_positions WHERE exchange = ?`, forcedExchange); err != nil {
+	if err := replaceOpenPositionsTx(ctx, tx, forcedExchange, positions); err != nil {
 		return err
-	}
-
-	stmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO open_positions (
-			exchange, symbol, position_side, margin_mode, leverage, qty,
-			entry_price, mark_price, unrealized_pnl, liq_price, isolated_wallet,
-			stop_loss, take_profit, position_value, break_even_price, cur_realised_pnl,
-			updated_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = stmt.Close() }()
-
-	for _, p := range positions {
-		if _, err := stmt.ExecContext(ctx,
-			forcedExchange, p.Symbol, p.PositionSide, p.MarginMode, p.Leverage, p.Qty,
-			p.EntryPrice, p.MarkPrice, p.UnrealizedPnL, p.LiqPrice, p.IsolatedWallet,
-			p.StopLoss, p.TakeProfit, p.PositionValue, p.BreakEvenPrice, p.CurRealisedPnL,
-			p.UpdatedAt,
-		); err != nil {
-			return err
-		}
 	}
 	return tx.Commit()
 }
