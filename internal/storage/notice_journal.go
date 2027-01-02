@@ -43,6 +43,7 @@ type NoticeJournal struct {
 	acceptedTotal      int
 	suppressedTotal    int
 	suppressedByReason map[string]int
+	diskScans          int64
 }
 
 // NewNoticeJournal opens or creates the notice journal directory and handle.
@@ -217,7 +218,7 @@ func (nj *NoticeJournal) applyPayloadLocked(kind string, payload any) {
 }
 
 func (nj *NoticeJournal) syncLocked() error {
-	return nj.syncState.sync(nj.path, nj.resetIndexLocked, func(raw string) bool {
+	err := nj.syncState.sync(nj.path, nj.resetIndexLocked, func(raw string) bool {
 		var line journalLine
 		if err := json.Unmarshal([]byte(raw), &line); err != nil {
 			return false
@@ -236,6 +237,8 @@ func (nj *NoticeJournal) syncLocked() error {
 		}
 		return true
 	})
+	nj.diskScans = int64(nj.syncState.rebuilds)
+	return err
 }
 
 func (nj *NoticeJournal) ensureSortedLocked() {

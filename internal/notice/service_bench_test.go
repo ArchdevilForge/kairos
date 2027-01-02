@@ -54,10 +54,16 @@ func BenchmarkDeliverLocked_2000Notices(b *testing.B) {
 			TriggerFacts: types.NoticeTriggerFacts{EventType: "price_velocity", FactSummary: "1.5%"},
 		}
 		svc.mu.Lock()
-		out := svc.deliverLocked(ctx, ntc, ntc.CreatedAt)
+		out, needSend, token, sender := svc.prepareDeliverLocked(ntc, ntc.CreatedAt)
 		svc.mu.Unlock()
+		if needSend {
+			sendErr := sender.SendText(ctx, ntc.RenderedTelegram)
+			svc.mu.Lock()
+			out = svc.finalizeDeliverLocked(ntc, token, sendErr)
+			svc.mu.Unlock()
+		}
 		if out.err != nil {
-			b.Fatalf("deliverLocked: %v", out.err)
+			b.Fatalf("prepareDeliverLocked: %v", out.err)
 		}
 	}
 }
