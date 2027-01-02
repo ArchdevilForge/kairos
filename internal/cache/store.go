@@ -615,12 +615,6 @@ func (s *Store) UpsertKline(ctx context.Context, symbol, tf, source string, c ty
 	return err
 }
 
-// GetKlines returns up to limit candles for (symbol, tf), strictly earlier than
-// beforeSec if beforeSec > 0, sorted ascending by time_sec.
-func (s *Store) GetKlines(ctx context.Context, symbol, tf string, limit int, beforeSec int64) ([]types.Candle, error) {
-	return s.GetKlinesForSource(ctx, symbol, tf, "", limit, beforeSec)
-}
-
 // GetKlinesForSource returns up to limit candles for (symbol, tf, source), strictly
 // earlier than beforeSec if beforeSec > 0, sorted ascending by time_sec.
 func (s *Store) GetKlinesForSource(ctx context.Context, symbol, tf, source string, limit int, beforeSec int64) ([]types.Candle, error) {
@@ -655,12 +649,6 @@ func (s *Store) GetKlinesForSource(ctx context.Context, symbol, tf, source strin
 	return scanCandlesDescReversed(rows)
 }
 
-// GetKlinesUpTo returns up to limit candles with time_sec <= maxSec (zero-lookahead),
-// sorted ascending by time_sec.
-func (s *Store) GetKlinesUpTo(ctx context.Context, symbol, tf string, maxSec int64, limit int) ([]types.Candle, error) {
-	return s.GetKlinesUpToForSource(ctx, symbol, tf, "", maxSec, limit)
-}
-
 // GetKlinesUpToForSource returns up to limit candles for source with time_sec <= maxSec
 // (zero-lookahead), sorted ascending by time_sec.
 func (s *Store) GetKlinesUpToForSource(ctx context.Context, symbol, tf, source string, maxSec int64, limit int) ([]types.Candle, error) {
@@ -689,11 +677,6 @@ func (s *Store) GetKlinesUpToForSource(ctx context.Context, symbol, tf, source s
 	}
 	defer func() { _ = rows.Close() }()
 	return scanCandlesDescReversed(rows)
-}
-
-// GetKlinesRange returns all candles in [fromSec, toSec] inclusive, sorted ascending.
-func (s *Store) GetKlinesRange(ctx context.Context, symbol, tf string, fromSec, toSec int64) ([]types.Candle, error) {
-	return s.GetKlinesRangeForSource(ctx, symbol, tf, "", fromSec, toSec)
 }
 
 // GetKlinesRangeForSource returns all candles for source in [fromSec, toSec] inclusive,
@@ -836,11 +819,6 @@ func normalizeCacheExchange(exchange, fallback string) string {
 	return "binance"
 }
 
-// UpsertTradeFills persists or updates fills in desktop-cache.db.
-func (s *Store) UpsertTradeFills(ctx context.Context, fills []TradeFill) error {
-	return s.upsertTradeFills(ctx, "", fills)
-}
-
 // UpsertTradeFillsForExchange persists or updates fills scoped to exchange in desktop-cache.db.
 func (s *Store) UpsertTradeFillsForExchange(ctx context.Context, exchange string, fills []TradeFill) error {
 	return s.upsertTradeFills(ctx, normalizeCacheExchange(exchange, ""), fills)
@@ -908,12 +886,6 @@ func (s *Store) DeleteFlipTradeFillsForExchange(ctx context.Context, exchange st
 	return err
 }
 
-// ListTradeFills returns cached fills ordered ascending by time_ms.
-// If symbol is non-empty, filters by symbol; if maxTimeMs > 0, filters time_ms <= maxTimeMs.
-func (s *Store) ListTradeFills(ctx context.Context, symbol string, maxTimeMs int64) ([]TradeFill, error) {
-	return s.listTradeFills(ctx, "", symbol, maxTimeMs)
-}
-
 // ListTradeFillsForExchange returns cached fills for exchange ordered ascending by time_ms.
 func (s *Store) ListTradeFillsForExchange(ctx context.Context, exchange, symbol string, maxTimeMs int64) ([]TradeFill, error) {
 	return s.listTradeFills(ctx, normalizeCacheExchange(exchange, ""), symbol, maxTimeMs)
@@ -968,43 +940,6 @@ func (s *Store) listTradeFills(ctx context.Context, exchange, symbol string, max
 	return out, rows.Err()
 }
 
-// ListTradeFillsByTradeID returns fills linked to a synced trade ID.
-func (s *Store) ListTradeFillsByTradeID(ctx context.Context, tradeID string) ([]TradeFill, error) {
-	if s == nil || tradeID == "" {
-		return nil, nil
-	}
-	rows, err := s.readDB.QueryContext(ctx, `
-		SELECT exchange, fill_id, order_id, symbol, side, position_side, price, qty, quote_qty,
-			commission, commission_asset, realized_pnl, time_ms, trade_id
-		FROM trade_fills
-		WHERE trade_id = ?
-		ORDER BY time_ms ASC, fill_id ASC
-	`, tradeID)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-
-	out := make([]TradeFill, 0)
-	for rows.Next() {
-		var f TradeFill
-		if err := rows.Scan(
-			&f.Exchange, &f.FillID, &f.OrderID, &f.Symbol, &f.Side, &f.PositionSide,
-			&f.Price, &f.Qty, &f.QuoteQty, &f.Commission, &f.CommissionAsset,
-			&f.RealizedPnL, &f.TimeMs, &f.TradeID,
-		); err != nil {
-			return nil, err
-		}
-		out = append(out, f)
-	}
-	return out, rows.Err()
-}
-
-// LatestFillTimeMs returns the max time_ms in trade_fills for symbol (or overall if symbol=="").
-func (s *Store) LatestFillTimeMs(ctx context.Context, symbol string) (int64, error) {
-	return s.latestFillTimeMs(ctx, "", symbol)
-}
-
 // LatestFillTimeMsForExchange returns the max time_ms in trade_fills for exchange and optional symbol.
 func (s *Store) LatestFillTimeMsForExchange(ctx context.Context, exchange, symbol string) (int64, error) {
 	return s.latestFillTimeMs(ctx, normalizeCacheExchange(exchange, ""), symbol)
@@ -1038,11 +973,6 @@ func (s *Store) latestFillTimeMs(ctx context.Context, exchange, symbol string) (
 		return 0, nil
 	}
 	return ts.Int64, nil
-}
-
-// UpsertIncomeRecords persists raw income entries.
-func (s *Store) UpsertIncomeRecords(ctx context.Context, recs []IncomeRecord) error {
-	return s.upsertIncomeRecords(ctx, "", recs)
 }
 
 // UpsertIncomeRecordsForExchange persists raw income entries scoped to exchange.
@@ -1088,41 +1018,6 @@ func (s *Store) upsertIncomeRecords(ctx context.Context, forcedExchange string, 
 	return tx.Commit()
 }
 
-// ListIncomeRecords returns cached income records ordered ascending by time_ms.
-func (s *Store) ListIncomeRecords(ctx context.Context, incomeType string) ([]IncomeRecord, error) {
-	if s == nil {
-		return nil, nil
-	}
-	var (
-		rows *sql.Rows
-		err  error
-	)
-	if incomeType != "" {
-		rows, err = s.readDB.QueryContext(ctx, `
-			SELECT exchange, tran_id, symbol, income_type, income, asset, time_ms
-			FROM account_income WHERE income_type = ? ORDER BY time_ms ASC, tran_id ASC
-		`, incomeType)
-	} else {
-		rows, err = s.readDB.QueryContext(ctx, `
-			SELECT exchange, tran_id, symbol, income_type, income, asset, time_ms
-			FROM account_income ORDER BY time_ms ASC, tran_id ASC
-		`)
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []IncomeRecord
-	for rows.Next() {
-		var r IncomeRecord
-		if err := rows.Scan(&r.Exchange, &r.TranID, &r.Symbol, &r.IncomeType, &r.Income, &r.Asset, &r.TimeMs); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
 // ListIncomeRecordsForExchange returns cached income records for exchange (and optional symbol)
 // ordered ascending by time_ms.
 func (s *Store) ListIncomeRecordsForExchange(ctx context.Context, exchange, symbol string) ([]IncomeRecord, error) {
@@ -1160,21 +1055,6 @@ func (s *Store) ListIncomeRecordsForExchange(ctx context.Context, exchange, symb
 	return out, rows.Err()
 }
 
-// LatestIncomeTimeMs returns the max time_ms in account_income.
-func (s *Store) LatestIncomeTimeMs(ctx context.Context) (int64, error) {
-	if s == nil {
-		return 0, nil
-	}
-	var ts sql.NullInt64
-	if err := s.readDB.QueryRowContext(ctx, `SELECT MAX(time_ms) FROM account_income`).Scan(&ts); err != nil {
-		return 0, err
-	}
-	if !ts.Valid {
-		return 0, nil
-	}
-	return ts.Int64, nil
-}
-
 // LatestIncomeTimeMsForExchange returns the max time_ms in account_income for exchange.
 func (s *Store) LatestIncomeTimeMsForExchange(ctx context.Context, exchange string) (int64, error) {
 	if s == nil {
@@ -1189,75 +1069,6 @@ func (s *Store) LatestIncomeTimeMsForExchange(ctx context.Context, exchange stri
 		return 0, nil
 	}
 	return ts.Int64, nil
-}
-
-// ReplaceAllSyncedTrades atomically replaces synced_trades and fill trade_id links.
-func (s *Store) ReplaceAllSyncedTrades(ctx context.Context, trades []SyncedTrade, fills []TradeFill) error {
-	if s == nil {
-		return nil
-	}
-	tx, err := s.writeDB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	if _, err := tx.ExecContext(ctx, `DELETE FROM synced_trades`); err != nil {
-		return err
-	}
-	stmt, err := tx.PrepareContext(ctx, `
-		INSERT INTO synced_trades (
-			id, exchange, symbol, direction, position_side, margin_mode, leverage,
-			entry_price, exit_price, qty, entry_time_ms, exit_time_ms,
-			realized_pnl, fee_usd, funding_usd, net_pnl, margin, liq_price,
-			status, linked_ticket_id, gate_code
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = stmt.Close() }()
-
-	for _, t := range trades {
-		ex := normalizeCacheExchange(t.Exchange, "binance")
-		if _, err := stmt.ExecContext(ctx,
-			t.ID, ex, t.Symbol, t.Direction, t.PositionSide, t.MarginMode, t.Leverage,
-			t.EntryPrice, t.ExitPrice, t.Qty, t.EntryTimeMs, t.ExitTimeMs,
-			t.RealizedPnL, t.FeeUSD, t.FundingUSD, t.NetPnL, t.Margin, t.LiqPrice,
-			t.Status, t.LinkedTicketID, t.GateCode,
-		); err != nil {
-			return err
-		}
-	}
-
-	if len(fills) > 0 {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM trade_fills`); err != nil {
-			return err
-		}
-		fStmt, err := tx.PrepareContext(ctx, `
-			INSERT INTO trade_fills (
-				fill_id, exchange, order_id, symbol, side, position_side,
-				price, qty, quote_qty, commission, commission_asset,
-				realized_pnl, time_ms, trade_id
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		`)
-		if err != nil {
-			return err
-		}
-		defer func() { _ = fStmt.Close() }()
-		for _, f := range fills {
-			ex := normalizeCacheExchange(f.Exchange, "binance")
-			if _, err := fStmt.ExecContext(ctx,
-				f.FillID, ex, f.OrderID, f.Symbol, f.Side, f.PositionSide,
-				f.Price, f.Qty, f.QuoteQty, f.Commission, f.CommissionAsset,
-				f.RealizedPnL, f.TimeMs, f.TradeID,
-			); err != nil {
-				return err
-			}
-		}
-	}
-
-	return tx.Commit()
 }
 
 // ReplaceSyncedTradesForExchange atomically replaces synced_trades rows belonging to exchange.
@@ -1359,11 +1170,6 @@ func (s *Store) listSyncedTrades(ctx context.Context, exchange, symbol string) (
 	return out, rows.Err()
 }
 
-// ReplaceOpenPositions atomically updates the live open_positions snapshot table.
-func (s *Store) ReplaceOpenPositions(ctx context.Context, positions []OpenPosition) error {
-	return s.replaceOpenPositions(ctx, "", positions)
-}
-
 // ReplaceOpenPositionsForExchange atomically replaces open_positions rows belonging to exchange.
 func (s *Store) ReplaceOpenPositionsForExchange(ctx context.Context, exchange string, positions []OpenPosition) error {
 	return s.replaceOpenPositions(ctx, normalizeCacheExchange(exchange, ""), positions)
@@ -1379,14 +1185,8 @@ func (s *Store) replaceOpenPositions(ctx context.Context, forcedExchange string,
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if forcedExchange != "" {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM open_positions WHERE exchange = ?`, forcedExchange); err != nil {
-			return err
-		}
-	} else {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM open_positions`); err != nil {
-			return err
-		}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM open_positions WHERE exchange = ?`, forcedExchange); err != nil {
+		return err
 	}
 
 	stmt, err := tx.PrepareContext(ctx, `
@@ -1403,12 +1203,8 @@ func (s *Store) replaceOpenPositions(ctx context.Context, forcedExchange string,
 	defer func() { _ = stmt.Close() }()
 
 	for _, p := range positions {
-		ex := forcedExchange
-		if ex == "" {
-			ex = normalizeCacheExchange(p.Exchange, "binance")
-		}
 		if _, err := stmt.ExecContext(ctx,
-			ex, p.Symbol, p.PositionSide, p.MarginMode, p.Leverage, p.Qty,
+			forcedExchange, p.Symbol, p.PositionSide, p.MarginMode, p.Leverage, p.Qty,
 			p.EntryPrice, p.MarkPrice, p.UnrealizedPnL, p.LiqPrice, p.IsolatedWallet,
 			p.StopLoss, p.TakeProfit, p.PositionValue, p.BreakEvenPrice, p.CurRealisedPnL,
 			p.UpdatedAt,
@@ -1672,19 +1468,6 @@ func (s *Store) SetAccountMeta(ctx context.Context, key, value string) error {
 	return err
 }
 
-// GetAccountMeta returns a single key from account_meta (empty string if missing).
-func (s *Store) GetAccountMeta(ctx context.Context, key string) (string, error) {
-	if s == nil {
-		return "", nil
-	}
-	var val string
-	err := s.readDB.QueryRowContext(ctx, `SELECT value FROM account_meta WHERE key = ?`, key).Scan(&val)
-	if err == sql.ErrNoRows {
-		return "", nil
-	}
-	return val, err
-}
-
 // GetAllAccountMeta returns all key/value entries in account_meta.
 func (s *Store) GetAllAccountMeta(ctx context.Context) (map[string]string, error) {
 	out := make(map[string]string)
@@ -1713,27 +1496,6 @@ func (s *Store) SetExchangeMeta(ctx context.Context, exchange, key, value string
 	}
 	ex := normalizeCacheExchange(exchange, "")
 	return s.SetAccountMeta(ctx, ex+":"+key, value)
-}
-
-// GetExchangeMeta reads "<exchange>:<key>" from account_meta, falling back to the
-// legacy unprefixed key when exchange is "binance".
-func (s *Store) GetExchangeMeta(ctx context.Context, exchange, key string) (string, error) {
-	if s == nil {
-		return "", nil
-	}
-	ex := normalizeCacheExchange(exchange, "")
-	var val string
-	err := s.readDB.QueryRowContext(ctx, `SELECT value FROM account_meta WHERE key = ?`, ex+":"+key).Scan(&val)
-	if err == nil {
-		return val, nil
-	}
-	if err != sql.ErrNoRows {
-		return "", err
-	}
-	if ex == "binance" {
-		return s.GetAccountMeta(ctx, key)
-	}
-	return "", nil
 }
 
 // GetAllExchangeMeta returns exchange-scoped meta keyed by unprefixed key
