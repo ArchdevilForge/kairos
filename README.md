@@ -110,13 +110,27 @@ Yes. Kairos fetches and caches deep historical candles locally in SQLite so you 
 
 ## Download & Install
 
-Prebuilt **Kairos Desk** packages (with bundled `kairosd` sidecar and `SHA256SUMS.txt` checksums) are available on [GitHub Releases](https://github.com/ArchdevilForge/kairos/releases):
+Prebuilt **Kairos Desk** packages (with bundled `kairosd` sidecar, GitHub Artifact Attestations, SPDX SBOM, and `SHA256SUMS.txt` checksums) are available on [GitHub Releases](https://github.com/ArchdevilForge/kairos/releases):
 
 | OS | Arch | Package |
 | --- | --- | --- |
 | Linux | x64 | `.AppImage` / `.tar.gz` |
 | macOS | arm64 | `.dmg` / `.zip` |
 | Windows | x64 | `.exe` / `.zip` |
+
+### Verify Downloads
+
+Every release installer is signed with keyless GitHub Artifact Attestations (SLSA build provenance and SPDX SBOM). After downloading an installer, verify it on Linux, macOS, or Windows with the [GitHub CLI](https://cli.github.com/):
+
+```bash
+# Verify SLSA build provenance
+gh attestation verify <installer-file> --owner ArchdevilForge
+
+# Verify SPDX SBOM attestation
+gh attestation verify <installer-file> --owner ArchdevilForge --predicate-type https://spdx.dev/Document
+```
+
+You can also inspect the attached `kairos-<tag>.spdx.json` SBOM file directly or verify file hashes against `SHA256SUMS.txt`.
 
 ---
 
