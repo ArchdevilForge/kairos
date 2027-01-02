@@ -43,7 +43,6 @@
     "target": ["dmg", "zip"],
     "icon": "build/icon.png",
     "category": "public.app-category.finance",
-    "identity": null,
     "artifactName": "Kairos-Desk-${version}-mac-${arch}.${ext}"
   }
 }

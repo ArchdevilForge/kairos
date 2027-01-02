@@ -1493,8 +1493,6 @@ export interface BackupImportResponse {
 
 export interface KairosDesktopBridge {
   getConfig: () => Promise<{ url: string; wsUrl: string; token: string }>;
-  syncNow: () => Promise<void>;
-  notify: (payload: { id?: string; title: string; body: string; symbol?: string }) => void;
   setZoomFactor?: (factor: number) => void;
   copyImageToClipboard?: (dataUrl: string) => Promise<CopyImageResult>;
   saveFile?: (options: SaveFileOptions) => Promise<SaveFileResult>;
