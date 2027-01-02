@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Time } from 'lightweight-charts';
 import {
   Activity,
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Bookmark,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronsRight,
   ChevronUp,
   Eye,
   EyeOff,
@@ -18,6 +20,7 @@ import {
   RefreshCw,
   SkipBack,
   SkipForward,
+  X,
   Zap,
 } from 'lucide-react';
 import KairosChart, {
@@ -45,6 +48,13 @@ import { ToolbarDropdown } from '../components/ToolbarDropdown';
 import { TraderImportModal } from '../components/TraderImportModal';
 import { useToast } from '../components/ToastViewport';
 import { isShortPosition } from '../utils/positionDirection';
+import { createLatestRequestGuard } from '../utils/asyncGuards';
+import {
+  classifyReviewKeyEvent,
+  doesBarWindowCoverTimestamp,
+  filterAnomaliesInWindow,
+  resolveAnomalyJump,
+} from '../utils/eventNavigation';
 import {
   buildDensityBuckets,
   buildReviewCampaigns,
@@ -1151,6 +1161,24 @@ export function ReviewWorkspace({
     if (barsSlice.key === sliceKey) return barsSlice.bars;
     return reviewBarCacheRef.current.get(sliceKey)?.bars ?? [];
   }, [barsSlice, sliceKey]);
+  const firstFullBarTime = fullBars[0]?.time ?? 0;
+  const lastFullBarTime = fullBars[fullBars.length - 1]?.time ?? 0;
+  const [eventInspection, setEventInspection] = useState<{
+    event: TrainKeyEvent;
+    symbol: string;
+    tf: Timeframe;
+    bars: Bar[];
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
+  const [eventNotice, setEventNotice] = useState<string | null>(null);
+  const reviewEventJumpGuardRef = useRef(createLatestRequestGuard());
+
+  useEffect(() => {
+    reviewEventJumpGuardRef.current.begin();
+    setEventInspection(null);
+    setEventNotice(null);
+  }, [selectedSubject?.kind, selectedSubject?.id, sourceMode]);
 
   const isDeliveryCached = useCallback(
     (d: TraderDelivery): boolean => {
@@ -1747,36 +1775,36 @@ export function ReviewWorkspace({
     return () => window.clearInterval(id);
   }, [playing, playSpeed, stepBars, tfStepSec, maxCursorTs]);
 
-  // Anomaly jump timestamps (`a` prev / `n` next)
+  // Anomaly jump timestamps (`a` prev / `n` next), constrained to loaded candle bounds
   const symbolAnomalyTimes = useMemo(() => {
     if (isDeliverySubject) return [];
-    const times = new Set<number>();
-    for (const a of bootstrap.anomalies) {
-      if (sameSymbol(a.symbol, symbol)) times.add(a.timestamp);
-    }
-    for (const b of bootstrap.tickets) {
-      if (sameSymbol(b.ticket.symbol, symbol) && b.ticket.signal_at > 0) {
-        times.add(b.ticket.signal_at);
-      }
-    }
-    return [...times].sort((a, b) => a - b);
-  }, [bootstrap.anomalies, bootstrap.tickets, symbol, isDeliverySubject]);
+    return filterAnomaliesInWindow(
+      bootstrap.anomalies,
+      bootstrap.tickets,
+      symbol,
+      firstFullBarTime,
+      lastFullBarTime,
+    );
+  }, [bootstrap.anomalies, bootstrap.tickets, symbol, isDeliverySubject, firstFullBarTime, lastFullBarTime]);
 
   const jumpAnomaly = useCallback(
     (dir: -1 | 1) => {
-      if (symbolAnomalyTimes.length === 0) return;
+      const target = resolveAnomalyJump(
+        symbolAnomalyTimes,
+        cursorTs,
+        dir,
+        firstFullBarTime,
+        tfStepSec,
+      );
+      if (!target) return;
+      stopLifecyclePlayback();
+      setPlaying(false);
       if (!hideFuture) setHideFuture(true);
-      if (dir === -1) {
-        const prev = [...symbolAnomalyTimes]
-          .reverse()
-          .find((ts) => ts < cursorTs - 1);
-        if (prev != null) setCursorTs(prev);
-      } else {
-        const next = symbolAnomalyTimes.find((ts) => ts > cursorTs + 1);
-        if (next != null) setCursorTs(next);
-      }
+      setCursorTs(target.cursorTs);
+      setFrameAnchorTs(target.anchorTs);
+      setResetRangeNonce((n) => n + 1);
     },
-    [symbolAnomalyTimes, cursorTs, hideFuture],
+    [symbolAnomalyTimes, cursorTs, firstFullBarTime, tfStepSec, hideFuture, stopLifecyclePlayback],
   );
 
   const handleToggleHideFuture = useCallback(() => {
@@ -2526,7 +2554,29 @@ export function ReviewWorkspace({
   );
 
   const reviewTimeAnnotations = useMemo<ChartTimeAnnotation[]>(() => {
-    if (!showEventContext) return [];
+    if (!showEventContext && !eventInspection) return [];
+    if (eventInspection) {
+      const targetSym = eventInspection.symbol;
+      const list = allKeyEvents
+        .filter((ev) => !ev.symbol || sameSymbol(ev.symbol, targetSym))
+        .map((ev) => ({
+          id: ev.id,
+          time: ev.time,
+          title: ev.title,
+          note: ev.note,
+          tone: ev.tone,
+        }));
+      if (!list.some((item) => item.id === eventInspection.event.id)) {
+        list.unshift({
+          id: eventInspection.event.id,
+          time: eventInspection.event.time,
+          title: eventInspection.event.title,
+          note: eventInspection.event.note,
+          tone: eventInspection.event.tone,
+        });
+      }
+      return list;
+    }
     return allKeyEvents
       .filter((ev) => !ev.symbol || sameSymbol(ev.symbol, symbol))
       .filter((ev) => !hideFuture || ev.time <= cursorTs)
@@ -2537,7 +2587,7 @@ export function ReviewWorkspace({
         note: ev.note,
         tone: ev.tone,
       }));
-  }, [allKeyEvents, showEventContext, symbol, hideFuture, cursorTs]);
+  }, [allKeyEvents, showEventContext, eventInspection, symbol, hideFuture, cursorTs]);
 
   const handleAddEvent = useCallback((ev: TrainKeyEvent) => {
     setCustomEvents((prev) => {
@@ -2555,27 +2605,112 @@ export function ReviewWorkspace({
     });
   }, []);
 
+  const handleReturnToTrade = useCallback(() => {
+    reviewEventJumpGuardRef.current.begin();
+    setEventInspection(null);
+    setEventNotice(null);
+    setResetRangeNonce((n) => n + 1);
+  }, []);
+
+  const loadEventInspectionWindow = useCallback(
+    async (ev: TrainKeyEvent, tf: Timeframe) => {
+      const token = reviewEventJumpGuardRef.current.begin();
+      const targetSym = ev.symbol && ev.symbol.trim() ? ev.symbol : symbol;
+      const stepSec = TIMEFRAME_SECONDS[tf] ?? 300;
+      setEventNotice(null);
+      setEventInspection({
+        event: ev,
+        symbol: targetSym,
+        tf,
+        bars: [],
+        loading: true,
+        error: null,
+      });
+      try {
+        const res = await client.getMarketBars({
+          symbol: targetSym,
+          tf,
+          limit: 600,
+          beforeTs: ev.time + stepSec * 120,
+          includeCycle: false,
+        });
+        if (!token.isCurrent()) return;
+        const loaded = res.bars ?? [];
+        if (!doesBarWindowCoverTimestamp(loaded, ev.time, stepSec)) {
+          setEventInspection(null);
+          setEventNotice(
+            t('review.events.unavailableNotice', {
+              title: ev.title,
+              symbol: cleanSymbol(targetSym),
+            }),
+          );
+          return;
+        }
+        setEventInspection({
+          event: ev,
+          symbol: targetSym,
+          tf,
+          bars: loaded,
+          loading: false,
+          error: null,
+        });
+        setResetRangeNonce((n) => n + 1);
+      } catch {
+        if (!token.isCurrent()) return;
+        setEventInspection(null);
+        setEventNotice(
+          t('review.events.unavailableNotice', {
+            title: ev.title,
+            symbol: cleanSymbol(targetSym),
+          }),
+        );
+      }
+    },
+    [client, symbol, t],
+  );
+
+  useEffect(() => {
+    if (eventInspection && eventInspection.tf !== activeTf) {
+      void loadEventInspectionWindow(eventInspection.event, activeTf);
+    }
+  }, [activeTf, eventInspection, loadEventInspectionWindow]);
+
   const handleJumpEvent = useCallback(
     (ev: TrainKeyEvent) => {
       stopLifecyclePlayback();
       setEventsPanelOpen(false);
       setPlaying(false);
+      const loadedWindow =
+        firstFullBarTime > 0 && lastFullBarTime > 0
+          ? { fromSec: firstFullBarTime, toSec: lastFullBarTime }
+          : null;
+      const classification = classifyReviewKeyEvent(ev, symbol, loadedWindow);
+      if (classification.needsOnDemandFetch) {
+        void loadEventInspectionWindow(ev, activeTf);
+        return;
+      }
+      reviewEventJumpGuardRef.current.begin();
+      setEventInspection(null);
+      setEventNotice(null);
       setHideFuture(true);
-      const firstTs = fullBars[0]?.time ?? 0;
-      const lastTs = fullBars.length > 0 ? fullBars[fullBars.length - 1].time : 0;
-      const clamped =
-        lastTs > 0 && ev.time > lastTs
-          ? lastTs + tfStepSec
-          : Math.max(ev.time, firstTs) + tfStepSec;
-      setCursorTs(clamped);
-      setFrameAnchorTs(clamped);
+      const targetCursor = Math.min(
+        lastFullBarTime + tfStepSec,
+        Math.max(ev.time + tfStepSec, firstFullBarTime + tfStepSec),
+      );
+      setCursorTs(targetCursor);
+      setFrameAnchorTs(ev.time);
       setResetRangeNonce((n) => n + 1);
     },
-    [fullBars, tfStepSec, stopLifecyclePlayback],
+    [
+      activeTf,
+      firstFullBarTime,
+      lastFullBarTime,
+      loadEventInspectionWindow,
+      stopLifecyclePlayback,
+      symbol,
+      tfStepSec,
+    ],
   );
-
-  const firstFullBarTime = fullBars[0]?.time ?? 0;
-  const lastFullBarTime = fullBars[fullBars.length - 1]?.time ?? 0;
 
   const coverageWarning = useMemo<string | null>(() => {
     if (barsLoading || barsError || !subjectMatchesSymbol || selectedBounds.entrySec <= 0) {
@@ -2609,10 +2744,23 @@ export function ReviewWorkspace({
   // Explicit one-shot viewport request keyed solely by resetRangeNonce so
   // historical prepends or background refreshes never snap the viewport back.
   const reviewVisibleRange = useMemo<ChartVisibleRangeRequest | null>(() => {
-    if (!subjectMatchesSymbol || selectedBounds.entrySec <= 0) {
-      return null;
+    if (eventInspection) {
+      const evStepSec = TIMEFRAME_SECONDS[eventInspection.tf] ?? tfStepSec;
+      return {
+        from: (eventInspection.event.time - 80 * evStepSec) as Time,
+        to: (eventInspection.event.time + 80 * evStepSec) as Time,
+        requestKey: `ev|${eventInspection.event.id}|${eventInspection.symbol}|${eventInspection.tf}|${resetRangeNonce}`,
+      };
     }
     const requestKey = `${resetRangeNonce}|${symbol}|${activeTf}`;
+    if (!subjectMatchesSymbol || selectedBounds.entrySec <= 0) {
+      if (hideFuture && frameAnchorTs > 0) {
+        const from = frameAnchorTs - 140 * tfStepSec;
+        const to = Math.max(from + tfStepSec, frameAnchorTs + 12 * tfStepSec);
+        return { from: from as Time, to: to as Time, requestKey };
+      }
+      return null;
+    }
     if (hideFuture) {
       // Zero-lookahead framing: show 140 bars of prior trend context and 12 bars right padding without touching exitSec.
       const anchor = frameAnchorTs || selectedBounds.entrySec;
@@ -2625,6 +2773,7 @@ export function ReviewWorkspace({
     const to = Math.max(selectedBounds.exitSec, selectedBounds.entrySec) + 36 * tfStepSec;
     return { from: from as Time, to: Math.max(from + tfStepSec, to) as Time, requestKey };
   }, [
+    eventInspection,
     resetRangeNonce,
     symbol,
     activeTf,
@@ -3620,6 +3769,11 @@ export function ReviewWorkspace({
           activeSymbol={symbol}
           showOnChart={showEventContext}
           onToggleShowOnChart={setShowEventContext}
+          loadedWindow={
+            firstFullBarTime > 0 && lastFullBarTime > 0
+              ? { fromSec: firstFullBarTime, toSec: lastFullBarTime }
+              : null
+          }
           onAddEvent={handleAddEvent}
           onDeleteEvent={handleDeleteEvent}
           onJumpEvent={handleJumpEvent}
@@ -3628,6 +3782,103 @@ export function ReviewWorkspace({
 
         {/* Single-line delivery / trade context strip */}
         {renderContextStrip()}
+
+        {/* Historical event inspection banner (Return to trade) */}
+        {eventInspection ? (
+          <div
+            data-testid="review-event-banner"
+            className="kairos-animate-view flex h-9 shrink-0 items-center justify-between gap-3 border-b px-3 text-[11px]"
+            style={{
+              backgroundColor: 'var(--state-warn-soft)',
+              borderColor: 'var(--state-warn)',
+            }}
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <span
+                className="inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold"
+                style={{
+                  backgroundColor: 'var(--state-warn-soft)',
+                  borderColor: 'var(--state-warn)',
+                  color: 'var(--state-warn)',
+                }}
+              >
+                {t('review.events.historicalBadge')}
+              </span>
+              <span
+                className="shrink-0 font-mono text-[11px] tabular-nums"
+                style={{ color: 'var(--state-warn)' }}
+              >
+                {fmtDateTimeSec(eventInspection.event.time)}
+              </span>
+              <span
+                className="shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-medium"
+                style={{ backgroundColor: 'var(--bg-elevated)', color: 'var(--text-primary)' }}
+              >
+                {cleanSymbol(eventInspection.symbol)}
+              </span>
+              <span className="shrink-0 text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                {eventInspection.event.title}
+              </span>
+              {eventInspection.event.note ? (
+                <span className="truncate text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                  {eventInspection.event.note}
+                </span>
+              ) : null}
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                data-testid="review-return-to-trade"
+                onClick={handleReturnToTrade}
+                className="kairos-btn inline-flex items-center gap-1.5 rounded-[5px] border px-2.5 py-1 text-[11px] font-medium"
+                style={{
+                  backgroundColor: 'var(--state-warn-soft)',
+                  borderColor: 'var(--state-warn)',
+                  color: 'var(--state-warn)',
+                }}
+              >
+                <ChevronsRight className="h-3 w-3" />
+                <span>{t('review.events.returnToTrade')}</span>
+              </button>
+              <button
+                type="button"
+                aria-label={t('review.events.returnToTrade')}
+                onClick={handleReturnToTrade}
+                className="kairos-btn grid h-6 w-6 shrink-0 place-items-center rounded-[5px] border border-transparent"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {/* Explicit unavailable historical event notice (preserves trade chart without collapsing) */}
+        {eventNotice ? (
+          <div
+            data-testid="review-event-notice"
+            className="kairos-animate-view flex h-8 shrink-0 items-center justify-between gap-2 border-b px-3 text-[11px]"
+            style={{
+              backgroundColor: 'var(--state-warn-soft)',
+              borderColor: 'var(--state-warn)',
+              color: 'var(--state-warn)',
+            }}
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate font-medium">{eventNotice}</span>
+            </div>
+            <button
+              type="button"
+              aria-label={t('review.events.closeNoticeAria')}
+              onClick={() => setEventNotice(null)}
+              className="kairos-btn grid h-6 w-6 shrink-0 place-items-center rounded-[5px] border border-transparent"
+              style={{ color: 'var(--state-warn)' }}
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ) : null}
 
         {/* Optional expandable detail drawer for user live position / closed trade */}
         {detailExpanded && !isDeliverySubject && (activePosition || activeTrade) && subjectMatchesSymbol ? (
@@ -3741,76 +3992,79 @@ export function ReviewWorkspace({
         <div className="flex min-h-0 flex-1 flex-col">
           <KairosChart
             chartId="review-replay"
-            symbol={symbol}
+            symbol={eventInspection ? eventInspection.symbol : symbol}
             timeframe={activeTf}
             availableTimeframes={REVIEW_TIMEFRAMES}
             onTimeframeChange={handleChangeTimeframe}
             statusSlot={reviewToolbarSlot}
-            bars={chartBars}
-            metrics={hideFuture ? [] : fullMetrics}
+            bars={eventInspection ? eventInspection.bars : chartBars}
+            metrics={eventInspection || hideFuture ? [] : fullMetrics}
             direction={
-              activeDelivery
-                ? activeDelivery.side === 'short'
-                  ? 'down'
-                  : 'up'
-                : activeTicket
-                  ? activeTicket.ticket.direction
-                  : activeTrade
-                    ? activeTrade.direction === 'short' || activeTrade.direction === 'down'
-                      ? 'down'
-                      : 'up'
-                    : activePosition
-                      ? isShortPosition(activePosition)
+              eventInspection
+                ? undefined
+                : activeDelivery
+                  ? activeDelivery.side === 'short'
+                    ? 'down'
+                    : 'up'
+                  : activeTicket
+                    ? activeTicket.ticket.direction
+                    : activeTrade
+                      ? activeTrade.direction === 'short' || activeTrade.direction === 'down'
                         ? 'down'
                         : 'up'
-                      : undefined
+                      : activePosition
+                        ? isShortPosition(activePosition)
+                          ? 'down'
+                          : 'up'
+                        : undefined
             }
-            priceLines={reviewPriceLines}
-            tradeSegment={reviewTradeSegment}
-            backgroundTrades={backgroundChartTrades}
+            priceLines={eventInspection ? [] : reviewPriceLines}
+            tradeSegment={eventInspection ? null : reviewTradeSegment}
+            backgroundTrades={eventInspection ? [] : backgroundChartTrades}
             onSelectBackgroundTrade={
-              plotMode === 'all' && sourceMode === 'traders'
+              !eventInspection && plotMode === 'all' && sourceMode === 'traders'
                 ? handleSelectBackgroundDelivery
                 : undefined
             }
             onVisibleBackgroundTradeCountChange={
-              plotMode === 'all' && sourceMode === 'traders'
+              !eventInspection && plotMode === 'all' && sourceMode === 'traders'
                 ? setVisibleBgTradeCount
                 : undefined
             }
             viewportOverlayBadge={
-              plotMode === 'all' && sourceMode === 'traders' && symbolDeliveries.length > 0
+              !eventInspection && plotMode === 'all' && sourceMode === 'traders' && symbolDeliveries.length > 0
                 ? t('review.plotMode.viewportCount', {
                     shown: totalVisibleTradesCount,
                     total: symbolDeliveries.length,
                   })
                 : null
             }
-            coverageWarning={coverageWarning}
+            coverageWarning={eventInspection ? null : coverageWarning}
             visibleRange={reviewVisibleRange}
-            sessionKey={activeDeliveryExchange ?? sourceMode}
-            fills={activeFills}
+            sessionKey={eventInspection ? `event:${eventInspection.event.id}` : (activeDeliveryExchange ?? sourceMode)}
+            fills={eventInspection ? [] : activeFills}
             ticketSignalAt={
-              activeTicket && (!hideFuture || activeTicket.ticket.signal_at <= cursorTs)
+              !eventInspection && activeTicket && (!hideFuture || activeTicket.ticket.signal_at <= cursorTs)
                 ? activeTicket.ticket.signal_at
                 : null
             }
-            drawings={chartDrawings}
+            drawings={eventInspection ? [] : chartDrawings}
             timeAnnotations={reviewTimeAnnotations}
-            traderDeliveries={reviewTraderDeliveries}
-            loading={barsLoading}
-            loadingMore={loadingMoreBars}
-            error={barsError}
-            onLoadMoreHistory={hideFuture ? undefined : handleLoadMoreHistory}
-            cursorTs={hideFuture ? cursorTs : null}
+            traderDeliveries={eventInspection ? [] : reviewTraderDeliveries}
+            loading={eventInspection ? eventInspection.loading : barsLoading}
+            loadingMore={eventInspection ? false : loadingMoreBars}
+            error={eventInspection ? eventInspection.error : barsError}
+            onLoadMoreHistory={eventInspection || hideFuture ? undefined : handleLoadMoreHistory}
+            cursorTs={eventInspection ? null : hideFuture ? cursorTs : null}
             onCursorDrag={(ts) => {
+              if (eventInspection) return;
               stopLifecyclePlayback();
               setPlaying(false);
               setCursorTs(ts);
             }}
-            hideFuture={hideFuture}
-            futureCount={futureCount}
-            followLatest={playing || hideFuture}
+            hideFuture={eventInspection ? false : hideFuture}
+            futureCount={eventInspection ? null : futureCount}
+            followLatest={eventInspection ? false : playing || hideFuture}
             onUserDrawing={handleUserDrawing}
             onUpdateDrawing={handleUpdateDrawing}
             onDeleteDrawing={handleDeleteDrawing}
