@@ -459,7 +459,7 @@
         "change_24h_pct": 4,
         "crowded": false,
         "ema20_dist_pct": -94.58,
-        "fit_score": 8.2,
+        "fit_score": 16.2,
         "funding_rate_pct": 0.01,
         "headroom_30d_pct": 1753.43,
         "headroom_90d_pct": 1753.43,
@@ -467,9 +467,9 @@
         "is_sector_leader": false,
         "leader_score": 32.7,
         "leader_tier": "follower",
-        "oi_chg_1h_pct": null,
+        "oi_chg_1h_pct": 7.14,
         "oi_chg_24h_pct": null,
-        "oi_chg_4h_pct": null,
+        "oi_chg_4h_pct": 15.38,
         "oi_signal": "none",
         "oi_to_vol_ratio": 0.4,
         "oi_usd": 1000000000,
@@ -482,14 +482,15 @@
           "far_ema"
         ],
         "rec_tier": "avoid",
-        "regime": "squeeze_seed",
+        "regime": "oi_anomaly",
         "rs_resilience_score": 50,
         "rs_vs_btc_24h_pct": 2,
         "sector": "Major",
-        "seed_score": 25.7,
+        "seed_score": 33.7,
         "symbol": "ETH/USDT:USDT",
         "tags": [
-          "squeeze"
+          "squeeze",
+          "oi_spike"
         ],
         "turnover_rank": 1,
         "watchlisted": true

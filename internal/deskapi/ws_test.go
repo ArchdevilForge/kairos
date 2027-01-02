@@ -156,13 +156,25 @@ func TestWSHubObserverAndBroadcastHelpers(t *testing.T) {
 		Timestamp: 1700000900, Open: 60200, High: 60800, Low: 60100, Close: 60700, Volume: 120, QuoteVol: 7284000,
 	}, true)
 	// Non-closed update for same timestamp should preserve closed=true in coalescing buffer.
-	activeClient.enqueueKline(klineSubKey{symbol: "BTC/USDT:USDT", tf: "15m"}, wsKlineMsg{
+	coalesceClient := &wsClient{klines: make(map[klineSubKey]wsKlineMsg)}
+	kKey := klineSubKey{symbol: "BTC/USDT:USDT", tf: "15m"}
+	coalesceClient.enqueueKline(kKey, wsKlineMsg{
+		Type:   "kline",
+		Symbol: "BTC/USDT:USDT",
+		TF:     "15m",
+		Bar:    Bar{Time: 1700000900, Open: 60200, High: 60800, Low: 60100, Close: 60700, Volume: 120, QuoteVol: 7284000},
+		Closed: true,
+	})
+	coalesceClient.enqueueKline(kKey, wsKlineMsg{
 		Type:   "kline",
 		Symbol: "BTC/USDT:USDT",
 		TF:     "15m",
 		Bar:    Bar{Time: 1700000900, Open: 60200, High: 60800, Low: 60100, Close: 60750, Volume: 125, QuoteVol: 7500000},
 		Closed: false,
 	})
+	if got := coalesceClient.klines[kKey]; !got.Closed || got.Bar.Close != 60750 {
+		t.Fatalf("expected coalesced kline to preserve closed=true and latest bar, got %+v", got)
+	}
 	srv.wsHub.broadcastAccountUpdated(
 		AccountStatusView{Exchange: "bybit", Configured: true, APIKeyMasked: "abc***xyz", WalletBalanceUSD: 1000},
 		[]cache.OpenPosition{{Exchange: "bybit", Symbol: "BTC/USDT:USDT", PositionSide: "BOTH", MarginMode: "cross", Leverage: 5, Qty: 0.1, EntryPrice: 60000, MarkPrice: 60700, UpdatedAt: 1700000900}},
