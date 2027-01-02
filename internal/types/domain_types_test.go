@@ -200,26 +200,6 @@ func TestDecisionTicketAndRecord_JSONRoundTrip(t *testing.T) {
 	}
 }
 
-func TestMarketCycle_StillIntact(t *testing.T) {
-	// Legacy type must remain usable; PR2 must not delete or rename it.
-	c := MarketCycle{
-		Phase:      MarketPhaseSpring,
-		Confidence: 0.5,
-		BtcTrend:   "up",
-	}
-	raw, err := json.Marshal(c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var decoded MarketCycle
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		t.Fatal(err)
-	}
-	if decoded.Phase != MarketPhaseSpring {
-		t.Fatalf("legacy MarketCycle broken: %+v", decoded)
-	}
-}
-
 func TestDirectionalCandidate_DualScores(t *testing.T) {
 	c := DirectionalCandidate{
 		SchemaVersion:    DirectionalCandidateSchemaVersion,

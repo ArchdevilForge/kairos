@@ -1,34 +1,5 @@
 package types
 
-// ActionState represents the explicit scanner action state for a setup.
-type ActionState string
-
-const (
-	ActionStateNoTrade        ActionState = "no_trade"
-	ActionStateWatch          ActionState = "watch"
-	ActionStatePrepare        ActionState = "prepare"
-	ActionStateTradeCandidate ActionState = "trade_candidate"
-)
-
-// Direction represents the setup direction (long or short).
-type Direction string
-
-const (
-	DirectionLong  Direction = "long"
-	DirectionShort Direction = "short"
-)
-
-// BoxStatus represents the status of a detected box pattern.
-type BoxStatus string
-
-const (
-	BoxStatusForming      BoxStatus = "forming"
-	BoxStatusConverging   BoxStatus = "converging"
-	BoxStatusBreakoutUp   BoxStatus = "breakout_up"
-	BoxStatusBreakoutDown BoxStatus = "breakout_down"
-	BoxStatusInvalid      BoxStatus = "invalid"
-)
-
 // MarketPhase represents the market cycle phase (spring/summer/autumn/winter).
 type MarketPhase string
 
@@ -47,19 +18,6 @@ const (
 	SeverityMedium Severity = "MEDIUM"
 	SeverityHigh   Severity = "HIGH"
 )
-
-// SignalEnvelope is the top-level response wrapper returned by the scanner.
-type SignalEnvelope struct {
-	Success       bool           `json:"success" yaml:"success"`
-	SchemaVersion string         `json:"schema_version" yaml:"schema_version"`
-	Timestamp     string         `json:"timestamp" yaml:"timestamp"`
-	Symbol        *string        `json:"symbol" yaml:"symbol"`
-	Data          map[string]any `json:"data" yaml:"data"`
-	Score         map[string]any `json:"score" yaml:"score"`
-	Reasons       []string       `json:"reasons" yaml:"reasons"`
-	Warnings      []string       `json:"warnings" yaml:"warnings"`
-	Errors        []string       `json:"errors" yaml:"errors"`
-}
 
 // Candle represents a single OHLCV candle. Timestamp is Unix seconds;
 // adapters convert exchange-native milliseconds at the boundary.
@@ -85,102 +43,6 @@ type Ticker struct {
 	Info         map[string]any `json:"info,omitempty" yaml:"info,omitempty"`
 }
 
-// Candidate represents a scored market candidate from the scanner's discovery phase.
-type Candidate struct {
-	Symbol         string   `json:"symbol" yaml:"symbol"`
-	Exchange       string   `json:"exchange" yaml:"exchange"`
-	QuoteVolume24h float64  `json:"quote_volume_24h" yaml:"quote_volume_24h"`
-	LastPrice      *float64 `json:"last_price,omitempty" yaml:"last_price,omitempty"`
-	Change24hPct   *float64 `json:"change_24h_pct,omitempty" yaml:"change_24h_pct,omitempty"`
-	CandidateScore float64  `json:"candidate_score" yaml:"candidate_score"`
-	ScoreReasons   []string `json:"score_reasons" yaml:"score_reasons"`
-	Warnings       []string `json:"warnings" yaml:"warnings"`
-}
-
-// RiskBounds represents structure-based risk boundaries for a setup.
-type RiskBounds struct {
-	MaxPositionPct   float64   `json:"max_position_pct" yaml:"max_position_pct"`
-	MaxLeverage      float64   `json:"max_leverage" yaml:"max_leverage"`
-	EntryZone        []float64 `json:"entry_zone" yaml:"entry_zone"`
-	StructuralStop   *float64  `json:"structural_stop,omitempty" yaml:"structural_stop,omitempty"`
-	Targets          []float64 `json:"targets" yaml:"targets"`
-	RiskReward       float64   `json:"risk_reward" yaml:"risk_reward"`
-	RiskRewardTarget *float64  `json:"risk_reward_target,omitempty" yaml:"risk_reward_target,omitempty"`
-	Invalidation     *string   `json:"invalidation,omitempty" yaml:"invalidation,omitempty"`
-	Triggered        bool      `json:"triggered" yaml:"triggered"`
-	NearTrigger      bool      `json:"near_trigger" yaml:"near_trigger"`
-	AccountSizing    bool      `json:"account_sizing" yaml:"account_sizing"`
-}
-
-// Setup represents a fully analyzed setup for one symbol and direction.
-type Setup struct {
-	Symbol             string         `json:"symbol" yaml:"symbol"`
-	Direction          Direction      `json:"direction" yaml:"direction"`
-	SetupType          *string        `json:"setup_type,omitempty" yaml:"setup_type,omitempty"`
-	ActionState        ActionState    `json:"action_state" yaml:"action_state"`
-	SetupScore         float64        `json:"setup_score" yaml:"setup_score"`
-	Threshold          *float64       `json:"threshold,omitempty" yaml:"threshold,omitempty"`
-	RequiredRiskReward *float64       `json:"required_risk_reward,omitempty" yaml:"required_risk_reward,omitempty"`
-	Structure          map[string]any `json:"structure" yaml:"structure"`
-	Risk               RiskBounds     `json:"risk" yaml:"risk"`
-	ChartSpec          map[string]any `json:"chart_spec" yaml:"chart_spec"`
-	Fingerprint        string         `json:"fingerprint" yaml:"fingerprint"`
-	Reasons            []string       `json:"reasons" yaml:"reasons"`
-	Warnings           []string       `json:"warnings" yaml:"warnings"`
-	Execution          map[string]any `json:"execution" yaml:"execution"`
-}
-
-// MarketCycle represents the current market cycle state.
-type MarketCycle struct {
-	Phase              MarketPhase `json:"phase" yaml:"phase"`
-	Confidence         float64     `json:"confidence" yaml:"confidence"`
-	BtcTrend           string      `json:"btc_trend" yaml:"btc_trend"`
-	BtcChange30D       float64     `json:"btc_change_30d" yaml:"btc_change_30d"`
-	BtcChange7D        float64     `json:"btc_change_7d" yaml:"btc_change_7d"`
-	Volatility         float64     `json:"volatility" yaml:"volatility"`
-	VolumeTrend        string      `json:"volume_trend" yaml:"volume_trend"`
-	AltcoinCorrelation float64     `json:"altcoin_correlation" yaml:"altcoin_correlation"`
-	FundingRatesAvg    float64     `json:"funding_rates_avg" yaml:"funding_rates_avg"`
-	MarketCapChange30D float64     `json:"market_cap_change_30d" yaml:"market_cap_change_30d"`
-}
-
-// BoxPattern represents a detected box pattern.
-type BoxPattern struct {
-	Symbol          string    `json:"symbol" yaml:"symbol"`
-	Timeframe       string    `json:"timeframe" yaml:"timeframe"`
-	High            float64   `json:"high" yaml:"high"`
-	Low             float64   `json:"low" yaml:"low"`
-	StartTime       float64   `json:"start_time" yaml:"start_time"`
-	EndTime         float64   `json:"end_time" yaml:"end_time"`
-	Status          BoxStatus `json:"status" yaml:"status"`
-	TouchHigh       int       `json:"touch_high" yaml:"touch_high"`
-	TouchLow        int       `json:"touch_low" yaml:"touch_low"`
-	SecondTestHigh  bool      `json:"second_test_high" yaml:"second_test_high"`
-	SecondTestLow   bool      `json:"second_test_low" yaml:"second_test_low"`
-	ConvergencePct  float64   `json:"convergence_pct" yaml:"convergence_pct"`
-	VolumeDeclining bool      `json:"volume_declining" yaml:"volume_declining"`
-	BreakoutPrice   *float64  `json:"breakout_price,omitempty" yaml:"breakout_price,omitempty"`
-	BreakoutTime    *float64  `json:"breakout_time,omitempty" yaml:"breakout_time,omitempty"`
-}
-
-// Height returns the box height (high - low).
-func (b *BoxPattern) Height() float64 {
-	return b.High - b.Low
-}
-
-// HeightPct returns the box height as a percentage of low.
-func (b *BoxPattern) HeightPct() float64 {
-	if b.Low <= 0 {
-		return 0
-	}
-	return b.Height() / b.Low * 100
-}
-
-// IsReady returns whether the box is ready for breakout (has second test and convergence).
-func (b *BoxPattern) IsReady() bool {
-	return (b.SecondTestHigh || b.SecondTestLow) && b.ConvergencePct > 0.7
-}
-
 // AlertEvent represents a hard-data market alert for Delivery Channel fan-out.
 type AlertEvent struct {
 	Event     string         `json:"event" yaml:"event"`
@@ -193,17 +55,6 @@ type AlertEvent struct {
 	ChangePct float64        `json:"change_pct" yaml:"change_pct"`
 	Severity  Severity       `json:"severity" yaml:"severity"`
 	Data      map[string]any `json:"data,omitempty" yaml:"data,omitempty"`
-}
-
-// OHLCVArrays holds numpy-style OHLCV arrays (all same length).
-// Timestamps are Unix seconds, matching Candle.Timestamp.
-type OHLCVArrays struct {
-	Timestamps []float64 `json:"timestamps" yaml:"timestamps"`
-	Opens      []float64 `json:"opens" yaml:"opens"`
-	Highs      []float64 `json:"highs" yaml:"highs"`
-	Lows       []float64 `json:"lows" yaml:"lows"`
-	Closes     []float64 `json:"closes" yaml:"closes"`
-	Volumes    []float64 `json:"volumes" yaml:"volumes"`
 }
 
 // =============================================================================
@@ -436,13 +287,10 @@ type WSEndpointsConfig struct {
 }
 
 // StorageConfig defines persistence configuration. DatabasePath anchors the
-// storage directory; MarketPulse events/outcomes and watch hints are JSONL
+// storage directory; MarketPulse events/outcomes and journals are JSONL
 // sidecar files next to it.
 type StorageConfig struct {
-	DatabasePath            string  `mapstructure:"databasePath" json:"databasePath" yaml:"databasePath"`
-	WatchHintsPath          string  `mapstructure:"watchHintsPath" json:"watchHintsPath" yaml:"watchHintsPath"`
-	WatchHintRetentionHours float64 `mapstructure:"watchHintRetentionHours" json:"watchHintRetentionHours" yaml:"watchHintRetentionHours"`
-	WatchHintScoreBoost     float64 `mapstructure:"watchHintScoreBoost" json:"watchHintScoreBoost" yaml:"watchHintScoreBoost"`
+	DatabasePath string `mapstructure:"databasePath" json:"databasePath" yaml:"databasePath"`
 }
 
 // InPlayConfig configures the independent closed-bar altcoin scanner (Scheme B).

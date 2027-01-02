@@ -7,7 +7,10 @@ from notice_eval import evaluate_notice_cohorts, format_notice_eval_markdown
 
 
 def _write_jsonl(path: Path, rows: list[dict]) -> None:
-    path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
+    path.write_text(
+        "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n",
+        encoding="utf-8",
+    )
 
 
 def test_notice_eval_insufficient_sample_reports_counts_only(tmp_path: Path) -> None:
@@ -68,7 +71,11 @@ def test_notice_eval_insufficient_sample_reports_counts_only(tmp_path: Path) -> 
                     "created_at": 1794391560,
                     "closed_at": 1794395160,
                     "exit_price": 104.0,
-                    "risk_plan": {"entry_price": 100.0, "stop_price": 98.0, "suggested_notional": 500.0},
+                    "risk_plan": {
+                        "entry_price": 100.0,
+                        "stop_price": 98.0,
+                        "suggested_notional": 500.0,
+                    },
                 },
             },
             {
@@ -95,7 +102,11 @@ def test_notice_eval_insufficient_sample_reports_counts_only(tmp_path: Path) -> 
                     "created_at": 1794394800,
                     "closed_at": 1794398400,
                     "exit_price": 99.0,
-                    "risk_plan": {"entry_price": 100.0, "stop_price": 99.0, "suggested_notional": 500.0},
+                    "risk_plan": {
+                        "entry_price": 100.0,
+                        "stop_price": 99.0,
+                        "suggested_notional": 500.0,
+                    },
                 },
             },
             {
@@ -128,7 +139,9 @@ def test_notice_eval_insufficient_sample_reports_counts_only(tmp_path: Path) -> 
     assert "单笔均值 R" not in md
 
 
-def test_notice_eval_unlocks_descriptive_table_when_min_sample_met(tmp_path: Path) -> None:
+def test_notice_eval_unlocks_descriptive_table_when_min_sample_met(
+    tmp_path: Path,
+) -> None:
     notice_jf = tmp_path / "notice-journal.jsonl"
     trading_jf = tmp_path / "trading-journal.jsonl"
 
@@ -171,7 +184,11 @@ def test_notice_eval_unlocks_descriptive_table_when_min_sample_met(tmp_path: Pat
                         "created_at": base_ts + i * 60,
                         "closed_at": base_ts + i * 60 + 300,
                         "exit_price": exit_px,
-                        "risk_plan": {"entry_price": 100.0, "stop_price": 99.0, "suggested_notional": 500.0},
+                        "risk_plan": {
+                            "entry_price": 100.0,
+                            "stop_price": 99.0,
+                            "suggested_notional": 500.0,
+                        },
                     },
                 }
             )
