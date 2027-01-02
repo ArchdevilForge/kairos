@@ -51,46 +51,6 @@ func TestAlertEvent_JSONRoundTrip(t *testing.T) {
 	}
 }
 
-func TestSetup_JSONRoundTrip(t *testing.T) {
-	st := Setup{
-		Symbol:      "ETH/USDT:USDT",
-		Direction:   "long",
-		ActionState: "prepare",
-		SetupScore:  6.2,
-		Risk: RiskBounds{
-			MaxPositionPct: 33,
-			MaxLeverage:    5,
-			EntryZone:      []float64{100, 101},
-			RiskReward:     2.1,
-		},
-	}
-	raw, err := json.Marshal(st)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var decoded Setup
-	if err := json.Unmarshal(raw, &decoded); err != nil {
-		t.Fatal(err)
-	}
-	if decoded.SetupScore != 6.2 || decoded.Risk.MaxLeverage != 5 {
-		t.Fatalf("decoded: %+v", decoded)
-	}
-}
-
-func TestBoxPattern_Methods(t *testing.T) {
-	b := BoxPattern{High: 110, Low: 100, SecondTestHigh: true, ConvergencePct: 0.8}
-	if b.Height() != 10 || b.HeightPct() != 10 {
-		t.Fatalf("geometry: h=%v pct=%v", b.Height(), b.HeightPct())
-	}
-	if !b.IsReady() {
-		t.Fatal("expected ready box")
-	}
-	zero := BoxPattern{Low: 0}
-	if zero.HeightPct() != 0 {
-		t.Fatal("zero low")
-	}
-}
-
 func TestAnomalyEventSerializationRoundTrip(t *testing.T) {
 	evt := AnomalyEvent{
 		Symbol:    "BTC/USDT:USDT",

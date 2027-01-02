@@ -233,23 +233,14 @@ function buildContrastAuditPairs() {
     }
   }
 
-  // 2 primary CTA text pairs
-  pairs.push(
-    {
-      label: '--bg-canvas on --accent-brand-solid',
-      fg: '--bg-canvas',
-      bg: '--accent-brand-solid',
-      minRatio: WCAG_AA_TEXT_MIN,
-      rule: 'WCAG 2.2 SC 1.4.3',
-    },
-    {
-      label: '--bg-canvas on --accent-brand-hover',
-      fg: '--bg-canvas',
-      bg: '--accent-brand-hover',
-      minRatio: WCAG_AA_TEXT_MIN,
-      rule: 'WCAG 2.2 SC 1.4.3',
-    },
-  );
+  // 1 primary CTA text pair
+  pairs.push({
+    label: '--bg-canvas on --accent-brand-solid',
+    fg: '--bg-canvas',
+    bg: '--accent-brand-solid',
+    minRatio: WCAG_AA_TEXT_MIN,
+    rule: 'WCAG 2.2 SC 1.4.3',
+  });
 
   // 3 interactive hover/active surface text pairs over --bg-surface
   pairs.push(

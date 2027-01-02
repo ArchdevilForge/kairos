@@ -3,8 +3,8 @@ package deskapi
 import (
 	"errors"
 	"io/fs"
+	"log/slog"
 	"net/http"
-	"os"
 	"strings"
 
 	"github.com/ArchdevilForge/kairos/internal/trainer"
@@ -17,15 +17,7 @@ func sanitizeTrainerError(err error, fallback string) string {
 	case errors.Is(err, fs.ErrNotExist):
 		return "training pack not found"
 	default:
-		var pathErr *fs.PathError
-		if errors.As(err, &pathErr) {
-			return fallback
-		}
-		var linkErr *os.LinkError
-		if errors.As(err, &linkErr) {
-			return fallback
-		}
-		return err.Error()
+		return fallback
 	}
 }
 
@@ -57,6 +49,7 @@ func (s *Server) handleTrainListPacks(w http.ResponseWriter, _ *http.Request) {
 	}
 	packs, err := s.trainer.ListPacks()
 	if err != nil {
+		slog.Error("deskapi: list training packs failed", "err", err)
 		writeError(w, http.StatusInternalServerError, sanitizeTrainerError(err, "failed to list training packs"), "TRAIN_PACK_ERROR")
 		return
 	}
@@ -95,6 +88,7 @@ func (s *Server) handleTrainBootstrapPack(w http.ResponseWriter, r *http.Request
 				return
 			}
 		}
+		slog.Error("deskapi: bootstrap training pack failed", "pack_id", req.PackID, "source", src, "err", err)
 		writeError(w, http.StatusBadRequest, sanitizeTrainerError(err, "failed to bootstrap training pack"), "TRAIN_BOOTSTRAP_FAILED")
 		return
 	}
@@ -108,11 +102,12 @@ func (s *Server) handleTrainCreateSession(w http.ResponseWriter, r *http.Request
 	}
 	var req trainer.SessionConfig
 	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error(), "INVALID_JSON")
+		writeError(w, http.StatusBadRequest, "invalid request payload", "INVALID_JSON")
 		return
 	}
 	sess, err := s.trainer.CreateSession(r.Context(), req)
 	if err != nil {
+		slog.Error("deskapi: create training session failed", "pack_id", req.PackID, "err", err)
 		writeError(w, http.StatusBadRequest, sanitizeTrainerError(err, "failed to load training pack"), "TRAIN_SESSION_ERROR")
 		return
 	}
@@ -127,7 +122,8 @@ func (s *Server) handleTrainGetSession(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(r.PathValue("id"))
 	sess, err := s.trainer.GetSession(r.Context(), id)
 	if err != nil {
-		writeError(w, http.StatusNotFound, err.Error(), "NOT_FOUND")
+		slog.Error("deskapi: get training session failed", "session_id", id, "err", err)
+		writeError(w, http.StatusNotFound, sanitizeTrainerError(err, "training session not found"), "NOT_FOUND")
 		return
 	}
 	writeJSON(w, http.StatusOK, sess)
@@ -144,12 +140,13 @@ func (s *Server) handleTrainNext(w http.ResponseWriter, r *http.Request) {
 	}
 	var req trainNextRequest
 	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error(), "INVALID_JSON")
+		writeError(w, http.StatusBadRequest, "invalid request payload", "INVALID_JSON")
 		return
 	}
 	payload, err := s.trainer.NextDrill(r.Context(), req.SessionID)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error(), "TRAIN_NEXT_ERROR")
+		slog.Error("deskapi: next training drill failed", "session_id", req.SessionID, "err", err)
+		writeError(w, http.StatusBadRequest, sanitizeTrainerError(err, "failed to load next drill"), "TRAIN_NEXT_ERROR")
 		return
 	}
 	writeJSON(w, http.StatusOK, payload)
@@ -169,7 +166,7 @@ func (s *Server) handleTrainStage(w http.ResponseWriter, r *http.Request) {
 	}
 	var req trainStageRequest
 	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error(), "INVALID_JSON")
+		writeError(w, http.StatusBadRequest, "invalid request payload", "INVALID_JSON")
 		return
 	}
 	var (
@@ -194,7 +191,8 @@ func (s *Server) handleTrainStage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error(), "TRAIN_STAGE_ERROR")
+		slog.Error("deskapi: submit training stage failed", "attempt_id", req.AttemptID, "stage", req.Stage, "err", err)
+		writeError(w, http.StatusBadRequest, sanitizeTrainerError(err, "failed to submit training stage"), "TRAIN_STAGE_ERROR")
 		return
 	}
 	writeJSON(w, http.StatusOK, payload)
@@ -215,12 +213,13 @@ func (s *Server) handleTrainRiskPreview(w http.ResponseWriter, r *http.Request) 
 	}
 	var req trainRiskPreviewRequest
 	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error(), "INVALID_JSON")
+		writeError(w, http.StatusBadRequest, "invalid request payload", "INVALID_JSON")
 		return
 	}
 	prev, err := s.trainer.PreviewRisk(r.Context(), req.AttemptID, req.Decision, req.StopPriceBlind, req.TargetPriceBlind, req.RiskUSD)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error(), "TRAIN_RISK_ERROR")
+		slog.Error("deskapi: training risk preview failed", "attempt_id", req.AttemptID, "err", err)
+		writeError(w, http.StatusBadRequest, sanitizeTrainerError(err, "failed to preview training risk"), "TRAIN_RISK_ERROR")
 		return
 	}
 	writeJSON(w, http.StatusOK, prev)
@@ -233,12 +232,13 @@ func (s *Server) handleTrainCommit(w http.ResponseWriter, r *http.Request) {
 	}
 	var req trainer.CommitRequest
 	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error(), "INVALID_JSON")
+		writeError(w, http.StatusBadRequest, "invalid request payload", "INVALID_JSON")
 		return
 	}
 	payload, err := s.trainer.Commit(r.Context(), req)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error(), "TRAIN_COMMIT_ERROR")
+		slog.Error("deskapi: training commit failed", "attempt_id", req.AttemptID, "err", err)
+		writeError(w, http.StatusBadRequest, sanitizeTrainerError(err, "failed to commit training decision"), "TRAIN_COMMIT_ERROR")
 		return
 	}
 	writeJSON(w, http.StatusOK, payload)
@@ -255,12 +255,13 @@ func (s *Server) handleTrainReveal(w http.ResponseWriter, r *http.Request) {
 	}
 	var req trainRevealRequest
 	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error(), "INVALID_JSON")
+		writeError(w, http.StatusBadRequest, "invalid request payload", "INVALID_JSON")
 		return
 	}
 	res, err := s.trainer.Reveal(r.Context(), req.AttemptID)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error(), "TRAIN_REVEAL_ERROR")
+		slog.Error("deskapi: training reveal failed", "attempt_id", req.AttemptID, "err", err)
+		writeError(w, http.StatusBadRequest, sanitizeTrainerError(err, "failed to reveal training drill"), "TRAIN_REVEAL_ERROR")
 		return
 	}
 	if res.HideSingleNetR {
@@ -282,11 +283,12 @@ func (s *Server) handleTrainFlag(w http.ResponseWriter, r *http.Request) {
 	}
 	var req trainFlagRequest
 	if err := decodeJSON(w, r, &req); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error(), "INVALID_JSON")
+		writeError(w, http.StatusBadRequest, "invalid request payload", "INVALID_JSON")
 		return
 	}
 	if err := s.trainer.FlagContaminated(r.Context(), req.AttemptID, req.Contaminated); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error(), "TRAIN_FLAG_ERROR")
+		slog.Error("deskapi: training flag failed", "attempt_id", req.AttemptID, "err", err)
+		writeError(w, http.StatusBadRequest, sanitizeTrainerError(err, "failed to flag training drill"), "TRAIN_FLAG_ERROR")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "contaminated": req.Contaminated})
@@ -304,12 +306,14 @@ func (s *Server) handleTrainBlockSummary(w http.ResponseWriter, r *http.Request)
 	}
 	sess, sErr := s.trainer.GetSession(r.Context(), sessionID)
 	if sErr != nil {
-		writeError(w, http.StatusNotFound, sErr.Error(), "NOT_FOUND")
+		slog.Error("deskapi: get training session for summary failed", "session_id", sessionID, "err", sErr)
+		writeError(w, http.StatusNotFound, sanitizeTrainerError(sErr, "training session not found"), "NOT_FOUND")
 		return
 	}
 	summary, err := s.trainer.BlockSummary(r.Context(), sessionID)
 	if err != nil {
-		writeError(w, http.StatusNotFound, err.Error(), "NOT_FOUND")
+		slog.Error("deskapi: training block summary failed", "session_id", sessionID, "err", err)
+		writeError(w, http.StatusNotFound, sanitizeTrainerError(err, "failed to load block summary"), "NOT_FOUND")
 		return
 	}
 	if sess.BatchSize > 0 && summary.TotalDrills < sess.BatchSize {
