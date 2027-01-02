@@ -24,10 +24,16 @@ import (
 )
 
 const (
-	bybitRecvWindow   = "10000"
-	bybitMaxWindowMs  = int64(7*24*3600*1000) - 1000
-	bybitLookbackDays = 90
-	bybitMaxPages     = 100
+	bybitRecvWindow           = "10000"
+	bybitMaxWindowMs          = int64(7*24*3600*1000) - 1000
+	bybitLookbackDays         = 90
+	bybitMaxPages             = 100
+	bybitChunkWorkers         = 4
+	bybitMissingSymWorkers    = 6
+	bybitRateLimitMaxRetries  = 3
+	bybitRateLimitBaseBackoff = 150 * time.Millisecond
+	bybitRateLimitMaxWait     = 5 * time.Second
+	bybitLeverageHealMetaKey  = "closed_leverage_healed_at_ms"
 )
 
 // flexInt decodes JSON integers or stringified integers (Bybit V5 occasionally
@@ -336,8 +342,39 @@ func prepareBybitQueryString(params url.Values) string {
 	return q.Encode()
 }
 
+func bybitRateLimitDelay(resetHeader string, now time.Time, retryIdx int) time.Duration {
+	trimmed := strings.TrimSpace(resetHeader)
+	if trimmed != "" {
+		if resetVal, err := strconv.ParseInt(trimmed, 10, 64); err == nil && resetVal > 0 {
+			resetMs := resetVal
+			if resetMs < 1e12 {
+				resetMs *= 1000
+			}
+			wait := time.Duration(resetMs-now.UnixMilli()) * time.Millisecond
+			if wait > 0 {
+				if wait > bybitRateLimitMaxWait {
+					return bybitRateLimitMaxWait
+				}
+				return wait
+			}
+		}
+	}
+	if retryIdx < 0 {
+		retryIdx = 0
+	}
+	wait := bybitRateLimitBaseBackoff << retryIdx
+	if wait > bybitRateLimitMaxWait {
+		return bybitRateLimitMaxWait
+	}
+	return wait
+}
+
 func (c *BybitAccountClient) signedGet(ctx context.Context, path string, params url.Values) (json.RawMessage, error) {
-	for attempt := 0; attempt < 2; attempt++ {
+	clockRetries := 0
+	rateLimitRetries := 0
+	maxAttempts := 1 + 1 + bybitRateLimitMaxRetries
+
+	for attempt := 0; attempt < maxAttempts; attempt++ {
 		apiKey, apiSecret, offsetMs := c.credentials()
 		if apiKey == "" || apiSecret == "" {
 			return nil, fmt.Errorf("bybit read-only api key/secret not configured")
@@ -400,8 +437,21 @@ func (c *BybitAccountClient) signedGet(ctx context.Context, path string, params 
 			return nil, fmt.Errorf("bybit %s decode: %w", path, err)
 		}
 
-		if env.RetCode == 10002 && attempt == 0 {
+		if env.RetCode == 10002 && clockRetries == 0 {
+			clockRetries++
 			c.syncServerTime(ctx)
+			continue
+		}
+		if env.RetCode == 10006 && rateLimitRetries < bybitRateLimitMaxRetries {
+			delay := bybitRateLimitDelay(resp.Header.Get("X-Bapi-Limit-Reset-Timestamp"), time.Now(), rateLimitRetries)
+			rateLimitRetries++
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			case <-timer.C:
+			}
 			continue
 		}
 		if env.RetCode != 0 {
@@ -422,7 +472,7 @@ func (c *BybitAccountClient) signedGet(ctx context.Context, path string, params 
 		}
 		return env.Result, nil
 	}
-	return nil, fmt.Errorf("bybit %s: timestamp sync retry exhausted", path)
+	return nil, fmt.Errorf("bybit %s: retry exhausted", path)
 }
 
 // GetAccountInfo calls GET /v5/account/info to resolve UTA status and account margin mode.
@@ -636,17 +686,89 @@ func (c *BybitAccountClient) GetExecutions(ctx context.Context, startTimeMs, end
 	return c.getRawExecutions(ctx, startTimeMs, endTimeMs, "")
 }
 
+// runBoundedChunks executes fn across chunks concurrently using at most maxWorkers
+// goroutines, preserving chunk index ordering in the returned slice-of-slices and
+// canceling sibling workers promptly on the first error.
+func runBoundedChunks[T any](
+	ctx context.Context,
+	chunks []timeWindow,
+	maxWorkers int,
+	fn func(context.Context, timeWindow) ([]T, error),
+) ([][]T, error) {
+	if len(chunks) == 0 {
+		return nil, nil
+	}
+	if len(chunks) == 1 {
+		rows, err := fn(ctx, chunks[0])
+		if err != nil {
+			return nil, err
+		}
+		return [][]T{rows}, nil
+	}
+	workers := maxWorkers
+	if workers <= 0 {
+		workers = 1
+	}
+	if len(chunks) < workers {
+		workers = len(chunks)
+	}
+
+	workerCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	jobs := make(chan int, len(chunks))
+	for i := range chunks {
+		jobs <- i
+	}
+	close(jobs)
+
+	results := make([][]T, len(chunks))
+	var (
+		firstErr error
+		errOnce  sync.Once
+		wg       sync.WaitGroup
+	)
+
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				if workerCtx.Err() != nil {
+					return
+				}
+				rows, err := fn(workerCtx, chunks[idx])
+				if err != nil {
+					errOnce.Do(func() {
+						firstErr = err
+						cancel()
+					})
+					return
+				}
+				results[idx] = rows
+			}
+		}()
+	}
+	wg.Wait()
+
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return results, nil
+}
+
 func (c *BybitAccountClient) getRawExecutions(ctx context.Context, startTimeMs, endTimeMs int64, execTypeFilter string) ([]BybitExecutionRow, error) {
 	chunks := splitTimeChunks(startTimeMs, endTimeMs, bybitMaxWindowMs)
-	var all []BybitExecutionRow
-	seenIDs := make(map[string]bool)
-
-	for _, ch := range chunks {
+	perChunk, err := runBoundedChunks(ctx, chunks, bybitChunkWorkers, func(chunkCtx context.Context, ch timeWindow) ([]BybitExecutionRow, error) {
+		var rows []BybitExecutionRow
 		cursor := ""
 		seenCursors := make(map[string]bool)
 		for page := 0; page < bybitMaxPages; page++ {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
+			if chunkCtx.Err() != nil {
+				return nil, chunkCtx.Err()
 			}
 			q := url.Values{
 				"category":  {"linear"},
@@ -661,7 +783,7 @@ func (c *BybitAccountClient) getRawExecutions(ctx context.Context, startTimeMs, 
 				q.Set("cursor", cursor)
 			}
 
-			rawResult, err := c.signedGet(ctx, "/v5/execution/list", q)
+			rawResult, err := c.signedGet(chunkCtx, "/v5/execution/list", q)
 			if err != nil {
 				return nil, err
 			}
@@ -679,13 +801,7 @@ func (c *BybitAccountClient) getRawExecutions(ctx context.Context, startTimeMs, 
 				if execTypeFilter == "" && !isBybitFillExecType(r.ExecType) {
 					continue
 				}
-				if r.ExecID != "" {
-					if seenIDs[r.ExecID] {
-						continue
-					}
-					seenIDs[r.ExecID] = true
-				}
-				all = append(all, r)
+				rows = append(rows, r)
 			}
 			next := strings.TrimSpace(parsed.NextPageCursor)
 			if next == "" || seenCursors[next] {
@@ -693,6 +809,24 @@ func (c *BybitAccountClient) getRawExecutions(ctx context.Context, startTimeMs, 
 			}
 			seenCursors[next] = true
 			cursor = next
+		}
+		return rows, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	var all []BybitExecutionRow
+	seenIDs := make(map[string]bool)
+	for _, chunkRows := range perChunk {
+		for _, r := range chunkRows {
+			if r.ExecID != "" {
+				if seenIDs[r.ExecID] {
+					continue
+				}
+				seenIDs[r.ExecID] = true
+			}
+			all = append(all, r)
 		}
 	}
 	return all, nil
@@ -702,14 +836,13 @@ func (c *BybitAccountClient) getRawExecutions(ctx context.Context, startTimeMs, 
 // with cursor pagination to enrich leverage and verify closed trade PnL.
 func (c *BybitAccountClient) GetClosedPnL(ctx context.Context, startTimeMs, endTimeMs int64) ([]BybitClosedPnLRow, error) {
 	chunks := splitTimeChunks(startTimeMs, endTimeMs, bybitMaxWindowMs)
-	var all []BybitClosedPnLRow
-
-	for _, ch := range chunks {
+	perChunk, err := runBoundedChunks(ctx, chunks, bybitChunkWorkers, func(chunkCtx context.Context, ch timeWindow) ([]BybitClosedPnLRow, error) {
+		var rows []BybitClosedPnLRow
 		cursor := ""
 		seenCursors := make(map[string]bool)
 		for page := 0; page < bybitMaxPages; page++ {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
+			if chunkCtx.Err() != nil {
+				return nil, chunkCtx.Err()
 			}
 			q := url.Values{
 				"category":  {"linear"},
@@ -720,7 +853,7 @@ func (c *BybitAccountClient) GetClosedPnL(ctx context.Context, startTimeMs, endT
 			if cursor != "" {
 				q.Set("cursor", cursor)
 			}
-			rawResult, err := c.signedGet(ctx, "/v5/position/closed-pnl", q)
+			rawResult, err := c.signedGet(chunkCtx, "/v5/position/closed-pnl", q)
 			if err != nil {
 				return nil, err
 			}
@@ -735,7 +868,7 @@ func (c *BybitAccountClient) GetClosedPnL(ctx context.Context, startTimeMs, endT
 				if canonicalBybitLinearSymbol(r.Symbol) == "" {
 					continue
 				}
-				all = append(all, r)
+				rows = append(rows, r)
 			}
 			next := strings.TrimSpace(parsed.NextPageCursor)
 			if next == "" || seenCursors[next] {
@@ -744,6 +877,15 @@ func (c *BybitAccountClient) GetClosedPnL(ctx context.Context, startTimeMs, endT
 			seenCursors[next] = true
 			cursor = next
 		}
+		return rows, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	var all []BybitClosedPnLRow
+	for _, chunkRows := range perChunk {
+		all = append(all, chunkRows...)
 	}
 	return all, nil
 }
@@ -765,15 +907,13 @@ func (c *BybitAccountClient) GetTransactionLog(ctx context.Context, startTimeMs,
 
 func (c *BybitAccountClient) getFundingFromTransactionLog(ctx context.Context, startTimeMs, endTimeMs int64) ([]cache.IncomeRecord, error) {
 	chunks := splitTimeChunks(startTimeMs, endTimeMs, bybitMaxWindowMs)
-	var all []cache.IncomeRecord
-	seenIDs := make(map[string]bool)
-
-	for _, ch := range chunks {
+	perChunk, err := runBoundedChunks(ctx, chunks, bybitChunkWorkers, func(chunkCtx context.Context, ch timeWindow) ([]cache.IncomeRecord, error) {
+		var rows []cache.IncomeRecord
 		cursor := ""
 		seenCursors := make(map[string]bool)
 		for page := 0; page < bybitMaxPages; page++ {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
+			if chunkCtx.Err() != nil {
+				return nil, chunkCtx.Err()
 			}
 			q := url.Values{
 				"accountType": {"UNIFIED"},
@@ -786,7 +926,7 @@ func (c *BybitAccountClient) getFundingFromTransactionLog(ctx context.Context, s
 				q.Set("cursor", cursor)
 			}
 
-			rawResult, err := c.signedGet(ctx, "/v5/account/transaction-log", q)
+			rawResult, err := c.signedGet(chunkCtx, "/v5/account/transaction-log", q)
 			if err != nil {
 				return nil, err
 			}
@@ -815,15 +955,11 @@ func (c *BybitAccountClient) getFundingFromTransactionLog(ctx context.Context, s
 					id = fmt.Sprintf("%s_%d_%s", sym, txMs, r.Funding)
 				}
 				tranID := "bybit:" + id
-				if seenIDs[tranID] {
-					continue
-				}
-				seenIDs[tranID] = true
 				asset := strings.ToUpper(strings.TrimSpace(r.Currency))
 				if asset == "" {
 					asset = "USDT"
 				}
-				all = append(all, cache.IncomeRecord{
+				rows = append(rows, cache.IncomeRecord{
 					Exchange:   "bybit",
 					TranID:     tranID,
 					Symbol:     sym,
@@ -840,6 +976,22 @@ func (c *BybitAccountClient) getFundingFromTransactionLog(ctx context.Context, s
 			}
 			seenCursors[next] = true
 			cursor = next
+		}
+		return rows, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	var all []cache.IncomeRecord
+	seenIDs := make(map[string]bool)
+	for _, chunkRows := range perChunk {
+		for _, rec := range chunkRows {
+			if seenIDs[rec.TranID] {
+				continue
+			}
+			seenIDs[rec.TranID] = true
+			all = append(all, rec)
 		}
 	}
 	return all, nil
@@ -911,6 +1063,9 @@ func (c *BybitAccountClient) SyncToCache(
 	}
 	isUTA := acctInfo.IsUTA()
 
+	cachedMeta, _ := store.GetAllExchangeMeta(ctx, ex)
+	healedAtMs, _ := strconv.ParseInt(strings.TrimSpace(cachedMeta[bybitLeverageHealMetaKey]), 10, 64)
+
 	latestIncomeMs, err := store.LatestIncomeTimeMsForExchange(ctx, ex)
 	if err != nil {
 		return nil, err
@@ -937,65 +1092,96 @@ func (c *BybitAccountClient) SyncToCache(
 			fillStartMs = 0
 		}
 	}
-	// If any previously synced closed trade lost its leverage (<= 1x), widen the
-	// closed-PnL lookback to defaultStartMs so historical leverage heals automatically.
+	// Targeted leverage heal: widen closedStartMs only for closed trades with Leverage <= 1
+	// within the 90-day lookback window that have not yet been covered by the persisted heal
+	// watermark, so legitimate 1x trades do not re-trigger 90-day scans on subsequent syncs.
 	closedStartMs := fillStartMs
 	for _, tr := range existingTrades {
-		if tr.Status == "closed" && tr.Leverage <= 1 {
-			if defaultStartMs < closedStartMs {
-				closedStartMs = defaultStartMs
+		if tr.Status != "closed" || tr.Leverage > 1 {
+			continue
+		}
+		if tr.ExitTimeMs > 0 && tr.ExitTimeMs < defaultStartMs {
+			continue
+		}
+		if healedAtMs > 0 && tr.ExitTimeMs > 0 && tr.ExitTimeMs <= healedAtMs {
+			continue
+		}
+		targetStart := defaultStartMs
+		if tr.ExitTimeMs > 0 {
+			targetStart = tr.ExitTimeMs - 60_000
+			if targetStart < defaultStartMs {
+				targetStart = defaultStartMs
 			}
-			break
+		}
+		if targetStart < closedStartMs {
+			closedStartMs = targetStart
 		}
 	}
 
 	// 2. Fetch wallet balance, positions, executions, closed PnL, and funding concurrently.
 	var (
-		wallet     *BybitAccountSummary
-		walletErr  error
-		rawPos     []BybitPositionRow
-		posErr     error
-		rawExecs   []BybitExecutionRow
-		execErr    error
-		closedRows []BybitClosedPnLRow
-		closedErr  error
-		newIncomes []cache.IncomeRecord
-		incomeErr  error
+		wallet        *BybitAccountSummary
+		walletErr     error
+		rawPos        []BybitPositionRow
+		posErr        error
+		rawExecs      []BybitExecutionRow
+		execErr       error
+		closedRows    []BybitClosedPnLRow
+		closedErr     error
+		newIncomes    []cache.IncomeRecord
+		incomeErr     error
+		firstFetchErr error
+		fetchErrOnce  sync.Once
 	)
+
+	fetchCtx, fetchCancel := context.WithCancel(ctx)
+	defer fetchCancel()
+	recordFatal := func(err error) {
+		if err == nil {
+			return
+		}
+		fetchErrOnce.Do(func() {
+			firstFetchErr = err
+			fetchCancel()
+		})
+	}
 
 	var wg sync.WaitGroup
 	wg.Add(5)
 	go func() {
 		defer wg.Done()
-		wallet, walletErr = c.getWalletBalanceWithMode(ctx, isUTA)
+		wallet, walletErr = c.getWalletBalanceWithMode(fetchCtx, isUTA)
+		recordFatal(walletErr)
 	}()
 	go func() {
 		defer wg.Done()
-		rawPos, posErr = c.getRawPositions(ctx, "")
+		rawPos, posErr = c.getRawPositions(fetchCtx, "")
+		recordFatal(posErr)
 	}()
 	go func() {
 		defer wg.Done()
-		rawExecs, execErr = c.getRawExecutions(ctx, fillStartMs, nowMs, "")
+		rawExecs, execErr = c.getRawExecutions(fetchCtx, fillStartMs, nowMs, "")
+		recordFatal(execErr)
 	}()
 	go func() {
 		defer wg.Done()
-		closedRows, closedErr = c.GetClosedPnL(ctx, closedStartMs, nowMs)
+		closedRows, closedErr = c.GetClosedPnL(fetchCtx, closedStartMs, nowMs)
+		recordFatal(closedErr)
 	}()
 	go func() {
 		defer wg.Done()
 		if isUTA {
-			newIncomes, incomeErr = c.GetTransactionLog(ctx, incomeStartMs, nowMs)
+			newIncomes, incomeErr = c.GetTransactionLog(fetchCtx, incomeStartMs, nowMs)
 		} else {
-			newIncomes, incomeErr = c.getFundingFromExecutionList(ctx, incomeStartMs, nowMs)
+			newIncomes, incomeErr = c.getFundingFromExecutionList(fetchCtx, incomeStartMs, nowMs)
 		}
+		recordFatal(incomeErr)
 	}()
 	wg.Wait()
 
-	for _, fetchErr := range []error{walletErr, posErr, execErr, closedErr, incomeErr} {
-		if fetchErr != nil {
-			_ = store.SetExchangeMeta(ctx, ex, "sync_error", truncateErrorSnippet(fetchErr.Error()))
-			return nil, fetchErr
-		}
+	if firstFetchErr != nil {
+		_ = store.SetExchangeMeta(ctx, ex, "sync_error", truncateErrorSnippet(firstFetchErr.Error()))
+		return nil, firstFetchErr
 	}
 	if wallet == nil {
 		wallet = &BybitAccountSummary{}
@@ -1026,14 +1212,41 @@ func (c *BybitAccountClient) SyncToCache(
 			missingSyms = append(missingSyms, canon)
 		}
 		sort.Strings(missingSyms)
-		for _, canon := range missingSyms {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			extraRows, err := c.getRawPositions(ctx, rawSymByCanon[canon])
-			if err != nil {
-				continue
-			}
+
+		extraByIdx := make([][]BybitPositionRow, len(missingSyms))
+		jobs := make(chan int, len(missingSyms))
+		for i := range missingSyms {
+			jobs <- i
+		}
+		close(jobs)
+
+		workers := bybitMissingSymWorkers
+		if len(missingSyms) < workers {
+			workers = len(missingSyms)
+		}
+		var posWG sync.WaitGroup
+		for w := 0; w < workers; w++ {
+			posWG.Add(1)
+			go func() {
+				defer posWG.Done()
+				for idx := range jobs {
+					if ctx.Err() != nil {
+						return
+					}
+					extraRows, err := c.getRawPositions(ctx, rawSymByCanon[missingSyms[idx]])
+					if err != nil {
+						continue
+					}
+					extraByIdx[idx] = extraRows
+				}
+			}()
+		}
+		posWG.Wait()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+
+		for _, extraRows := range extraByIdx {
 			for _, p := range extraRows {
 				if pCanon := canonicalBybitLinearSymbol(p.Symbol); pCanon != "" {
 					recordBybitPositionMode(hedgeModeBySym, pCanon, p.PositionIdx)
@@ -1102,7 +1315,8 @@ func (c *BybitAccountClient) SyncToCache(
 			})
 		}
 	}
-	closedHints = append(closedHints, bybitClosedPnLToHints(closedRows)...)
+	freshClosedHints := bybitClosedPnLToHints(closedRows)
+	closedHints = append(closedHints, freshClosedHints...)
 	defaultMM := acctInfo.ResolvedMarginMode()
 	if defaultMM == "" {
 		defaultMM = "cross"
@@ -1136,6 +1350,9 @@ func (c *BybitAccountClient) SyncToCache(
 	_ = store.SetExchangeMeta(ctx, ex, "available_balance_usd", strconv.FormatFloat(wallet.AvailableBalance, 'f', 6, 64))
 	_ = store.SetExchangeMeta(ctx, ex, "initial_margin_usd", strconv.FormatFloat(wallet.InitialMarginUSD, 'f', 6, 64))
 	_ = store.SetExchangeMeta(ctx, ex, "margin_balance_usd", strconv.FormatFloat(wallet.MarginBalanceUSD, 'f', 6, 64))
+	if newHealedAtMs := computeBybitLeverageHealWatermark(healedAtMs, defaultStartMs, trades, linkedFills, freshClosedHints); newHealedAtMs > healedAtMs {
+		_ = store.SetExchangeMeta(ctx, ex, bybitLeverageHealMetaKey, strconv.FormatInt(newHealedAtMs, 10))
+	}
 
 	return &AccountSyncOutcome{
 		SyncedTrades:     len(trades),
@@ -1365,4 +1582,116 @@ func bybitClosedPnLToHints(rows []BybitClosedPnLRow) []ClosedTradeHint {
 		})
 	}
 	return out
+}
+
+// matchedClosedTradeIDs returns the set of closed trade IDs matched by freshHints
+// using the same TradeID -> OrderID -> (Symbol, UpdatedAtMs) resolution rules as
+// applyClosedTradeHints.
+func matchedClosedTradeIDs(trades []cache.SyncedTrade, linkedFills []cache.TradeFill, freshHints []ClosedTradeHint) map[string]bool {
+	matched := make(map[string]bool)
+	if len(trades) == 0 || len(freshHints) == 0 {
+		return matched
+	}
+	tradeIdxByID := make(map[string]int, len(trades))
+	for i := range trades {
+		tradeIdxByID[trades[i].ID] = i
+	}
+	closedIdxByOrder := make(map[string]int, len(linkedFills))
+	for _, f := range linkedFills {
+		if f.OrderID == "" || f.TradeID == "" || strings.HasSuffix(f.FillID, ":flip") {
+			continue
+		}
+		if idx, ok := tradeIdxByID[f.TradeID]; ok && trades[idx].Status == "closed" {
+			closedIdxByOrder[f.Symbol+"|"+f.OrderID] = idx
+		}
+	}
+
+	for _, h := range freshHints {
+		if h.Leverage <= 0 {
+			continue
+		}
+		targetIdx := -1
+		if h.TradeID != "" {
+			if idx, ok := tradeIdxByID[h.TradeID]; ok && trades[idx].Status == "closed" {
+				targetIdx = idx
+			}
+		}
+		if targetIdx < 0 && h.OrderID != "" {
+			if idx, ok := closedIdxByOrder[h.Symbol+"|"+h.OrderID]; ok {
+				targetIdx = idx
+			}
+		}
+		if targetIdx < 0 && h.Symbol != "" && h.UpdatedAtMs > 0 {
+			for i := range trades {
+				tr := &trades[i]
+				if tr.Status != "closed" || tr.Symbol != h.Symbol {
+					continue
+				}
+				if h.UpdatedAtMs >= tr.EntryTimeMs && h.UpdatedAtMs <= tr.ExitTimeMs+5000 {
+					targetIdx = i
+					break
+				}
+			}
+		}
+		if targetIdx >= 0 {
+			matched[trades[targetIdx].ID] = true
+		}
+	}
+	return matched
+}
+
+// computeBybitLeverageHealWatermark advances the persisted leverage heal watermark
+// conservatively: it only advances up to the latest ExitTimeMs among closed <=1x trades
+// that were explicitly confirmed by fresh /v5/position/closed-pnl hints in this sync,
+// and strictly below any remaining unhealed closed <=1x trade within [defaultStartMs, ∞).
+// This guarantees that a <=1x trade missed during a sync (e.g. closed-pnl indexing lag)
+// is never bypassed by the watermark and will be retried on subsequent syncs.
+func computeBybitLeverageHealWatermark(
+	prevWatermarkMs int64,
+	defaultStartMs int64,
+	trades []cache.SyncedTrade,
+	linkedFills []cache.TradeFill,
+	freshHints []ClosedTradeHint,
+) int64 {
+	matched := matchedClosedTradeIDs(trades, linkedFills, freshHints)
+	var (
+		maxConfirmedExitMs int64
+		minUnhealedExitMs  int64
+	)
+	for _, tr := range trades {
+		if tr.Status != "closed" || tr.Leverage > 1 {
+			continue
+		}
+		if tr.ExitTimeMs > 0 && tr.ExitTimeMs < defaultStartMs {
+			continue
+		}
+		if prevWatermarkMs > 0 && tr.ExitTimeMs > 0 && tr.ExitTimeMs <= prevWatermarkMs {
+			continue
+		}
+		if matched[tr.ID] {
+			if tr.ExitTimeMs > maxConfirmedExitMs {
+				maxConfirmedExitMs = tr.ExitTimeMs
+			}
+			continue
+		}
+		// Unmatched <=1x trade: cannot advance watermark past this trade.
+		if tr.ExitTimeMs <= 0 {
+			return prevWatermarkMs
+		}
+		if minUnhealedExitMs == 0 || tr.ExitTimeMs < minUnhealedExitMs {
+			minUnhealedExitMs = tr.ExitTimeMs
+		}
+	}
+
+	if maxConfirmedExitMs <= prevWatermarkMs {
+		return prevWatermarkMs
+	}
+	candidate := maxConfirmedExitMs
+	if minUnhealedExitMs > 0 && candidate >= minUnhealedExitMs {
+		candidate = minUnhealedExitMs - 1
+	}
+	if candidate <= prevWatermarkMs {
+		return prevWatermarkMs
+	}
+	return candidate
 }
