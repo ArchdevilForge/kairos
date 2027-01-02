@@ -34,6 +34,7 @@ import { TraderOverlayPanel } from '../components/TraderOverlayPanel';
 import { WatchMultiSymbolGrid } from '../components/WatchMultiSymbolGrid';
 import { WatchScreenerPanel } from '../components/WatchScreenerPanel';
 import { WatchSymbolTabs, type SymbolLeaderBadge, type SymbolTabMeta } from '../components/WatchSymbolTabs';
+import { useCombobox } from '../utils/a11y';
 import {
   TIMEFRAMES,
   type AnomalyItem,
@@ -4134,6 +4135,7 @@ function CompareSymbolPicker({
   const marketAllLabel = t('watch.marketAll');
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [activeIdx, setActiveIdx] = useState(0);
   const [popupPos, setPopupPos] = useState<{
     top: number;
     left: number;
@@ -4174,43 +4176,6 @@ function CompareSymbolPicker({
     );
     setPopupPos({ top, left, maxListHeight });
   }, []);
-
-  useEffect(() => {
-    if (!open) return;
-    setQuery('');
-    updatePopupPos();
-    const timer = window.setTimeout(() => inputRef.current?.focus(), 10);
-    const onPointer = (e: MouseEvent) => {
-      const target = e.target as Node | null;
-      if (
-        (popupRef.current && target && popupRef.current.contains(target)) ||
-        (triggerRef.current && target && triggerRef.current.contains(target))
-      ) {
-        return;
-      }
-      setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        setOpen(false);
-        requestAnimationFrame(() => triggerRef.current?.focus());
-      }
-    };
-    const onViewport = () => updatePopupPos();
-    window.addEventListener('mousedown', onPointer);
-    window.addEventListener('keydown', onKey, { capture: true });
-    window.addEventListener('resize', onViewport);
-    window.addEventListener('scroll', onViewport, true);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('mousedown', onPointer);
-      window.removeEventListener('keydown', onKey, { capture: true });
-      window.removeEventListener('resize', onViewport);
-      window.removeEventListener('scroll', onViewport, true);
-    };
-  }, [open, updatePopupPos]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -4253,6 +4218,72 @@ function CompareSymbolPicker({
     return list.slice(0, 60);
   }, [symbols, catalogBySymbol, query, marketAllLabel]);
 
+  const closePicker = useCallback(() => setOpen(false), []);
+
+  const handleSelectIdx = useCallback(
+    (idx: number) => {
+      const sym = filtered[idx];
+      if (sym) {
+        onSelect(sym);
+        setOpen(false);
+      }
+    },
+    [filtered, onSelect],
+  );
+
+  const combobox = useCombobox({
+    open,
+    itemCount: filtered.length,
+    activeIndex: activeIdx,
+    onActiveIndexChange: setActiveIdx,
+    onSelect: handleSelectIdx,
+    onClose: closePicker,
+    triggerRef,
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    const curIdx = filtered.findIndex((s) => sameSymbol(s, symbol));
+    setActiveIdx(curIdx >= 0 ? curIdx : 0);
+  }, [open, query, filtered.length, symbol]);
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery('');
+    updatePopupPos();
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 10);
+    const onPointer = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (
+        (popupRef.current && target && popupRef.current.contains(target)) ||
+        (triggerRef.current && target && triggerRef.current.contains(target))
+      ) {
+        return;
+      }
+      combobox.skipNextFocusRestore();
+      setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        setOpen(false);
+      }
+    };
+    const onViewport = () => updatePopupPos();
+    window.addEventListener('mousedown', onPointer);
+    window.addEventListener('keydown', onKey, { capture: true });
+    window.addEventListener('resize', onViewport);
+    window.addEventListener('scroll', onViewport, true);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('mousedown', onPointer);
+      window.removeEventListener('keydown', onKey, { capture: true });
+      window.removeEventListener('resize', onViewport);
+      window.removeEventListener('scroll', onViewport, true);
+    };
+  }, [open, updatePopupPos, combobox.skipNextFocusRestore]);
+
   return (
     <div className="relative shrink-0">
       <button
@@ -4260,6 +4291,7 @@ function CompareSymbolPicker({
         type="button"
         aria-expanded={open}
         aria-haspopup="listbox"
+        aria-controls={open ? combobox.listboxId : undefined}
         onClick={() => setOpen((v) => !v)}
         className="kairos-btn flex items-center gap-1 rounded-[5px] border px-2 py-0.5 font-mono text-xs font-semibold tabular-nums"
         style={{
@@ -4291,14 +4323,12 @@ function CompareSymbolPicker({
                 <input
                   ref={inputRef}
                   type="text"
+                  {...combobox.inputProps}
+                  aria-label={t('watch.comparePicker.searchPlaceholder')}
                   value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && filtered.length > 0) {
-                      e.preventDefault();
-                      onSelect(filtered[0]);
-                      setOpen(false);
-                    }
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    setActiveIdx(0);
                   }}
                   placeholder={t('watch.comparePicker.searchPlaceholder')}
                   className="w-full bg-transparent font-mono text-xs outline-none"
@@ -4306,7 +4336,8 @@ function CompareSymbolPicker({
                 />
               </div>
               <div
-                role="listbox"
+                {...combobox.listboxProps}
+                aria-label={t('watch.comparePicker.tooltip')}
                 className="overflow-y-auto p-1"
                 style={{ maxHeight: `${popupPos.maxListHeight}px` }}
               >
@@ -4318,22 +4349,23 @@ function CompareSymbolPicker({
                     {t('watch.comparePicker.empty')}
                   </div>
                 ) : (
-                  filtered.map((s) => {
+                  filtered.map((s, idx) => {
                     const active = sameSymbol(s, symbol);
+                    const highlighted = idx === activeIdx;
                     const meta = catalogBySymbol.get(s.toUpperCase());
                     return (
                       <button
                         key={s}
                         type="button"
-                        role="option"
-                        aria-selected={active}
+                        {...combobox.getOptionProps(idx, highlighted)}
+                        onMouseEnter={() => setActiveIdx(idx)}
                         onClick={() => {
                           onSelect(s);
                           setOpen(false);
                         }}
                         className="kairos-press flex w-full items-center justify-between gap-2 rounded px-2 py-1 text-left font-mono text-xs tabular-nums transition-colors hover:bg-[var(--bg-hover)]"
                         style={{
-                          backgroundColor: active ? 'var(--bg-elevated)' : 'transparent',
+                          backgroundColor: highlighted || active ? 'var(--bg-elevated)' : 'transparent',
                           color: active ? 'var(--accent-brand-text)' : 'var(--text-primary)',
                         }}
                       >

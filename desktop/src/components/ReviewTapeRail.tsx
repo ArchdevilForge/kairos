@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -15,6 +15,7 @@ import { ModalShell } from './ModalShell';
 import { ListRowSkeleton } from './Skeleton';
 import { SegmentedControl, type SegmentedOption } from './SegmentedControl';
 import { useI18n } from '../i18n';
+import { useCombobox } from '../utils/a11y';
 import type {
   PositionSnapshot,
   SyncedTrade,
@@ -249,6 +250,7 @@ export function ReviewTapeRail({
 }: ReviewTapeRailProps) {
   const { t } = useI18n();
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [traderActiveIdx, setTraderActiveIdx] = useState(0);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deliverySort, setDeliverySort] = useState<DeliverySortMode>('time');
   const [deliveryFilter, setDeliveryFilter] = useState<DeliveryFilterMode>('all');
@@ -259,9 +261,39 @@ export function ReviewTapeRail({
   const [listScrollTop, setListScrollTop] = useState(0);
   const [listViewportHeight, setListViewportHeight] = useState(480);
   const dropdownRef = useRef<HTMLDivElement | null>(null);
+  const traderTriggerRef = useRef<HTMLButtonElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const activeRowRef = useRef<HTMLButtonElement | null>(null);
   const deliveriesScrollRef = useRef<HTMLDivElement | null>(null);
+
+  const closeTraderDropdown = useCallback(() => setDropdownOpen(false), []);
+
+  const handleSelectTraderIdx = useCallback(
+    (idx: number) => {
+      const tr = traders[idx];
+      if (tr) {
+        onSelectTrader(tr);
+        setDropdownOpen(false);
+      }
+    },
+    [traders, onSelectTrader],
+  );
+
+  const traderCombobox = useCombobox({
+    open: dropdownOpen,
+    itemCount: traders.length,
+    activeIndex: traderActiveIdx,
+    onActiveIndexChange: setTraderActiveIdx,
+    onSelect: handleSelectTraderIdx,
+    onClose: closeTraderDropdown,
+    triggerRef: traderTriggerRef,
+  });
+
+  useEffect(() => {
+    if (!dropdownOpen) return;
+    const curIdx = activeTrader ? traders.findIndex((tr) => tr.id === activeTrader.id) : -1;
+    setTraderActiveIdx(curIdx >= 0 ? curIdx : 0);
+  }, [dropdownOpen, traders.length, activeTrader?.id]);
 
   useEffect(() => {
     if (!dropdownOpen) {
@@ -271,12 +303,14 @@ export function ReviewTapeRail({
     const timer = window.setTimeout(() => searchInputRef.current?.focus(), 10);
     const onOutside = (e: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        traderCombobox.skipNextFocusRestore();
         setDropdownOpen(false);
       }
     };
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        e.stopPropagation();
+        e.preventDefault();
+        e.stopImmediatePropagation();
         setDropdownOpen(false);
       }
     };
@@ -287,7 +321,7 @@ export function ReviewTapeRail({
       document.removeEventListener('mousedown', onOutside);
       document.removeEventListener('keydown', onEsc, true);
     };
-  }, [dropdownOpen]);
+  }, [dropdownOpen, traderCombobox.skipNextFocusRestore]);
 
   // Reset per-trader search, year filter, and scroll when switching traders
   useEffect(() => {
@@ -817,9 +851,11 @@ export function ReviewTapeRail({
             <div ref={dropdownRef} className="relative">
               <div className="flex items-center gap-1">
                 <button
+                  ref={traderTriggerRef}
                   type="button"
                   aria-expanded={dropdownOpen}
                   aria-haspopup="listbox"
+                  aria-controls={dropdownOpen ? traderCombobox.listboxId : undefined}
                   onClick={() => setDropdownOpen((v) => !v)}
                   className="kairos-btn flex min-w-0 flex-1 items-center justify-between gap-1.5 rounded-[6px] border px-2 py-1.5 text-left text-[11px]"
                   style={{
@@ -897,8 +933,6 @@ export function ReviewTapeRail({
               {dropdownOpen ? (
                 <div
                   className="kairos-floating kairos-animate-popover absolute top-[calc(100%+4px)] right-0 left-0 z-40 flex max-h-[300px] flex-col overflow-hidden rounded-[8px]"
-                  role="listbox"
-                  aria-label={t('review.tape.traderSelect')}
                 >
                   <div
                     className="relative border-b p-1.5"
@@ -911,8 +945,13 @@ export function ReviewTapeRail({
                     <input
                       ref={searchInputRef}
                       type="text"
+                      {...traderCombobox.inputProps}
+                      aria-label={t('review.tape.traderSearch')}
                       value={traderSearch}
-                      onChange={(e) => onTraderSearchChange(e.target.value)}
+                      onChange={(e) => {
+                        onTraderSearchChange(e.target.value);
+                        setTraderActiveIdx(0);
+                      }}
                       placeholder={t('review.tape.traderSearch')}
                       className="w-full rounded-[5px] border py-1 pr-2 pl-7 text-[11px] outline-none"
                       style={{
@@ -923,9 +962,11 @@ export function ReviewTapeRail({
                     />
                   </div>
 
-                  <div className="min-h-0 flex-1 divide-y overflow-y-auto" style={{ borderColor: 'var(--border-hairline)' }}>
+                  <div className="min-h-0 flex-1 overflow-y-auto">
                     {tradersLoading && traders.length === 0 ? (
                       <div
+                        {...traderCombobox.listboxProps}
+                        aria-label={t('review.tape.traderSelect')}
                         className="flex items-center justify-center gap-1.5 py-6 text-[11px]"
                         style={{ color: 'var(--text-secondary)' }}
                       >
@@ -934,6 +975,8 @@ export function ReviewTapeRail({
                       </div>
                     ) : traders.length === 0 ? (
                       <div
+                        {...traderCombobox.listboxProps}
+                        aria-label={t('review.tape.traderSelect')}
                         className="px-3 py-6 text-center text-[11px]"
                         style={{ color: 'var(--text-muted)' }}
                       >
@@ -943,129 +986,166 @@ export function ReviewTapeRail({
                             : t('review.tape.traderEmpty'))}
                       </div>
                     ) : (
-                      traders.map((tr) => {
-                        const isCur = activeTrader?.id === tr.id;
-                        const isImported = tr.source === 'imported' && !tr.snapshot;
-                        const isSnapshot = Boolean(tr.snapshot || tr.source === 'snapshot');
-                        const isConfirmingDelete = confirmDeleteId === tr.id;
+                      (() => {
+                        const hasDeletableImported =
+                          Boolean(onDeleteImportedTrader) &&
+                          traders.some((tr) => tr.source === 'imported' && !tr.snapshot);
                         return (
-                          <div
-                            key={tr.id}
-                            className="kairos-list-item kairos-row flex w-full items-center gap-1 border-b px-1.5 py-0.5"
-                            style={{
-                              backgroundColor: isCur ? 'var(--bg-elevated)' : 'transparent',
-                              borderColor: 'var(--border-hairline)',
-                            }}
-                          >
-                            <button
-                              type="button"
-                              role="option"
-                              aria-selected={isCur}
-                              onClick={() => {
-                                onSelectTrader(tr);
-                                setDropdownOpen(false);
-                              }}
-                              className="flex min-w-0 flex-1 items-center justify-between gap-2 px-1 py-1 text-left text-[11px]"
+                          <div className="flex w-full">
+                            <div
+                              {...traderCombobox.listboxProps}
+                              aria-label={t('review.tape.traderSelect')}
+                              className="min-w-0 flex-1 divide-y"
+                              style={{ borderColor: 'var(--border-hairline)' }}
                             >
-                              <div className="flex min-w-0 items-center gap-1.5">
-                                <span
-                                  className="shrink-0 rounded px-1 py-0.5 font-mono text-[9px] font-semibold"
-                                  style={{
-                                    backgroundColor:
-                                      isImported || isSnapshot
-                                        ? 'var(--accent-brand-soft)'
-                                        : 'var(--bg-canvas)',
-                                    color:
-                                      isImported || isSnapshot
-                                        ? 'var(--accent-brand-text)'
-                                        : 'var(--text-secondary)',
-                                  }}
-                                >
-                                  {sourceTag(
-                                    tr.source,
-                                    t('review.tape.sourceImported'),
-                                    t('review.tape.sourceSnapshot'),
-                                  )}
-                                </span>
-                                <span
-                                  className="truncate font-medium"
-                                  style={{ color: 'var(--text-primary)' }}
-                                >
-                                  {tr.nickname}
-                                </span>
-                                {isCur ? (
-                                  <Check
-                                    className="h-3 w-3 shrink-0"
-                                    style={{ color: 'var(--accent-brand-text)' }}
-                                  />
-                                ) : null}
-                              </div>
-                              <div className="flex shrink-0 items-center gap-2 font-mono text-[10px] tabular-nums">
-                                <span
-                                  style={{
-                                    color: isSnapshot
-                                      ? tr.pnl_30d >= 0
-                                        ? 'var(--pnl-pos)'
-                                        : 'var(--pnl-neg)'
-                                      : tr.roi_30d >= 0
-                                        ? 'var(--pnl-pos)'
-                                        : 'var(--pnl-neg)',
-                                  }}
-                                >
-                                  {isSnapshot
-                                    ? fmtCompactUsd(tr.pnl_30d, true)
-                                    : fmtPctPoints(tr.roi_30d, 0)}
-                                </span>
-                                <span style={{ color: 'var(--text-muted)' }}>
-                                  {tr.win_rate > 0 ? `${tr.win_rate.toFixed(0)}%` : '—'}
-                                </span>
-                              </div>
-                            </button>
-                            {isImported && onDeleteImportedTrader ? (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (isConfirmingDelete) {
-                                    setConfirmDeleteId(null);
-                                    onDeleteImportedTrader(tr);
-                                  } else {
-                                    setConfirmDeleteId(tr.id);
-                                  }
-                                }}
-                                title={
-                                  isConfirmingDelete
-                                    ? t('review.tape.deleteConfirm')
-                                    : t('review.tape.deleteImported')
-                                }
-                                aria-label={
-                                  isConfirmingDelete
-                                    ? t('review.tape.deleteConfirm')
-                                    : t('review.tape.deleteImported')
-                                }
-                                className="kairos-btn shrink-0 rounded-[4px] border px-1 py-0.5 text-[9px] font-medium"
-                                style={{
-                                  backgroundColor: isConfirmingDelete
-                                    ? 'var(--candle-bear-soft)'
-                                    : 'transparent',
-                                  borderColor: isConfirmingDelete
-                                    ? 'var(--border-hairline)'
-                                    : 'transparent',
-                                  color: isConfirmingDelete
-                                    ? 'var(--pnl-neg)'
-                                    : 'var(--text-muted)',
-                                }}
+                              {traders.map((tr, idx) => {
+                                const isCur = activeTrader?.id === tr.id;
+                                const isHighlighted = idx === traderActiveIdx;
+                                const isImported = tr.source === 'imported' && !tr.snapshot;
+                                const isSnapshot = Boolean(tr.snapshot || tr.source === 'snapshot');
+                                return (
+                                  <button
+                                    key={tr.id}
+                                    type="button"
+                                    {...traderCombobox.getOptionProps(idx, isHighlighted)}
+                                    onMouseEnter={() => setTraderActiveIdx(idx)}
+                                    onClick={() => {
+                                      onSelectTrader(tr);
+                                      setDropdownOpen(false);
+                                    }}
+                                    className="kairos-list-item kairos-row flex h-[32px] w-full items-center justify-between gap-2 border-b px-2.5 text-left text-[11px]"
+                                    style={{
+                                      backgroundColor:
+                                        isHighlighted || isCur ? 'var(--bg-elevated)' : 'transparent',
+                                      borderColor: 'var(--border-hairline)',
+                                    }}
+                                  >
+                                    <div className="flex min-w-0 items-center gap-1.5">
+                                      <span
+                                        className="shrink-0 rounded px-1 py-0.5 font-mono text-[9px] font-semibold"
+                                        style={{
+                                          backgroundColor:
+                                            isImported || isSnapshot
+                                              ? 'var(--accent-brand-soft)'
+                                              : 'var(--bg-canvas)',
+                                          color:
+                                            isImported || isSnapshot
+                                              ? 'var(--accent-brand-text)'
+                                              : 'var(--text-secondary)',
+                                        }}
+                                      >
+                                        {sourceTag(
+                                          tr.source,
+                                          t('review.tape.sourceImported'),
+                                          t('review.tape.sourceSnapshot'),
+                                        )}
+                                      </span>
+                                      <span
+                                        className="truncate font-medium"
+                                        style={{ color: 'var(--text-primary)' }}
+                                      >
+                                        {tr.nickname}
+                                      </span>
+                                      {isCur ? (
+                                        <Check
+                                          className="h-3 w-3 shrink-0"
+                                          style={{ color: 'var(--accent-brand-text)' }}
+                                        />
+                                      ) : null}
+                                    </div>
+                                    <div className="flex shrink-0 items-center gap-2 font-mono text-[10px] tabular-nums">
+                                      <span
+                                        style={{
+                                          color: isSnapshot
+                                            ? tr.pnl_30d >= 0
+                                              ? 'var(--pnl-pos)'
+                                              : 'var(--pnl-neg)'
+                                            : tr.roi_30d >= 0
+                                              ? 'var(--pnl-pos)'
+                                              : 'var(--pnl-neg)',
+                                        }}
+                                      >
+                                        {isSnapshot
+                                          ? fmtCompactUsd(tr.pnl_30d, true)
+                                          : fmtPctPoints(tr.roi_30d, 0)}
+                                      </span>
+                                      <span style={{ color: 'var(--text-muted)' }}>
+                                        {tr.win_rate > 0 ? `${tr.win_rate.toFixed(0)}%` : '—'}
+                                      </span>
+                                    </div>
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            {hasDeletableImported && onDeleteImportedTrader ? (
+                              <div
+                                className="flex shrink-0 flex-col divide-y"
+                                style={{ borderColor: 'var(--border-hairline)' }}
                               >
-                                {isConfirmingDelete ? (
-                                  t('review.tape.deleteConfirm')
-                                ) : (
-                                  <Trash2 className="h-3 w-3" />
-                                )}
-                              </button>
+                                {traders.map((tr) => {
+                                  const isCur = activeTrader?.id === tr.id;
+                                  const isImported = tr.source === 'imported' && !tr.snapshot;
+                                  const isConfirmingDelete = confirmDeleteId === tr.id;
+                                  return (
+                                    <div
+                                      key={tr.id}
+                                      className="flex h-[32px] items-center justify-center border-b px-1"
+                                      style={{
+                                        backgroundColor: isCur ? 'var(--bg-elevated)' : 'transparent',
+                                        borderColor: 'var(--border-hairline)',
+                                      }}
+                                    >
+                                      {isImported ? (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            if (isConfirmingDelete) {
+                                              setConfirmDeleteId(null);
+                                              onDeleteImportedTrader(tr);
+                                            } else {
+                                              setConfirmDeleteId(tr.id);
+                                            }
+                                          }}
+                                          title={
+                                            isConfirmingDelete
+                                              ? t('review.tape.deleteConfirm')
+                                              : t('review.tape.deleteImported')
+                                          }
+                                          aria-label={
+                                            isConfirmingDelete
+                                              ? t('review.tape.deleteConfirm')
+                                              : t('review.tape.deleteImported')
+                                          }
+                                          className="kairos-btn shrink-0 rounded-[4px] border px-1 py-0.5 text-[9px] font-medium"
+                                          style={{
+                                            backgroundColor: isConfirmingDelete
+                                              ? 'var(--candle-bear-soft)'
+                                              : 'transparent',
+                                            borderColor: isConfirmingDelete
+                                              ? 'var(--border-hairline)'
+                                              : 'transparent',
+                                            color: isConfirmingDelete
+                                              ? 'var(--pnl-neg)'
+                                              : 'var(--text-muted)',
+                                          }}
+                                        >
+                                          {isConfirmingDelete ? (
+                                            t('review.tape.deleteConfirm')
+                                          ) : (
+                                            <Trash2 className="h-3 w-3" />
+                                          )}
+                                        </button>
+                                      ) : null}
+                                    </div>
+                                  );
+                                })}
+                              </div>
                             ) : null}
                           </div>
                         );
-                      })
+                      })()
                     )}
                   </div>
                 </div>

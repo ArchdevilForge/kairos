@@ -89,32 +89,7 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const nicknameInputRef = useRef<HTMLInputElement | null>(null);
-  const prevFocusRef = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    prevFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const timer = window.setTimeout(() => closeBtnRef.current?.focus(), 10);
-    const onEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    document.addEventListener('keydown', onEsc, true);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener('keydown', onEsc, true);
-      const prev = prevFocusRef.current;
-      prevFocusRef.current = null;
-      if (prev && prev.isConnected) {
-        requestAnimationFrame(() => prev.focus());
-      }
-    };
-  }, [open, onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -214,7 +189,6 @@ export const TraderImportModal: React.FC<TraderImportModalProps> = ({
       subtitle={t('review.import.subtitle')}
       icon={<Upload className="h-3.5 w-3.5" />}
       closeAriaLabel={t('review.import.cancel')}
-      closeBtnRef={closeBtnRef}
       size="md"
       maxHeightClass="max-h-[88dvh]"
       bodyClassName="space-y-3.5 p-4"

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React from 'react';
 import { ArrowLeft, ArrowRight, Command, Keyboard } from 'lucide-react';
 import { ModalShell } from './ModalShell';
 import { useI18n } from '../i18n';
@@ -20,23 +20,6 @@ interface ShortcutGroup {
 
 export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose }) => {
   const { t } = useI18n();
-  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
-  const prevFocusRef = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    prevFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const timer = window.setTimeout(() => closeBtnRef.current?.focus(), 10);
-    return () => {
-      window.clearTimeout(timer);
-      const prev = prevFocusRef.current;
-      prevFocusRef.current = null;
-      if (prev && prev.isConnected) {
-        requestAnimationFrame(() => prev.focus());
-      }
-    };
-  }, [open]);
 
   if (!open) return null;
 
@@ -119,7 +102,6 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({ open, onClose })
       subtitle={t('shortcuts.subtitle')}
       icon={<Keyboard className="h-3.5 w-3.5" />}
       closeAriaLabel={t('shortcuts.closeAria')}
-      closeBtnRef={closeBtnRef}
       size="md"
       bodyClassName="grid grid-cols-1 gap-3 p-4 sm:grid-cols-2"
     >
