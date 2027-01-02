@@ -110,8 +110,9 @@ func newPooledHTTPClient(timeout time.Duration) *http.Client {
 		timeout = 15 * time.Second
 	}
 	return &http.Client{
-		Transport: pooledClientTransport(),
-		Timeout:   timeout,
+		Transport:     pooledClientTransport(),
+		Timeout:       timeout,
+		CheckRedirect: noRedirect,
 	}
 }
 
