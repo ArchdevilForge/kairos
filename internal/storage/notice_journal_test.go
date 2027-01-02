@@ -1,7 +1,9 @@
 package storage
 
 import (
+	"fmt"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -163,5 +165,137 @@ func TestNoticeJournal_LastAcceptedEventWindow(t *testing.T) {
 	// Only a suppressed candidate inside the window must report "not found".
 	if _, found, err := nj.LastAcceptedEvent("SOL/USDT:USDT", "price_velocity", base.Add(4*time.Minute), base.Add(6*time.Minute)); err != nil || found {
 		t.Fatalf("suppressed record must not dedup: found=%v err=%v", found, err)
+	}
+}
+
+func TestNoticeJournal_CacheServesRepeatedReadsFromMemory(t *testing.T) {
+	dir := t.TempDir()
+	cfg := types.StorageConfig{DatabasePath: dir + "/kairos.db"}
+	base := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
+
+	// Seed file via one handle, then open a fresh handle to verify initial load + cache reuse.
+	seed, err := NewNoticeJournal(cfg)
+	if err != nil {
+		t.Fatalf("NewNoticeJournal seed: %v", err)
+	}
+	if err := seed.SaveNotice(types.Notice{
+		NoticeID:       "ntc-seed-1",
+		CreatedAt:      base.Add(-10 * time.Minute),
+		Symbol:         "SOL/USDT:USDT",
+		TriggerFacts:   types.NoticeTriggerFacts{EventType: "price_velocity"},
+		DeliveryStatus: types.NoticeStatusSent,
+	}); err != nil {
+		t.Fatalf("seed SaveNotice: %v", err)
+	}
+
+	nj, err := NewNoticeJournal(cfg)
+	if err != nil {
+		t.Fatalf("NewNoticeJournal: %v", err)
+	}
+
+	for i := 0; i < 5; i++ {
+		notices, err := nj.ListNotices()
+		if err != nil || len(notices) != 1 {
+			t.Fatalf("iter %d ListNotices: len=%d err=%v", i, len(notices), err)
+		}
+		stats, err := nj.BudgetStats("SOL/USDT:USDT", base, 24*time.Hour)
+		if err != nil || stats.AcceptedInDayWindow != 1 {
+			t.Fatalf("iter %d BudgetStats: %+v err=%v", i, stats, err)
+		}
+		got, found, err := nj.LastAcceptedEvent("SOL/USDT:USDT", "price_velocity", base.Add(-time.Hour), base)
+		if err != nil || !found || got.NoticeID != "ntc-seed-1" {
+			t.Fatalf("iter %d LastAcceptedEvent: got=%+v found=%v err=%v", i, got, found, err)
+		}
+	}
+	if scans := nj.DiskScanCount(); scans != 1 {
+		t.Fatalf("expected exactly 1 initial disk scan across repeated reads, got %d", scans)
+	}
+
+	// Local writes update the in-memory cache incrementally without rescanning disk.
+	if err := nj.SaveNotice(types.Notice{
+		NoticeID:       "ntc-local-2",
+		CreatedAt:      base.Add(-2 * time.Minute),
+		Symbol:         "ETH/USDT:USDT",
+		TriggerFacts:   types.NoticeTriggerFacts{EventType: "volume_spike"},
+		DeliveryStatus: types.NoticeStatusSent,
+	}); err != nil {
+		t.Fatalf("SaveNotice local: %v", err)
+	}
+	if err := nj.SaveFeedback(types.NoticeFeedback{
+		NoticeID:   "ntc-local-2",
+		Action:     types.NoticeFeedbackSeen,
+		RecordedAt: base,
+	}); err != nil {
+		t.Fatalf("SaveFeedback local: %v", err)
+	}
+
+	notices, err := nj.ListNotices()
+	if err != nil || len(notices) != 2 {
+		t.Fatalf("ListNotices after local save: len=%d err=%v", len(notices), err)
+	}
+	stats, err := nj.BudgetStats("ETH/USDT:USDT", base, 24*time.Hour)
+	if err != nil || stats.AcceptedInDayWindow != 2 {
+		t.Fatalf("BudgetStats after local save: %+v err=%v", stats, err)
+	}
+	if scans := nj.DiskScanCount(); scans != 1 {
+		t.Fatalf("local writes must not trigger disk rescan, got %d scans", scans)
+	}
+
+	// External append (e.g. kairos-desk CLI) is detected via stat and reloads cleanly.
+	ext, err := NewNoticeJournal(cfg)
+	if err != nil {
+		t.Fatalf("NewNoticeJournal ext: %v", err)
+	}
+	if err := ext.SaveFeedback(types.NoticeFeedback{
+		NoticeID:   "ntc-seed-1",
+		Action:     types.NoticeFeedbackActed,
+		RecordedAt: base.Add(time.Minute),
+	}); err != nil {
+		t.Fatalf("ext SaveFeedback: %v", err)
+	}
+	fb, err := nj.GetFeedback("ntc-seed-1")
+	if err != nil || fb == nil || fb.Action != types.NoticeFeedbackActed {
+		t.Fatalf("expected external feedback visible after stat reload, got %+v err=%v", fb, err)
+	}
+	if scans := nj.DiskScanCount(); scans != 2 {
+		t.Fatalf("expected 1 reload after external write (total 2 scans), got %d", scans)
+	}
+}
+
+func TestNoticeJournal_ConcurrentReadsAndWrites(t *testing.T) {
+	dir := t.TempDir()
+	nj, err := NewNoticeJournal(types.StorageConfig{DatabasePath: dir + "/kairos.db"})
+	if err != nil {
+		t.Fatalf("NewNoticeJournal: %v", err)
+	}
+	base := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
+
+	var wg sync.WaitGroup
+	for w := 0; w < 6; w++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 10; i++ {
+				_ = nj.SaveNotice(types.Notice{
+					NoticeID:       fmt.Sprintf("ntc-%d-%d", id, i),
+					CreatedAt:      base.Add(time.Duration(id*10+i) * time.Second),
+					Symbol:         fmt.Sprintf("SYM%d/USDT:USDT", id),
+					TriggerFacts:   types.NoticeTriggerFacts{EventType: "price_velocity"},
+					DeliveryStatus: types.NoticeStatusSent,
+				})
+				_, _ = nj.ListNotices()
+				_, _ = nj.BudgetStats(fmt.Sprintf("SYM%d/USDT:USDT", id), base.Add(time.Hour), 24*time.Hour)
+				_, _, _ = nj.LastAcceptedEvent(fmt.Sprintf("SYM%d/USDT:USDT", id), "price_velocity", base.Add(-time.Minute), base.Add(time.Hour))
+			}
+		}(w)
+	}
+	wg.Wait()
+
+	notices, err := nj.ListNotices()
+	if err != nil {
+		t.Fatalf("ListNotices: %v", err)
+	}
+	if len(notices) != 60 {
+		t.Fatalf("expected 60 notices persisted, got %d", len(notices))
 	}
 }

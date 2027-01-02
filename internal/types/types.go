@@ -315,6 +315,12 @@ type DataManagerConfig struct {
 	// this long logs a throttled WARN (default 300 = 5m; 0 disables). Logging
 	// only — reconnect policy is a separate concern.
 	FeedSilentWarnSeconds int `mapstructure:"feedSilentWarnSeconds" json:"feedSilentWarnSeconds" yaml:"feedSilentWarnSeconds"`
+	// DeliveryWorkers bounds concurrent alert/notice delivery workers (default 4).
+	DeliveryWorkers int `mapstructure:"deliveryWorkers" json:"deliveryWorkers" yaml:"deliveryWorkers"`
+	// DeliveryQueueSize bounds the normal-priority delivery queue buffer (default 256).
+	DeliveryQueueSize int `mapstructure:"deliveryQueueSize" json:"deliveryQueueSize" yaml:"deliveryQueueSize"`
+	// ChannelSendTimeoutSeconds bounds each per-channel HTTP send in sendToChannels (default 10).
+	ChannelSendTimeoutSeconds int `mapstructure:"channelSendTimeoutSeconds" json:"channelSendTimeoutSeconds" yaml:"channelSendTimeoutSeconds"`
 }
 
 // LiquidityWeightConfig down-weights alerts for low market-cap symbols.

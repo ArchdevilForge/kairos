@@ -3,8 +3,11 @@ package notice
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1323,4 +1326,224 @@ func TestService_Coalescing_FrozenRepresentativeAfterFailedFlush(t *testing.T) {
 	if _, still := svc.pending["AAVE/USDT:USDT|price_velocity"]; still {
 		t.Fatal("bucket must be released once every record is journaled")
 	}
+}
+
+type concurrentSender struct {
+	delay     time.Duration
+	onEnter   func()
+	inFlight  atomic.Int32
+	peak      atomic.Int32
+	sendCount atomic.Int32
+}
+
+func (c *concurrentSender) SendText(ctx context.Context, _ string) error {
+	cur := c.inFlight.Add(1)
+	for {
+		p := c.peak.Load()
+		if cur <= p || c.peak.CompareAndSwap(p, cur) {
+			break
+		}
+	}
+	if c.onEnter != nil {
+		c.onEnter()
+	}
+	if c.delay > 0 {
+		select {
+		case <-time.After(c.delay):
+		case <-ctx.Done():
+			c.inFlight.Add(-1)
+			return ctx.Err()
+		}
+	}
+	c.sendCount.Add(1)
+	c.inFlight.Add(-1)
+	return nil
+}
+
+func TestService_SendTextRunsConcurrentlyWithoutHoldingLock(t *testing.T) {
+	nj, err := storage.NewNoticeJournalAt(filepath.Join(t.TempDir(), "notice-journal.jsonl"))
+	if err != nil {
+		t.Fatalf("NewNoticeJournalAt: %v", err)
+	}
+	var entered atomic.Int32
+	bothEntered := make(chan struct{})
+	sender := &concurrentSender{
+		delay: 120 * time.Millisecond,
+		onEnter: func() {
+			if entered.Add(1) == 2 {
+				close(bothEntered)
+			}
+		},
+	}
+	svc := NewService(types.NoticeConfig{
+		Enabled:               true,
+		SymbolCooldownMinutes: 240,
+		MaxNoticesPerDay:      12,
+	}, nj, sender)
+
+	now := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
+	var wg sync.WaitGroup
+	for _, sym := range []string{"SOL/USDT:USDT", "ETH/USDT:USDT"} {
+		wg.Add(1)
+		go func(s string) {
+			defer wg.Done()
+			_, err := svc.ProcessAnomaly(context.Background(), ProcessRequest{
+				Event: types.AnomalyEvent{
+					Symbol:    s,
+					EventType: "price_velocity",
+					Exchange:  "okx",
+					Timestamp: float64(now.Unix()),
+					Data:      map[string]any{"price_to": 100.0, "change_pct": 1.5, "window_seconds": 60},
+				},
+			})
+			if err != nil {
+				t.Errorf("ProcessAnomaly(%s): %v", s, err)
+			}
+		}(sym)
+	}
+
+	select {
+	case <-bothEntered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("SendText serialized on Service.mu; second worker never entered SendText concurrently")
+	}
+	wg.Wait()
+
+	if peak := sender.peak.Load(); peak < 2 {
+		t.Fatalf("expected concurrent SendText peak >= 2, got %d", peak)
+	}
+	if got := sender.sendCount.Load(); got != 2 {
+		t.Fatalf("expected 2 sends, got %d", got)
+	}
+}
+
+func TestService_ConcurrentWorkersEnforceDedupCooldownAndDailyCap(t *testing.T) {
+	t.Run("event_dedup", func(t *testing.T) {
+		nj, err := storage.NewNoticeJournalAt(filepath.Join(t.TempDir(), "notice-journal.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sender := &concurrentSender{delay: 40 * time.Millisecond}
+		svc := NewService(types.NoticeConfig{
+			Enabled:               true,
+			EventDedupSeconds:     60,
+			SymbolCooldownMinutes: 0,
+			MaxNoticesPerDay:      50,
+		}, nj, sender)
+
+		base := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
+		var wg sync.WaitGroup
+		for i := 0; i < 10; i++ {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				_, _ = svc.ProcessAnomaly(context.Background(), ProcessRequest{
+					Event: types.AnomalyEvent{
+						EventID:   fmt.Sprintf("ev-%d", idx),
+						Symbol:    "SOL/USDT:USDT",
+						EventType: "price_velocity",
+						Exchange:  "okx",
+						Timestamp: float64(base.Unix()),
+						Data:      map[string]any{"price_to": 100.0, "change_pct": 1.5, "window_seconds": 60},
+					},
+				})
+			}(i)
+		}
+		wg.Wait()
+
+		if got := sender.sendCount.Load(); got != 1 {
+			t.Fatalf("concurrent event dedup violated: sent=%d, want 1", got)
+		}
+	})
+
+	t.Run("symbol_cooldown", func(t *testing.T) {
+		nj, err := storage.NewNoticeJournalAt(filepath.Join(t.TempDir(), "notice-journal.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sender := &concurrentSender{delay: 40 * time.Millisecond}
+		svc := NewService(types.NoticeConfig{
+			Enabled:               true,
+			EventDedupSeconds:     0,
+			SymbolCooldownMinutes: 240,
+			MaxNoticesPerDay:      50,
+		}, nj, sender)
+
+		base := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
+		evTypes := []string{"price_velocity", "volume_spike", "open_interest_change"}
+		var wg sync.WaitGroup
+		for i := 0; i < 9; i++ {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				et := evTypes[idx%len(evTypes)]
+				data := map[string]any{"price_to": 100.0, "change_pct": 1.5, "window_seconds": 60}
+				if et == "volume_spike" {
+					data = map[string]any{"price": 100.0, "ratio": 6.0, "window_minutes": 5}
+				} else if et == "open_interest_change" {
+					data = map[string]any{"price": 100.0, "change_pct": 6.0, "open_interest": 1000000.0}
+				}
+				_, _ = svc.ProcessAnomaly(context.Background(), ProcessRequest{
+					Event: types.AnomalyEvent{
+						EventID:   fmt.Sprintf("cd-%d", idx),
+						Symbol:    "SOL/USDT:USDT",
+						EventType: et,
+						Exchange:  "okx",
+						Timestamp: float64(base.Unix()),
+						Data:      data,
+					},
+				})
+			}(i)
+		}
+		wg.Wait()
+
+		if got := sender.sendCount.Load(); got != 1 {
+			t.Fatalf("concurrent symbol cooldown violated: sent=%d, want 1", got)
+		}
+	})
+
+	t.Run("daily_cap", func(t *testing.T) {
+		nj, err := storage.NewNoticeJournalAt(filepath.Join(t.TempDir(), "notice-journal.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sender := &concurrentSender{delay: 40 * time.Millisecond}
+		svc := NewService(types.NoticeConfig{
+			Enabled:               true,
+			SymbolCooldownMinutes: 240,
+			MaxNoticesPerDay:      5,
+		}, nj, sender)
+
+		var pushed atomic.Int32
+		svc.SetOnNotice(func(n types.Notice) {
+			pushed.Add(1)
+		})
+
+		base := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
+		var wg sync.WaitGroup
+		for i := 0; i < 15; i++ {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				_, _ = svc.ProcessAnomaly(context.Background(), ProcessRequest{
+					Event: types.AnomalyEvent{
+						EventID:   fmt.Sprintf("cap-%d", idx),
+						Symbol:    fmt.Sprintf("SYM%d/USDT:USDT", idx),
+						EventType: "price_velocity",
+						Exchange:  "okx",
+						Timestamp: float64(base.Unix()),
+						Data:      map[string]any{"price_to": 100.0, "change_pct": 1.5, "window_seconds": 60},
+					},
+				})
+			}(i)
+		}
+		wg.Wait()
+
+		if got := sender.sendCount.Load(); got != 5 {
+			t.Fatalf("concurrent daily cap violated: sent=%d, want 5", got)
+		}
+		if got := pushed.Load(); got != 5 {
+			t.Fatalf("expected OnNotice called only for 5 non-suppressed notices, got %d", got)
+		}
+	})
 }

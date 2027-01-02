@@ -92,11 +92,14 @@ func setDefaults(v *viper.Viper) {
 	})
 
 	v.SetDefault("dataManager", map[string]any{
-		"topSymbols":            30,
-		"refreshIntervalHours":  4,
-		"dedupWindowSeconds":    5,
-		"symbolCooldownMinutes": 30,
-		"feedSilentWarnSeconds": 300,
+		"topSymbols":                30,
+		"refreshIntervalHours":      4,
+		"dedupWindowSeconds":        5,
+		"symbolCooldownMinutes":     30,
+		"feedSilentWarnSeconds":     300,
+		"deliveryWorkers":           4,
+		"deliveryQueueSize":         256,
+		"channelSendTimeoutSeconds": 10,
 	})
 
 	v.SetDefault("alertPolicy", map[string]any{

@@ -21,13 +21,18 @@ type TelegramClient struct {
 // NewTelegramClient creates a client.  Returns an error when the token is
 // empty or the bot fails to initialise.
 func NewTelegramClient(token string, chatID int64) (*TelegramClient, error) {
+	return NewTelegramClientWithOptions(token, chatID)
+}
+
+// NewTelegramClientWithOptions creates a TelegramClient with extra go-telegram/bot options.
+func NewTelegramClientWithOptions(token string, chatID int64, opts ...bot.Option) (*TelegramClient, error) {
 	if token == "" {
 		return nil, fmt.Errorf("TELEGRAM_BOT_TOKEN is required")
 	}
 	if chatID == 0 {
 		return nil, fmt.Errorf("TELEGRAM_CHAT_ID is required")
 	}
-	b, err := bot.New(token)
+	b, err := bot.New(token, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("telegram bot init: %w", err)
 	}

@@ -2,9 +2,11 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -12,6 +14,7 @@ import (
 	"github.com/ArchdevilForge/kairos/internal/detector"
 	"github.com/ArchdevilForge/kairos/internal/notify"
 	"github.com/ArchdevilForge/kairos/internal/types"
+	"github.com/go-telegram/bot"
 )
 
 // dingTestServer is a controllable DingTalk endpoint: fail=true → HTTP 500.
@@ -331,4 +334,323 @@ func TestOperationalAlerts_BypassAllowList(t *testing.T) {
 	if isResonanceInput("market_data_stale") || isResonanceInput("market_data_recovered") {
 		t.Fatal("health events must not feed the resonance scorer")
 	}
+}
+
+func newDelayedChannelServers(t *testing.T, tgDelay, dtDelay time.Duration) (*notify.TelegramClient, *notify.DingTalkClient, *atomic.Int32, *atomic.Int32) {
+	t.Helper()
+	var tgReqs, dtReqs atomic.Int32
+
+	tgSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tgReqs.Add(1)
+		if tgDelay > 0 {
+			select {
+			case <-time.After(tgDelay):
+			case <-r.Context().Done():
+				return
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":1}}`))
+	}))
+	t.Cleanup(tgSrv.Close)
+
+	dtSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dtReqs.Add(1)
+		if dtDelay > 0 {
+			select {
+			case <-time.After(dtDelay):
+			case <-r.Context().Done():
+				return
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"errcode":0,"errmsg":"ok"}`))
+	}))
+	t.Cleanup(dtSrv.Close)
+
+	tg, err := notify.NewTelegramClientWithOptions("test-token", 12345, bot.WithServerURL(tgSrv.URL), bot.WithSkipGetMe())
+	if err != nil {
+		t.Fatalf("NewTelegramClientWithOptions: %v", err)
+	}
+	dt, err := notify.NewDingTalkClient(dtSrv.URL+"?access_token=t", "")
+	if err != nil {
+		t.Fatalf("NewDingTalkClient: %v", err)
+	}
+	return tg, dt, &tgReqs, &dtReqs
+}
+
+func TestSendToChannels_ParallelFanOutAndBoundedTimeout(t *testing.T) {
+	t.Run("parallel_latency", func(t *testing.T) {
+		tg, dt, tgReqs, dtReqs := newDelayedChannelServers(t, 250*time.Millisecond, 250*time.Millisecond)
+		p := NewPipeline(&types.Config{}, tg)
+		p.hints = nil
+		p.SetDingTalk(dt)
+		p.channelSendTimeout = 2 * time.Second
+
+		start := time.Now()
+		ok := p.sendToChannels(context.Background(), types.AlertEvent{
+			Event: "price_velocity", Symbol: "BTC/USDT:USDT", Price: 65000, Severity: types.SeverityHigh,
+		})
+		elapsed := time.Since(start)
+		if !ok {
+			t.Fatal("expected sendToChannels to succeed")
+		}
+		if tgReqs.Load() != 1 || dtReqs.Load() != 1 {
+			t.Fatalf("expected 1 req per channel, got tg=%d dt=%d", tgReqs.Load(), dtReqs.Load())
+		}
+		if elapsed >= 420*time.Millisecond {
+			t.Fatalf("sendToChannels ran serially: elapsed=%v, want <420ms", elapsed)
+		}
+	})
+
+	t.Run("slow_channel_times_out_healthy_succeeds", func(t *testing.T) {
+		tg, dt, _, dtReqs := newDelayedChannelServers(t, 2*time.Second, 10*time.Millisecond)
+		p := NewPipeline(&types.Config{}, tg)
+		p.hints = nil
+		p.SetDingTalk(dt)
+		p.channelSendTimeout = 150 * time.Millisecond
+
+		start := time.Now()
+		ok := p.sendToChannels(context.Background(), types.AlertEvent{
+			Event: "price_velocity", Symbol: "BTC/USDT:USDT", Price: 65000, Severity: types.SeverityHigh,
+		})
+		elapsed := time.Since(start)
+		if !ok {
+			t.Fatal("expected sendToChannels to succeed via healthy DingTalk channel")
+		}
+		if dtReqs.Load() != 1 {
+			t.Fatalf("expected DingTalk request=1, got %d", dtReqs.Load())
+		}
+		if elapsed >= 500*time.Millisecond {
+			t.Fatalf("sendToChannels exceeded per-channel timeout bound: elapsed=%v", elapsed)
+		}
+	})
+}
+
+func TestDeliveryQueue_PriorityAndNonBlockingOverflow(t *testing.T) {
+	q := newDeliveryQueue(4, nil)
+
+	// Flood 20 normal events: must never block, 16 dropped.
+	for i := 0; i < 20; i++ {
+		q.Enqueue(types.AnomalyEvent{
+			Symbol:    fmt.Sprintf("SYM%d/USDT:USDT", i),
+			EventType: "price_velocity",
+		})
+	}
+	if got := q.Dropped(); got != 16 {
+		t.Fatalf("expected 16 normal overflow drops, got %d", got)
+	}
+
+	// Operational and market_stress events must still enqueue and dequeue first.
+	highTypes := []string{"market_data_stale", "market_data_recovered", "market_stress"}
+	for _, et := range highTypes {
+		if !q.Enqueue(types.AnomalyEvent{Symbol: "MARKET", EventType: et}) {
+			t.Fatalf("high-priority event %s must not be evicted by normal flood", et)
+		}
+	}
+
+	ctx := context.Background()
+	for _, want := range highTypes {
+		evt, ok := q.Dequeue(ctx)
+		if !ok || evt.EventType != want {
+			t.Fatalf("expected high-priority event %s first, got %+v (ok=%v)", want, evt, ok)
+		}
+	}
+	// Remaining 4 normal events follow.
+	for i := 0; i < 4; i++ {
+		evt, ok := q.Dequeue(ctx)
+		if !ok || evt.EventType != "price_velocity" {
+			t.Fatalf("expected normal event after high-priority drain, got %+v (ok=%v)", evt, ok)
+		}
+	}
+}
+
+func TestDeliverEvent_ConcurrentWorkersEnforceDedupCooldownAndBudget(t *testing.T) {
+	t.Run("symbol_cooldown_concurrent", func(t *testing.T) {
+		_, dt, _, dtReqs := newDelayedChannelServers(t, 0, 50*time.Millisecond)
+		p := NewPipeline(&types.Config{}, nil)
+		p.hints = nil
+		p.SetDingTalk(dt)
+		p.dedupWindowSeconds = 0
+		p.symbolCooldownSeconds = 3600
+
+		var wg sync.WaitGroup
+		for i := 0; i < 10; i++ {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				evt := highVelocityEvent("ETH/USDT:USDT")
+				if idx%2 == 1 {
+					evt.EventType = "volume_spike"
+					evt.Data = map[string]any{"price": 100.0, "ratio": 8.0, "window_minutes": 5}
+				}
+				p.deliverEvent(context.Background(), evt)
+			}(i)
+		}
+		wg.Wait()
+
+		if got := dtReqs.Load(); got != 1 {
+			t.Fatalf("concurrent symbol cooldown violated: delivered=%d, want 1", got)
+		}
+	})
+
+	t.Run("market_budget_concurrent", func(t *testing.T) {
+		_, dt, _, dtReqs := newDelayedChannelServers(t, 0, 50*time.Millisecond)
+		cfg := &types.Config{
+			MarketPulse: types.MarketPulseConfig{MaxAlertsPerDay: 2},
+		}
+		p := NewPipeline(cfg, nil)
+		p.hints = nil
+		p.SetDingTalk(dt)
+		p.dedupWindowSeconds = 0
+		p.symbolCooldownSeconds = 0
+
+		var wg sync.WaitGroup
+		for i := 0; i < 10; i++ {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				dir := fmt.Sprintf("dir_%d", idx)
+				p.deliverEvent(context.Background(), annotateEvent(types.AnomalyEvent{
+					Symbol: "MARKET", EventType: "market_impulse", Severity: types.SeverityHigh,
+					Data: map[string]any{"direction": dir},
+				}, "okx"))
+			}(i)
+		}
+		wg.Wait()
+
+		if got := dtReqs.Load(); got != 2 {
+			t.Fatalf("concurrent market attention budget violated: delivered=%d, want 2", got)
+		}
+
+		// market_stress must still bypass the daily cap.
+		p.deliverEvent(context.Background(), annotateEvent(types.AnomalyEvent{
+			Symbol: "MARKET", EventType: "market_stress", Severity: types.SeverityHigh,
+			Data: map[string]any{"direction": "down"},
+		}, "okx"))
+		if got := dtReqs.Load(); got != 3 {
+			t.Fatalf("market_stress must bypass daily cap, delivered=%d", got)
+		}
+	})
+}
+
+func TestBurst200Anomalies_SlowEndpoints_ZeroDetectorDrops(t *testing.T) {
+	dir := t.TempDir()
+	tg, dt, _, _ := newDelayedChannelServers(t, 2*time.Second, 2*time.Second)
+
+	cfg := &types.Config{
+		Storage: types.StorageConfig{DatabasePath: dir + "/kairos.db"},
+		DataManager: types.DataManagerConfig{
+			DeliveryWorkers:           4,
+			DeliveryQueueSize:         256,
+			ChannelSendTimeoutSeconds: 3,
+		},
+		Notice: types.NoticeConfig{
+			Enabled:               true,
+			SymbolCooldownMinutes: 240,
+			MaxNoticesPerDay:      12,
+		},
+	}
+	p := NewPipeline(cfg, tg)
+	p.hints = nil
+	p.SetDingTalk(dt)
+
+	ex := &slowNoticeExchange{
+		name:    "okx",
+		delay:   2 * time.Second,
+		candles: makeTest4hCandles(33),
+	}
+	p.exMu.Lock()
+	p.exchanges["okx"] = ex
+	p.exMu.Unlock()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Two 64-slot detector channels matching VolumeSpikeDetector and PriceVelocityDetector.
+	volCh := make(chan types.AnomalyEvent, 64)
+	velCh := make(chan types.AnomalyEvent, 64)
+	dq := newDeliveryQueue(p.deliveryQueueSize, p.log)
+
+	var aggWG sync.WaitGroup
+	aggWG.Add(1)
+	go func() {
+		defer aggWG.Done()
+		p.eventAggregatorQueue(ctx, []eventSource{
+			{ch: volCh, origin: "okx"},
+			{ch: velCh, origin: "okx"},
+		}, dq)
+	}()
+
+	var workerWG sync.WaitGroup
+	for i := 0; i < p.deliveryWorkers; i++ {
+		workerWG.Add(1)
+		go func() {
+			defer workerWG.Done()
+			p.deliveryWorker(ctx, dq)
+		}()
+	}
+
+	// Emit a burst of 200 anomaly events using the exact non-blocking pattern
+	// from VolumeSpikeDetector and PriceVelocityDetector.
+	const totalEvents = 200
+	var detectorDrops int
+	start := time.Now()
+	for i := 0; i < totalEvents; i++ {
+		evt := types.AnomalyEvent{
+			Symbol:    fmt.Sprintf("SYM%d/USDT:USDT", i),
+			Severity:  types.SeverityHigh,
+			Timestamp: float64(time.Now().Unix()),
+		}
+		var target chan types.AnomalyEvent
+		if i%2 == 0 {
+			evt.EventType = "volume_spike"
+			evt.Data = map[string]any{"price": 100.0, "ratio": 6.5, "window_minutes": 5}
+			target = volCh
+		} else {
+			evt.EventType = "price_velocity"
+			evt.Data = map[string]any{"price_to": 100.0, "change_pct": 2.1, "window_seconds": 60, "threshold": 0.9}
+			target = velCh
+		}
+
+		// Yield briefly only if the 64-slot detector buffer is momentarily full
+		// while the merge goroutine schedules; a blocked eventAggregator would
+		// never drain it and would cause drops.
+		sent := false
+		for attempt := 0; attempt < 50 && !sent; attempt++ {
+			select {
+			case target <- evt:
+				sent = true
+			default:
+				time.Sleep(time.Millisecond)
+			}
+		}
+		if !sent {
+			detectorDrops++
+		}
+	}
+	burstElapsed := time.Since(start)
+
+	// Wait briefly for eventAggregator to finish draining merged into deliveryQueue.
+	deadline := time.Now().Add(1 * time.Second)
+	for (len(volCh) > 0 || len(velCh) > 0) && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	if detectorDrops != 0 {
+		t.Fatalf("detector channels dropped %d/%d events under slow downstream I/O", detectorDrops, totalEvents)
+	}
+	if len(volCh) != 0 || len(velCh) != 0 {
+		t.Fatalf("eventAggregator stalled: remaining volCh=%d velCh=%d", len(volCh), len(velCh))
+	}
+	if burstElapsed >= time.Second {
+		t.Fatalf("200-event burst took %v; eventAggregator appears blocked by 2s external I/O", burstElapsed)
+	}
+	if dq.Dropped() != 0 {
+		t.Fatalf("expected 0 deliveryQueue drops with 256-slot buffer for 200-event burst, got %d", dq.Dropped())
+	}
+
+	cancel()
+	aggWG.Wait()
+	workerWG.Wait()
 }
