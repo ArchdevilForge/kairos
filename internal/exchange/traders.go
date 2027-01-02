@@ -96,7 +96,7 @@ type TraderLivePosition struct {
 	OpenTime      int64   `json:"open_time,omitempty"`
 }
 
-// TraderListResult is returned by FetchPublicTraders.
+// TraderListResult is returned by FetchPublicTradersFresh.
 type TraderListResult struct {
 	Traders   []TraderProfile `json:"traders"`
 	Total     int             `json:"total"`
@@ -166,18 +166,6 @@ type cachedTraderList struct {
 type cachedTraderRecords struct {
 	res       TraderRecordsResult
 	fetchedAt time.Time
-}
-
-// FetchPublicTraders aggregates lead traders across Binance, OKX, and Hyperliquid public APIs.
-func FetchPublicTraders(
-	ctx context.Context,
-	source string,
-	sortBy string,
-	query string,
-	page int,
-	limit int,
-) (TraderListResult, error) {
-	return fetchPublicTraders(ctx, source, sortBy, query, page, limit, false)
 }
 
 // FetchPublicTradersFresh bypasses the in-memory trader list cache and fetches live public data.

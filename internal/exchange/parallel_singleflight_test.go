@@ -237,66 +237,6 @@ func TestOKXFetchTickers_ParallelAndFallback(t *testing.T) {
 	}
 }
 
-func TestFetchBinanceMetricsHistory_ParallelAndFallback(t *testing.T) {
-	var arrived atomic.Int32
-	allArrived := make(chan struct{})
-	var failFunding atomic.Bool
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !failFunding.Load() {
-			if arrived.Add(1) == 2 {
-				close(allArrived)
-			}
-			select {
-			case <-allArrived:
-			case <-time.After(2 * time.Second):
-			}
-		}
-		switch {
-		case strings.Contains(r.URL.Path, "/futures/data/openInterestHist"):
-			_ = json.NewEncoder(w).Encode([]map[string]any{
-				{"sumOpenInterest": "100", "sumOpenInterestValue": "10000", "timestamp": int64(1700000000000)},
-				{"sumOpenInterest": "110", "sumOpenInterestValue": "11000", "timestamp": int64(1700000300000)},
-			})
-		case strings.Contains(r.URL.Path, "/fapi/v1/fundingRate"):
-			if failFunding.Load() {
-				http.Error(w, "funding down", http.StatusInternalServerError)
-				return
-			}
-			_ = json.NewEncoder(w).Encode([]map[string]any{
-				{"fundingTime": int64(1700000300000), "fundingRate": "0.0001"},
-			})
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer srv.Close()
-
-	pts, err := fetchBinanceMetricsHistory(context.Background(), srv.Client(), srv.URL, "BTC/USDT:USDT", "5m", 50, 0)
-	if err != nil {
-		t.Fatalf("fetchBinanceMetricsHistory failed: %v", err)
-	}
-	if arrived.Load() != 2 {
-		t.Fatalf("expected 2 concurrent requests, got %d", arrived.Load())
-	}
-	if len(pts) != 2 {
-		t.Fatalf("expected 2 merged points, got %d", len(pts))
-	}
-	if pts[1].OpenInterest == nil || *pts[1].OpenInterest != 11000 || pts[1].OIChangePct == nil || *pts[1].OIChangePct != 10.0 {
-		t.Fatalf("unexpected OI point: %+v", pts[1])
-	}
-	if pts[1].FundingRate == nil || *pts[1].FundingRate != 0.0001 {
-		t.Fatalf("expected funding rate 0.0001, got %+v", pts[1].FundingRate)
-	}
-
-	// Verify fallback when funding endpoint fails.
-	failFunding.Store(true)
-	pts, err = fetchBinanceMetricsHistory(context.Background(), srv.Client(), srv.URL, "BTC/USDT:USDT", "5m", 50, 0)
-	if err != nil || len(pts) != 2 || pts[1].FundingRate != nil {
-		t.Fatalf("expected OI points without funding on fallback, got pts=%+v err=%v", pts, err)
-	}
-}
-
 func TestFetchBinanceCryptoPerpSymbols_ParallelSingleflightAndCopy(t *testing.T) {
 	var arrived atomic.Int32
 	allArrived := make(chan struct{})

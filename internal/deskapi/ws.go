@@ -16,13 +16,23 @@ import (
 	"github.com/coder/websocket"
 )
 
-const tickerThrottleIntervalMs = 500
+const (
+	tickerThrottleIntervalMs  = 500
+	defaultKlineFlushInterval = 250 * time.Millisecond
+	defaultKlineBatchCap      = 64
+)
 
 type wsRawJSON []byte
 
 type klineSubKey struct {
 	symbol string
 	tf     string
+}
+
+type klineBatchKey struct {
+	sym    string
+	tf     string
+	source string
 }
 
 type upstreamKlineSub struct {
@@ -38,29 +48,34 @@ type closedKlineWrite struct {
 }
 
 type wsHub struct {
-	server        *Server
-	ctx           context.Context
-	cancel        context.CancelFunc
-	clientCount   atomic.Int32
-	mu            sync.Mutex
-	closed        bool
-	clients       map[*wsClient]struct{}
-	klineSubs     map[klineSubKey]*upstreamKlineSub
-	lastTickerAt  map[string]int64
-	closedKlineCh chan closedKlineWrite
-	wg            sync.WaitGroup
+	server             *Server
+	ctx                context.Context
+	cancel             context.CancelFunc
+	clientCount        atomic.Int32
+	mu                 sync.Mutex
+	closed             bool
+	clients            map[*wsClient]struct{}
+	klineSubs          map[klineSubKey]*upstreamKlineSub
+	lastTickerAt       map[string]int64
+	closedKlineCh      chan closedKlineWrite
+	klineFlushInterval time.Duration
+	klineBatchCap      int
+	upsertKlinesFn     func(ctx context.Context, symbol, tf, source string, candles []types.Candle) error
+	wg                 sync.WaitGroup
 }
 
 func newWSHub(srv *Server) *wsHub {
 	ctx, cancel := context.WithCancel(context.Background())
 	h := &wsHub{
-		server:        srv,
-		ctx:           ctx,
-		cancel:        cancel,
-		clients:       make(map[*wsClient]struct{}),
-		klineSubs:     make(map[klineSubKey]*upstreamKlineSub),
-		lastTickerAt:  make(map[string]int64),
-		closedKlineCh: make(chan closedKlineWrite, 256),
+		server:             srv,
+		ctx:                ctx,
+		cancel:             cancel,
+		clients:            make(map[*wsClient]struct{}),
+		klineSubs:          make(map[klineSubKey]*upstreamKlineSub),
+		lastTickerAt:       make(map[string]int64),
+		closedKlineCh:      make(chan closedKlineWrite, 256),
+		klineFlushInterval: defaultKlineFlushInterval,
+		klineBatchCap:      defaultKlineBatchCap,
 	}
 	if srv != nil && srv.cache != nil {
 		h.wg.Add(1)
@@ -71,21 +86,106 @@ func newWSHub(srv *Server) *wsHub {
 
 func (h *wsHub) klineWriteLoop() {
 	defer h.wg.Done()
+	flushInterval := h.klineFlushInterval
+	if flushInterval <= 0 {
+		flushInterval = defaultKlineFlushInterval
+	}
+	batchCap := h.klineBatchCap
+	if batchCap <= 0 {
+		batchCap = defaultKlineBatchCap
+	}
+
+	batch := make([]closedKlineWrite, 0, batchCap)
+	var timer *time.Timer
+	var timerC <-chan time.Time
+	stopTimer := func() {
+		if timer != nil {
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer = nil
+			timerC = nil
+		}
+	}
+
 	for {
 		select {
 		case <-h.ctx.Done():
+			stopTimer()
+			h.drainAndFlushKlines(batch)
 			return
 		case w, ok := <-h.closedKlineCh:
 			if !ok {
+				stopTimer()
+				h.flushClosedKlines(batch)
 				return
 			}
-			if h.server == nil || h.server.cache == nil {
+			batch = append(batch, w)
+			if len(batch) >= batchCap {
+				stopTimer()
+				h.flushClosedKlines(batch)
+				batch = batch[:0]
 				continue
 			}
-			ctx, cancel := context.WithTimeout(h.ctx, 2*time.Second)
-			_ = h.server.cache.UpsertKline(ctx, w.sym, w.tf, w.source, w.candle)
-			cancel()
+			if timer == nil {
+				timer = time.NewTimer(flushInterval)
+				timerC = timer.C
+			}
+		case <-timerC:
+			timer = nil
+			timerC = nil
+			h.flushClosedKlines(batch)
+			batch = batch[:0]
 		}
+	}
+}
+
+func (h *wsHub) drainAndFlushKlines(batch []closedKlineWrite) {
+	for {
+		select {
+		case w, ok := <-h.closedKlineCh:
+			if !ok {
+				h.flushClosedKlines(batch)
+				return
+			}
+			batch = append(batch, w)
+		default:
+			h.flushClosedKlines(batch)
+			return
+		}
+	}
+}
+
+func (h *wsHub) flushClosedKlines(batch []closedKlineWrite) {
+	if len(batch) == 0 {
+		return
+	}
+	upsert := h.upsertKlinesFn
+	if upsert == nil {
+		if h.server == nil || h.server.cache == nil {
+			return
+		}
+		upsert = h.server.cache.UpsertKlines
+	}
+
+	groups := make(map[klineBatchKey][]types.Candle)
+	order := make([]klineBatchKey, 0, 8)
+	for _, w := range batch {
+		key := klineBatchKey{sym: w.sym, tf: w.tf, source: w.source}
+		if _, exists := groups[key]; !exists {
+			order = append(order, key)
+		}
+		groups[key] = append(groups[key], w.candle)
+	}
+
+	for _, key := range order {
+		// Use Background so shutdown drains still complete after h.ctx is cancelled.
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = upsert(ctx, key.sym, key.tf, key.source, groups[key])
+		cancel()
 	}
 }
 
